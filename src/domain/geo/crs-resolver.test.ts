@@ -36,9 +36,16 @@ describe('normalizeCrsString', () => {
     ['OGC:CRS84', 'EPSG:4326'],
     [CRS84_WKT, 'EPSG:4326'],
     [WGS84_WKT2, 'EPSG:4326'],
-    // Unknown labels pass through unchanged so case-sensitive proj4 tokens
-    // (e.g. `+proj=utm +zone=10`) survive intact.
     ['weird', 'weird'],
+    ['epsg:24326', 'EPSG:24326'],
+    ['EPSG:23857', 'EPSG:23857'],
+    ['urn:ogc:def:crs:EPSG::3857', 'EPSG:3857'],
+    ['https://www.opengis.net/def/crs/EPSG/0/4326', 'EPSG:4326'],
+    ['custom-3857-offset', 'custom-3857-offset'],
+    [
+      '+proj=utm +zone=10 +nadgrids=local/epsg/0/4326',
+      '+proj=utm +zone=10 +nadgrids=local/epsg/0/4326',
+    ],
     ['+proj=utm +zone=10', '+proj=utm +zone=10'],
   ])('%p → %p', (input, expected) => {
     expect(normalizeCrsString(input)).toBe(expected);
@@ -106,6 +113,7 @@ describe('resolveProjectCrs', () => {
 
   it.each([
     '+proj=utm +zone=10',
+    '+proj=tmerc +lat_0=0 +lon_0=3 +k=1 +x_0=4326 +y_0=3857 +ellps=WGS84 +units=m',
     'robinson',
     'natearth',
   ])('passes through %p unchanged', async (input) => {
@@ -113,6 +121,7 @@ describe('resolveProjectCrs', () => {
   });
 
   it('rejects unsupported EPSG codes', async () => {
+    await expect(resolveProjectCrs('EPSG:9994326')).rejects.toMatchObject({ code: 'EPSG:9994326' });
     await expect(resolveProjectCrs('EPSG:999999999')).rejects.toThrow(
       'Unsupported EPSG code: EPSG:999999999',
     );
@@ -143,6 +152,15 @@ describe('inferFromPrj — ESRI Web Mercator variants', () => {
 });
 
 describe('inferFromPrj', () => {
+  it('retains the projection of an ESRI UTM definition with a nested WGS84 datum', async () => {
+    const prj =
+      'PROJCS["WGS_1984_UTM_Zone_33N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",15.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]';
+    const definition = resolveDatasetCRSMetadata(ds({ prj }));
+    expect(definition).toContain('+proj=utm');
+    expect(definition).toContain('+zone=33');
+    expect(isGeographicCrsString(definition)).toBe(false);
+    await expect(resolveProjectCrs(prj)).resolves.toBe(definition);
+  });
   it('extracts EPSG code from AUTHORITY clause', () => {
     expect(inferFromPrj('PROJCS["NAD83",AUTHORITY["EPSG","26910"]]')).toBe('EPSG:26910');
   });
@@ -275,7 +293,6 @@ describe('resolveDatasetCRS', () => {
   });
 
   it('precedence: crs_string > prj > crs > default', () => {
-    // crs_string wins over a contradictory prj.
     expect(
       resolveDatasetCRS(
         ds({
@@ -284,7 +301,6 @@ describe('resolveDatasetCRS', () => {
         }),
       ),
     ).toBe('EPSG:3857');
-    // prj wins over a contradictory crs.
     expect(
       resolveDatasetCRS(
         ds({

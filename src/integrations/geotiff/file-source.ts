@@ -1,7 +1,6 @@
 import { RasterError } from '../../domain/raster/policy';
 
 type Slice = { offset: number; length: number };
-/** A geotiff.js range source backed by the original Blob. No full-file arrayBuffer(). */
 export class LocalRasterFileSource {
   private bytes = 0;
   private cumulativeLimit = 32 * 1024 ** 2;
@@ -11,7 +10,6 @@ export class LocalRasterFileSource {
   private readonly pages = new Map<number, ArrayBuffer>();
   private readonly pendingPages = new Map<number, Promise<ArrayBuffer>>();
   private readonly pageSize = 64 * 1024;
-  // Replicas divide this capacity instead of multiplying retained compressed pages.
   private readonly pageLimit: number;
   private readMs = 0;
   private readOps = 0;
@@ -58,7 +56,6 @@ export class LocalRasterFileSource {
   }
   async fetch(slices: Slice[], signal?: AbortSignal): Promise<ArrayBuffer[]> {
     const output: ArrayBuffer[] = [];
-    // Deliberately sequential: Promise.all on untrusted ranges can multiply peak memory.
     for (const slice of slices) output.push((await this.fetchSlice(slice, signal)).data);
     return output;
   }

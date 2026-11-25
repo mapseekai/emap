@@ -366,8 +366,6 @@ describe('Worker-backed external raster sources', () => {
         await flushTasks();
         controller.abort();
         await failure;
-        // Cancelled callers settle immediately, but a bounded physical slot and
-        // watchdog remain until the Worker acknowledges its actual completion.
         await flushTasks();
         expect(vi.getTimerCount()).toBe(1);
         await flushTasks();
@@ -450,7 +448,6 @@ describe('parallel raster pipeline pool', () => {
     await answer(replica, 20);
     await second;
     await flushTasks();
-    // The primary is older, but the most recently used replica owns the requested block.
     const warm = source.readWindow(other);
     await flushTasks();
     expect(replica.messages.at(-1)).toMatchObject({ id: 3, type: 'read' });
@@ -470,7 +467,6 @@ describe('parallel raster pipeline pool', () => {
     expect(worker.messages.at(-1)).toMatchObject({ id: 3 });
     expect(replica.messages.at(-1)).toMatchObject({ id: 4, type: 'read' });
     expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
-    // A second warm request must not consume the other physical reader's capacity.
     const thirdCold = source.readWindow(cold);
     await flushTasks();
     expect(worker.messages.at(-1)).toMatchObject({ id: 4, type: 'read', request: cold });
@@ -511,8 +507,6 @@ describe('parallel raster pipeline pool', () => {
         queuedTasks: 1,
       });
       expect(workerB.messages.filter((m) => m.type === 'read')).toHaveLength(0);
-      // Pressure may change after enqueue but before native admission. The
-      // queued job must receive the current limit, not restore an old budget.
       expect(workerA.messages.at(-1)).toMatchObject({ cacheCapacityBytes: 128 * 1024 ** 2 });
       const diagnostics = runtime.diagnostics.bind(runtime);
       const pressure = vi.spyOn(runtime, 'diagnostics').mockImplementation(() => ({
@@ -1131,7 +1125,7 @@ describe('parallel raster pipeline pool', () => {
         void source.readWindow(request).catch(() => {});
       }
       await flushTasks();
-      expect(FakeWorker.instances).toHaveLength(12); // Each owned runtime admits two readers.
+      expect(FakeWorker.instances).toHaveLength(12);
     } finally {
       readers.forEach((source) => source.dispose());
     }

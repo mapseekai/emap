@@ -1,14 +1,3 @@
-// clipLayer / eraseLayer — clip / erase a target polygon layer either
-// against a polygon mask layer in the same source OR against a fixed
-// rectangular bbox. Uses mapshaper's `-clip` / `-erase` pipelines.
-//
-// Region selectors (mutually exclusive — caller must supply exactly one):
-//   - `mask`: name of a polygon layer in the same source.
-//   - `bbox`: `[xmin, ymin, xmax, ymax]` rectangle in source coords.
-//
-// Optional post-processing flags `cleanup` and `removeSlivers` map
-// 1:1 onto mapshaper's `-clip cleanup` / `-clip remove-slivers`.
-
 import { resolveLayerInList } from '../layer-registry';
 import { Err } from '../op-result';
 import type { ClipEraseOptions } from '../types';
@@ -21,7 +10,6 @@ const defineClipEraseLayer = (op: 'clip' | 'erase') =>
     command: op,
     label: (o) => `${op === 'clip' ? 'Clip' : 'Erase'} ${o.target}`,
     validate: (o, _layer, dataset) => {
-      // Region: exactly one of `mask` or `bbox`.
       const hasMask = typeof o.mask === 'string' && o.mask.length > 0;
       const hasBbox = Array.isArray(o.bbox);
       if (hasMask === hasBbox) {

@@ -29,10 +29,7 @@ describe('FieldAddCommand', () => {
   });
 
   it('undo only removes the keys this command added', () => {
-    const records = [
-      { name: 'A', pop: 100 }, // pre-existing
-      { name: 'B' }, // newly added
-    ];
+    const records = [{ name: 'A', pop: 100 }, { name: 'B' }];
     const layer = makeLayer(records);
     const dataset = { layers: [] };
     const cmd = new FieldAddCommand({ layer, field: 'pop', dataset });

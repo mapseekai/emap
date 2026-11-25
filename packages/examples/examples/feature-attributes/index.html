@@ -17,7 +17,6 @@
       border: 1px solid var(--emap-example-border);
       padding: 10px;
       font-size: 12px;
-      /* 高于 emap 控件容器的 z-index (10),否则会被画布覆盖无法操作 */
       z-index: 20;
     }
 
@@ -130,7 +129,6 @@ fileInput.addEventListener("change", async (e) => {
                 map.removeSource("test-source");
             }
             activeSource = source;
-            // Load initial data before registration: await setData, then addSource and setExtent.
             try {
                 await source.setData({
                     filename: file.name,

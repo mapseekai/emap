@@ -11,14 +11,18 @@ import {
   type PathLayer,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
-import { Err, type OpResult } from '../op-result';
+import { Err, OK, type OpResult } from '../op-result';
 import { resolveLayerInList } from '../layer-registry';
 import type { AddPartOptions, DeletePartOptions, FeatureRef } from '../types';
 import type { OpContext } from './_context';
+import { runFirstPreparedEditCommand } from './_runner';
 import {
+  CONTACT_EPSILON,
+  coordinateScale,
   coordinatesToArcSnapshot,
   type Coordinate,
   normalizeConsecutiveCoordinates,
+  pathCoordinates,
   SegmentConflictIndex,
   shapeSegments,
   shoelaceArea,
@@ -28,8 +32,6 @@ import {
 import { collectPolygonExteriors } from './reshape-selected-polygon';
 import { getLayerId } from '../../../domain/source/layer-utils';
 import { SplitGeometryValidationError } from './split-selected-error';
-
-const EPSILON = Number.EPSILON * 1024;
 
 type Part = Coordinate[];
 type SelectedPath = {
@@ -113,20 +115,6 @@ function validatePolygonShape(
   }
 }
 
-function coordinateScale(coordinates: readonly Coordinate[]): number {
-  let minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity;
-  for (const [x, y] of coordinates) {
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
-  }
-  return Math.max(maxX - minX, maxY - minY, 1);
-}
-
 function pointInRing(point: Coordinate, ring: readonly Coordinate[]): boolean {
   let inside = false;
   for (let index = 1; index < ring.length; index++) {
@@ -139,17 +127,6 @@ function pointInRing(point: Coordinate, ring: readonly Coordinate[]): boolean {
       inside = !inside;
   }
   return inside;
-}
-
-function partCoordinates(
-  part: readonly number[],
-  arcs: NonNullable<MapshaperDataset['arcs']>,
-): Coordinate[] {
-  const segments = shapeSegments([part.slice()], arcs);
-  const coordinates = segments.map(([start]) => start);
-  const last = segments.at(-1);
-  if (last) coordinates.push(last[1]);
-  return coordinates;
 }
 
 function validateNewLine(
@@ -173,7 +150,7 @@ function validateNewPolygon(
   const segments = lineSegments(part);
   if (Math.abs(shoelaceArea(part)) === 0) return 'part must enclose an area';
   if (new SegmentConflictIndex([segments]).hasConflict()) return 'part self-intersects';
-  const tolerance = coordinateScale(part) * EPSILON;
+  const tolerance = coordinateScale(part) * CONTACT_EPSILON;
   const boundary = shapeSegments(shape, arcs);
   for (const point of part.slice(0, -1)) {
     if (adapter.testPointInPolygon(point[0], point[1], shape, arcs))
@@ -201,7 +178,7 @@ function validateNewPolygon(
   const exteriors = collectPolygonExteriors(shape, arcs, adapter);
   for (const exterior of exteriors) {
     if (
-      partCoordinates(shape[exterior.exteriorIndex]!, arcs)
+      pathCoordinates(shape[exterior.exteriorIndex]!, arcs)
         .slice(0, -1)
         .some((point) => pointInRing(point, part))
     )
@@ -209,8 +186,7 @@ function validateNewPolygon(
   }
   const existing = exteriors[0];
   if (!existing) return 'selected polygon geometry is invalid';
-  const existingCoordinates = partCoordinates(shape[existing.exteriorIndex]!, arcs);
-  // addPart reverses input coordinates before storing the new exterior.
+  const existingCoordinates = pathCoordinates(shape[existing.exteriorIndex]!, arcs);
   if (shoelaceArea(part) * shoelaceArea(existingCoordinates) > 0)
     return 'part orientation must match existing exteriors';
   return null;
@@ -232,7 +208,6 @@ export async function addPart(ctx: OpContext, options: AddPartOptions): Promise<
   return ctx.runPreparedEditCommand(selected.sourceId, 'Add part', (planned, source) => {
     if (planned !== selected.dataset) return Err.staleOperation(selected.sourceId, 'Add part');
     const arcs = planned.arcs;
-    // Planned dataset IS the live one: resolve the layer in-place.
     const layer = resolveLayerInList(planned.layers, selected.layerId);
     if (
       !layer ||
@@ -250,7 +225,6 @@ export async function addPart(ctx: OpContext, options: AddPartOptions): Promise<
       ? validateNewPolygon(part, shape, arcs, adapter)
       : validateNewLine(part, shape, arcs);
     if (validation) return Err.validation('part', validation);
-    // Orientation rule unchanged: polygon parts are stored reversed.
     const stored = polygon ? [...part].reverse() : part;
     const afterShape = shape.concat([[arcs.size()]]);
     return {
@@ -317,7 +291,6 @@ function polygonPartIndex(
   return candidate;
 }
 
-/** True when `ref` addresses `layer` under any identifier the layer registry accepts. */
 function refMatchesLayer(
   ref: FeatureRef,
   sourceId: string,
@@ -332,7 +305,6 @@ function refMatchesLayer(
   );
 }
 
-/** Drop the removed feature from `refs` and shift later ids of the same layer down by one. */
 function selectionAfterFeatureRemoval(
   refs: FeatureRef[],
   sourceId: string,
@@ -348,11 +320,6 @@ function selectionAfterFeatureRemoval(
   });
 }
 
-/**
- * Removes the part hit by the supplied point, QGIS-style: no selection is
- * required — clicking a part deletes that part. Deleting a feature's last
- * remaining part removes the whole feature.
- */
 export async function deletePart(
   ctx: OpContext,
   options: DeletePartOptions,
@@ -361,15 +328,15 @@ export async function deletePart(
   const adapter = getDefaultMapshaperAdapter();
   const tolerance = options.tolerance ?? 0;
   let searchedPolygon = false;
-  for (const [sourceId, source] of ctx.host._sources) {
-    const dataset = source.getDataset();
-    if (!dataset?.arcs) continue;
-    // Track the deleted feature's layer keys across the planner boundary so
-    // highlights can be cleared after a successful commit.
-    let deletedFeatureLayerKeys: readonly string[] | null = null;
-    const result = await ctx.runPreparedEditCommand(sourceId, 'Delete part', (planned) => {
-      if (planned !== dataset) return Err.staleOperation(sourceId, 'Delete part');
-      const arcs = planned.arcs!;
+  const result = await runFirstPreparedEditCommand<{
+    sourceId: string;
+    layerKeys: readonly string[];
+  } | null>(
+    ctx,
+    'Delete part',
+    (sourceId, planned, source) => {
+      const arcs = planned.arcs;
+      if (!arcs) return null;
       for (let layerIndex = 0; layerIndex < planned.layers.length; layerIndex++) {
         const layer = planned.layers[layerIndex]!;
         if (
@@ -381,7 +348,7 @@ export async function deletePart(
         const polygon = layer.geometry_type === 'polygon';
         if (polygon) searchedPolygon = true;
         for (let featureId = 0; featureId < layer.shapes.length; featureId++) {
-          const shape = layer.shapes[featureId] as PathShape | null;
+          const shape = layer.shapes[featureId];
           if (!shape?.length) continue;
           const index = polygon
             ? polygonPartIndex(options.point, shape, arcs, adapter)
@@ -392,7 +359,7 @@ export async function deletePart(
           if (index === -1) continue;
           if (polygon) {
             const shapeError = validatePolygonShape(shape, arcs, adapter);
-            if (shapeError) return shapeError;
+            if (shapeError) return null;
           }
           const beforeSelection = ctx.host._selection.snapshot();
           const currentRefs = ctx.host._selection.getAll();
@@ -404,9 +371,8 @@ export async function deletePart(
           const removedIndexes = new Set([index, ...(exterior?.holeIndexes ?? [])]);
           const afterShape = shape.filter((_, partIndex) => !removedIndexes.has(partIndex));
           if (afterShape.length > 0) {
-            // Shape patch only — the removed exterior and hole arcs stay as orphans.
             return {
-              value: undefined,
+              value: null,
               affectedSourceIds: [sourceId],
               command: new PathGeometryPatchCommand({
                 source,
@@ -421,15 +387,13 @@ export async function deletePart(
               }),
             };
           }
-          // Last part: the whole feature (row + attribute record) goes away
-          // and every later feature id in the layer shifts down by one.
-          deletedFeatureLayerKeys = [
+          const layerKeys = [
             getLayerId(layer, layerIndex),
             ...(layer.name ? [String(layer.name)] : []),
             ...(layer.id ? [String(layer.id)] : []),
           ];
           return {
-            value: undefined,
+            value: { sourceId, layerKeys },
             affectedSourceIds: [sourceId],
             command: new FeatureDeleteWithSelectionCommand({
               layer,
@@ -452,18 +416,17 @@ export async function deletePart(
           };
         }
       }
-      return Err.validation('part', 'no part contains the point');
-    });
-    if (result.ok) {
-      if (deletedFeatureLayerKeys) {
-        ctx.host._clearHighlightsForLayer?.(sourceId, deletedFeatureLayerKeys);
-      }
-      return result;
-    }
-    if (result.error.kind !== 'validation') return result;
-  }
-  return Err.validation(
-    'part',
-    searchedPolygon ? 'no part contains the point' : 'no part near the point',
+      return null;
+    },
+    () =>
+      Err.validation(
+        'part',
+        searchedPolygon ? 'no part contains the point' : 'no part near the point',
+      ),
   );
+  if (!result.ok) return result;
+  if (result.value) {
+    ctx.host._clearHighlightsForLayer?.(result.value.sourceId, result.value.layerKeys);
+  }
+  return OK;
 }

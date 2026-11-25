@@ -38,7 +38,7 @@ describe('resolveMode', () => {
     expect(resolveMode(mods(true), ACTIVATED_DRAG_TABLE, 'shift')).toBe('replace');
     expect(resolveMode(mods(true, true), ACTIVATED_DRAG_TABLE, 'shift')).toBe('add');
     expect(resolveMode(mods(true, false, true), ACTIVATED_DRAG_TABLE, 'shift')).toBe('toggle');
-    expect(resolveMode(mods(true, false, false, true), ACTIVATED_DRAG_TABLE, 'shift')).toBe('add'); // shift+meta ≡ shift+ctrl (legacy ctrlKey||metaKey)
+    expect(resolveMode(mods(true, false, false, true), ACTIVATED_DRAG_TABLE, 'shift')).toBe('add');
   });
 
   it('unmatched combo falls back to replace', () => {

@@ -18,7 +18,13 @@ function schema(type, seen = new Set()) {
   if (type.isNumberLiteral()) return { type: 'number', enum: [type.value] };
   if (type.flags & ts.TypeFlags.BooleanLiteral) return { type: 'boolean', enum: [type.intrinsicName === 'true'] };
   if (type.isUnion()) {
-    const branches = type.types.filter(t => !(t.flags & ts.TypeFlags.Undefined)).map(t => schema(t, next));
+    const variants = type.types.filter(t => !(t.flags & ts.TypeFlags.Undefined));
+    const bothBooleans = variants.filter(t => t.flags & ts.TypeFlags.BooleanLiteral).length === 2;
+    const branchTypes = bothBooleans
+      ? variants.filter(t => !(t.flags & ts.TypeFlags.BooleanLiteral))
+      : variants;
+    const branches = branchTypes.map(t => schema(t, next));
+    if (bothBooleans) branches.push({ type: 'boolean' });
     return branches.length === 1 ? branches[0] : { anyOf: branches };
   }
   if (type.flags & ts.TypeFlags.StringLike) return { type: 'string' };
@@ -79,7 +85,7 @@ for (const [file, name] of [['src/engine/map/mapshaper-ops.ts', 'MapshaperOps'],
   catalogs[name] = catalog;
 }
 const target = 'src/runtime/plugins/capabilities/generated-schemas.ts';
-const output = '// Generated from the public operation signatures by scripts/generate-capability-schemas.mjs.\n// Do not edit manually; run pnpm capabilities:generate.\nimport type { InputSchema } from \'../../services/capabilities\';\n\nexport const operationSchemas = ' + JSON.stringify(catalogs, null, 2) + ' as const satisfies Record<string, Record<string, { parameters: readonly string[]; flatten: boolean; inputSchema: InputSchema }>>;\n';
+const output = 'import type { InputSchema } from \'../../services/capabilities\';\n\nexport const operationSchemas = ' + JSON.stringify(catalogs, null, 2) + ' as const satisfies Record<string, Record<string, { parameters: readonly string[]; flatten: boolean; inputSchema: InputSchema }>>;\n';
 const formatted = execFileSync('node_modules/.bin/biome', ['format', '--stdin-file-path=' + target], { input: output, encoding: 'utf8' });
 if (process.argv.includes('--check')) {
   if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== formatted) throw new Error('Capability schemas are stale; run pnpm capabilities:generate');

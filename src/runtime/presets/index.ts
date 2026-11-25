@@ -109,7 +109,6 @@ export const viewerPreset: readonly Plugin[] = [
   boxSelectPlugin,
   lassoSelectPlugin,
 ];
-/** All capabilities shipped before the migration; controls remain opt-in. */
 export const editorPreset: readonly Plugin[] = [
   ...editorControlPlugins,
   ...viewerPreset,
@@ -138,7 +137,6 @@ export function resolvePlugins(options: EmapOptions): readonly Plugin[] {
   if (!selected) throw new Error(`Unknown preset: ${String(preset)}`);
   const excluded = new Set(options.excludePlugins ?? []);
   const replacements = new Set((options.plugins ?? []).map((plugin) => plugin.name ?? ''));
-  // Preserve callers explicitly replacing/excluding the former Canvas-only factory.
   if (excluded.has('provider.canvas2d') || replacements.has('provider.canvas2d'))
     excluded.add('provider.renderer');
   return [

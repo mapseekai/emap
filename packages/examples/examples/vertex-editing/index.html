@@ -17,7 +17,6 @@
       padding: 8px 10px;
       font-size: 12px;
       color: #7cfc00;
-      /* 高于 emap 控件容器的 z-index (10) */
       z-index: 100;
       pointer-events: auto;
     }
@@ -72,7 +71,6 @@ await map.addControl(new emap.NavigationControl(), "top-left");
 await installExampleMapUi(map, emap);
 await map.addControl(new EditToolbar(), "top-left");
 map.bindHistoryShortcuts();
-// 记录 vertex_moved 事件
 const logEl = document.getElementById("event-log");
 map.on("vertex_moved", (e) => {
     const entry = document.createElement("div");
@@ -100,7 +98,6 @@ fileInput.addEventListener("change", async (ev) => {
             if (map.getSource("test-source")) {
                 map.removeSource("test-source");
             }
-            // Load initial data before registration: await setData, then addSource and setExtent.
             try {
                 await source.setData({ filename: file.name, content });
                 await map.addSource("test-source", source);

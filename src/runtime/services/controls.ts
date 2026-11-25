@@ -18,6 +18,7 @@ import {
   type GetScaleMetricsOptions,
   type ScaleViewMetrics,
 } from '../../domain/geo/scale-calculator';
+import type { EditMode } from '../../engine/map/edit-state-store';
 import { type LayerSpecification } from '../../engine/map/layer';
 import type { MapLibreServiceManager } from '../../integrations/maplibre/maplibre-service';
 import { MapshaperOps } from '../../engine/map/mapshaper-ops';
@@ -31,10 +32,14 @@ export interface ControlContext {
   readonly drawFeature: Handler<DrawFeatureOptions>;
   fire<T = Record<string, unknown>>(type: string, data?: T): this;
   getCRS(): string;
+  getEditMode?(): EditMode;
   getRenderedLayers(): readonly LayerSpecification[];
   getScaleMetrics(options?: GetScaleMetricsOptions): Promise<ScaleViewMetrics | null>;
   readonly lassoSelect: Handler<LassoSelectHandlerOptions>;
   readonly mapLibreServices: MapLibreServiceManager;
+  watchMapLibreServices?(
+    listener: (manager: MapLibreServiceManager | undefined) => void,
+  ): () => void;
   readonly measure: Pick<MeasureHandler, keyof MeasureHandler>;
   off(type: 'mousemove', listener: (e: PointerMoveEvent) => void): this;
   off<K extends keyof EmapEventMap>(

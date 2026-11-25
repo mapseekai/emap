@@ -1,7 +1,3 @@
-// _classify-breaks — classifyFeatures 的断点/计数纯函数。断点权威在 emap：
-// mapshaper 只收显式 breaks/colors 做逐记录映射。
-
-/** Interior breaks (length classes-1) at quantile positions. 输入须已升序。 */
 export function quantileBreaks(sorted: readonly number[], classes: number): number[] {
   const n = sorted.length;
   if (n === 0) return [];
@@ -17,8 +13,6 @@ export function equalIntervalBreaks(min: number, max: number, classes: number): 
   return Array.from({ length: classes - 1 }, (_, i) => min + step * (i + 1));
 }
 
-/** Nice-number breaks：取不大于 rough 的 nice 单位（1/2/2.5/5×10^k），
- * 把 [min,max] 向外形舍到单位整数倍，再等分为 classes 段取内部断点。 */
 export function niceBreaks(min: number, max: number, classes: number): number[] {
   const rough = (max - min) / classes;
   if (!(rough > 0) || !Number.isFinite(rough)) return equalIntervalBreaks(min, max, classes);
@@ -30,7 +24,6 @@ export function niceBreaks(min: number, max: number, classes: number): number[] 
   return equalIntervalBreaks(lo, hi, classes).map((v) => +v.toFixed(10));
 }
 
-/** 边界归上段（v >= break 前进）；低于首断点 → 0。 */
 export function classIndexOf(value: number, breaks: readonly number[]): number {
   let idx = 0;
   while (idx < breaks.length && value >= breaks[idx]) idx++;

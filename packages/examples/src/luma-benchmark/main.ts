@@ -259,7 +259,6 @@ async function load(create: (signal: AbortSignal) => Promise<Scene>) {
   setStatus('正在准备同一份数据和 GPU 缓存…', 'loading');
   report = null;
   el('results').replaceChildren();
-  // Do not retain two huge native datasets while importing the next local file.
   renderers.clear();
   scene?.dispose();
   scene = null;
@@ -877,7 +876,6 @@ async function start() {
       async setView(scaleFromFit: number, pan: [number, number] = [0, 0]) {
         if (!Number.isFinite(scaleFromFit) || scaleFromFit <= 0)
           throw new Error('Invalid view scale');
-        // Explicit harness view changes complete a real frame; interactive gestures use previews.
         renderers.navigation.reset();
         fit();
         transform.scale(scaleFromFit, width / 2, height / 2);

@@ -12,12 +12,6 @@ interface RegisteredHandler {
   sequence: number;
 }
 
-/**
- * Registry of named interaction handlers owned by Emap. Owns the
- * single-DOM-listener pointer arbitration layer: installs one set of pointer
- * listeners, normalizes events, and dispatches to enabled handlers in configured
- * priority order with an exclusive-gesture lock.
- */
 export class HandlerManager {
   private _handlers = new Map<string, Handler>();
   private _registrations = new Map<string, RegisteredHandler>();
@@ -247,12 +241,6 @@ export class HandlerManager {
     }
   }
 
-  /**
-   * Resolve the effective cursor and write it to the attached element.
-   * Order: active exclusive handler's cursor → first enabled handler in
-   * configured order with a non-empty cursor → '' (clear → CSS/page default).
-   * Idempotent: only writes when the value changes.
-   */
   private _applyCursor(): void {
     if (!this._element) return;
     let next: string | null = null;

@@ -2,7 +2,17 @@ import type { Plugin } from 'cordis';
 import type { ControlContext } from '../../../runtime/services/controls';
 export const controlContextPlugin: Plugin.Object = {
   name: 'provider.control-context',
-  inject: ['routing', 'view', 'scale', 'history', 'layers', 'interaction', 'ops', 'mapEvents'],
+  inject: [
+    'routing',
+    'view',
+    'scale',
+    'history',
+    'layers',
+    'interaction',
+    'ops',
+    'mapEvents',
+    'editState',
+  ],
   provide: ['controlContext'],
   apply(ctx) {
     ctx.effect(function* () {
@@ -14,6 +24,7 @@ export const controlContextPlugin: Plugin.Object = {
       const interaction = ctx.interaction;
       const ops = ctx.ops;
       const events = ctx.mapEvents;
+      const editState = ctx.editState;
       const context: ControlContext = {
         get autoCompletePolygon() {
           return interaction.require(
@@ -33,6 +44,7 @@ export const controlContextPlugin: Plugin.Object = {
           return context;
         },
         getCRS: (...args) => view.getCRS(...args),
+        getEditMode: () => editState.getEditMode(),
         getRenderedLayers: (...args) => layers.getRenderedLayers(...args),
         getScaleMetrics: (...args) => scale.getScaleMetrics(...args),
         get lassoSelect() {

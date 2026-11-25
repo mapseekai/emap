@@ -1,5 +1,4 @@
 /** @module duckdb */
-// Infrastructure
 export { DuckDbOperationError } from './errors';
 export type { DuckDbOperationErrorKind } from './errors';
 export {
@@ -24,7 +23,6 @@ export type {
 export { createDuckDbGeoParquetQuerySource, queryGeoParquetWithDuckDb } from './geoparquet';
 export type { DuckDbGeoParquetQueryOptions, DuckDbGeoParquetQuerySource } from './geoparquet';
 
-// Agent/UI/workflow processing registry
 export { duckDbToolbox } from './toolbox';
 export type { DuckDbToolId } from './toolbox';
 export type {
@@ -38,7 +36,6 @@ export type {
   DuckDbToolCategory,
 } from './core/tool-definition';
 
-// Canonical processing API — short GIS-oriented names.
 export { clip, intersect, union, difference, symmetricDifference } from './overlay';
 export type {
   ClipOptions,
@@ -108,8 +105,6 @@ export {
 } from './attributes';
 export type { AttributeOptions } from './attributes';
 
-// Advanced map/source adapters. New applications should prefer duckDbToolbox.execute()
-// or the short dataset functions above.
 export {
   duckDbAttributeFilterLayer,
   duckDbSpatialSummaryJoinLayer,

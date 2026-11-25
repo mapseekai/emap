@@ -6,11 +6,6 @@ import type { SelectMode } from './select-mode';
 
 export interface SelectionHandlerHost {
   readonly layers: LayerRegistry;
-  /**
-   * Current modal edit mode. Selection gestures must stand down unless it is
-   * `'none'` so a modal editor (draw / split / vertex / …) owns clicks while
-   * active. Optional: hosts without edit modes simply never stand down.
-   */
   getEditMode?(): EditMode;
   getCanvasContainer(): HTMLElement;
   getSource(id: string): MutableTopologySource | undefined;

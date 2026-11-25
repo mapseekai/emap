@@ -57,10 +57,8 @@ describe('FilterResolver', () => {
     const filter: any = ['>', ['get', 'pop'], 100];
     const ds = dataset();
     expect(r.mask({ layerId: 'l', filter, dataset: ds, layer })).toEqual(Uint8Array.from([0]));
-    // 同键：记录原地改了也命中缓存（不重算）
     records[0].pop = 500;
     expect(r.mask({ layerId: 'l', filter, dataset: ds, layer })).toEqual(Uint8Array.from([0]));
-    // attributeVersion bump → 重算
     expect(
       r.mask({
         layerId: 'l',

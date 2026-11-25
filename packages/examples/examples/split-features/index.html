@@ -50,9 +50,6 @@ await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
 map.bindHistoryShortcuts();
-// clickSelect owns selection: click = replace, shift+click = add,
-// click on empty space = clear. It stands down while split mode is
-// active, so cutter clicks always reach splitFeature.
 map.clickSelect.enable();
 const pointMode = document.getElementById('point-mode');
 const fileInput = document.getElementById('file-input');

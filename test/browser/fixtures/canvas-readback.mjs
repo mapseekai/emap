@@ -1,4 +1,3 @@
-/** Preserve submitted WebGPU render attachments for raw RGBA assertions after presentation. */
 export async function installCanvasReadback(page) {
   await page.addInitScript(() => {
     if (window.readCanvasPixels) return;
@@ -72,9 +71,6 @@ export async function installCanvasReadback(page) {
           if (!canvas.width || !canvas.height) {
             retire(frames.get(canvas)); frames.delete(canvas); continue;
           }
-          // Current engine frames write colour/resolve attachments. Unrelated submissions
-          // must not consume a texture acquisition or replace its submitted frame.
-          // Reading later must not redraw the map or replace alpha with compositor pixels.
           const frame = {bitmap: createImageBitmap(canvas), width: canvas.width,
             height: canvas.height, readers: 0, retired: false};
           retire(frames.get(canvas)); frames.set(canvas, frame);

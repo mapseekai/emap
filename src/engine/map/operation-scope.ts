@@ -6,7 +6,6 @@ export function operationSignals(host: EmapHostInternal): readonly AbortSignal[]
   return scopeSignals.get(host) ?? [];
 }
 
-/** Reuses authoritative state while revoking calls and in-flight commits on feature unload. */
 export function scopedOperationHost(host: EmapHostInternal, signal: AbortSignal): EmapHostInternal {
   const scoped = new Proxy(host, {
     get(target, key, receiver): unknown {
@@ -17,7 +16,6 @@ export function scopedOperationHost(host: EmapHostInternal, signal: AbortSignal)
       return Reflect.set(target, key, value);
     },
   });
-  // Scopes can outlive many operations. Subscribe only while a worker is executing.
   scopeSignals.set(scoped, [...operationSignals(host), signal]);
   return scoped;
 }

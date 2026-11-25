@@ -1,6 +1,5 @@
 import { createServer, type InlineConfig, type Plugin, type ViteDevServer } from 'vite';
 
-/** Register middleware through Vite's real plugin context, retaining only the plugin's routes. */
 export async function createPluginMiddleware(
   plugin: Plugin,
   config: InlineConfig,

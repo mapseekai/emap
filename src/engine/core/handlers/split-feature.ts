@@ -1,5 +1,6 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import type { EditHandlerHost } from './edit-handler-host';
+import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { FeatureRef, SplitFeatureOptions } from '../../map/types';
 import type { ArcCollection, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
 import type { MutableTopologySource } from '../../../domain/source/source';
@@ -40,8 +41,8 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
   readonly name = 'splitFeature';
   private _enabled = false;
   private _opts: SplitFeatureOptions;
-  private _generation = 0;
-  private _submissionGeneration: number | null = null;
+  private readonly _submission: SketchSubmission;
+  private _unbindMode?: () => void;
   private _selectionKey: string | null = null;
   private _snapContext: SelectionContext | null = null;
   private _session: SketchSession;
@@ -59,11 +60,9 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     private readonly _map: EditHandlerHost,
     options: Partial<SplitFeatureOptions> = {},
   ) {
+    this._submission = new SketchSubmission(_map);
     this._opts = { ...DEFAULT_OPTIONS, ...options };
     this._session = this._createSession();
-    this._map.on('editmodechange', (event: { mode: string }) => {
-      if (event.mode !== 'split' && this._enabled) this._quietDisable();
-    });
   }
 
   enable(): void {
@@ -72,26 +71,36 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     if (!context) throw new Error('splitFeature: selection has invalid feature geometry');
     this._validateSelection(context);
     this._selectionKey = context.key;
-    this._generation++;
+    this._submission.reset();
     this._enabled = true;
-    this._map.setEditMode('split');
-    window.addEventListener('keydown', this._onKeyDownBound);
+    this._unbindMode = bindModalEdit(
+      this._map,
+      'split',
+      () => this._disable(false),
+      this._onKeyDownBound,
+    );
     this._map.on('selectionchange', this._onSelectionChangeBound);
     this._map.on('data', this._onSourceDataBound);
     this._map.on('crschange', this._onSelectionChangeBound);
+    this._map.setEditMode('split');
     this._manager?.refreshCursor();
   }
 
   disable(): void {
+    this._disable(true);
+  }
+
+  private _disable(clearMode: boolean): void {
     if (!this._enabled) return;
-    this._generation++;
+    this._submission.reset();
     this._enabled = false;
+    this._unbindMode?.();
+    this._unbindMode = undefined;
     this._session.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._map.off('selectionchange', this._onSelectionChangeBound);
     this._map.off('data', this._onSourceDataBound);
     this._map.off('crschange', this._onSelectionChangeBound);
-    this._map.setEditMode('none');
+    if (clearMode) this._map.setEditMode('none');
     this._manager?.refreshCursor();
     this._map.render();
   }
@@ -108,7 +117,7 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     }
     this._session.clear();
     this._session = this._createSession();
-    this._generation++;
+    this._submission.reset();
     const context = this._resolveSelectionContext();
     this._selectionKey = context && this._isContextCompatible(context) ? context.key : null;
   }
@@ -123,10 +132,7 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
 
   handlePointer(event: NormalizedPointerEvent): HandlerResult {
     if (!this._enabled) return 'passthrough';
-    if (
-      event.kind === 'click' &&
-      (event.button !== 0 || this._submissionGeneration === this._generation)
-    )
+    if (event.kind === 'click' && (event.button !== 0 || this._submission.busy))
       return 'passthrough';
     if (
       (event.kind === 'move' || event.kind === 'click') &&
@@ -137,7 +143,7 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
       return event.kind === 'click' ? 'consumed' : 'passthrough';
     }
     try {
-      if (event.kind === 'contextmenu' && this._submissionGeneration === this._generation) {
+      if (event.kind === 'contextmenu' && this._submission.busy) {
         event.originalEvent.preventDefault();
         return 'consumed';
       }
@@ -147,20 +153,8 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     }
   }
 
-  private _quietDisable(): void {
-    this._generation++;
-    this._enabled = false;
-    this._session.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._map.off('selectionchange', this._onSelectionChangeBound);
-    this._map.off('data', this._onSourceDataBound);
-    this._map.off('crschange', this._onSelectionChangeBound);
-    this._manager?.refreshCursor();
-    this._map.render();
-  }
-
   private _onSelectionChange(): void {
-    this._generation++;
+    this._submission.reset();
     this._session.clear();
     const context = this._resolveSelectionContext();
     this._selectionKey = context && this._isContextCompatible(context) ? context.key : null;
@@ -280,25 +274,16 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
   }
 
   private async _submit(vertices: [number, number][]): Promise<void> {
-    if (this._submissionGeneration === this._generation || vertices.length === 0) return;
+    if (this._submission.busy || vertices.length === 0) return;
     if (!this._hasCurrentSelection(this._resolveSelectionContext())) {
       this._map.render();
       return;
     }
-    const generation = this._generation;
-    this._submissionGeneration = generation;
     const cutter =
       this._opts.cutterType === 'point'
         ? { type: 'point' as const, coordinates: vertices[0]! }
         : { type: 'polyline' as const, coordinates: vertices };
-    try {
-      const result = await this._map.ops.splitSelected({ cutter });
-      if (generation === this._generation && !result.ok)
-        this._map.fire('error', { error: result.error });
-    } finally {
-      if (this._submissionGeneration === generation) this._submissionGeneration = null;
-      if (generation === this._generation) this._map.render();
-    }
+    await this._submission.submit(() => this._map.ops.splitSelected({ cutter }));
   }
 
   private _findSnapTarget(px: number, py: number, context: SelectionContext): SnapTarget | null {

@@ -8,7 +8,6 @@ import type { MutableLayerKeyIndex } from '../../../engine/map/structured-keys';
 import type { StyleExpression } from '../../../engine/map/style-expression';
 import type { StyleResolver } from '../../../engine/map/style-resolver';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface LayerContract {
   /** @internal */
   _layers: LayerSpecification[];

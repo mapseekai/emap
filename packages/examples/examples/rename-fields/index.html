@@ -84,17 +84,23 @@ runButton.addEventListener('click', async () => {
   runButton.disabled = true;
   status.textContent = '执行中...';
   try {
-    const result = await ((target) => {
-    const raw = document.getElementById('rf-map').value.trim();
-    if (!raw) return false;
-    const mapping = {};
-    for (const pair of raw.split(',').map((item) => item.trim()).filter(Boolean)) {
-      const [from, to] = pair.split('=').map((item) => item.trim());
-      if (from && to) mapping[from] = to;
+    const mapping = Object.create(null);
+    for (const pair of document.getElementById('rf-map').value.split(',')) {
+      const names = pair.split('=').map((name) => name.trim());
+      if (names.length !== 2 || !names[0] || !names[1]) {
+        status.textContent = '请按「旧名=新名」填写每一组映射。';
+        return;
+      }
+      const [from, to] = names;
+      if (Object.hasOwn(mapping, from)) {
+        status.textContent = `旧字段「${from}」重复出现。`;
+        return;
+      }
+      mapping[from] = to;
     }
-    return map.ops.renameFields({ source: SOURCE_ID, target, mapping });
-  })(target);
-    status.textContent = result !== false && result.ok ? '完成。Ctrl+Z 撤销。' : '失败 (检查参数)。';
+    const result = await map.ops.renameFields({ source: SOURCE_ID, target, mapping, direction: 'old-to-new' });
+    status.textContent = result.ok ? '完成。Ctrl+Z 撤销。'
+      : result.error.kind === 'validation' ? `失败：${result.error.reason}` : '失败 (检查参数)。';
     const source = map.getSource(SOURCE_ID);
     if (source) populate(source);
   } catch (error) {

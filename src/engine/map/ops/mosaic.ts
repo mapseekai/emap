@@ -1,7 +1,3 @@
-// mosaicLayer — flatten overlapping polygons in a single layer into a
-// tile mosaic via mapshaper's `-mosaic`. Every overlap region becomes
-// its own polygon; gaps are preserved.
-
 import type { MosaicOptions } from '../types';
 import { defineLayerOp } from './_define';
 

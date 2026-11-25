@@ -11,7 +11,6 @@ function recordsOf(dataset: MapshaperDataset, layerIdx = 0): Array<Record<string
 }
 
 function shapeCoords(dataset: MapshaperDataset, shapeIdx: number): number[][][] {
-  // absolute ring/path coords via arc iteration (for coordinate equality checks)
   const shape = dataset.layers[0].shapes![shapeIdx] as number[][];
   const arcs = dataset.arcs!;
   return shape.map((part) => {
@@ -74,9 +73,6 @@ const LINES_FC = {
   ],
 };
 
-// Two adjacent squares sharing an edge — buildTopology should produce a
-// shared arc, proving the round trip preserves enough structure for
-// topology-aware editing.
 const ADJACENT_POLYGONS_FC = {
   type: 'FeatureCollection',
   features: [

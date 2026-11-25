@@ -1,7 +1,4 @@
-// Per-feature attribute editing (set property/properties) and per-layer
-// schema editing (add/remove/rename field). Composed onto Emap as
-// `emap.attributes`.
-
+import { canStartEdit } from '../../domain/edit/transaction';
 import type { EditCommand } from '../../domain/edit/edit-command';
 import { FeaturePropertyChangeCommand } from '../../domain/edit/commands/feature-property-change';
 import { FieldAddCommand } from '../../domain/edit/commands/field-add';
@@ -152,6 +149,7 @@ export class AttributeOps {
   }
 
   private _commit(cmd: EditCommand): OpResult {
+    if (!canStartEdit(this._emap)) return Err.validation('transaction', 'commit is in progress');
     cmd.do();
     this._emap._history.push(cmd);
     this._emap._fireHistoryChange();

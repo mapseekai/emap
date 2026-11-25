@@ -1,5 +1,4 @@
 import { build } from 'esbuild';
-// Run after pnpm run build. Tests the actual built CanvasPainter with native pixels.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute } from 'node:path';
@@ -9,8 +8,6 @@ import { chromium, firefox, webkit } from '@playwright/test';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 await readFile(resolve(dist, 'emap.mjs'));
-// Consume the built ESM entry as an application bundler would. Cordis deliberately
-// remains an external npm dependency in the published emap ESM output.
 const auditBundle = await build({
   stdin: { contents: "export { CanvasPainter } from './dist/emap.mjs'", resolveDir: root },
   bundle: true, format: 'esm', platform: 'browser', target: 'es2022', write: false,

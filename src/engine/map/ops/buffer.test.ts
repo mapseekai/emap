@@ -1,14 +1,9 @@
-// Unit tests for bufferLayer — parameter passthrough, polygon-type
-// warning, and validation rejects.
-
 import { describe, expect, it, vi } from 'vitest';
 import { bufferLayer } from './buffer';
 import { makeStubCtx } from '../../../../test/utils/map-ops';
 
 describe('bufferLayer — parameter passthrough', () => {
   it('forwards every new option as snake_case keys', async () => {
-    // type=outer on the default polygon layer triggers a polyline-only warn;
-    // silence it since this test is about passthrough, not warning behaviour.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { ctx, calls } = makeStubCtx();
     const r = await bufferLayer(ctx, {

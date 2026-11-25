@@ -14,7 +14,6 @@ async function idle(page) {
     const s = state.stats();
     return Number(state.loading) + s.activeReads + s.queuedReads + s.pendingFrames + Number(s.interacting);
   })).toBe(0);
-  // Decoding completion precedes the RAF that paints the last accepted tile.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 async function ready(page) {
@@ -50,8 +49,6 @@ async function coverage(page) {
   });
 }
 
-// Queue completion does not imply the host has presented its final Canvas frame.
-// Poll pixels instead of assuming a fixed number of RAFs works in every browser.
 async function presentedCoverage(page) {
   let result;
   await expect.poll(async () => {
@@ -85,7 +82,6 @@ test('classic Worker accepts a three-band MINISBLACK source with RGB external ov
   } finally { await page.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-// Opt-in real-file regression; private imagery is never copied into fixtures or uploaded.
 test('local external-pyramid imagery remains complete through navigation', async ({ page }, testInfo) => {
   const original = process.env.EMAP_GEOTIFF_LOCAL_FILE;
   test.skip(!original, 'Set EMAP_GEOTIFF_LOCAL_FILE to exercise a local TIFF/.ovr pair.');

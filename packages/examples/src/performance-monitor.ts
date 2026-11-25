@@ -1,6 +1,5 @@
 import './performance-monitor.css';
 
-/** Counters are cumulative; gauges describe the current renderer. All fields are optional. */
 export interface ExampleRenderMetrics {
   backend: string;
   frames?: number;
@@ -33,7 +32,6 @@ export function installPerformanceMonitor(root: Document = document): Performanc
   return monitor;
 }
 
-/** Example-only registration; returning null or calling the disposer releases a source. */
 export function registerPerformanceSource(
   read: ReadMetrics,
   root: Document = document,
@@ -68,7 +66,6 @@ export class PerformanceMonitor {
     this.element = panel;
     panel.className = 'emap-performance';
     panel.setAttribute('aria-label', '实时性能监控');
-    // Avoid announcing rapidly changing numbers to screen readers.
     panel.innerHTML = `<summary title="展开或收起性能指标">
       <span class="emap-performance-heading"><i></i>性能<span data-metric="state">采样中</span></span>
       <span class="emap-performance-primary"><strong data-metric="fps">—</strong><span>页面 FPS</span><span class="emap-performance-chevron">⌄</span></span>
@@ -223,7 +220,6 @@ export class PerformanceMonitor {
     else {
       const interval = time - this.previousTime;
       this.frames++;
-      // Bounded at unusually high refresh rates; no retained per-frame DOM or GPU work.
       if (this.intervals.length < 512) this.intervals.push(interval);
     }
     this.previousTime = time;

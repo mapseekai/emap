@@ -1,11 +1,5 @@
 import { AffineTransform } from '../../../domain/geo/transform';
 import type { Rect } from '../../../integrations/luma/types';
-/** A source-anchored, conservative detail frame for half-device-pixel paths.
- * Panning changes only the final projection, not these vertex buffers. A level
- * is never coarser than the requested physical resolution; eight levels per
- * octave keep overdraw/storage overhead bounded. Cells select interior vertices;
- * retained coordinates and path endpoints keep their source positions.
- */
 export function screenPathFrame(
   view: AffineTransform,
   bounds: Rect,

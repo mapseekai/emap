@@ -28,7 +28,6 @@ function setup() {
     }),
     createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
   };
-  // Exercise resource ownership without installing a default renderer or browser Device.
   const gpu = new (NumericRasterRenderer as any)(
     new EventTarget(),
     device,

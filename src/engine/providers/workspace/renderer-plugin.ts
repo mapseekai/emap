@@ -2,7 +2,6 @@ import type { Plugin } from 'cordis';
 import { resolveRenderer } from '../../map/renderer';
 import { CanvasPainter } from '../../rendering/canvas-painter';
 
-/** Select the main-map painter at creation. The editor overlay remains lightweight Canvas2D. */
 export const rendererPainterPlugin: Plugin.Object = {
   name: 'provider.renderer',
   inject: ['options'],

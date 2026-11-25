@@ -1,6 +1,6 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
-import type { OpResult } from '../../map/op-result';
 import type { EditHandlerHost } from './edit-handler-host';
+import { bindModalEdit, SketchSubmission } from './modal-edit';
 import { SketchSession, type SketchSnapTarget } from './sketch-session';
 import {
   findVertexSnapTarget,
@@ -25,8 +25,8 @@ export class RingEditHandler implements Handler<RingEditOptions> {
   readonly name = 'ringEdit';
   private _enabled = false;
   private _opts: RingEditOptions;
-  private _generation = 0;
-  private _submissionGeneration: number | null = null;
+  private readonly _submission: SketchSubmission;
+  private _unbindMode?: () => void;
   private _snapContext: SnapSelectionContext | null = null;
   private _session: SketchSession;
   _manager?: { refreshCursor(): void };
@@ -37,29 +37,37 @@ export class RingEditHandler implements Handler<RingEditOptions> {
     private readonly _map: EditHandlerHost,
     options: RingEditOptions = {},
   ) {
+    this._submission = new SketchSubmission(_map);
     this._opts = { ...DEFAULT_OPTIONS, ...options };
     this._session = this._createSession();
-    this._map.on('editmodechange', (event: { mode: string }) => {
-      if (event.mode !== 'ring' && this._enabled) this._quietDisable();
-    });
   }
 
   enable(): void {
     if (this._enabled) return;
-    this._generation++;
+    this._submission.reset();
     this._enabled = true;
+    this._unbindMode = bindModalEdit(
+      this._map,
+      'ring',
+      () => this._disable(false),
+      this._onKeyDownBound,
+    );
     this._map.setEditMode('ring');
-    window.addEventListener('keydown', this._onKeyDownBound);
     this._manager?.refreshCursor();
   }
 
   disable(): void {
+    this._disable(true);
+  }
+
+  private _disable(clearMode: boolean): void {
     if (!this._enabled) return;
-    this._generation++;
+    this._submission.reset();
     this._enabled = false;
+    this._unbindMode?.();
+    this._unbindMode = undefined;
     this._session.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._map.setEditMode('none');
+    if (clearMode) this._map.setEditMode('none');
     this._manager?.refreshCursor();
     this._map.render();
   }
@@ -76,7 +84,7 @@ export class RingEditHandler implements Handler<RingEditOptions> {
       return;
     }
     if (!modeChanged) return;
-    this._generation++;
+    this._submission.reset();
     this._session.clear();
     this._session = this._createSession();
     this._map.render();
@@ -92,21 +100,18 @@ export class RingEditHandler implements Handler<RingEditOptions> {
 
   handlePointer(event: NormalizedPointerEvent): HandlerResult {
     if (!this._enabled) return 'passthrough';
-    if (
-      event.kind === 'click' &&
-      (event.button !== 0 || this._submissionGeneration === this._generation)
-    )
+    if (event.kind === 'click' && (event.button !== 0 || this._submission.busy))
       return 'passthrough';
     if (this._opts.mode === 'delete') {
       if (event.kind !== 'click') return 'passthrough';
-      void this._submit(() =>
+      void this._submission.submit(() =>
         this._map.ops.deleteRing({ point: this._map.unproject(event.point.x, event.point.y) }),
       );
       return 'consumed';
     }
     if (this._opts.mode === 'fill') {
       if (event.kind !== 'click') return 'passthrough';
-      void this._submit(() =>
+      void this._submission.submit(() =>
         this._map.ops.fillRing({ point: this._map.unproject(event.point.x, event.point.y) }),
       );
       return 'consumed';
@@ -114,7 +119,7 @@ export class RingEditHandler implements Handler<RingEditOptions> {
     if (event.kind === 'move' || event.kind === 'click')
       this._snapContext = this._resolveSelectionContext();
     try {
-      if (event.kind === 'contextmenu' && this._submissionGeneration === this._generation) {
+      if (event.kind === 'contextmenu' && this._submission.busy) {
         event.originalEvent.preventDefault();
         return 'consumed';
       }
@@ -128,15 +133,6 @@ export class RingEditHandler implements Handler<RingEditOptions> {
     this.disable();
   }
 
-  private _quietDisable(): void {
-    this._generation++;
-    this._enabled = false;
-    this._session.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._manager?.refreshCursor();
-    this._map.render();
-  }
-
   private _createSession(): SketchSession {
     return new SketchSession(
       this._map,
@@ -146,26 +142,12 @@ export class RingEditHandler implements Handler<RingEditOptions> {
         resolveSnap: (px, py) =>
           this._snapContext ? this._findSnapTarget(px, py, this._snapContext) : null,
       },
-      (vertices) => void this._submit(() => this._map.ops.addRing({ ring: vertices })),
+      (vertices) => void this._submission.submit(() => this._map.ops.addRing({ ring: vertices })),
     );
   }
 
   private _resolveSelectionContext(): SnapSelectionContext | null {
     return resolvePathSelectionContext(this._map, ['polygon']);
-  }
-
-  private async _submit(operation: () => Promise<OpResult<void>>): Promise<void> {
-    if (this._submissionGeneration === this._generation) return;
-    const generation = this._generation;
-    this._submissionGeneration = generation;
-    try {
-      const result = await operation();
-      if (generation === this._generation && !result.ok)
-        this._map.fire('error', { error: result.error });
-    } finally {
-      if (this._submissionGeneration === generation) this._submissionGeneration = null;
-      if (generation === this._generation) this._map.render();
-    }
   }
 
   private _findSnapTarget(

@@ -12,13 +12,11 @@ export interface PointLodRequest {
   width: number;
   height: number;
   cellSize: number;
-  /** Existing conservative full-view chunk query, not the pointer pick rectangle. */
   visibleChunkIds: number[];
   knownKeys: string[];
 }
 export interface PointLodPacket {
   layer: number;
-  /** null means that the existing PointLod policy requested full detail. */
   key: string | null;
   count: number;
   sourcePoints: number;
@@ -31,11 +29,6 @@ export function validatePointLodCellSize(value: number): void {
     throw new Error('Point LOD cellSize must be between 1 and 64 CSS pixels.');
 }
 
-/** Worker-side adapter. Uses emap's existing PointLod unchanged, including world-
- * anchored binary cells, first-original-point selection, sparse/small bypass,
- * bounded three-level caching, and full-view budget fallback. No new clustering
- * algorithm, centroid, coordinate rounding, or line/polygon simplification.
- */
 export class LumaPointLodSource {
   private readonly lod = new PointLod();
   private identities = new WeakMap<Uint32Array, string>();
@@ -69,9 +62,6 @@ export class LumaPointLodSource {
         type: 'circle' as const,
         pointLod: { cellSize: request.cellSize },
       };
-      // Refine over whole visible chunks when the global grid hits its budget.
-      // Coverage changes with chunk IDs, so panning inside the same chunks still
-      // reuses the resident buffer and the main-thread view cache remains valid.
       const selected = pointChunks.filter((chunk) => visible.has(chunk.id));
       const coverage = [Infinity, Infinity, -Infinity, -Infinity];
       for (const chunk of selected) {
@@ -94,8 +84,6 @@ export class LumaPointLodSource {
           getCandidates: () => {
             let mapping = this.featureMaps.get(layerId);
             if (!mapping) {
-              // Chunk point IDs address the flattened Point/MultiPoint stream.
-              // Preserve feature identity when null shapes or multipart rows exist.
               mapping = new Uint32Array(pointChunks[0]?.points?.length ?? sourcePoints);
               let cursor = 0;
               for (let id = 0; id < layer.shapes!.length; id++)
@@ -131,7 +119,6 @@ export class LumaPointLodSource {
           selection.featureIds,
           selection.componentIds,
         );
-        // Transferring these copies must not detach PointLod's resident indexes.
         packet.featureIds = selection.featureIds.slice();
         packet.componentIds = selection.componentIds.slice();
       }

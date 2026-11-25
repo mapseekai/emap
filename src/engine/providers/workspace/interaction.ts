@@ -1,12 +1,12 @@
 import type { Handler } from '../../core/handler';
 import { HandlerManager } from '../../core/handler-manager';
+import { trackEditorCanvas } from '../../core/edit-keyboard';
 import type { SurfaceContract as SurfaceServiceImpl } from '../../../runtime/services/contracts/surface';
 
 interface Dependencies {
   surface: Pick<SurfaceServiceImpl, 'getCanvasContainer'>;
 }
 
-/** interaction implementation, wired through explicit service dependencies. */
 export class InteractionServiceImpl {
   _handlers!: HandlerManager;
 
@@ -24,8 +24,12 @@ export class InteractionServiceImpl {
   >();
   private suspended = new Set<Handler>();
   private mode = 'none';
+  private releaseKeyboardRoot?: () => void;
   initialize(): void {
-    this._handlers.attach(this.deps.surface.getCanvasContainer());
+    this.releaseKeyboardRoot?.();
+    const canvas = this.deps.surface.getCanvasContainer();
+    this._handlers.attach(canvas);
+    this.releaseKeyboardRoot = trackEditorCanvas(canvas);
   }
   get(name: string): Handler | undefined {
     return this._handlers.get(name);
@@ -73,10 +77,15 @@ export class InteractionServiceImpl {
     this._handlers.refreshCursor();
   }
   dispose(): void {
-    for (const record of [...this.registrations.values()].reverse()) record.release();
-    this.registrations.clear();
-    this.suspended.clear();
-    this._handlers.detach();
+    try {
+      for (const record of [...this.registrations.values()].reverse()) record.release();
+      this.registrations.clear();
+      this.suspended.clear();
+      this._handlers.detach();
+    } finally {
+      this.releaseKeyboardRoot?.();
+      this.releaseKeyboardRoot = undefined;
+    }
   }
 
   constructor(private readonly deps: Dependencies) {

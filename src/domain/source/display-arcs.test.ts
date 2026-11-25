@@ -7,14 +7,6 @@ import {
 } from '../../integrations/mapshaper/adapter';
 import type { ArcCollection } from '../../shared/types/mapshaper-types';
 
-// `DisplayArcs` is the LOD layer between rendering and the source's
-// raw arc collection. Tests pin its three lifecycle states:
-//   - small dataset: no LOD copy, getScaledArcs returns unfiltered;
-//   - large dataset: full detail until the first explicit LOD request;
-//   - markDirty + zoomed-out request: rebuild LOD lazily.
-//
-// We stub the adapter so we don't touch real mapshaper internals.
-
 function makeMockArcs(pointCount: number, opts?: { hasZZ?: boolean }) {
   const _zz = opts?.hasZZ === false ? null : new Float64Array(pointCount);
   let retainedInterval = 0;
@@ -73,7 +65,6 @@ describe('DisplayArcs lifecycle', () => {
   it('getScaledArcs returns unfiltered when no LOD copy exists', () => {
     const arcs = makeMockArcs(1000);
     const da = new DisplayArcs(arcs);
-    // unitsPerPixel doesn't matter when there's no filtered copy.
     expect(da.getScaledArcs(0.001)).toBe(arcs);
     expect(da.getScaledArcs(100)).toBe(arcs);
   });
@@ -81,14 +72,12 @@ describe('DisplayArcs lifecycle', () => {
   it('getScaledArcs returns unfiltered when zoomed in (small unitsPerPixel)', () => {
     const arcs = makeMockArcs(600_000);
     const da = new DisplayArcs(arcs);
-    // unitsPerPixel below the LOD threshold → unfiltered.
     expect(da.getScaledArcs(0.001, 0.5)).toBe(arcs);
   });
 
   it('getScaledArcs returns filtered when zoomed out (large unitsPerPixel)', () => {
     const arcs = makeMockArcs(600_000);
     const da = new DisplayArcs(arcs);
-    // Large unitsPerPixel → filtered copy.
     const result = da.getScaledArcs(100, 0.5);
     expect(result).not.toBe(arcs);
     expect((result as any).isFilteredCopy).toBe(true);
@@ -162,6 +151,30 @@ describe('cooperative display LOD', () => {
     await actual.ready;
     expect(ready).toHaveBeenCalledOnce();
   });
+
+  it('prepares new detail at the current scale after coordinates reduce segment lengths', async () => {
+    const arcs = largeArcs(false);
+    const ready = vi.fn();
+    const display = new DisplayArcs(arcs, ready);
+    try {
+      display.getScaledArcs(100, 0.5);
+      await display.ready;
+      expect(display.getScaledArcs(100, 0.5)).not.toBe(arcs);
+      expect(display.getScaledArcs(2, 0.5)).toBe(arcs);
+      const { xx, yy } = arcs.getVertexData!();
+      for (let i = 0; i < xx.length; i++) {
+        xx[i] /= 10;
+        yy[i] /= 10;
+      }
+      display.markDirty();
+      expect(display.getScaledArcs(2, 0.5)).toBe(arcs);
+      await display.ready;
+      expect(display.getScaledArcs(2, 0.5)).not.toBe(arcs);
+      expect(ready).toHaveBeenCalledTimes(2);
+    } finally {
+      display.dispose();
+    }
+  });
 });
 
 describe('DisplayArcs.markDirty', () => {
@@ -199,8 +212,6 @@ describe('DisplayArcs.markDirty', () => {
     const first = da.getScaledArcs(100, 0.5);
     da.markDirty();
     const second = da.getScaledArcs(100, 0.5);
-    // After markDirty, getScaledArcs at the same zoom returns a NEW
-    // filtered copy (different identity) because it rebuilt.
     expect(first).not.toBe(second);
   });
 });
@@ -217,7 +228,6 @@ describe('DisplayArcs ZZ-vs-fallback path', () => {
     const arcs = makeMockArcs(600_000, { hasZZ: true });
     const da = new DisplayArcs(arcs);
     const filtered = da.getScaledArcs(100, 0.5);
-    // ZZ path: filtered copy comes from arcs.getFilteredCopy(), not adapter.
     expect((filtered as any).fromFastPath).toBeUndefined();
     expect((filtered as any).isFilteredCopy).toBe(true);
   });
@@ -226,7 +236,6 @@ describe('DisplayArcs ZZ-vs-fallback path', () => {
     const arcs = makeMockArcs(600_000, { hasZZ: false });
     const da = new DisplayArcs(arcs);
     const filtered = da.getScaledArcs(100, 0.5);
-    // Fallback path: filtered copy comes from adapter.simplifyArcsFast.
     expect((filtered as any).fromFastPath).toBe(true);
   });
 });

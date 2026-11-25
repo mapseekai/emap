@@ -1,13 +1,9 @@
-import { tableFromIPC } from 'apache-arrow';
+import { Field, RecordBatch, Schema, Table, tableFromIPC, tableToIPC } from 'apache-arrow';
 import { createTestMap, fixtureSet } from '../../../test/utils/plugin-test-map';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerArrowFormats } from './index';
 import { setArrowTable, toArrowTableFromSource } from './index';
-import {
-  FormatRegistry,
-  getExportHandler,
-  getFormatForExtension,
-} from '../../domain/source/format-registry';
+import { FormatRegistry } from '../../domain/source/format-registry';
 import { TopologySource } from '../../domain/source/topology-source';
 import { datasetFromGeoJSON } from '../../../test/utils/arrow';
 import { toArrowTable } from './dataset-to-table';
@@ -80,12 +76,12 @@ describe('Arrow module registration', () => {
 
   it('registers import handling for all plugin extensions', () => {
     for (const ext of ['parquet', 'geoparquet', 'arrow', 'arrows', 'feather']) {
-      expect(getFormatForExtension(formats, ext)?.name).toBe('geoarrow-formats');
+      expect(formats.getFormatForExtension(ext)?.name).toBe('geoarrow-formats');
     }
   });
   it('registers geoparquet and geoarrow export handlers', () => {
-    expect(getExportHandler(formats, 'geoparquet')).toBeTypeOf('function');
-    expect(getExportHandler(formats, 'geoarrow')).toBeTypeOf('function');
+    expect(formats.getExportHandler('geoparquet')).toBeTypeOf('function');
+    expect(formats.getExportHandler('geoarrow')).toBeTypeOf('function');
   });
   it('TopologySource accepts .arrow bytes end-to-end after registration', async () => {
     const dataset = await datasetFromGeoJSON({
@@ -101,6 +97,33 @@ describe('Arrow module registration', () => {
     const blob = await source.export({ format: 'geoarrow' });
     expect(blob.type).toBe('application/vnd.apache.arrow.file');
     expect(blob.size).toBeGreaterThan(0);
+  });
+  it('preserves seed field metadata while the imported Arrow rows are current', async () => {
+    const dataset = await datasetFromGeoJSON({
+      type: 'Feature',
+      properties: { label: 'Road' },
+      geometry: { type: 'Point', coordinates: [101, 40] },
+    });
+    dataset.info = { ...dataset.info, crs_string: 'EPSG:4326' };
+    const table = toArrowTable(dataset);
+    const fields = table.schema.fields.map((field) =>
+      field.name === 'label'
+        ? new Field(field.name, field.type, field.nullable, new Map([['custom', 'annotation']]))
+        : field,
+    );
+    const schema = new Schema(fields, table.schema.metadata);
+    const seeded = new Table(
+      schema,
+      table.batches.map((batch) => new RecordBatch(schema, batch.data)),
+    );
+    const source = new TopologySource('seeded', { formats });
+    await source.setData({ filename: 'seeded.arrow', content: tableToIPC(seeded) });
+
+    const blob = await source.export({ format: 'geoarrow' });
+    const exported = tableFromIPC(new Uint8Array(await blob.arrayBuffer()));
+    expect(exported.schema.fields.find((field) => field.name === 'label')?.metadata).toEqual(
+      new Map([['custom', 'annotation']]),
+    );
   });
   it('setArrowTable / toArrowTableFromSource bridge in-memory tables', async () => {
     const dataset = await datasetFromGeoJSON({

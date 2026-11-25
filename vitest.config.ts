@@ -64,8 +64,6 @@ export default defineConfig({
   },
   test: {
     maxWorkers: 2,
-    // Linked worktrees under .worktrees/ carry their own test suites and
-    // config; keep root discovery on the canonical checkout only.
-    exclude: [...defaultExclude, '.worktrees/**', 'test/browser/**'],
+    exclude: [...defaultExclude, '.worktrees/**', '.delta/worktrees/**', 'test/browser/**'],
   },
 });

@@ -1,8 +1,3 @@
-// innerlinesLayer — convert a polygon layer to a polyline layer along
-// shared polygon edges via mapshaper's `-innerlines`. Useful for
-// cartographic styling: render internal administrative borders as a
-// separately-stylable line layer alongside the original polygons.
-
 import type { InnerlinesOptions } from '../types';
 import { defineLayerOp } from './_define';
 

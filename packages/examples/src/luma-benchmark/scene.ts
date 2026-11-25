@@ -33,7 +33,6 @@ export function yieldTask(signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   return new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => signal.throwIfAborted());
 }
-/** Reads the authoritative dataset; never replaces it with GeoJSON or rounded coordinates. */
 export function vectorScene(dataset: MapshaperDataset, name: string, preparationMs = 0): Scene {
   const bounds = new Bounds();
   let featureCount = 0;
@@ -130,7 +129,6 @@ export async function generateScene(
   scene.preparationMs = performance.now() - start;
   return scene;
 }
-/** Fixed decoded-tile working set: navigation intentionally excludes new I/O/LOD selection. */
 export async function rasterScene(
   file: File,
   overview: File | undefined,

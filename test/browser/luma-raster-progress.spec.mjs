@@ -30,8 +30,6 @@ for(const dpr of [1,2])test.describe(`progress DPR ${dpr}`,()=>{
   });
   await page.waitForFunction(()=>window.rasterGate.waiting.length>=2);
   await page.evaluate(async()=>{window.rasterGate.old=await window.lumaRaster.capture();});
-  // A publishable core requires its sampled halo dependencies. Release only
-  // enough batches for one complete region; keep the remaining reads blocked.
   for(let n=0;n<8;n++){
     if(await page.evaluate(()=>window.lumaRaster.native.entries.length>0))break;
     await page.waitForFunction(()=>window.rasterGate.waiting.length>0);
@@ -66,8 +64,6 @@ for(const dpr of [1,2])test.describe(`progress DPR ${dpr}`,()=>{
   });
   expect(pixels.tested).toBeGreaterThan(1000);expect(pixels.changed).toBeGreaterThan(100);
   expect(pixels.mismatched).toBe(0);expect(pixels.maxAlpha).toBeLessThanOrEqual(129);
-  // Navigation is still interactive; callbacks must not allow a camera end to
-  // prematurely enable uploads while a pointer drag is held.
   const box=await page.locator('#map').boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
   await page.mouse.down();await page.mouse.move(box.x+box.width/2+120,box.y+box.height/2+40,{steps:8});
   const during=await page.evaluate(()=>window.lumaRaster.stats());await page.waitForTimeout(100);

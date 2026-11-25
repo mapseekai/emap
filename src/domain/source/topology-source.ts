@@ -1,14 +1,17 @@
-import type { FormatRegistryContract } from '../../runtime/services/formats';
-import { EventDispatcher } from '../../engine/core/events';
+import type { FormatRegistryContract } from './format-registry';
+import { EventDispatcher } from '../../shared/events';
 import { createLayerDataset, type CreateLayerOptions } from './create-layer';
 import { bindLayerFields } from './layer-fields';
 import type { TopologySource as ITopologySource } from './source';
 import { Bounds } from '../geo/bounds';
-import { unzip, strFromU8, zipSync } from 'fflate';
-import type { UnzipFileInfo, Unzipped } from 'fflate';
+import { strFromU8, zipSync } from 'fflate';
+import { fetchSourceFile } from './source-file';
+import { extractShapefileArchive, type ZipExtractionLimits } from './shapefile-archive';
+export type { ZipExtractionLimits } from './shapefile-archive';
 import { DisplayArcs } from './display-arcs';
 import { bumpEditVersion } from '../../shared/types/mapshaper-types';
 import type {
+  DataTableRow,
   MapshaperDataset,
   ReadonlyArcCollection,
   ReadonlyMapshaperDataset,
@@ -23,8 +26,13 @@ import type {
 import {
   getDefaultMapshaperAdapter,
   parseMapshaperCrs,
+  snapshotDatasetForExport,
   type MapshaperAdapter,
 } from '../../integrations/mapshaper/adapter';
+import {
+  transferExportSnapshotCache,
+  type DatasetWithExportSnapshotCache,
+} from '../../shared/export-snapshot-cache';
 import {
   normalizeProjectCrsMetadata,
   resolveDatasetCRS,
@@ -41,13 +49,7 @@ import {
 
 export type TopologySourceData = string | { filename: string; content: Uint8Array };
 
-/**
- * Formats whose specs fix the CRS to WGS84 lon/lat: GeoJSON / TopoJSON
- * (RFC 7946) and KML (OGC). Imports of these formats get an explicit
- * `EPSG:4326` when the dataset carries no other CRS metadata, so display
- * and export don't have to treat the CRS as unknown.
- */
-const WGS84_SPEC_FORMAT_RE = /\.(geojson|topojson|json|kml)$/i;
+const DEFAULT_WGS84_FORMAT_RE = /\.(geojson|topojson|json|kml)$/i;
 
 /**
  * Input shapes accepted by {@link TopologySource.setData}:
@@ -61,7 +63,6 @@ export type TopologySourceInput =
   | TopologySourceData
   | Array<{ filename: string; content: Uint8Array }>;
 
-/** MIME type for each supported export format */
 const EXPORT_MIME: Record<ExportFormat, string> = {
   geojson: 'application/geo+json',
   topojson: 'application/json',
@@ -72,7 +73,6 @@ const EXPORT_MIME: Record<ExportFormat, string> = {
   flatgeobuf: 'application/x-flatgeobuf',
 };
 
-/** Coerce mapshaper export content (string | Uint8Array | ArrayBuffer) to Uint8Array for zip packing. */
 function toUint8Array(content: string | Uint8Array | ArrayBuffer): Uint8Array {
   if (typeof content === 'string') return new TextEncoder().encode(content);
   if (content instanceof Uint8Array) return content;
@@ -80,103 +80,17 @@ function toUint8Array(content: string | Uint8Array | ArrayBuffer): Uint8Array {
 }
 
 /**
- * Coerce mapshaper export content to a Blob-compatible part.
- *
- * Strings, ArrayBuffers, and Uint8Arrays are all valid `BlobPart` values at
- * runtime, but TS strict mode rejects `Uint8Array<ArrayBufferLike>` as
- * `BlobPart` (which expects `ArrayBuffer`). Since mapshaper always produces
- * regular non-shared buffers, the cast is safe.
+ * Mapshaper exports non-shared buffers, but Uint8Array's default buffer type
+ * also permits SharedArrayBuffer, which BlobPart excludes.
  */
 function toBlobPart(content: string | Uint8Array | ArrayBuffer): BlobPart {
   return content as BlobPart;
 }
 
-/** Type guard for the commit-guarded normalizer result. */
 function isNormalizedDatasetCommit(
   value: MapshaperDataset | NormalizedDatasetCommit,
 ): value is NormalizedDatasetCommit {
   return typeof (value as NormalizedDatasetCommit).assertCommittable === 'function';
-}
-
-/**
- * Resource ceilings applied by {@link TopologySource} when extracting a ZIP
- * payload. Defaults are intentionally generous so legitimate shapefile zips
- * keep working unchanged. Apps that load adversarial / public-internet zips
- * should lower them.
- */
-export interface ZipExtractionLimits {
-  /** Max compressed ZIP input size, in bytes. Default 2 GiB. */
-  maxCompressedBytes?: number;
-  /** Max summed uncompressed size of all kept entries, in bytes. Default 2 GiB. */
-  maxBytes?: number;
-  /** Max entry count fflate may yield. Default 5000. */
-  maxEntries?: number;
-  /** Max `uncompressedTotal / compressedInput` ratio. Default 100. */
-  maxRatio?: number;
-}
-
-const DEFAULT_ZIP_BYTE_LIMIT = 2 * 1024 * 1024 * 1024;
-
-const DEFAULT_ZIP_LIMITS: Required<ZipExtractionLimits> = {
-  maxCompressedBytes: DEFAULT_ZIP_BYTE_LIMIT,
-  maxBytes: DEFAULT_ZIP_BYTE_LIMIT,
-  maxEntries: 5000,
-  maxRatio: 100,
-};
-
-function resolveZipLimits(limits: ZipExtractionLimits | undefined): Required<ZipExtractionLimits> {
-  return { ...DEFAULT_ZIP_LIMITS, ...limits };
-}
-
-function assertCompressedZipSize(byteLength: number, limits: Required<ZipExtractionLimits>): void {
-  if (byteLength > limits.maxCompressedBytes) {
-    throw new Error(
-      `ZIP extraction limit exceeded: compressed input ${byteLength} > maxCompressedBytes ${limits.maxCompressedBytes}`,
-    );
-  }
-}
-
-async function readResponseBytes(response: Response, maxInputBytes: number): Promise<Uint8Array> {
-  const declared = response.headers.get('Content-Length');
-  if (declared !== null) {
-    const byteLength = Number(declared);
-    if (Number.isFinite(byteLength) && byteLength >= 0) {
-      assertImportInputBytes(byteLength, maxInputBytes);
-    }
-  }
-  if (!response.body) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    assertImportInputBytes(bytes.byteLength, maxInputBytes);
-    return bytes;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value?.byteLength) continue;
-      assertImportInputBytes(total + value.byteLength, maxInputBytes);
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  } catch (error) {
-    await reader.cancel(error).catch(() => {});
-    throw error;
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (chunks.length === 1) return chunks[0];
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 export interface TopologySourceOptions {
@@ -218,12 +132,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
   private _data: TopologySourceInput | undefined;
   private _loadVersion: number = 0;
   private _abortController: AbortController | null = null;
-  /**
-   * Deferred backing the {@link setData} promise. Settled by the matching
-   * `_loadVersion`'s `_updateData` run (resolve on `data`, reject on `error`).
-   * A superseding `setData` resolves it early — last-write-wins, the newer
-   * call owns the next outcome.
-   */
   private _pending: {
     version: number;
     resolve: (s: TopologySource) => void;
@@ -236,7 +144,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * Preserved per arc snapshot across `setDataset` / `setData` and history replay.
    */
   private _simplifyFloor: number = 0;
-  // Render intervals mutate live arcs; remember each snapshot's explicit floor for history.
   private _simplifyFloorByArcs = new WeakMap<ReadonlyArcCollection, number>();
   private _adapter: MapshaperAdapter;
   private _formats: FormatRegistryContract;
@@ -264,22 +171,33 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     this._datasetNormalizer = normalizer;
   }
 
-  /** Replace external input, invalidating history tied to the previous dataset. */
-  async replaceDataset(dataset: MapshaperDataset): Promise<void> {
-    const currentDataset = this._dataset;
-    const currentEditVersion = currentDataset?.editVersion ?? 0;
-    const currentAttributeVersion = currentDataset?.attributeVersion ?? 0;
+  private _captureRevision(candidate?: MapshaperDataset): () => boolean {
+    const current = this._dataset;
     const loadVersion = this._loadVersion;
+    const editVersion = current?.editVersion ?? 0;
+    const attributeVersion = current?.attributeVersion ?? 0;
+    const candidateEditVersion = candidate?.editVersion;
+    const candidateAttributeVersion = candidate?.attributeVersion;
+    return () =>
+      this._dataset === current &&
+      this._loadVersion === loadVersion &&
+      (current?.editVersion ?? 0) === editVersion &&
+      (current?.attributeVersion ?? 0) === attributeVersion &&
+      candidate?.editVersion === candidateEditVersion &&
+      candidate?.attributeVersion === candidateAttributeVersion;
+  }
+
+  /** Replace external input, invalidating history tied to the previous dataset. */
+  async replaceDataset(dataset: MapshaperDataset<DataTableRow>): Promise<void>;
+  async replaceDataset(dataset: MapshaperDataset): Promise<void>;
+  async replaceDataset(input: MapshaperDataset<DataTableRow>): Promise<void> {
+    // The existing engine and adapter contracts use Mapshaper's legacy row view.
+    const dataset = input as MapshaperDataset;
+    const isCurrent = this._captureRevision(dataset);
     const normalizer = this._datasetNormalizer;
     const normalized = normalizer ? await normalizer(dataset) : dataset;
 
-    if (
-      this._dataset !== currentDataset ||
-      (currentDataset?.editVersion ?? 0) !== currentEditVersion ||
-      (currentDataset?.attributeVersion ?? 0) !== currentAttributeVersion ||
-      this._loadVersion !== loadVersion ||
-      this._datasetNormalizer !== normalizer
-    ) {
+    if (!isCurrent() || this._datasetNormalizer !== normalizer) {
       throw new Error(`TopologySource "${this.id}" changed during dataset replacement`);
     }
 
@@ -289,8 +207,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     } else {
       this.setDataset(normalized, false);
     }
-    // Keep reason='replace' for consumers; only external replacements reset
-    // map history. EditCommand replay deliberately does not set this origin.
     this.fire('data', { reason: 'replace', origin: 'external' });
   }
 
@@ -402,17 +318,11 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     this._abortController = null;
     this._data = data;
 
-    // A newer call supersedes any in-flight one: settle it now so awaiters
-    // don't hang on a chain that will never fire its own data/error.
     this._pending?.resolve(this);
 
     const promise = new Promise<TopologySource>((resolve, reject) => {
       this._pending = { version, resolve, reject };
     });
-    // Legacy fire-and-forget callers never consume this promise; a no-op
-    // handler keeps an import failure from surfacing as an unhandled
-    // rejection. Explicit `await`ers still observe the rejection via their
-    // own handler.
     promise.catch(() => {});
 
     void this._updateData();
@@ -430,119 +340,58 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     this.fire('dataloading');
 
     try {
-      // Normalize every input shape (URL / single file / array) to the same
-      // resolved structure: an inputFiles dictionary plus the list of primary
-      // file names that mapshaper's `-i` should reference.
       const inputFiles: Record<string, Uint8Array | string> = {};
       const primaryFiles: string[] = [];
       const resourceLimits = resolveImportResourceLimits(this._options.resourceLimits);
 
-      if (Array.isArray(data)) {
-        // Multi-file import: each entry becomes its own layer in one dataset
-        // (same behaviour as mapshaper CLI `-i FILE1 FILE2 ...`).
-        if (data.length === 0) {
-          throw new Error('setData received an empty array; nothing to import');
-        }
-        let totalInputBytes = 0;
-        for (const entry of data) {
-          totalInputBytes += entry.content.byteLength;
-          assertImportInputBytes(totalInputBytes, resourceLimits.maxInputBytes);
-        }
-        const originsByBasename = new Map<string, string>();
-        const addInputFile = (filename: string, content: Uint8Array | string, origin: string) => {
-          const basename = filename.split('/').pop() || filename;
-          const key = basename.toLowerCase();
-          const previousOrigin = originsByBasename.get(key);
-          if (previousOrigin !== undefined) {
-            throw new Error(
-              `Import contains duplicate basename "${basename}" in "${previousOrigin}" and "${origin}"`,
-            );
+      const entries =
+        typeof data === 'string'
+          ? [
+              await fetchSourceFile(
+                data,
+                controller.signal,
+                resourceLimits.maxInputBytes,
+                this._options.zipLimits,
+                (name) => this._hasSupportedExtension(name),
+              ),
+            ]
+          : Array.isArray(data)
+            ? data
+            : [data];
+      if (entries.length === 0)
+        throw new Error('setData received an empty array; nothing to import');
+      let inputBytes = 0;
+      for (const entry of entries) {
+        inputBytes += entry.content.byteLength;
+        assertImportInputBytes(inputBytes, resourceLimits.maxInputBytes);
+      }
+      const origins = new Map<string, string>();
+      const add = (name: string, content: Uint8Array | string, origin: string) => {
+        const basename = name.split('/').pop() || name;
+        const key = basename.toLowerCase();
+        const previous = origins.get(key);
+        if (previous !== undefined)
+          throw new Error(
+            `Import contains duplicate basename "${basename}" in "${previous}" and "${origin}"`,
+          );
+        origins.set(key, origin);
+        inputFiles[name] = content;
+      };
+      for (const entry of entries) {
+        if (/\.zip$/i.test(entry.filename)) {
+          const files = await this._extractZip(entry.content);
+          const primary = Object.keys(files).filter((name) => /\.shp$/i.test(name));
+          if (!primary.length) {
+            const suffix = Array.isArray(data) ? `: ${entry.filename}` : '';
+            throw new Error(`No Shapefile (.shp) found in zip archive${suffix}`);
           }
-          originsByBasename.set(key, origin);
-          inputFiles[filename] = content;
-        };
-        for (const entry of data) {
-          if (this._isZipFile(entry.filename)) {
-            const extracted = await this._extractZip(entry.content);
-            const primaries = this._findPrimaryFiles(extracted);
-            if (primaries.length === 0) {
-              throw new Error(`No Shapefile (.shp) found in zip archive: ${entry.filename}`);
-            }
-            for (const [name, content] of Object.entries(extracted)) {
-              addInputFile(name, content, `${entry.filename}/${name}`);
-            }
-            primaryFiles.push(...primaries);
-          } else {
-            // KML goes through DOMParser and needs a string, not bytes.
-            addInputFile(
-              entry.filename,
-              /\.kml$/i.test(entry.filename) ? strFromU8(entry.content) : entry.content,
-              entry.filename,
-            );
-            primaryFiles.push(entry.filename);
-          }
-        }
-      } else {
-        let input: { filename: string; content: Uint8Array };
-        if (typeof data === 'string') {
-          // Load from URL
-          const url = data;
-          const response = await fetch(url, { signal: controller.signal });
-          if (!response.ok) {
-            throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
-          }
-
-          const urlPath = this._pathnameFromUrl(url);
-          let filename = urlPath.split('/').pop() || '';
-
-          if (!this._hasSupportedExtension(filename)) {
-            const contentType = response.headers.get('Content-Type') || '';
-            filename = this._filenameFromContentType(contentType, filename);
-          }
-
-          if (!filename) {
-            filename = 'data.json';
-          }
-
-          const zipLimits = this._isZipFile(filename)
-            ? resolveZipLimits(this._options.zipLimits)
-            : null;
-          if (zipLimits) {
-            const declared = response.headers.get('Content-Length');
-            if (declared !== null) {
-              const byteLength = Number(declared);
-              if (Number.isFinite(byteLength) && byteLength >= 0) {
-                assertCompressedZipSize(byteLength, zipLimits);
-              }
-            }
-          }
-          const maxInputBytes = zipLimits
-            ? Math.min(resourceLimits.maxInputBytes, zipLimits.maxCompressedBytes)
-            : resourceLimits.maxInputBytes;
-          const content = await readResponseBytes(response, maxInputBytes);
-          input = { filename, content };
+          for (const [name, bytes] of Object.entries(files))
+            add(name, bytes, `${entry.filename}/${name}`);
+          primaryFiles.push(...primary);
         } else {
-          assertImportInputBytes(data.content.byteLength, resourceLimits.maxInputBytes);
-          input = data;
-        }
-
-        if (this._isZipFile(input.filename)) {
-          const extracted = await this._extractZip(input.content);
-          const primaries = this._findPrimaryFiles(extracted);
-          if (primaries.length === 0) {
-            throw new Error('No Shapefile (.shp) found in zip archive');
-          }
-          for (const [name, content] of Object.entries(extracted)) {
-            inputFiles[name] = content;
-          }
-          primaryFiles.push(...primaries);
-        } else {
-          // Match the ZIP path: hand KML to mapshaper as a string; its
-          // importer passes content straight to DOMParser.
-          inputFiles[input.filename] = /\.kml$/i.test(input.filename)
-            ? strFromU8(input.content)
-            : input.content;
-          primaryFiles.push(input.filename);
+          const content = /\.kml$/i.test(entry.filename) ? strFromU8(entry.content) : entry.content;
+          add(entry.filename, content, entry.filename);
+          primaryFiles.push(entry.filename);
         }
       }
 
@@ -563,6 +412,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       let dataset: MapshaperDataset = pluginImport
         ? await pluginImport
         : await this._adapter.runImport(cmd, inputFiles);
+      for (const layer of dataset.layers) bindLayerFields(layer);
 
       const inputFormats = dataset.info?.input_formats ?? [];
       const isShapefileOnly =
@@ -583,7 +433,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
 
       if (
         resolveDatasetCRSMetadata(dataset) === undefined &&
-        primaryFiles.every((f) => WGS84_SPEC_FORMAT_RE.test(f))
+        primaryFiles.every((f) => DEFAULT_WGS84_FORMAT_RE.test(f))
       ) {
         dataset.info ??= {};
         dataset.info.crs_string = 'EPSG:4326';
@@ -594,14 +444,10 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
         normalized = await this._datasetNormalizer(dataset);
       }
 
-      // Stale guard: another setData superseded this run while it was awaiting.
-      // Drop the result silently — the live chain owns the next data/error.
       if (version !== this._loadVersion) return;
 
       if (normalized !== undefined) {
         if (isNormalizedDatasetCommit(normalized)) {
-          // Last-moment check: the map state that authorized the
-          // normalization (registration, active CRS) must still hold.
           normalized.assertCommittable();
           dataset = normalized.dataset;
         } else {
@@ -610,7 +456,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       }
 
       this._dataset = dataset;
-      // Initialize LOD wrapper for large datasets
       this.refreshDisplayArcs();
       this._captureSimplifyFloor();
       this._data = undefined;
@@ -618,22 +463,13 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       this.fire('data', { reason: 'load' });
       this._resolvePending(version);
     } catch (err: unknown) {
-      // Stale chain (either superseded by a newer setData, or its fetch was
-      // aborted by us). Either way, the new chain owns the next event.
       if (version !== this._loadVersion) return;
-      // Current owner cancellation rejects setData. Only obsolete load versions
-      // are ignored above; otherwise its promise would never settle.
       this._data = undefined;
       this.fire('error', { error: err });
       this._rejectPending(version, err);
     }
   }
 
-  /**
-   * Resolve the {@link setData} deferred for the given load version. Ignored
-   * if a newer call has already replaced it (the superseding `setData`
-   * resolved the old deferred early).
-   */
   private _resolvePending(version: number): void {
     if (this._pending?.version !== version) return;
     const pending = this._pending;
@@ -641,10 +477,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     pending.resolve(this);
   }
 
-  /**
-   * Reject the {@link setData} deferred for the given load version. Ignored
-   * if a newer call has already replaced it.
-   */
   private _rejectPending(version: number, error: unknown): void {
     if (this._pending?.version !== version) return;
     const pending = this._pending;
@@ -652,14 +484,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     pending.reject(error);
   }
 
-  /**
-   * Route plugin-format files (GeoParquet / GeoArrow) to their registered
-   * {@link DatasetFormatPlugin}. Returns `null` when no file involves a
-   * plugin extension (caller proceeds with mapshaper's `-i` import).
-   *
-   * v1 restriction: a plugin file must be the only input — mapshaper's
-   * multi-file `-i` can't mix datasets it can't parse.
-   */
   private _resolvePluginImport(
     primaryFiles: string[],
     inputFiles: Record<string, Uint8Array | string>,
@@ -697,38 +521,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     );
   }
 
-  private _filenameFromContentType(contentType: string, fallbackName: string): string {
-    const ct = contentType.toLowerCase().split(';')[0].trim();
-    const extMap: Record<string, string> = {
-      'application/json': '.json',
-      'application/geo+json': '.geojson',
-      'application/vnd.geo+json': '.geojson',
-      'application/topojson+json': '.topojson',
-      'application/zip': '.zip',
-      'application/x-zip-compressed': '.zip',
-      'application/octet-stream': '.zip',
-      'application/vnd.google-earth.kml+xml': '.kml',
-      'application/vnd.apache.parquet': '.parquet',
-      'application/vnd.apache.arrow.file': '.arrow',
-      'application/vnd.apache.arrow.stream': '.arrows',
-      'text/plain': '.json',
-    };
-    const ext = extMap[ct] || '.json';
-    return (fallbackName || 'data') + ext;
-  }
-
-  private _pathnameFromUrl(url: string): string {
-    try {
-      const base =
-        typeof window !== 'undefined' && window.location?.href
-          ? window.location.href
-          : 'http://emap.local/';
-      return new URL(url, base).pathname;
-    } catch {
-      return url.split(/[?#]/, 1)[0];
-    }
-  }
-
   public getDataset(): ReadonlyMapshaperDataset | undefined {
     return this._dataset;
   }
@@ -739,19 +531,10 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     targetCrs: string,
     targetCrsMetadata?: string,
   ): Promise<MapshaperDataset> {
-    const currentDataset = this._dataset;
-    const editVersion = dataset.editVersion;
-    const attributeVersion = dataset.attributeVersion;
-    const loadVersion = this._loadVersion;
+    const isCurrent = this._captureRevision(dataset);
     const owner = this._managedCrs;
     const assertCurrent = () => {
-      if (
-        this._dataset !== currentDataset ||
-        dataset.editVersion !== editVersion ||
-        dataset.attributeVersion !== attributeVersion ||
-        this._loadVersion !== loadVersion ||
-        this._managedCrs !== owner
-      ) {
+      if (!isCurrent() || this._managedCrs !== owner) {
         throw new Error(`TopologySource "${this.id}" changed during reprojection`);
       }
     };
@@ -822,10 +605,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
   public async reproject(targetCrs: string, targetCrsMetadata?: string): Promise<void> {
     const managedCrsProvider = this._managedCrs;
     const managedCrs = managedCrsProvider?.();
-    const startDataset = this._dataset;
-    const editVersion = startDataset?.editVersion ?? 0;
-    const attributeVersion = startDataset?.attributeVersion ?? 0;
-    const loadVersion = this._loadVersion;
+    const isCurrent = this._captureRevision();
     let resolvedManaged: string | undefined;
     if (managedCrs) {
       const [resolvedTarget, managed] = await Promise.all([
@@ -838,31 +618,19 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
         );
       }
       resolvedManaged = managed;
-      // The owning map's CRS is authoritative: pin the target and metadata
-      // instead of trusting caller-provided metadata.
       targetCrs = managedCrs;
       targetCrsMetadata = normalizeProjectCrsMetadata(managedCrs) ?? managedCrs;
     }
     const prepared = await this.prepareReproject(targetCrs, targetCrsMetadata);
     if (managedCrs) {
-      // The map may have reprojected (or detached this source) while the
-      // asynchronous preparation was in flight; never commit a stale target.
       const currentManaged = this._managedCrs?.();
       if (!currentManaged || (await resolveProjectCrs(currentManaged)) !== resolvedManaged) {
         throw new Error(`Map CRS changed during reprojection of source "${this.id}"`);
       }
     }
-    if (
-      this._dataset !== startDataset ||
-      (startDataset?.editVersion ?? 0) !== editVersion ||
-      (startDataset?.attributeVersion ?? 0) !== attributeVersion ||
-      this._loadVersion !== loadVersion ||
-      this._managedCrs !== managedCrsProvider
-    ) {
+    if (!isCurrent() || this._managedCrs !== managedCrsProvider) {
       throw new Error(`TopologySource "${this.id}" changed during reprojection`);
     }
-    // Public source reprojection is an external replacement, not a history
-    // replay. The map normalizer also rejects commits into an active transaction.
     await this.replaceDataset(prepared);
   }
 
@@ -927,12 +695,8 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * @internal
    */
   public setDataset(dataset: MapshaperDataset, notify = true): void {
-    // Recommitting an edited live object invalidates revision-based derived data.
     if (dataset === this._dataset) bumpEditVersion(dataset);
     for (const layer of dataset.layers) bindLayerFields(layer);
-    // Source registration changes CRS metadata on a shallow dataset wrapper.
-    // Keep the already prepared LOD only for that silent, unchanged-geometry
-    // commit. Explicit replacements and versioned/in-place edits still rebuild.
     const keepDisplay =
       !notify &&
       dataset !== this._dataset &&
@@ -945,8 +709,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     this._displayArcsRevision = dataset.editVersion;
     this._captureSimplifyFloor();
     if (notify) {
-      // `replace` distinguishes edit-driven dataset swaps from initial `load` —
-      // listeners that auto-fit the viewport should only react to `load`.
       this.fire('data', { reason: 'replace' });
     }
   }
@@ -961,79 +723,60 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * shapefile output is packed into one ZIP Blob using fflate.
    * TopoJSON preserves coordinates by default; `quantization: true` opts
    * into a smaller but lossy automatic coordinate grid.
+   *
+   * The bundled Mapshaper saves custom projection frames in MSX, including
+   * frames added at runtime. For a mixed CRS from an older distribution,
+   * native geometry exports keep the existing coordinates and MSX keeps the
+   * producer's CRS label. To preserve its custom frames through MSX or expose
+   * them to a format plugin, supply the adapter's `cloneProjectionForExport`
+   * hook and rebuild the frames with the bundled Mapshaper.
    */
   public async export(options: ExportOptions): Promise<Blob> {
-    if (!this._dataset) {
+    const source = this._dataset;
+    if (!source) {
       throw new Error('TopologySource has no dataset to export');
     }
 
-    // mapshaper's exporters materialize the simplified copy when an interval is
-    // set. emap uses simplification only for render LOD, so reset the interval
-    // for the duration of the export and restore it afterwards.
-    const arcs = this._dataset.arcs;
-    const savedInterval = arcs?.getRetainedInterval?.() ?? 0;
-    if (savedInterval && arcs?.setRetainedInterval) {
-      arcs.setRetainedInterval(0);
+    const { format } = options;
+    const pluginHandler = this._formats.getExportHandler(format);
+    if (!pluginHandler && (format === 'geoparquet' || format === 'geoarrow')) {
+      throw new Error(
+        `'${format}' export requires the emap Arrow module — ` +
+          `mount arrowFormatsPlugin from '@mapseekai/emap/arrow' or register the codec on the source formats before export`,
+      );
+    }
+    if (!pluginHandler && format === 'flatgeobuf') {
+      throw new Error(
+        "'flatgeobuf' export requires a registered FlatGeobuf format plugin — " +
+          'register the codec on the source formats before export',
+      );
     }
 
-    try {
-      // Plugin formats (geoparquet / geoarrow) are produced by their
-      // registered DatasetFormatPlugin, not by mapshaper's exporters.
-      const pluginHandler = this._formats.getExportHandler(options.format);
-      if (pluginHandler) {
-        const files = await pluginHandler(this._dataset, options);
-        return this._filesToBlob(files, options.format);
-      }
-      if (options.format === 'geoparquet' || options.format === 'geoarrow') {
-        throw new Error(
-          `'${options.format}' export requires the emap Arrow module — ` +
-            `mount arrowFormatsPlugin from '@mapseekai/emap/arrow' or register the codec on the source formats before export`,
-        );
-      }
-      if (options.format === 'flatgeobuf') {
-        throw new Error(
-          "'flatgeobuf' export requires a registered FlatGeobuf format plugin — " +
-            'register the codec on the source formats before export',
-        );
-      }
-      // mapshaper's `.msx` snapshot format is special-cased: exportFileContent
-      // does not handle it, so we go through the Pack pipeline directly.
-      // MSX packs the raw arc table; `compact: true` gzip-compresses vertex
-      // buffers and bakes simplification thresholds via `flattenArcs`, but does
-      // NOT drop orphan arcs left behind by direct edits. Serialize a compacted
-      // copy so history lifetime never forces live-dataset arc compaction
-      // (which would invalidate captured ids).
-      const adapter = this._adapter;
-      let files;
-      if (options.format === 'msx') {
-        const copy = adapter.copyDataset(this._dataset);
-        adapter.cleanArcReferences(copy);
-        files = await adapter.exportPackedDatasets([copy], { compact: true });
-      } else {
-        // GeoJSON iterates shapes (orphans drop out naturally); TopoJSON
-        // export dissolves arcs on its own copy. Both stay untouched.
-        files = adapter.exportFileContent(this._dataset, {
-          format: options.format,
-          // Internal storage must not move vertices on every save/import.
-          // Mapshaper's automatic TopoJSON grid is lossy and may change after
-          // topology reconstruction, so quantization must be explicit.
-          ...(options.format === 'topojson'
-            ? { no_quantization: options.quantization !== true }
-            : {}),
-        });
-      }
-      return this._filesToBlob(files, options.format);
-    } finally {
-      if (savedInterval && arcs?.setRetainedInterval) {
-        arcs.setRetainedInterval(savedInterval);
-      }
+    const adapter = this._adapter;
+    const snapshot = snapshotDatasetForExport(
+      source,
+      adapter,
+      !pluginHandler && (format === 'shapefile' || format === 'dbf'),
+      pluginHandler ? undefined : format,
+    );
+    if (pluginHandler) {
+      (source as DatasetWithExportSnapshotCache)[transferExportSnapshotCache]?.(snapshot);
+      const files = await pluginHandler(snapshot, options);
+      return this._filesToBlob(files, format);
     }
+    if (format === 'msx') {
+      // Compact orphan arcs in the snapshot so history retains its live arc IDs.
+      adapter.cleanArcReferences(snapshot);
+      const files = await adapter.exportPackedDatasets([snapshot], { compact: true });
+      return this._filesToBlob(files, format);
+    }
+    const files = adapter.exportFileContent(snapshot, {
+      format,
+      ...(format === 'topojson' ? { no_quantization: options.quantization !== true } : {}),
+    });
+    return this._filesToBlob(files, format);
   }
 
-  /**
-   * Pack mapshaper's `[{filename, content}]` output into a single Blob.
-   * Single-file formats use the first entry directly; shapefile is zipped.
-   */
   private _filesToBlob(
     files: Array<{ filename: string; content: string | Uint8Array | ArrayBuffer }>,
     format: ExportFormat,
@@ -1051,7 +794,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       return new Blob([toBlobPart(zipped)], { type: EXPORT_MIME.shapefile });
     }
 
-    // GeoJSON / TopoJSON: single file, return directly
     return new Blob([toBlobPart(files[0].content)], {
       type: this._formats.getMimeType(format) ?? EXPORT_MIME[format] ?? 'application/octet-stream',
     });
@@ -1066,119 +808,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     return this._dataset?.layers || [];
   }
 
-  private _isZipFile(filename: string): boolean {
-    return /\.zip$/i.test(filename);
-  }
-
-  private async _extractZip(data: Uint8Array): Promise<Record<string, Uint8Array | string>> {
-    const limits = resolveZipLimits(this._options.zipLimits);
-    assertCompressedZipSize(data.byteLength, limits);
-    let uncompressedTotal = 0;
-    let entryCount = 0;
-
-    // Async unzip splits the work across microtask boundaries instead of
-    // hogging the main thread for the whole archive — the synchronous
-    // `unzipSync` form would block for hundreds of ms on a 100 MB shapefile
-    // bundle. The `filter` callback retains its strict pre-inflation
-    // resource ceilings; throwing from it propagates through the promise
-    // rejection.
-    const unzipped: Unzipped = await new Promise((resolve, reject) => {
-      unzip(
-        data,
-        {
-          filter: (file: UnzipFileInfo) => {
-            entryCount++;
-            if (entryCount > limits.maxEntries) {
-              throw new Error(
-                `ZIP extraction limit exceeded: ${entryCount} entries > maxEntries ${limits.maxEntries}`,
-              );
-            }
-
-            uncompressedTotal += file.originalSize;
-            if (uncompressedTotal > limits.maxBytes) {
-              throw new Error(
-                `ZIP extraction limit exceeded: uncompressed total ${uncompressedTotal} > maxBytes ${limits.maxBytes}`,
-              );
-            }
-
-            if (data.byteLength > 0) {
-              const ratio = uncompressedTotal / data.byteLength;
-              if (ratio > limits.maxRatio) {
-                throw new Error(
-                  `ZIP extraction limit exceeded: ratio ${ratio.toFixed(1)} > maxRatio ${limits.maxRatio}`,
-                );
-              }
-            }
-
-            // Skip metadata and dot files before inflating their payloads.
-            // They are still counted above, so they cannot hide bytes or
-            // entry count.
-            return (
-              !(/^__MACOSX/.test(file.name) || file.name.split('/').pop()?.startsWith('.')) &&
-              /\.(shp|shx|dbf|prj|cpg)$/i.test(file.name)
-            );
-          },
-        },
-        (err, result) => {
-          if (err) reject(err);
-          else resolve(result);
-        },
-      );
-    });
-
-    const result: Record<string, Uint8Array | string> = {};
-    const pathsByBasename = new Map<string, string>();
-
-    for (const path of Object.keys(unzipped)) {
-      const content = unzipped[path];
-      const filename = path.split('/').pop() || path;
-      const basenameKey = filename.toLowerCase();
-      const previousPath = pathsByBasename.get(basenameKey);
-      if (previousPath !== undefined && previousPath !== path) {
-        throw new Error(
-          `ZIP archive contains duplicate basename "${filename}" in "${previousPath}" and "${path}"`,
-        );
-      }
-      pathsByBasename.set(basenameKey, path);
-
-      // Convert text files to strings
-      if (this._isTextFile(filename)) {
-        result[filename] = strFromU8(content);
-      } else {
-        result[filename] = content;
-      }
-    }
-
-    // One archive is one dataset with independent Shapefile layers. Apply
-    // its first available PRJ to every layer before mapshaper combines them,
-    // so later PRJs cannot override it or trigger incompatible-CRS checks.
-    // This assigns CRS metadata only; coordinates are not reprojected.
-    const shapefiles = Object.keys(result).filter((filename) => /\.shp$/i.test(filename));
-    let firstPrj: string | undefined;
-    for (const filename of shapefiles) {
-      const prjName = pathsByBasename.get(filename.replace(/\.shp$/i, '.prj').toLowerCase());
-      const prj = prjName && result[prjName.split('/').pop()!];
-      if (typeof prj === 'string' && prj.trim()) {
-        firstPrj = prj;
-        break;
-      }
-    }
-    for (const filename of Object.keys(result)) {
-      if (/\.prj$/i.test(filename)) delete result[filename];
-    }
-    if (firstPrj !== undefined) {
-      for (const filename of shapefiles) {
-        result[filename.replace(/\.shp$/i, '.prj')] = firstPrj;
-      }
-    }
-    return result;
-  }
-
-  private _isTextFile(filename: string): boolean {
-    return /\.(prj|cpg|csv|json|geojson|kml|txt)$/i.test(filename);
-  }
-
-  private _findPrimaryFiles(files: Record<string, unknown>): string[] {
-    return Object.keys(files).filter((filename) => /\.shp$/i.test(filename));
+  private _extractZip(data: Uint8Array): Promise<Record<string, Uint8Array | string>> {
+    return extractShapefileArchive(data, this._options.zipLimits);
   }
 }

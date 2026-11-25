@@ -1,6 +1,5 @@
 import type { Control, ControlPosition } from '../../../ui/control';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface ControlsContract {
   readonly _controls: Control[];
   addControl(control: Control, position?: ControlPosition): Promise<void>;

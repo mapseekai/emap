@@ -3,7 +3,6 @@ import type { PointLodPick } from '../../../engine/map/feature-query';
 import type { QueriedFeature, QueryFeaturesOptions } from '../../../engine/map/types';
 import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface QueryContract {
   features: FeatureAccessor;
   /** @internal */

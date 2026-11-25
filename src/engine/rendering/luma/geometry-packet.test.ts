@@ -290,7 +290,6 @@ function expectReference(packet: GeometryPacket) {
   );
   const actual = buildGeometryPacket(packet);
   assert.deepEqual(actual.geometries, expected);
-  // Typed-array value equality alone may overlook signed zero.
   for (let i = 0; i < expected.length; i++)
     assert.deepEqual(
       new Uint8Array(
@@ -341,7 +340,7 @@ describe('direct screen compact preparation', () => {
       const result = buildGeometryPacket(packet);
       expect(result.geometries[0].compactStroke).toBe(true);
       expect(result.pathInputInstances).toBe(7);
-      expect(lengths).not.toContain(70); // Two paths: (3 + 2) * 2 neighbor records, seven floats each.
+      expect(lengths).not.toContain(70);
       expect(lengths.reduce((a, b) => a + b, 0)).toBe(48);
       lengths.length = 0;
       buildGeometryPacket({ ...packet, compactStroke: false });

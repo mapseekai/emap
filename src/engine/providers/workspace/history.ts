@@ -1,7 +1,7 @@
 import { EventDispatcher } from '../../core/events';
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { HistoryStateSnapshot } from '../../../domain/edit/edit-history';
-import { Transaction } from '../../../domain/edit/transaction';
+import { canStartEdit, Transaction } from '../../../domain/edit/transaction';
 import type { EmapHostInternal } from '../../map/emap-host';
 import type { CacheContract as WorkspaceCache } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
@@ -16,7 +16,6 @@ interface Dependencies {
   signals: RenderSignals;
 }
 
-/** history implementation, wired through explicit service dependencies. */
 export class HistoryServiceImpl {
   _clearHistory(): void {
     const history = this.deps.document._history.snapshot();
@@ -27,6 +26,7 @@ export class HistoryServiceImpl {
   }
 
   public pushCommand(cmd: EditCommand): void {
+    if (!canStartEdit(this.deps.host)) throw new Error('Transaction: commit is in progress');
     this.deps.document._history.push(cmd);
     this._fireHistoryChange();
   }
@@ -34,13 +34,10 @@ export class HistoryServiceImpl {
   public undo(): boolean {
     const cmd = this.deps.document._history.undo();
     if (!cmd) return false;
-    // Any command that touched `layer.shapes` (delete/create/...) will have
-    // moved feature ids around; invalidate every shape-derived cache rather
-    // than threading per-command source ids through the history.
     this.deps.cache._invalidateAllShapeCaches();
     this.deps.signals.requestRender();
     this._publishCommand(cmd);
-    this._fireHistoryChange();
+    this._fireHistoryChange('undo');
     return true;
   }
 
@@ -50,14 +47,12 @@ export class HistoryServiceImpl {
     this.deps.cache._invalidateAllShapeCaches();
     this.deps.signals.requestRender();
     this._publishCommand(cmd);
-    this._fireHistoryChange();
+    this._fireHistoryChange('redo');
     return true;
   }
 
   _publishCommand(command: EditCommand): void {
-    if ('publish' in command && typeof command.publish === 'function') {
-      Reflect.apply(command.publish, command, []);
-    }
+    command.publish?.();
   }
 
   public canUndo(): boolean {
@@ -83,9 +78,9 @@ export class HistoryServiceImpl {
     return transaction;
   }
 
-  _fireHistoryChange(): void {
+  _fireHistoryChange(action?: 'undo' | 'redo'): void {
     const snap: HistoryStateSnapshot = this.deps.document._history.snapshot();
-    this.deps.events.fire('historychange', snap);
+    this.deps.events.fire('historychange', action ? { ...snap, action } : snap);
   }
 
   constructor(private readonly deps: Dependencies) {}

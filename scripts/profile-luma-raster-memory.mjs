@@ -7,7 +7,6 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createServer} from 'node:net';
 import {gzipSync} from 'node:zlib';
 
-// This profiler only opens explicitly authorized local TIFFs in an isolated Chrome.
 // OS footprint, V8 heaps, backing storage and texture payloads overlap: do not add them.
 const exec=promisify(execFile),arg=(name,fallback)=>{const i=process.argv.indexOf(name);return i<0?fallback:process.argv[i+1];};
 const directory=arg('--data-dir',process.env.EMAP_BENCHMARK_DATA_DIR);

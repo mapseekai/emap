@@ -1,9 +1,3 @@
-// linesLayer — convert a polygon target into a polyline layer of its
-// boundary arcs via mapshaper's `-lines`. Optional `fields` produces a
-// hierarchy of boundaries (outer hull at the top, intra-region boundaries
-// below). `fields` is mapshaper's positional default arg, emitted as a
-// bare comma-joined token (no `fields=` prefix) to match the CLI norm.
-
 import type { LinesOptions } from '../types';
 import { defineLayerOp } from './_define';
 import { validateFieldList } from './_fields';

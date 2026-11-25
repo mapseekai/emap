@@ -5,7 +5,7 @@ import {
   SegmentConflictIndex,
   shapeSegments,
   shoelaceArea,
-  unsignedArcId,
+  pathCoordinates,
   type Coordinate,
 } from './geometry-2d';
 import { clipLineBetween, collectLineContacts } from './reshape-selected-line';
@@ -14,38 +14,22 @@ export interface PolygonExterior {
   holeIndexes: number[];
 }
 
-function partCoordinates(
-  part: readonly number[],
-  arcs: NonNullable<MapshaperDataset['arcs']>,
-): Coordinate[] {
-  const points: Coordinate[] = [];
-  for (const id of part) {
-    const arc: Coordinate[] = [];
-    const iterator = arcs.getArcIter(unsignedArcId(id));
-    while (iterator.hasNext()) arc.push([iterator.x, iterator.y]);
-    if (id < 0) arc.reverse();
-    points.push(...(points.length === 0 ? arc : arc.slice(1)));
-  }
-  return points;
-}
-
-/** Groups rings using mapshaper's imported orientation and their original containment. */
 export function collectPolygonExteriors(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
   adapter: MapshaperAdapter,
 ): PolygonExterior[] {
   if (shape.length === 0) return [];
-  const exteriorSign = Math.sign(shoelaceArea(partCoordinates(shape[0]!, arcs)));
+  const exteriorSign = Math.sign(shoelaceArea(pathCoordinates(shape[0]!, arcs)));
   const exteriors: PolygonExterior[] = shape.flatMap((part, index) =>
-    Math.sign(shoelaceArea(partCoordinates(part, arcs))) === exteriorSign
+    Math.sign(shoelaceArea(pathCoordinates(part, arcs))) === exteriorSign
       ? [{ exteriorIndex: index, holeIndexes: [] }]
       : [],
   );
   for (let holeIndex = 0; holeIndex < shape.length; holeIndex++) {
-    if (Math.sign(shoelaceArea(partCoordinates(shape[holeIndex]!, arcs))) === exteriorSign)
+    if (Math.sign(shoelaceArea(pathCoordinates(shape[holeIndex]!, arcs))) === exteriorSign)
       continue;
-    const holePoints = partCoordinates(shape[holeIndex]!, arcs);
+    const holePoints = pathCoordinates(shape[holeIndex]!, arcs);
     const exterior = exteriors.find(({ exteriorIndex }) =>
       holePoints.some((point) =>
         adapter.testPointInPolygon(point[0], point[1], [shape[exteriorIndex]!], arcs),
@@ -122,19 +106,18 @@ function validCandidate(
   const candidateIndex = new SegmentConflictIndex([shapeSegments(candidate, arcs)]);
   if (candidateIndex.hasConflict()) return false;
   for (const hole of holes) {
-    const coordinates = partCoordinates(hole, arcs);
+    const coordinates = pathCoordinates(hole, arcs);
     const anchor = coordinates[0];
     if (!anchor || !adapter.testPointInPolygon(anchor[0], anchor[1], candidate, arcs)) return false;
     if (candidateIndex.conflictsWithAny(shapeSegments([hole], arcs))) return false;
   }
   return !otherExteriors.some((part) =>
-    partCoordinates(part, arcs)
+    pathCoordinates(part, arcs)
       .slice(0, -1)
       .some((point) => adapter.testPointInPolygon(point[0], point[1], candidate, arcs)),
   );
 }
 
-/** Reshapes each contacted exterior, retaining its original holes and part order. */
 export function reshapeSelectedPolygon(
   dataset: MapshaperDataset,
   layerIndex: number,
@@ -158,7 +141,7 @@ export function reshapeSelectedPolygon(
     const last = contacts.at(-1)!;
     const clipped = clipLineBetween(line, first.lineDist, last.lineDist);
     if (clipped.length < 2 || distance(clipped[0]!, clipped.at(-1)!) === 0) continue;
-    const points = partCoordinates(part, arcs);
+    const points = pathCoordinates(part, arcs);
     const forward = forwardRingPath(points, first.targetDist, last.targetDist);
     const reverse = forwardRingPath(points, last.targetDist, first.targetDist);
     const candidateAPoints = normalizeConsecutiveCoordinates([

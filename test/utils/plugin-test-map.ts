@@ -12,7 +12,6 @@ import { InteractionServiceImpl } from '../../src/engine/providers/workspace/int
 const retained = new WeakMap<object, object[]>();
 const targets = new WeakMap<object, Emap>();
 const bound = new WeakMap<object, Map<Function, Function>>();
-/** Only tests translate old fixture internals to the actual migrated service owners. */
 export function fixtureOwner(target: object, key: PropertyKey): object {
   const map = targets.get(target) ?? target;
   if (!(map instanceof Emap) || !Reflect.get(map, 'ctx')) return target;
@@ -44,15 +43,12 @@ export function fixtureGet(target: object, key: string): unknown {
 }
 export function fixtureSet(target: object, key: string, value: unknown): void {
   const owner = fixtureOwner(target, key);
-  // Preserve live references held by LayerRegistry and the query index.
   if (key === '_sources' && Reflect.get(owner, key) instanceof Map && value instanceof Map) {
     const sources = Reflect.get(owner, key) as Map<unknown, unknown>;
     sources.clear();
     for (const [id, source] of value) sources.set(id, source);
     return;
   }
-  // The real plugin graph already installed its event hooks; initialization of
-  // a fresh fixture must not erase them along with an obsolete facade field.
   if (key === '_listeners' && value && Object.keys(value).length === 0) return;
   Reflect.set(owner, key, value);
 }
@@ -95,7 +91,6 @@ function bridge(map: Emap): Emap {
   targets.set(proxy, map);
   return proxy;
 }
-/** Real headless runtime plus uninitialized rendering objects for painter unit fixtures. */
 export async function createTestMap(): Promise<Emap> {
   const map = await Emap.create({ preset: 'headless' });
   const surface = {
@@ -183,7 +178,7 @@ export async function createTestMap(): Promise<Emap> {
           });
           const render = () => {
             if (
-              typeof requestAnimationFrame === 'function' ||
+              (renderer._scheduler && typeof requestAnimationFrame === 'function') ||
               Reflect.get(renderer._scheduleRender, '_isMockFunction')
             )
               renderer._scheduleRender();
@@ -205,7 +200,6 @@ export async function createTestMap(): Promise<Emap> {
   await settleContext(map.ctx);
   return bridge(map);
 }
-/** Browser integration tests retain the real editor preset and DOM effects. */
 export async function createBrowserTestMap(options: EmapOptions): Promise<Emap> {
   return bridge(
     await Emap.create({

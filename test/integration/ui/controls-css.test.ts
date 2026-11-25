@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { resolveThemeColor } from '../../../src/ui/theme/colors';
+import { resolveThemeColor } from '../../../src/shared/theme-colors';
 
 const css = readFileSync(resolve('src/ui/controls.css'), 'utf8');
 
@@ -122,6 +122,19 @@ describe('controls.css Mapseek behavior', () => {
     );
     expect(getComputedStyle(darkHost).getPropertyValue('--emap-selection-bg')).not.toBe(
       getComputedStyle(lightHost).getPropertyValue('--emap-selection-bg'),
+    );
+  });
+
+  it('shares the renderer primary and destructive overrides with controls', () => {
+    const { host, group } = mountControls();
+    const readVariable = (name: string) => getComputedStyle(group).getPropertyValue(name);
+    host.style.setProperty('--emap-primary', 'rgb(1, 2, 3)');
+    host.style.setProperty('--emap-destructive', 'rgb(4, 5, 6)');
+    expect(resolveThemeColor('var(--emap-current-primary)', 'transparent', readVariable)).toBe(
+      'rgb(1, 2, 3)',
+    );
+    expect(resolveThemeColor('var(--emap-current-destructive)', 'transparent', readVariable)).toBe(
+      'rgb(4, 5, 6)',
     );
   });
 

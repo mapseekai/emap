@@ -1,4 +1,3 @@
-/** Group completed display blocks for a bounded interval, never wait for slow siblings. */
 export class RasterPresentationQueue {
   private readonly keys = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;

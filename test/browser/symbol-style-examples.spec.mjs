@@ -131,7 +131,6 @@ test(`${renderer} labels: readable text above points and collision avoidance sur
   expect(pixels.text).toBeGreaterThan(100);
   expect(full).toMatchObject({ scale: 1, intersections: 0, anchorError: 0 });
   await page.mouse.move(500, 300);
-  // Wheel magnitude selects direction; sustain real input until the intended zoom is reached.
   let wheelEvents = 0;
   while (wheelEvents < 60) {
     await page.mouse.wheel(0, 800);

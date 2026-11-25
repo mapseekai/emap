@@ -23,7 +23,6 @@ import type { ArcVertexData } from '../../../shared/types/mapshaper-types';
 import type { GeometryBuffer } from '../../../integrations/luma/types';
 
 export interface GeometryResult {
-  /** Worker computation only; excludes queueing, transport and GPU upload. */
   preparationMs?: number;
   uploadCulledBytes?: number;
   pathInputInstances?: number;
@@ -34,15 +33,9 @@ export interface GeometryResult {
   screenStats?: ScreenPathStats;
 }
 const MAX_VERTICES = 65536;
-/** Split allocations, not shapes or topology. Adjacent path chunks retain all
- * three neighbor records, and indexed fills remap complete triangles without clipping.
- */
 export function splitGeometry(geometry: GeometryBuffer): GeometryBuffer[] {
   return [...geometryMeshes(geometry)];
 }
-/** Yield split fills so upload-storage clipping can discard each temporary mesh
- * immediately. Non-indexed results share one exact derived backing allocation;
- * this is never a source coordinate array or a feature-cache-owned buffer. */
 function* geometryMeshes(geometry: GeometryBuffer): Generator<GeometryBuffer> {
   if (!geometry.count) return;
   if (geometry.kind !== 'fill') {
@@ -63,8 +56,6 @@ function* geometryMeshes(geometry: GeometryBuffer): Generator<GeometryBuffer> {
     const length =
       (geometry.count + (geometry.kind === 'path' && !geometry.compactStroke ? 3 : 0)) * stride;
     const input = geometry.vertices;
-    // A view must not keep an oversized staging/source allocation alive across
-    // transfer. Copy once only when the complete derived backing is not exact.
     const vertices =
       input.byteOffset === 0 && input.buffer.byteLength === length * 4
         ? input
@@ -115,7 +106,6 @@ function* geometryMeshes(geometry: GeometryBuffer): Generator<GeometryBuffer> {
   }
   geometry = spatialFillGeometry(geometry);
   const source = geometry.indices!;
-  // Typed remapping avoids one Map entry and boxed coordinate array per vertex.
   const seen = new Uint32Array(geometry.vertices.length / 4),
     remap = new Uint32Array(seen.length);
   let generation = 0;
@@ -194,8 +184,6 @@ export function buildGeometryPacket(
       throw new Error('Invalid geometry feature offsets');
   for (const value of coordinates)
     if (!Number.isFinite(value)) throw new Error('Non-finite geometry coordinate');
-  // Materialize only for legacy path/arrow fallback. Successful screen paths and
-  // every polygon use the original binary packet directly.
   const readPaths = (): Point[][] => {
     const paths: Point[][] = [];
     for (let i = 0; i < offsets.length - 1; i++) {
@@ -253,8 +241,6 @@ export function buildGeometryPacket(
   } else if (packet.kind === 'arrow') geometry = lineGeometry(readPaths());
   else if (packet.kind === 'point') geometry = flatPointGeometry(coordinates);
   else if (packet.kind === 'fill') {
-    // Cache complete feature triangulations, not only connectivity of an entire
-    // viewport batch. Rings/nested islands are classified once per exact feature.
     const parts: (GeometryBuffer | { coordinates: Float64Array; indices: number[] })[] = [];
     let vertexCount = 0,
       indexCount = 0;
@@ -262,9 +248,6 @@ export function buildGeometryPacket(
       const a = features[i],
         b = features[i + 1],
         start = offsets[a];
-      // Reject only an entire feature whose coordinates are certainly outside
-      // the conservative upload coverage. Offscreen shells enclosing the view
-      // are not rejected and all their holes remain in the tessellation.
       if (packet.storageBounds) {
         let x0 = Infinity,
           y0 = Infinity,
@@ -279,8 +262,6 @@ export function buildGeometryPacket(
         const v = packet.storageBounds;
         if (x1 < v[0] || y1 < v[1] || x0 > v[2] || y0 > v[3]) continue;
       }
-      // Do not fill a 20k-entry cache with millions of cheap single-ring meshes.
-      // Keep the indexed binary batch and pack hi/lo positions only once below.
       if (features.length > 129 && b === a + 1 && offsets[b] - start <= 16) {
         const xy = coordinates.subarray(start * 2, offsets[b] * 2),
           indices = flatSingleRingIndices(xy);

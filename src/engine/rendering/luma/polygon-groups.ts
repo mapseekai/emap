@@ -12,14 +12,9 @@ export interface PolygonGeometryPart {
   kind: 'fill' | 'path' | 'arrow';
   job: GeometryJob;
   partition: GeometryPartition;
-  /** Identical resident fill and paint in both frames; no boundary replacement. */
   stableFill?: boolean;
 }
 
-/** Couple actual render units, not equal-looking chunk numbers from unrelated
- * partitions. Reuse the existing source membership indexes: only O(chunk count)
- * temporary metadata is allocated, never another per-vertex/source index.
- * Shared strokes and old/new LOD coverage join the same atomic component. */
 export async function polygonPresentationGroups(
   current: readonly PolygonGeometryPart[],
   previous: readonly PolygonGeometryPart[],
@@ -47,8 +42,6 @@ export async function polygonPresentationGroups(
     const part = parts[i],
       paths = part.kind === 'path';
     if (part.kind === 'fill' && part.stableFill) {
-      // Pair the retained old/new face without making it a bridge between
-      // independent stroke or changing-fill chunks in either partition.
       const existing = stableFills.get(part.job);
       if (existing === undefined) stableFills.set(part.job, i);
       else join(i, existing);
@@ -111,7 +104,6 @@ export async function polygonPresentationGroups(
     else group.previous.push(i - current.length);
   }
   signal.throwIfAborted();
-  // Old content with no current dependency has left the selected viewport.
   return [...groups.values()].filter((group) => group.targets.length > 0);
 }
 
@@ -120,10 +112,6 @@ export interface PolygonColdGroup {
   strokes: { part: number; arcs: Int32Array }[];
 }
 
-/** Cold presentation has directed dependencies: a ready face needs its boundary,
- * but the same shared boundary never has to wait for both adjacent faces.
- * Stroke member masks keep unrelated edges inside that GPU mesh invisible.
- * The optional compact ID lists are capped; oversized cases use coarse groups. */
 export async function polygonColdGroups(
   current: readonly PolygonGeometryPart[],
   shapes: Shapes,
@@ -137,7 +125,6 @@ export async function polygonColdGroups(
     if (part.kind !== 'path') continue;
     let chunks = paths.get(part.partition);
     if (!chunks) paths.set(part.partition, (chunks = new Map<number, number>()));
-    // Multiple paint owners of the same path partition need the conservative plan.
     if (chunks.has(part.job.chunk)) return undefined;
     chunks.set(part.job.chunk, i);
   }
@@ -177,7 +164,6 @@ export async function polygonColdGroups(
     }
     groups.push({
       fill: i,
-      // A face can span many stroke chunks; never copy all its edges into each mask.
       strokes: [...strokes].map(([part, members]) => ({ part, arcs: Int32Array.from(members) })),
     });
   }

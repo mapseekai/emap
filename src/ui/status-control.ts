@@ -17,7 +17,6 @@ export class StatusControl implements Control {
   private _mousePosEl: HTMLElement | null = null;
   private _epsgEl: HTMLElement | null = null;
 
-  // Bound handlers (bound once to avoid memory leaks)
   private _onMoveBound: (e: PointerMoveEvent) => void;
   private _onUpdateEPSGBound: () => void;
   private _rafPending = false;
@@ -52,10 +51,6 @@ export class StatusControl implements Control {
     }
 
     this._map.on('crschange', this._onUpdateEPSGBound);
-    // Gate the delegated mousemove subscription on the option that actually
-    // consumes it — installing it unconditionally would install the shared
-    // arbiter pointer-sink even when the readout is disabled, breaking the
-    // "zero cost when no listener is registered" guarantee (spec §17.6).
     if (this._options.showMousePos) {
       this._map.on('mousemove', this._onMoveBound);
     }
@@ -66,7 +61,6 @@ export class StatusControl implements Control {
   private _onMove(e: PointerMoveEvent): void {
     if (!this._map || !this._mousePosEl || !this._options.showMousePos) return;
 
-    // Throttle DOM updates to one per animation frame.
     if (this._rafPending) return;
     this._rafPending = true;
 

@@ -2,7 +2,6 @@ import type {
   DuckDbToolCategory,
   DuckDbToolDefinition,
   DuckDbToolExecutionContext,
-  DuckDbToolObjectProperty,
   DuckDbToolParameter,
 } from './core/tool-definition';
 import { DuckDbOperationError } from './errors';
@@ -116,7 +115,6 @@ function requireTool(idOrAlias: string): DuckDbToolDefinition {
   return tool;
 }
 
-/** Lightweight semantic discovery for Agent/UI callers. */
 function searchTools(
   query: string,
   category?: DuckDbToolCategory,
@@ -150,39 +148,12 @@ function validationError(toolId: string, field: string, message: string): DuckDb
   return new DuckDbOperationError('validation', `DuckDB tool '${toolId}' ${message}`, { field });
 }
 
-function validateObjectProperty(
+function validateParameter(
   toolId: string,
-  field: string,
   value: unknown,
-  property: DuckDbToolObjectProperty,
+  parameter: DuckDbToolParameter,
+  field = parameter.name,
 ): void {
-  if (value === undefined) {
-    if (property.required) throw validationError(toolId, field, `${field} is required`);
-    return;
-  }
-  if (property.type === 'string' && typeof value !== 'string') {
-    throw validationError(toolId, field, `${field} must be a string`);
-  }
-  if (property.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
-    throw validationError(toolId, field, `${field} must be a finite number`);
-  }
-  if (property.type === 'boolean' && typeof value !== 'boolean') {
-    throw validationError(toolId, field, `${field} must be a boolean`);
-  }
-  if (
-    property.type === 'enum' &&
-    (typeof value !== 'string' || !property.enumValues?.includes(value))
-  ) {
-    throw validationError(
-      toolId,
-      field,
-      `${field} must be one of ${property.enumValues?.join(', ') ?? ''}`,
-    );
-  }
-}
-
-function validateParameter(toolId: string, value: unknown, parameter: DuckDbToolParameter): void {
-  const field = parameter.name;
   if (value === undefined) {
     if (parameter.required) throw validationError(toolId, field, `${field} is required`);
     return;
@@ -219,8 +190,14 @@ function validateParameter(toolId: string, value: unknown, parameter: DuckDbTool
       }
       break;
     case 'string[]':
-      if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string')) {
-        throw validationError(toolId, field, `${field} must be an array of strings`);
+    case 'object[]': {
+      const strings = parameter.type === 'string[]';
+      if (!Array.isArray(value) || (strings && value.some((entry) => typeof entry !== 'string'))) {
+        throw validationError(
+          toolId,
+          field,
+          `${field} must be an array of ${strings ? 'strings' : 'objects'}`,
+        );
       }
       if (parameter.minItems !== undefined && value.length < parameter.minItems) {
         throw validationError(
@@ -229,19 +206,10 @@ function validateParameter(toolId: string, value: unknown, parameter: DuckDbTool
           `${field} must contain at least ${parameter.minItems} item(s)`,
         );
       }
-      break;
-    case 'object[]':
-      if (!Array.isArray(value)) {
-        throw validationError(toolId, field, `${field} must be an array of objects`);
-      }
-      if (parameter.minItems !== undefined && value.length < parameter.minItems) {
-        throw validationError(
-          toolId,
-          field,
-          `${field} must contain at least ${parameter.minItems} item(s)`,
-        );
-      }
-      value.forEach((entry, index) => {
+      if (strings) break;
+      const properties = parameter.itemProperties ?? [];
+      const knownProperties = new Set(properties.map((property) => property.name));
+      value.forEach((entry: unknown, index) => {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
           throw validationError(
             toolId,
@@ -250,8 +218,6 @@ function validateParameter(toolId: string, value: unknown, parameter: DuckDbTool
           );
         }
         const record = entry as Record<string, unknown>;
-        const properties = parameter.itemProperties ?? [];
-        const knownProperties = new Set(properties.map((property) => property.name));
         for (const name of Object.keys(record)) {
           if (!knownProperties.has(name)) {
             throw validationError(
@@ -262,15 +228,16 @@ function validateParameter(toolId: string, value: unknown, parameter: DuckDbTool
           }
         }
         for (const property of properties) {
-          validateObjectProperty(
+          validateParameter(
             toolId,
-            `${field}[${index}].${property.name}`,
             record[property.name],
             property,
+            `${field}[${index}].${property.name}`,
           );
         }
       });
       break;
+    }
   }
 }
 

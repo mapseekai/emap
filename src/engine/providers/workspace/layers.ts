@@ -89,7 +89,6 @@ interface Dependencies {
   signals: RenderSignals;
 }
 
-/** layers implementation, wired through explicit service dependencies. */
 export class LayerServiceImpl {
   _layers: LayerSpecification[] = [];
 
@@ -118,7 +117,6 @@ export class LayerServiceImpl {
     if (this._layers.some((l) => l.id === layer.id)) {
       throw new Error(`Layer "${layer.id}" already exists`);
     }
-    // Validate original metadata before cloning; cloning must never sanitize invalid LOD input.
     assertValidPointLod(layer);
     if (layer.symbol !== undefined) layer = materializeSymbolLayer(layer);
     if (layer.label !== undefined) validateLabelOptions(layer.label);
@@ -163,17 +161,17 @@ export class LayerServiceImpl {
     return this._getEffectiveLayers().map(cloneLayerSpecification);
   }
 
+  private writableLayers(): LayerSpecification[] {
+    if (!this._layers.length)
+      this._layers = this._getEffectiveLayers().map(cloneLayerSpecification);
+    return this._layers;
+  }
+
   public setLayerVisibility(id: string, visibility: 'visible' | 'none'): void {
-    let layer = this._layers.find((candidate) => candidate.id === id);
-    if (!layer && this._layers.length === 0) {
-      const effectiveLayers = this._getEffectiveLayers();
-      const index = effectiveLayers.findIndex((candidate) => candidate.id === id);
-      if (index === -1) return;
-      if ((effectiveLayers[index].layout?.visibility ?? 'visible') === visibility) return;
-      this._layers = effectiveLayers.map(cloneLayerSpecification);
-      layer = this._layers[index];
-    }
-    if (!layer || (layer.layout?.visibility ?? 'visible') === visibility) return;
+    const effective = this._getEffectiveLayers();
+    const index = effective.findIndex((layer) => layer.id === id);
+    if (index < 0 || (effective[index].layout?.visibility ?? 'visible') === visibility) return;
+    const layer = this.writableLayers()[index];
     if (!layer.layout) layer.layout = {};
     layer.layout.visibility = visibility;
     this.deps.signals.requestRender();
@@ -181,17 +179,23 @@ export class LayerServiceImpl {
   }
 
   public setPaintProperty(id: string, name: string, value: unknown): void {
-    const layer = this._layers.find((l) => l.id === id);
-    if (layer) {
-      assertValidPaint(id, { [name]: value });
-      if (!layer.paint) layer.paint = {};
-      (layer.paint as Record<string, unknown>)[name] = value;
-      this.deps.signals.requestRender();
-    }
+    const effective = this._getEffectiveLayers();
+    const index = effective.findIndex((layer) => layer.id === id);
+    if (index < 0) return;
+    assertValidPaint(id, { [name]: value });
+    const paint = effective[index].paint;
+    if (!this._layers.length && Object.is(paint && Reflect.get(paint, name), value)) return;
+    const layer = this.writableLayers()[index];
+    layer.paint = { ...layer.paint, [name]: value };
+    this.deps.signals.requestRender();
   }
 
   public setLayerSymbol(id: string, symbol: SymbolStyle | null): void {
-    this._updateSymbolLayer(id, (layer) => replaceLayerSymbol(layer, symbol));
+    this._updateSymbolLayer(id, (layer) =>
+      !this._layers.length && !layer.symbol && symbol === null
+        ? layer
+        : replaceLayerSymbol(layer, symbol),
+    );
   }
 
   public removeLayerSymbol(id: string): void {
@@ -202,76 +206,77 @@ export class LayerServiceImpl {
     name: K,
     value: SymbolLayout[K] | null,
   ): void {
-    this._updateSymbolLayer(id, (layer) => changeSymbolProperty(layer, 'layout', name, value));
+    this.setSymbolProperty(id, 'layout', name, value);
   }
   public setSymbolPaintProperty<K extends keyof SymbolPaint>(
     id: string,
     name: K,
     value: SymbolPaint[K] | null,
   ): void {
-    this._updateSymbolLayer(id, (layer) => changeSymbolProperty(layer, 'paint', name, value));
+    this.setSymbolProperty(id, 'paint', name, value);
+  }
+  private setSymbolProperty(
+    id: string,
+    section: 'layout' | 'paint',
+    name: string,
+    value: unknown,
+  ): void {
+    this._updateSymbolLayer(id, (layer) => {
+      const next = changeSymbolProperty(layer, section, name, value);
+      if (
+        !this._layers.length &&
+        value == null &&
+        !layer.symbol &&
+        !layer.label &&
+        !(layer.type === 'circle' && layer.icon)
+      )
+        return layer;
+      return next;
+    });
   }
   private _updateSymbolLayer(
     id: string,
     update: (layer: LayerSpecification) => LayerSpecification,
   ): void {
-    const effective = this._layers.length ? this._layers : this._getEffectiveLayers();
+    const effective = this._getEffectiveLayers();
     const index = effective.findIndex((layer) => layer.id === id);
     if (index < 0) throw new Error(`Layer "${id}" not found`);
-    const next = update(effective[index]); // Validate all mappings before materializing defaults or changing state.
-    if (!this._layers.length) this._layers = effective.map(cloneLayerSpecification);
-    this._layers[index] = next;
+    const next = update(effective[index]);
+    if (next === effective[index]) return;
+    this.writableLayers()[index] = next;
     this.deps.signals.requestRender();
     this._fireLayerChange('effective', id);
   }
 
-  /** Legacy point-icon configuration; mapped layers retain their symbol settings. */
   public setLayerIcon(id: string, options: IconOptions | null): void {
     const icon = options === null ? undefined : cloneIconOptions(options);
-    const effective = this._layers.length ? this._layers : this._getEffectiveLayers();
-    const index = effective.findIndex((layer) => layer.id === id);
-    if (index < 0) throw new Error(`Layer "${id}" not found`);
-    if (effective[index].type !== 'circle')
-      throw new Error('Icons are supported only on circle/point layers.');
-    if (!this._layers.length) this._layers = effective.map(cloneLayerSpecification);
-    const layer = this._layers[index];
-    if (layer.type !== 'circle') return;
-    if (layer.symbol)
-      this._layers[index] = replaceLayerSymbol(layer, withSymbolIcon(layer.symbol, icon ?? null));
-    else layer.icon = icon;
-    this.deps.signals.requestRender();
-    this._fireLayerChange('effective', id);
+    this._updateSymbolLayer(id, (layer) => {
+      if (layer.type !== 'circle')
+        throw new Error('Icons are supported only on circle/point layers.');
+      if (!this._layers.length && !layer.symbol && !layer.icon && !icon) return layer;
+      return layer.symbol
+        ? replaceLayerSymbol(layer, withSymbolIcon(layer.symbol, icon ?? null))
+        : { ...layer, icon };
+    });
   }
 
   public setLayerLabel(id: string, options: LabelOptions | null): void {
     const label = options === null ? undefined : cloneLabelOptions(options);
-    let index = this._layers.findIndex((candidate) => candidate.id === id);
-    if (index < 0 && this._layers.length === 0) {
-      const effective = this._getEffectiveLayers();
-      index = effective.findIndex((candidate) => candidate.id === id);
-      if (index < 0) throw new Error(`Layer "${id}" not found`);
-      this._layers = effective.map(cloneLayerSpecification);
-    }
-    if (index < 0) throw new Error(`Layer "${id}" not found`);
-    const layer = this._layers[index];
-    if (layer.symbol)
-      this._layers[index] = replaceLayerSymbol(layer, withSymbolLabel(layer.symbol, label ?? null));
-    else layer.label = label;
-    this.deps.signals.requestRender();
-    this._fireLayerChange('effective', id);
+    this._updateSymbolLayer(id, (layer) => {
+      if (!this._layers.length && !layer.symbol && !layer.label && !label) return layer;
+      return layer.symbol
+        ? replaceLayerSymbol(layer, withSymbolLabel(layer.symbol, label ?? null))
+        : { ...layer, label };
+    });
   }
 
   public setFilter(id: string, expression: StyleExpression | null): void {
-    let layer = this._layers.find((candidate) => candidate.id === id);
-    if (!layer && this._layers.length === 0) {
-      const effectiveLayers = this._getEffectiveLayers();
-      const index = effectiveLayers.findIndex((candidate) => candidate.id === id);
-      if (index === -1) return;
-      this._layers = effectiveLayers.map(cloneLayerSpecification);
-      layer = this._layers[index];
-    }
-    if (!layer) return;
+    const effective = this._getEffectiveLayers();
+    const index = effective.findIndex((layer) => layer.id === id);
+    if (index < 0) return;
     if (expression !== null) assertValidFilter(id, expression);
+    if (!this._layers.length && (effective[index].filter ?? null) === expression) return;
+    const layer = this.writableLayers()[index];
     layer.filter = expression === null ? undefined : expression;
     this._filterResolver.clear(id);
     this.deps.signals.requestRender();
@@ -283,19 +288,16 @@ export class LayerServiceImpl {
   }
 
   public moveLayer(id: string, beforeId?: string): void {
-    const idx = this._layers.findIndex((l) => l.id === id);
-    if (idx === -1) return;
-    const [layer] = this._layers.splice(idx, 1);
-    if (beforeId) {
-      const beforeIdx = this._layers.findIndex((l) => l.id === beforeId);
-      if (beforeIdx === -1) {
-        this._layers.push(layer);
-      } else {
-        this._layers.splice(beforeIdx, 0, layer);
-      }
-    } else {
-      this._layers.push(layer);
-    }
+    const effective = this._getEffectiveLayers();
+    const from = effective.findIndex((layer) => layer.id === id);
+    if (from < 0 || id === beforeId) return;
+    const before = beforeId ? effective.findIndex((layer) => layer.id === beforeId) : -1;
+    const end = before < 0 ? effective.length : before;
+    const to = from < end ? end - 1 : end;
+    if (!this._layers.length && from === to) return;
+    const layers = this.writableLayers();
+    const [layer] = layers.splice(from, 1);
+    layers.splice(to, 0, layer);
     this._defaultLayersDirty = true;
     this.deps.signals.requestRender();
     this._fireLayerChange('effective', id);

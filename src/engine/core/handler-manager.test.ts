@@ -53,7 +53,7 @@ describe('HandlerManager', () => {
 
   it('applyInteractive is a no-op for unregistered handlers', () => {
     const m = new HandlerManager();
-    m.register(fake('dragPan')); // scrollZoom absent
+    m.register(fake('dragPan'));
     expect(() => m.applyInteractive(false)).not.toThrow();
   });
 });
@@ -159,7 +159,6 @@ describe('HandlerManager pointer arbitration', () => {
       },
     } as Handler;
     const lower = recordingHandler('clickSelect', 'passthrough');
-    // priority puts clickSelect ahead of dragPan, but owner takes exclusive on down
     m.register(lower.h);
     m.register(owner);
     m.attach(el);
@@ -167,7 +166,6 @@ describe('HandlerManager pointer arbitration', () => {
     window.dispatchEvent(new PointerEvent('pointermove', { clientX: 5, clientY: 0 }));
     window.dispatchEvent(new PointerEvent('pointerup', { clientX: 5, clientY: 0 }));
     expect(calls).toEqual(['down', 'move', 'up']);
-    // lower priority must NOT have seen move/up (owner had the exclusive lock)
     expect(lower.calls.map((call) => call.kind)).not.toContain('move');
     m.detach();
   });
@@ -582,13 +580,11 @@ describe('HandlerManager cursor arbitration (DX P11)', () => {
   it('exclusive handler cursor overrides higher-priority handlers', () => {
     const m = new HandlerManager();
     const e = el();
-    // drawFeature has higher PRIORITY than dragPan
     m.register(stub('drawFeature', 'crosshair') as any, { priority: 100 });
     m.register(stub('dragPan', 'grab') as any);
     m.attach(e);
-    // Simulate dragPan having won the gesture (exclusive lock)
     (m as unknown as { _exclusive: unknown })._exclusive = m.get('dragPan');
     m.refreshCursor();
-    expect(e.style.cursor).toBe('grab'); // exclusive wins despite lower PRIORITY
+    expect(e.style.cursor).toBe('grab');
   });
 });

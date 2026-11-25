@@ -43,7 +43,6 @@ export async function prepareDisplayLod(
   let outX = new Float64Array(0),
     outY = new Float64Array(0);
   let outZ: Float64Array | null = null;
-  // Count first to avoid a second full-size coordinate copy or boxed JS arrays.
   for (const write of [false, true]) {
     let out = 0,
       sum = 0,

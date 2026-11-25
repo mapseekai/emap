@@ -2,7 +2,6 @@ import { normalizePointShape } from '../../../domain/source/layer-utils';
 import type { AffineTransform } from '../../../domain/geo/transform';
 import type { FeatureShape } from '../../../shared/types/mapshaper-types';
 import type { PointIcon } from './images';
-/** Canvas compatibility uses the same decoded images and source/LOD selection as GPU. */
 export class CanvasPointIcons {
   private variants = new Map<
     PointIcon,

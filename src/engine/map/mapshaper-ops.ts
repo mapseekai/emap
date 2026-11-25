@@ -1,22 +1,4 @@
 import { scopedOperationHost } from './operation-scope';
-// Mapshaper operation facade — `emap.ops.*`. Each method is a 1-line
-// delegation to a free function under `src/engine/map/ops/<op>.ts`. The real
-// work lives there; this file's only job is to keep the
-// `emap.ops.<name>(...)` surface stable and to construct the shared
-// `OpContext` exactly once per call.
-//
-// Terminology note: in this project, "operation" = a mapshaper-driven
-// dataset op (clip / dissolve / buffer / …), and "command" = an
-// undoable edit memento (`EditCommand` in `src/domain/edit/`). The two are
-// related — every dataset-replace operation pushes a
-// `DatasetReplaceCommand` to history — but they are not the same thing.
-//
-// History: this used to be a 1700-line class with every op body inline.
-// PR-7 moved each op out into its own file behind the `OpContext`
-// indirection so each op is independently:
-//   - reviewable in isolation
-//   - unit-testable with a stub host + stub `runDatasetCommand`
-//   - replaceable without touching the facade
 
 import type { EmapHostInternal } from './emap-host';
 import type { OpResult } from './op-result';
@@ -120,12 +102,6 @@ import { reshapeSelected } from './ops/reshape-selected';
 import { addRing, deleteRing, fillRing } from './ops/rings';
 import { addPart, deletePart } from './ops/parts';
 
-/**
- * Mapshaper command manager. Owned by Emap and exposed as `emap.ops`.
- * Every method delegates straight to the corresponding free function
- * under `src/engine/map/ops/`. The shared operation context is created once with
- * the manager instead of rebuilding the same proxy closures for every call.
- */
 export class MapshaperOps {
   private readonly _ctx: OpContext;
 
@@ -134,7 +110,7 @@ export class MapshaperOps {
       host: _emap,
       runDatasetCommandParsed: (sourceId, commands, label, inputFiles) =>
         _runDatasetCommandParsedShared(_emap, sourceId, commands, label, inputFiles),
-      runPreparedDatasetCommandParsed: (sourceId, commands, label, prepare, inputFiles) =>
+      runPreparedDatasetCommandParsed: (sourceId, commands, label, prepare, inputFiles, scope) =>
         _runPreparedDatasetCommandParsedShared(
           _emap,
           sourceId,
@@ -142,13 +118,14 @@ export class MapshaperOps {
           label,
           prepare,
           inputFiles,
+          scope,
         ),
       runPreparedDatasetMutation: (sourceId, label, mutate) =>
         _runPreparedDatasetMutationShared(_emap, sourceId, label, mutate),
       runPreparedEditCommand: (sourceId, label, plan) =>
         _runPreparedEditCommandShared(_emap, sourceId, label, plan),
-      runPreparedEditCommandMany: (sourceIds, label, plan) =>
-        _runPreparedEditCommandManyShared(_emap, sourceIds, label, plan),
+      runPreparedEditCommandMany: (sourceIds, label, plan, firstMatch) =>
+        _runPreparedEditCommandManyShared(_emap, sourceIds, label, plan, firstMatch),
     };
   }
 
@@ -156,8 +133,6 @@ export class MapshaperOps {
   withSignal(signal: AbortSignal): MapshaperOps {
     return new MapshaperOps(scopedOperationHost(this._emap, signal));
   }
-
-  // -- Whole-dataset CLI ops ---------------------------------------------
 
   clipLayer(opts: ClipEraseOptions): Promise<OpResult> {
     return clipLayer(this._ctx, opts);
@@ -226,8 +201,6 @@ export class MapshaperOps {
     return affineLayer(this._ctx, opts);
   }
 
-  // -- Layer management --------------------------------------------------
-
   renameLayer(opts: RenameLayerOptions): Promise<OpResult> {
     return renameLayer(this._ctx, opts);
   }
@@ -240,8 +213,6 @@ export class MapshaperOps {
   dropLayer(opts: DropLayerOptions): Promise<OpResult> {
     return dropLayer(this._ctx, opts);
   }
-
-  // -- Feature data ------------------------------------------------------
 
   sortFeatures(opts: SortFeaturesOptions): Promise<OpResult> {
     return sortFeatures(this._ctx, opts);
@@ -265,8 +236,6 @@ export class MapshaperOps {
     return dataFill(this._ctx, opts);
   }
 
-  // -- Topology repair / inspection -------------------------------------
-
   rebuildTopology(opts: RebuildTopologyOptions): Promise<OpResult> {
     return rebuildTopology(this._ctx, opts);
   }
@@ -276,8 +245,6 @@ export class MapshaperOps {
   intersectionPointsLayer(opts: IntersectionPointsLayerOptions): Promise<OpResult> {
     return intersectionPointsLayer(this._ctx, opts);
   }
-
-  // -- Selection-driven ops ---------------------------------------------
 
   mergeSelected(options?: MergeSelectedOptions): Promise<OpResult> {
     return mergeSelected(this._ctx, options);

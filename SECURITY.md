@@ -15,7 +15,7 @@ application-controlled workflows:
 - `splitLayer({ expression })`
 - `joinTable({ where, calc })`
 - `mosaicLayer({ calc })`
-- Other operations forwarding `where=` or `calc=` to mapshaper.
+- Any other operation that forwards `where=` or `calc=` to mapshaper.
 
 These expressions execute with the JavaScript runtime's full privileges. Supply
 first-party, reviewed expressions and keep externally supplied text in data fields.
@@ -27,7 +27,7 @@ An expression supplied by an attacker can execute code with those same privilege
 expression-bearing operations before execution. An operation containing a non-empty
 JavaScript expression returns an `OpResult` with `ok: false` and
 `error.kind: 'expression-disabled'`, and emits an `error` event containing
-`"<op>: expression evaluation is disabled"`. Handle the result to explain the
+`"<op>: expression evaluation is disabled"`. Inspect that result and surface the
 required configuration to the caller.
 
 ### Reviewed application expressions: `'trusted'`
@@ -57,7 +57,7 @@ explicitly for each workflow:
 
 ## Upload and asynchronous work
 
-Configure source-size and ZIP expansion budgets for public uploads; the
+Configure source-size and ZIP expansion budgets for public uploads. The
 [file upload guide](https://mapseekai.github.io/mapseekai/emap/recipes/file-upload) documents those
 parameters. Prepare archives with unique entry basenames. Worker results commit
 against the current source identity and geometry/attribute versions, preserving

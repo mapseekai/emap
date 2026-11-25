@@ -1,5 +1,6 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import type { EditHandlerHost } from './edit-handler-host';
+import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { ArcCollection } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
 import {
@@ -27,8 +28,8 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
   protected readonly _editMode: EditMode = 'reshape';
   private _enabled = false;
   private _opts: ReshapeFeatureOptions;
-  private _generation = 0;
-  private _submissionGeneration: number | null = null;
+  private readonly _submission: SketchSubmission;
+  private _unbindMode?: () => void;
   private _snapContext: PathSnapContext | null = null;
   private _session: SketchSession;
   _manager?: { refreshCursor(): void };
@@ -39,29 +40,37 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     protected readonly _map: EditHandlerHost,
     options: ReshapeFeatureOptions = {},
   ) {
+    this._submission = new SketchSubmission(_map);
     this._opts = { ...options };
     this._session = this._createSession();
-    this._map.on('editmodechange', (event: { mode: string }) => {
-      if (event.mode !== this._editMode && this._enabled) this._quietDisable();
-    });
   }
 
   enable(): void {
     if (this._enabled) return;
-    this._generation++;
+    this._submission.reset();
     this._enabled = true;
+    this._unbindMode = bindModalEdit(
+      this._map,
+      this._editMode,
+      () => this._disable(false),
+      this._onKeyDownBound,
+    );
     this._map.setEditMode(this._editMode);
-    window.addEventListener('keydown', this._onKeyDownBound);
     this._manager?.refreshCursor();
   }
 
   disable(): void {
+    this._disable(true);
+  }
+
+  private _disable(clearMode: boolean): void {
     if (!this._enabled) return;
-    this._generation++;
+    this._submission.reset();
     this._enabled = false;
+    this._unbindMode?.();
+    this._unbindMode = undefined;
     this._session.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._map.setEditMode('none');
+    if (clearMode) this._map.setEditMode('none');
     this._manager?.refreshCursor();
     this._map.render();
   }
@@ -78,7 +87,7 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     }
     this._session.clear();
     this._session = this._createSession();
-    this._generation++;
+    this._submission.reset();
   }
 
   getOptions(): Readonly<ReshapeFeatureOptions> {
@@ -91,15 +100,12 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
 
   handlePointer(event: NormalizedPointerEvent): HandlerResult {
     if (!this._enabled) return 'passthrough';
-    if (
-      event.kind === 'click' &&
-      (event.button !== 0 || this._submissionGeneration === this._generation)
-    )
+    if (event.kind === 'click' && (event.button !== 0 || this._submission.busy))
       return 'passthrough';
     if (event.kind === 'move' || event.kind === 'click')
       this._snapContext = this._resolveSelectionContext();
     try {
-      if (event.kind === 'contextmenu' && this._submissionGeneration === this._generation) {
+      if (event.kind === 'contextmenu' && this._submission.busy) {
         event.originalEvent.preventDefault();
         return 'consumed';
       }
@@ -111,15 +117,6 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
 
   dispose(): void {
     this.disable();
-  }
-
-  private _quietDisable(): void {
-    this._generation++;
-    this._enabled = false;
-    this._session.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._manager?.refreshCursor();
-    this._map.render();
   }
 
   private _createSession(): SketchSession {
@@ -180,17 +177,8 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
   }
 
   private async _submit(vertices: [number, number][]): Promise<void> {
-    if (this._submissionGeneration === this._generation || vertices.length === 0) return;
-    const generation = this._generation;
-    this._submissionGeneration = generation;
-    try {
-      const result = await this._execute(vertices);
-      if (generation === this._generation && !result.ok)
-        this._map.fire('error', { error: result.error });
-    } finally {
-      if (this._submissionGeneration === generation) this._submissionGeneration = null;
-      if (generation === this._generation) this._map.render();
-    }
+    if (this._submission.busy || vertices.length === 0) return;
+    await this._submission.submit(() => this._execute(vertices));
   }
 
   private _findSnapTarget(

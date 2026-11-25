@@ -1,6 +1,5 @@
 import type { AffineDelta, RenderAction, RenderRequest } from '../map/types';
 
-// Reuse the navigation snapshot once full drawing exceeds a 30fps budget.
 export const SLOW_FRAME_MS = 1000 / 30;
 export const FAST_SETTLE_FALLBACK_MS = 2000;
 
@@ -71,7 +70,6 @@ export class RenderScheduler {
     this._redrawPending = false;
     this._settleRequested = false;
     this._cancelSettle();
-    // A failed/incomplete replacement must never become a navigation snapshot.
     this._snapshot = null;
     this._callbacks.fullRedraw();
   }

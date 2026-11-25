@@ -1,8 +1,3 @@
-/**
- * Walk a packed payload and gather every referenced ArrayBuffer for
- * postMessage transfer. De-dups by buffer identity so the same backing store
- * isn't transferred twice.
- */
 export function collectTransferables(root: unknown): Transferable[] {
   const out: Transferable[] = [];
   const seen = new Set<ArrayBuffer>();

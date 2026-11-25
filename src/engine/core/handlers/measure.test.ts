@@ -41,7 +41,7 @@ async function makeHandler(mode: 'length' | 'area') {
 
   const ready = Promise.withResolvers<MeasurementContext | null>();
   const fixture = makeHost();
-  const editHost = fixture.host as unknown as EditHandlerHost; // Test fixture implements only the consumed host surface.
+  const editHost = fixture.host as unknown as EditHandlerHost;
   const handler = new MeasureHandler(
     editHost,
     { mode },
@@ -151,7 +151,7 @@ describe('MeasureHandler', () => {
       getContext: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise),
     };
     const fixture = makeHost();
-    const editHost = fixture.host as unknown as EditHandlerHost; // Test fixture implements only the consumed host surface.
+    const editHost = fixture.host as unknown as EditHandlerHost;
     const handler = new MeasureHandler(editHost, { mode: 'length' }, calculator);
     const staleContext = fakeContext(1);
     const currentContext = fakeContext(2);
@@ -187,8 +187,6 @@ describe('MeasureHandler', () => {
     const { handler, host, activate } = await makeHandler('length');
     await activate();
 
-    // Urumqi (87.7E, 43.8N) and Harbin (126.62E, 45.86N) expressed in the
-    // previous world copy, as produced by unproject() after panning west.
     handler.handlePointer(clickAt(-272.3, 43.8));
     handler.handlePointer(clickAt(-233.38, 45.86));
 
@@ -232,7 +230,7 @@ describe('MeasureHandler', () => {
     handler.handlePointer(clickAt(2, 0));
     handler.handlePointer(clickAt(2, 2));
     handler.handlePointer(clickAt(0, 2));
-    handler.handlePointer(clickAt(0, 0)); // close on first vertex
+    handler.handlePointer(clickAt(0, 0));
 
     const state = host.setEditMeasurementState.mock.lastCall![0] as EditMeasurementState;
     expect(state.completed).toBe(true);

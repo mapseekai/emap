@@ -8,8 +8,6 @@ import {
   type ScreenPathRequest,
   type ScreenPathStats,
 } from './screen-paths';
-/** Already validated flat paths. Keep exactly the legacy neighbor padding,
- * closed-path flags, cumulative dash distances and conservative range bounds. */
 export function flatPathGeometry(
   xy: Float64Array,
   offsets: Uint32Array,
@@ -130,8 +128,6 @@ export function flatPointGeometry(xy: Float64Array): GeometryBuffer {
   }
   return { kind: 'point', vertices, count: xy.length / 2 };
 }
-/** Formal affine screen-filter path. No additional x/y copies or retained XY
- * tuples. Unsupported projection/culling policies stay on the reference path. */
 function filterScreenPaths(
   xy: Float64Array,
   offsets: Uint32Array,
@@ -197,7 +193,6 @@ function filterScreenPaths(
       positions[n++] = x / r.pixelRatio;
       positions[n++] = y / r.pixelRatio;
     }
-    // The grid chooses interior vertices; original endpoints keep road junctions fixed.
     if (
       r.halfPixel &&
       (positions[n - 2] !== x / r.pixelRatio || positions[n - 1] !== y / r.pixelRatio)
@@ -239,7 +234,6 @@ export function flatScreenPathGeometry(
   if (filtered.screenSpace) filtered.screenStats.outputSegments = geometry.segmentCount ?? 0;
   return { geometry, screenSpace: filtered.screenSpace, screenStats: filtered.screenStats };
 }
-/** Worker-only compact attempt; either fallback still builds its original generic geometry. */
 export function flatScreenPathParts(
   xy: Float64Array,
   offsets: Uint32Array,

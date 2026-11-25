@@ -62,10 +62,6 @@ export class FeatureAffineCommand implements EditCommand {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Matrix helpers
-// ---------------------------------------------------------------------------
-
 /**
  * Rotate around `(ox, oy)` by `angleRad`.
  *
@@ -121,7 +117,6 @@ export function composeMatrix(a: AffineMatrix, b: AffineMatrix): AffineMatrix {
   };
 }
 
-/** Identity matrix — useful as the starting cumulative for `composeMatrix`. */
 export const IDENTITY_MATRIX: AffineMatrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
 /**

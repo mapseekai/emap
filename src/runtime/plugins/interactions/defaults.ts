@@ -1,6 +1,5 @@
 import type { HandlerRegistration } from '../../../engine/core/handler-manager';
 
-/** Defaults belong to the shipped GIS features, not the generic input router. */
 const names = [
   'lassoSelect',
   'boxSelect',

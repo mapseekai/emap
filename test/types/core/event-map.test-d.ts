@@ -1,13 +1,9 @@
-// Type-level assertions for EmapEventMap. Checked by `tsc --noEmit`
-// (tsconfig excludes only *.test.ts / *.test.tsx — this file IS checked).
-// Vitest globs *.test.ts so this file is never executed.
 import type { Emap } from '../../../src/engine/map/map';
 import type { LayerSpecification } from '../../../src/engine/map/layer';
 import type { LayerChangeEvent, LayerChangeReason } from '../../../src/index';
 
 declare const map: Emap;
 
-// --- payload inference on known events ---
 map.on('moveend', (e) => {
   const c: [number, number] = e.center;
   const z: number = e.zoom;
@@ -46,13 +42,11 @@ declare const exportedLayerChangeEvent: LayerChangeEvent;
 void exportedLayerChangeReason;
 void exportedLayerChangeEvent;
 
-// `move` is Partial<CameraEvent> — center is optional
 map.on('move', (e) => {
   const c: [number, number] | undefined = e.center;
   void c;
 });
 
-// off / once infer identically
 map.off('zoomend', (e) => {
   const z: number = e.zoom;
   void z;
@@ -72,13 +66,11 @@ map.once('editmodechange', (e) => {
   void m;
 });
 
-// --- bad property on a known event must error ---
 map.on('moveend', (e) => {
   // @ts-expect-error 'nope' is not on the moveend payload
   void e.nope;
 });
 
-// --- escape hatch: arbitrary custom names still compile ---
 map.on('totallyCustomAppEvent', (e) => {
   void e;
 });
@@ -86,7 +78,6 @@ map.off('anotherCustomEvent', (e) => {
   void e;
 });
 
-// --- module augmentation adds a key that then infers ---
 declare module '../../../src/engine/core/event-map' {
   interface EmapEventMap {
     myAugmentedEvent: { detail: string };
@@ -97,7 +88,6 @@ map.on('myAugmentedEvent', (e) => {
   void d;
 });
 
-// --- bespoke overloads still work (regression guard) ---
 map.on('mousemove', (e) => {
   const p: { x: number; y: number } = e.point;
   const mc: [number, number] = e.mapCoord;
@@ -111,7 +101,6 @@ map.on('feature:click', { layers: ['district-fill'] }, (e) => {
   void point;
 });
 
-// The event-map type is useful to facade authors too.
 type PointerMovePayload = import('../../../src/engine/core/event-map').EmapEventMap['mousemove'];
 type FeatureClickPayload =
   import('../../../src/engine/core/event-map').EmapEventMap['feature:click'];
@@ -120,7 +109,6 @@ declare const featureClickPayload: FeatureClickPayload;
 void pointerMovePayload.mapCoord;
 void featureClickPayload.ref.layer;
 
-// --- keyed overloads return `this` (chainable, documented guarantee) ---
 const chained: Emap = map
   .on('moveend', () => {})
   .off('moveend', () => {})

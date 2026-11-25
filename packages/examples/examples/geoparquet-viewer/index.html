@@ -72,8 +72,6 @@ fileInput.addEventListener('change', async (e) => {
             map.removeSource(SOURCE_ID);
         activeSource = source;
         try {
-            // setData 识别 .parquet/.arrow 扩展名并调用 formats 模块注册的插件。
-            // Arrow 格式已通过 map.ctx.plugin(arrowFormatsPlugin) 显式注册。
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);
             map.setExtent(source.getExtent());

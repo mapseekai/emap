@@ -19,7 +19,6 @@ for(const gpu of ['webgl','webgpu'])test(`${gpu}: LUCC loading is atomic and com
   }sample();
  });
  await page.locator('#file-input').setInputFiles(path);await page.locator('#load').click();
- // Resize while raw chunks are still being prepared: this previously allowed a partial draw.
  await page.waitForFunction(()=>window.lumaEditor.cacheDiagnostics.fillBuilds>4,null,{timeout:120000});
  await page.setViewportSize({width:1320,height:1000});
  await page.waitForFunction(()=>['ready','error'].includes(window.lumaEditor.state),null,{timeout:120000});
@@ -36,7 +35,6 @@ for(const gpu of ['webgl','webgpu'])test(`${gpu}: LUCC loading is atomic and com
   const commit=e.session.commit.bind(e.session);e.session.commit=()=>{const t=performance.now(),r=commit();window.refreshTrace.commits.push({t,ms:performance.now()-t,revision:r?.revision});return r;};
   return {id,vertices:max};
  });
- // Exercise both an ordinary small feature and the largest 4,664-ring LUCC feature.
  const results=[];
  for(const [id,detailed] of [[0,false],[selection.id,true],[selection.id,false]]){
   await page.locator('#feature-id').fill(String(id));await page.locator('#select-id').click();await page.locator('#fit-selected').click();
@@ -78,12 +76,10 @@ for(const gpu of ['webgl','webgpu'])test(`${gpu}: LUCC loading is atomic and com
   const after=await page.evaluate(()=>{const e=window.lumaEditor;return {export:e.session.exportSelected(),triangulation:{...e.scene.lodSource.triangulationStats},stats:e.editStats,trace:window.refreshTrace.frames,work:window.refreshTrace.workerBuilds,commits:window.refreshTrace.commits,patch:e.lastPatch,chunks:e.lastChunks,screen:e.screenFilterStats};});
   expect(after.export).not.toBe(before.export);expect(after.stats.revision).toBe(before.revision+1);expect(after.stats.rebuiltChunks).toBe(after.chunks.length);
   expect(after.trace.every(f=>f.missing===0),JSON.stringify(after.trace)).toBe(true);
-  // No frame switches back to the unfiltered raw outline during a coordinate-only update.
   expect(after.trace.every(f=>f.filtered),JSON.stringify(after.trace)).toBe(true);
   const lineBuilds=after.work.filter(x=>x.name==='buildScreenPaths');
   expect(lineBuilds.length).toBeLessThanOrEqual(after.chunks.length);
   expect(after.screen.pending).toBe(0);
-  // A bounded regression threshold includes slow CI hardware, but rejects the former seconds-long single chunk rebuild.
   const reusedOnly=after.triangulation.retriangulations===before.triangulation.retriangulations&&after.triangulation.misses===before.triangulation.misses;
   if(reusedOnly)expect(after.stats.geometryMs).toBeLessThan(1200);
   expect(handleSubmittedMs).toBeLessThan(300);

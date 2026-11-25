@@ -3,7 +3,6 @@ import type { SymbolControlTarget } from './target';
 import type { LabelOptions } from '../../../../src/engine/map/label';
 import './style.css';
 
-/** One settings panel bound to an existing vector layer; no annotation tree entries. */
 export function installLabelControls(
   host: HTMLElement,
   renderer: SymbolControlTarget,

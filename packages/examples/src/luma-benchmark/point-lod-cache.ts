@@ -25,10 +25,6 @@ interface LodView {
 }
 type LayerEntries = Map<number, LodRenderEntry | null>;
 const MAX_CACHE_BYTES = 64 * 1024 ** 2;
-/** Main-thread cache only. Grid construction and representative selection run in
- * the existing file Worker. Latest-view coalescing prevents a wheel gesture from
- * enqueuing one expensive build for every intermediate pointer event.
- */
 export class PointLodRenderCache {
   enabled = false;
   cellSize = DEFAULT_LUMA_POINT_LOD_CELL_SIZE;
@@ -71,8 +67,6 @@ export class PointLodRenderCache {
     chunks: readonly SpatialChunk[],
   ): LodView {
     const [width, height] = dimensions;
-    // Use the near-side sampling scale, while retaining the existing world-anchored
-    // grid and original feature/component identity. Visible chunks already use the camera footprint.
     const scale = perspectiveActive(t)
       ? 1 / t.groundResolution()
       : Math.max(Math.abs(t.mx), Math.abs(t.my));
@@ -86,9 +80,6 @@ export class PointLodRenderCache {
       visibleChunkIds: chunks.filter((c) => c.kind === 'point').map((c) => c.id),
       knownKeys: [],
     };
-    // The existing LOD uses world-anchored binary scale cells. DPR and pan offset
-    // do not change a global representative set; visible chunk IDs only control
-    // the original policy's cheap-local-full-detail bypass at fine scales.
     const exponent = Math.floor(Math.log2(this.cellSize / scale));
     const key = [
       this.dataset.editVersion ?? 0,

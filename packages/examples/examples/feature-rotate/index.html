@@ -63,13 +63,10 @@ fileInput.addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);
             map.setExtent(source.getExtent());
-            // Enable the transform handler only AFTER the map/data is ready
-            // (mirrors how the vertexEdit/drawFeature examples enable theirs).
             map.clickSelect.enable();
             map.transformFeature.enable();
             setMode('r');
@@ -83,33 +80,10 @@ fileInput.addEventListener('change', (e) => {
     };
     reader.readAsArrayBuffer(file);
 });
-// ── Migration note ────────────────────────────────────────────────
-// The old hand-wired recipe (pixelToMap + window capture-phase
-// mousedown/move/up + beginTranslateSession/beginAffineSession +
-// rotateMatrix/scaleMatrix delta math + manual selection /
-// Esc/right-click cancel) is now TWO modal-coexisting handlers
-// (spec §15.11 "Option A"):
-//
-//   map.clickSelect.enable();                              // selection
-//   map.transformFeature.setOptions({ mode: 'rotate' });   // or 'translate' | 'scale'
-//   map.transformFeature.enable();                         // drag
-//
-// clickSelect owns selection: click = replace, shift+click = add,
-// click on empty space = clear. transformFeature owns NO selection
-// logic — it press-drags an ALREADY-selected feature: pointerdown
-// over a selected feature opens the matching editSession; drag
-// streams the delta (translate dx/dy, or rotate/scale matrix vs the
-// session origin); pointerup commits one undo entry; Escape cancels.
-// So the flow is: click to select, then press-drag a selected
-// feature to transform the whole selection. The T/R/S switcher below
-// is just a call to setOptions — no session bookkeeping. The
-// headless map.editSession step-nudge API is unchanged.
-// ──────────────────────────────────────────────────────────────────
-let mode = 't'; // 't' = translate, 'r' = rotate, 's' = scale (for UI/status)
+let mode = 't';
 function modeLabel() {
     return mode === 'r' ? '旋转' : mode === 's' ? '缩放' : '平移';
 }
-// Single switcher: maps the t/r/s UI state onto the handler's mode.
 function setMode(m) {
     mode = m;
     map.transformFeature.setOptions({
@@ -117,10 +91,6 @@ function setMode(m) {
     });
     status.textContent = `模式: ${modeLabel()}(在要素上按住拖动,Esc 取消)。`;
 }
-// T/R/S mode switcher (same keys/labels as before — only the handler
-// wiring changed: each key now just calls setMode()).
-// Keyboard step nudge stays available (headless editSession API,
-// unchanged by the handler).
 document.getElementById('map').addEventListener('keydown', (e) => {
     const fine = e.shiftKey;
     const stride = fine ? 1 : 10;

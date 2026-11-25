@@ -17,7 +17,6 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, 'unproject'>;
 }
 
-/** routing implementation, wired through explicit service dependencies. */
 export class EventRoutingService {
   _featureEvents!: FeatureEventDispatcher;
 
@@ -39,14 +38,12 @@ export class EventRoutingService {
   on(type: string, filterOrListener: unknown, listener?: unknown): this {
     if (type === 'mousemove') {
       this._pointerEvents.on(type, filterOrListener as (e: PointerMoveEvent) => void);
-      // onChange callback drives _syncPointerSink(); no explicit call needed here.
       return this;
     }
     if (type.startsWith('feature:')) {
       const cb = (listener ?? filterOrListener) as (e: FeatureEvent) => void;
       const filter = (listener ? filterOrListener : undefined) as FeatureEventFilter | undefined;
       this._featureEvents.on(type, filter, cb);
-      // onChange callback drives _syncPointerSink(); no explicit call needed here.
       return this;
     }
     this.deps.events.on(type, filterOrListener as EventListener);
@@ -67,12 +64,10 @@ export class EventRoutingService {
   off(type: string, listener: unknown): this {
     if (type === 'mousemove') {
       this._pointerEvents.off(type, listener as (e: PointerMoveEvent) => void);
-      // onChange callback drives _syncPointerSink(); no explicit call needed here.
       return this;
     }
     if (type.startsWith('feature:')) {
       this._featureEvents.off(type, listener as (e: FeatureEvent) => void);
-      // onChange callback drives _syncPointerSink(); no explicit call needed here.
       return this;
     }
     this.deps.events.off(type, listener as EventListener);
@@ -95,14 +90,12 @@ export class EventRoutingService {
   once(type: string, filterOrListener: unknown, listener?: unknown): this {
     if (type === 'mousemove') {
       this._pointerEvents.once(type, filterOrListener as (e: PointerMoveEvent) => void);
-      // onChange callback drives _syncPointerSink(); no explicit call needed here.
       return this;
     }
     if (type.startsWith('feature:')) {
       const cb = (listener ?? filterOrListener) as (e: FeatureEvent) => void;
       const filter = (listener ? filterOrListener : undefined) as FeatureEventFilter | undefined;
       this._featureEvents.once(type, filter, cb);
-      // onChange callback drives _syncPointerSink(); no explicit call needed here.
       return this;
     }
     this.deps.events.once(type, filterOrListener as EventListener);

@@ -1,6 +1,5 @@
 import type { RasterLevel, RasterReadRequest, RasterWindow } from './types';
 
-/** Hard policy: intentionally not an import option or bypass flag. */
 export const RASTER_PYRAMID_THRESHOLD = 2 * 1024 ** 3;
 export const RASTER_MAX_WINDOW_PIXELS = 4 * 1024 ** 2;
 export const RASTER_MAX_DECODE_BYTES = 64 * 1024 ** 2;
@@ -31,9 +30,6 @@ export function isRasterOverview(base: RasterLevel, candidate: RasterLevel): boo
   )
     return false;
   if (candidate.width < 1 || candidate.height < 1) return false;
-  // Independent ceiling at a common integer reduction can shift the apparent
-  // aspect ratio by more than one pixel along the long dimension. Recognize
-  // that exact construction before applying the existing general-ratio check.
   const integerReduction = Math.round(
     Math.max(base.width / candidate.width, base.height / candidate.height),
   );
@@ -122,9 +118,6 @@ export function validateRasterWindow(
       ? Math.min(touchedBlocks, concurrency)
       : touchedBlocks;
   const decodedBlocks = residentBlocks * level.tileWidth * level.tileHeight * bytesPerPixel;
-  // Account for the provider's peak decoded-block working set, the assembled window,
-  // and a conservative temporary decode copy. Providers that do not explicitly
-  // guarantee bounded block concurrency retain the conservative all-block policy.
   const budget =
     2 * decodedBlocks + pixels * samples.reduce((sum, band) => sum + sampleBytes(band), 0);
   if (

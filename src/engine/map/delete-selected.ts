@@ -7,7 +7,7 @@ import {
   BulkFeatureDeleteCommand,
   type BulkFeatureDeleteCommandOptions,
 } from '../../domain/edit/commands/feature-delete';
-import type { MapshaperLayer, PathShape } from '../../shared/types/mapshaper-types';
+import type { DataTableRow, MapshaperLayer, PathShape } from '../../shared/types/mapshaper-types';
 import { resolveLayerInList } from './layer-registry';
 import type { FeatureRef } from './types';
 
@@ -108,7 +108,7 @@ function collectDeleteSnapshots(
   layer: MapshaperLayer,
   ids: readonly number[],
 ): BulkFeatureDeleteCommandOptions['snapshots'] {
-  const records = layer.data?.getRecords?.();
+  const records: readonly DataTableRow[] | undefined = layer.data?.getRecords?.();
   const snapshots: BulkFeatureDeleteCommandOptions['snapshots'] = [];
   const seen = new Set<number>();
   for (const featureId of ids) {
@@ -116,8 +116,7 @@ function collectDeleteSnapshots(
     seen.add(featureId);
     const shape = layer.shapes?.[featureId];
     if (shape === undefined) continue;
-    const record = records ? records[featureId] : null;
-    snapshots.push({ id: featureId, shape, record: record ?? null });
+    snapshots.push({ id: featureId, shape, record: records?.[featureId] ?? null });
   }
   return snapshots;
 }

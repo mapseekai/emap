@@ -18,40 +18,9 @@ export interface DatasetReplaceCommandOptions {
   label: string;
 }
 
-/**
- * Reverse a whole-dataset operation (clip / erase / dissolve / future
- * polygon ops) by holding both the pre- and post-operation dataset
- * references and swapping which one is active on the `TopologySource`.
- *
- * The `before` reference must be a deep copy (typically produced by
- * `MapshaperAdapter.copyDataset`); the `after` reference is the dataset
- * mapshaper mutated in place. `setDataset` rebuilds DisplayArcs and fires
- * `'data'` so the map re-renders.
- *
- * Note: this command is a "history barrier" — earlier commands closed over
- * specific layer / arc references that point at the old dataset, and must
- * not be replayed across the swap. The `Emap` runner that produces this
- * command clears the history stack before pushing it.
- *
- * @remarks
- * This public class is a trusted low-level escape hatch for advanced history
- * integrations. It deliberately does not normalize CRS metadata, reproject
- * coordinates, or verify map ownership. Prefer `map.ops.*` for map-managed
- * dataset replacement and `map.reproject()` for whole-map CRS changes. A
- * caller constructing this command must ensure `before` and `after` already
- * use the owning map's CRS, or operate on a detached source.
- */
-export class DatasetReplaceCommand implements EditCommand {
+/** Undo restores the original dataset object, including earlier commands' live references. */
+export class DatasetSwapCommand implements EditCommand {
   readonly label: string;
-
-  /**
-   * Pushing a DatasetReplaceCommand marks every prior entry on the undo
-   * stack as `stale`. Their captured dataset / arc references point at
-   * the object this command swapped out, so undoing them post-swap would
-   * write to the wrong place. See `EditCommand.stale` for the full
-   * rationale.
-   */
-  readonly invalidatesPriorCommands = true;
 
   constructor(private readonly opts: DatasetReplaceCommandOptions) {
     this.label = opts.label;
@@ -68,4 +37,16 @@ export class DatasetReplaceCommand implements EditCommand {
   publish(): void {
     this.opts.source.fire?.('data', { reason: 'replace' });
   }
+}
+
+/**
+ * Replace a whole dataset and mark earlier undo entries as stale.
+ * Undo restores `before`, and redo reinstalls `after`.
+ *
+ * @remarks
+ * This low-level command expects both datasets to use the owning map's CRS.
+ * Prefer `map.ops.*` for map-managed operations and `map.reproject()` for CRS changes.
+ */
+export class DatasetReplaceCommand extends DatasetSwapCommand {
+  readonly invalidatesPriorCommands = true;
 }

@@ -37,7 +37,7 @@ function fixture(
   };
   const report = vi.fn(),
     invalidate = vi.fn();
-  const cache = new GeometryChunkCache(gpu as unknown as GpuRenderer, {
+  const options = {
     workerUrl: new URL('http://example.test/worker.js'),
     transport,
     report,
@@ -45,7 +45,8 @@ function fixture(
     cacheBytes,
     partitionCacheBytes,
     retainPresentation,
-  });
+  };
+  const cache = new GeometryChunkCache(gpu as unknown as GpuRenderer, options);
   const input: GeometryInput = {
     kind: 'point',
     shapes: [[[1, 1]], [[6, 6]], [[12, 12]]],
@@ -58,7 +59,7 @@ function fixture(
     cache.finish();
     return r;
   };
-  return { cache, gpu, transport, report, invalidate, input, frame };
+  return { cache, gpu, transport, report, invalidate, input, frame, options };
 }
 describe('formal asynchronous chunk ownership', () => {
   it('evicts an unpresented intermediate layer when a newer detail replaces it', async () => {
@@ -858,7 +859,6 @@ it.each([
     expect(f.transport.build).toHaveBeenCalledTimes(builds);
     holderVisible = false;
     draw();
-    // The retiring holder is dropped by finish(), after request() saw the old capacity.
     await vi.waitFor(() => expect(f.cache.complete(selected)).toBe(true));
     expect(selected!).not.toBe(blocked);
     expect(f.cache.stats.failedRequests).toBe(0);
@@ -1074,9 +1074,6 @@ it('protects preceding-frame requests until every layer has registered its next 
   const first = f.frame();
   await vi.waitFor(() => expect(f.cache.complete(first)).toBe(true));
   expect(f.cache.drawable(first)).toHaveLength(3);
-  // A newly ready chunk need not have appeared in the preceding progressive
-  // picture yet. The following point/overlay allocation happens before all
-  // vector owners have called request() for this frame.
   f.cache.begin();
   f.cache.admitExternal(16);
   const next = f.cache.request(f.input, { id: 'p', sourceId: 's', revision: 0 });
@@ -1093,7 +1090,6 @@ it('does not report evicted request entries as complete and repairs their draw s
   const first = f.frame();
   await vi.waitFor(() => expect(f.cache.complete(first)).toBe(true));
   const stale = first.entries![0];
-  // Model a lost resident resource independently of its request state.
   Reflect.get(f.cache, 'drop').call(f.cache, stale);
   expect(f.cache.complete(first)).toBe(false);
   const next = f.frame();
@@ -1456,7 +1452,6 @@ it('evicts inactive LOD plans when the metadata retention budget is exhausted', 
   await vi.waitFor(() => expect(f.cache.complete(a)).toBe(true));
   const b = f.frame({ ...f.input, shapes: [[[2, 2]], [[7, 7]], [[11, 11]]] });
   await vi.waitFor(() => expect(f.cache.complete(b)).toBe(true));
-  // Once the new plan is ready, finish a frame so budget maintenance can run.
   f.frame(b.input);
   const again = f.frame();
   await vi.waitFor(() => expect(f.cache.complete(again)).toBe(true));
@@ -1587,22 +1582,33 @@ function threeUploadMeshes() {
   };
 }
 it('yields within one multi-mesh result without publishing a partial entry', async () => {
-  const f = fixture(16 * 1024 ** 2);
+  const mib = 1024 ** 2;
+  const f = fixture(2 * mib);
   f.transport.build.mockResolvedValueOnce(threeUploadMeshes());
   let observed: boolean | undefined;
+  let visibleMeshes: number | undefined;
+  let externalError: unknown;
   const create = f.gpu.createMesh.getMockImplementation()!;
   f.gpu.createMesh.mockImplementation((g) => {
     if (f.gpu.createMesh.mock.calls.length === 1)
       setTimeout(() => {
         observed = f.cache.complete(request);
+        visibleMeshes = f.cache.stats.visibleMeshes;
+        try {
+          f.cache.admitExternal(2 * mib);
+        } catch (error) {
+          externalError = error;
+        }
       }, 0);
     return create(g);
   });
   const request = f.frame({ ...f.input, ids: new Uint32Array([0]) });
   await vi.waitFor(() => expect(f.cache.complete(request)).toBe(true));
   expect(observed).toBe(false);
+  expect(visibleMeshes).toBe(0);
+  expect(externalError).toBeInstanceOf(RangeError);
   expect(f.cache.stats.uploadYields).toBeGreaterThan(0);
-  expect(f.cache.stats.peakResultBytes).toBe(3 * 1024 ** 2);
+  expect(f.cache.stats.peakResultBytes).toBe(3 * mib);
   expect(f.cache.stats.pendingUploadBytes).toBe(0);
   expect(f.cache.drawable(request)[0].meshes).toHaveLength(3);
   f.cache.dispose();
@@ -1626,6 +1632,27 @@ it('source retirement during a result upload cancels the remaining meshes and ro
   expect(f.report).not.toHaveBeenCalled();
   f.cache.dispose();
 });
+it('releases a mesh returned after its source is cleared during allocation', async () => {
+  const f = fixture(16 * 1024 ** 2);
+  f.transport.build.mockResolvedValueOnce(threeUploadMeshes());
+  const create = f.gpu.createMesh.getMockImplementation()!;
+  f.gpu.createMesh.mockImplementationOnce((g) => {
+    f.cache.clear({ sourceId: 's' });
+    return create(g);
+  });
+  const request = f.frame({ ...f.input, ids: Uint32Array.of(0) });
+  try {
+    await vi.waitFor(() => expect(f.gpu.destroyMesh).toHaveBeenCalledOnce());
+    expect(f.gpu.destroyMesh).toHaveBeenCalledWith(f.gpu.createMesh.mock.results[0].value);
+    expect(f.gpu.createMesh).toHaveBeenCalledOnce();
+    expect(f.cache.drawable(request)).toHaveLength(0);
+    expect(f.cache.stats.bytes).toBe(0);
+    expect(f.cache.stats.pendingUploadBytes).toBe(0);
+    expect(f.report).not.toHaveBeenCalled();
+  } finally {
+    f.cache.dispose();
+  }
+});
 it('failed partial uploads release their buffers and never leave a ready entry or charged payload', async () => {
   const f = fixture(16 * 1024 ** 2);
   f.transport.build.mockResolvedValueOnce(threeUploadMeshes());
@@ -1639,7 +1666,7 @@ it('failed partial uploads release their buffers and never leave a ready entry o
   expect(f.cache.drawable(request)).toHaveLength(0);
   expect(f.gpu.destroyMesh).toHaveBeenCalledTimes(2);
   expect(f.cache.stats.pendingUploadBytes).toBe(0);
-  expect(f.cache.stats.bytes).toBe(8); // source member and point component metadata only
+  expect(f.cache.stats.bytes).toBe(8);
   f.cache.dispose();
   expect(f.cache.stats.bytes).toBe(0);
 });
@@ -1869,7 +1896,6 @@ describe('queued fill coverage reuse', () => {
       await vi.waitFor(() => expect(b.entries?.[0].state === 'queued' && !!c.entries).toBe(true));
       const orphan = b.entries![0];
       expect(c.entries![0]).toBe(orphan);
-      // Prime ownership before replacement to catch a stale wanted/protected selection.
       expect(f.cache.stats.visibleChunks).toBe(1);
       f.release();
       await vi.waitFor(() => expect(f.cache.complete(b) && f.cache.complete(c)).toBe(true));
@@ -1969,7 +1995,6 @@ describe('queued fill coverage reuse', () => {
   });
 });
 
-/** Three overlapping selections in one stable spatial chunk, plus a new chunk. */
 function handoffInput(kind: 'point' | 'path' | 'fill'): GeometryInput {
   const points = [
     [1.1, 1.1],
@@ -2014,7 +2039,6 @@ function screenPathInput(): GeometryInput & { screen: NonNullable<GeometryInput[
     arcs = input.arcs!;
   return {
     ...input,
-    // Reuse fixtures keep one segment per arc, independently of the screen resolution.
     arcs: {
       size: () => arcs.size(),
       getArcIter(id: number) {
@@ -2186,7 +2210,7 @@ it.each([
       expect(f.cache.stats.fillResultCacheEntries).toBe(0);
     }
     if (change === 'plan') {
-      Reflect.get(f.cache, 'options').partitionCacheBytes = f.cache.stats.partitionBytes;
+      f.options.partitionCacheBytes = f.cache.stats.partitionBytes;
       const replacementInput = { ...input, arcs: { ...input.arcs! } },
         replacement = f.frame(replacementInput);
       await vi.waitFor(() => expect(f.cache.complete(replacement)).toBe(true));
@@ -2286,7 +2310,7 @@ it('lets final fills displace packed paths inside the existing shared CPU quota'
     const before = f.cache.stats,
       quota = before.partitionBytes + before.selectionCacheBytes + before.packedCacheBytes;
     expect(before.packedCacheBytes).toBeGreaterThan(8000);
-    Reflect.get(f.cache, 'options').partitionCacheBytes = quota;
+    f.options.partitionCacheBytes = quota;
     f.cache.begin();
     const retained = f.cache.request(path, { id: 'p', sourceId: 's', revision: 0 }),
       added = f.cache.request(fill, { id: 'fill', sourceId: 's', revision: 0 });
@@ -2348,13 +2372,20 @@ it.each([
   const f = fixture(1024),
     input = { ...handoffInput('fill'), sourceSelection: true, ids: Uint32Array.of(0) };
   try {
-    await evictFillEntries(f, input);
-    const record = Reflect.get(f.cache, 'fillResults').values().next().value,
+    const original = await evictFillEntries(f, input);
+    const hidden = f.frame({
+      ...input,
+      ids: Uint32Array.of(1),
+      viewBounds: [8, 8, 9, 9],
+    });
+    await vi.waitFor(() => expect(f.cache.complete(hidden)).toBe(true));
+    expect(hidden.entries).toEqual([]);
+
+    const job = original.entries![0].job,
       builds = f.transport.build.mock.calls.length;
-    record.job = {
-      ...record.job,
-      ...(change === 'members' ? { members: Int32Array.of(1) } : { components: Uint32Array.of(1) }),
-    };
+    if (change === 'members') job.members = Int32Array.of(1);
+    else job.components = Uint32Array.of(1);
+
     const next = f.frame(input);
     await vi.waitFor(() => expect(f.cache.complete(next)).toBe(true));
     expect(f.transport.build).toHaveBeenCalledTimes(builds + 1);
@@ -2435,7 +2466,6 @@ it.each([
     });
     const next = f.frame(input);
     await vi.waitFor(() => expect(Reflect.get(f.cache, 'running')).toBe(false));
-    // Wait for the scheduled replay, not only the gap before its pump starts.
     await vi.waitFor(() => expect(f.gpu.createMesh).toHaveBeenCalledTimes(4));
     await vi.waitFor(() => expect(Reflect.get(f.cache, 'running')).toBe(false));
     expect(f.transport.build).toHaveBeenCalledOnce();
@@ -2760,6 +2790,58 @@ it.each([
     expect(f.cache.stats.packedHits).toBe(0);
     f.cache.clear({ sourceId: 's' });
     expect(f.cache.stats.packedCacheBytes).toBe(0);
+  } finally {
+    f.cache.dispose();
+  }
+});
+
+it('keeps the most recently reused path packet when the CPU quota shrinks', async () => {
+  const f = fixture(),
+    input = screenPathInput(),
+    paths = [0, 1].map((revision) => ({ ...input, screen: { ...input.screen, revision } }));
+  const frame = (inputs: GeometryInput[]) => {
+    f.cache.begin();
+    const requests = inputs.map((value, i) =>
+      f.cache.request(value, { id: String(i), sourceId: 's', revision: 0 }),
+    );
+    f.cache.finish();
+    return vi.waitFor(() =>
+      expect(requests.every((request) => f.cache.complete(request))).toBe(true),
+    );
+  };
+  try {
+    await frame(paths);
+    expect(f.cache.stats.packedCacheEntries).toBe(2);
+    const [[oldest], [newest]] = f.transport.build.mock.calls;
+    const oldestIndex = oldest.screen!.revision;
+
+    await frame(
+      paths.map((path, i) =>
+        i === oldestIndex
+          ? { ...path, screen: { ...path.screen, view: [40, -40, -320, 320] } }
+          : path,
+      ),
+    );
+    expect(f.transport.build.mock.calls[2][0]).toBe(oldest);
+    const warm = f.cache.stats;
+    expect(warm.packedHits).toBe(1);
+
+    f.options.partitionCacheBytes =
+      warm.partitionBytes + warm.selectionCacheBytes + warm.packedCacheBytes / 2;
+    await frame(
+      paths.map((path) => ({
+        ...path,
+        screen: { ...path.screen, revision: path.screen.revision + 2 },
+      })),
+    );
+
+    const replay = f.transport.build.mock.calls.slice(3).map(([packet]) => packet);
+    expect(replay).toHaveLength(2);
+    expect(replay.some((packet) => packet === oldest)).toBe(true);
+    expect(replay.some((packet) => packet === newest)).toBe(false);
+    expect(f.cache.stats.packedCacheEntries).toBe(1);
+    expect(f.cache.stats.packedHits).toBe(warm.packedHits + 1);
+    expect(f.report).not.toHaveBeenCalled();
   } finally {
     f.cache.dispose();
   }
@@ -3443,7 +3525,6 @@ it('does not inherit camera fallback across changed content even when the preced
     const changed = frame('blue', [0, 1]);
     expect(changed).not.toBe(first);
     await vi.waitFor(() => expect(f.cache.complete(changed)).toBe(true));
-    // A second content change must not accidentally match the obsolete owner.
     const next = frame('red', [1, 2]);
     expect(next.fallback?.length ?? 0).toBe(0);
     expect(f.cache.drawable(next)).toHaveLength(0);
@@ -3484,7 +3565,6 @@ it('carries the displayed chunk through repeated superseded camera requests, the
   const first = f.frame({ ...input, ids: Uint32Array.of(0, 1) });
   await vi.waitFor(() => expect(f.cache.complete(first)).toBe(true));
   const displayed = f.cache.drawable(first);
-  // Do not pin: a replacement upload must also protect unpresented fallback.
   const releases: (() => void)[] = [];
   f.transport.build.mockImplementation(async (packet, signal?: AbortSignal) => {
     await new Promise<void>((resolve, reject) => {
@@ -3499,7 +3579,6 @@ it('carries the displayed chunk through repeated superseded camera requests, the
     expect(f.cache.drawable(second)).toEqual(displayed);
     const third = f.frame({ ...input, ids: Uint32Array.of(0, 2) });
     await vi.waitFor(() => expect(releases).toHaveLength(2));
-    // This would evict the old chunk without protecting the presentation set.
     f.cache.admitExternal(145);
     expect(f.cache.drawable(third)).toEqual(displayed);
     expect(f.gpu.destroyMesh).not.toHaveBeenCalled();
@@ -4032,7 +4111,6 @@ it('prepares retiring owners before presentation while all replacements fit the 
     const initial = f.cache.stats.bytes;
     Reflect.set(f.cache, 'limit', initial * 1.1);
     const next = frame(1);
-    // No presentation callback runs: preparation can use the existing hard-limit headroom.
     await vi.waitFor(() => expect(next.every((r) => f.cache.complete(r))).toBe(true));
     expect(displayed.every((entry) => f.cache.isResident(entry))).toBe(true);
     expect(f.cache.stats.peakBytes).toBeLessThanOrEqual(initial * 2.2);
@@ -4062,7 +4140,6 @@ it('hands off one complete owner before allocating other replacements under memo
     );
     for (const request of requests) {
       const shown = f.cache.drawable(request);
-      // Each translucent ordered run remains whole; no old/new double drawing.
       if (interval)
         expect(shown.flatMap((entry) => [...entry.job.members])).toEqual([0, 4096, 8192]);
     }
@@ -4074,7 +4151,6 @@ it('hands off one complete owner before allocating other replacements under memo
     await vi.waitFor(() => expect(requests.every((r) => f.cache.complete(r))).toBe(true));
     draw();
     const initial = f.cache.stats.bytes;
-    // Enough for the final view plus one owner's replacement, not two full views.
     (f.cache as unknown as { limit: number }).limit = initial * 0.875;
     f.invalidate.mockImplementation(draw);
     interval = 0.5;
@@ -4137,7 +4213,6 @@ it('waits for the largest retiring owner to finish planning before spending its 
     draw();
     await vi.waitFor(() => expect(typeof release).toBe('function'));
     await new Promise((resolve) => setTimeout(resolve, 30));
-    // Uploading the earlier-planned, growing owner first would exhaust capacity.
     expect(f.report).not.toHaveBeenCalled();
     expect(f.transport.build).toHaveBeenCalledTimes(2);
     release!();
@@ -4190,12 +4265,9 @@ it('reprioritizes retirement when navigation replaces an unfinished handoff', as
       });
       return buildGeometryPacket(packet);
     });
-    // Only b changes first, so its replacement owns the available headroom.
     step = 1;
     draw();
     await vi.waitFor(() => expect(started).toBe(true));
-    // The next camera position also shrinks a. Retiring a first makes the
-    // final view fit; continuing b's old priority would exceed the hard cap.
     step = 2;
     draw();
     await vi.waitFor(() => expect(requests.every((r) => r.entries !== null)).toBe(true));
@@ -4220,7 +4292,7 @@ it('retains expensive geometry across cheap navigation results without raising t
   const nextInput = { ...f.input, ids: Uint32Array.from([2]) };
   const next = f.frame(nextInput);
   await vi.waitFor(() => expect(f.cache.complete(next)).toBe(true));
-  f.frame(nextInput); // Retire the previous presentation before applying the soft budget.
+  f.frame(nextInput);
   expect(f.cache.stats.bytes).toBeLessThanOrEqual(48);
   const calls = f.transport.build.mock.calls.length;
   const revisit = f.frame({ ...f.input, ids: Uint32Array.from([0]) });
@@ -4279,8 +4351,6 @@ it('ages expensive unused geometry out under sustained pressure and preserves re
   f.cache.dispose();
 });
 
-// The old 100-byte frame plus an 80-byte ready target leaves eight payload bytes.
-// Each remaining target costs 20 bytes including metadata, so only the overlap fails.
 function admissionFixture(jobs = 5, retain = false, payloadBytes = 16) {
   const owner = { id: 'layer', sourceId: 'source', revision: 0 };
   const entry = (

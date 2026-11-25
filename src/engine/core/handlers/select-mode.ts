@@ -25,13 +25,11 @@ export type ModifierCombo =
 const ORDER = ['shift', 'ctrl', 'alt', 'meta'] as const;
 type Key = (typeof ORDER)[number];
 
-/** Held PointerModifiers → canonical combo string ('none' if empty). */
 function comboOf(m: Pick<PointerModifiers, Key>): string {
   const held = ORDER.filter((k) => m[k]);
   return held.length === 0 ? 'none' : held.join('+');
 }
 
-/** Parse a ModifierCombo to its key set ('none' → empty). */
 function keysOf(combo: ModifierCombo): Set<Key> {
   if (combo === 'none') return new Set();
   return new Set(combo.split('+') as Key[]);
@@ -55,7 +53,6 @@ export function resolveMode(
   const rawMeta = modifiers.meta && !strip.has('meta');
   const effective = {
     shift: modifiers.shift && !strip.has('shift'),
-    // meta≡ctrl (Cmd on macOS ≡ Ctrl): mirrors legacy _modeFromEvent's `ctrlKey || metaKey`.
     ctrl: rawCtrl || rawMeta,
     alt: modifiers.alt && !strip.has('alt'),
     meta: false,
@@ -68,7 +65,6 @@ export function resolveMode(
   return 'replace';
 }
 
-/** True iff every key of `combo` is held (extra held keys allowed). */
 export function comboHeld(m: PointerModifiers, combo: ModifierCombo): boolean {
   if (combo === 'none') return true;
   return combo.split('+').every((k) => (m as unknown as Record<string, unknown>)[k] === true);

@@ -1,7 +1,6 @@
 import type { Handler } from '../../../engine/core/handler';
 import type { HandlerManager } from '../../../engine/core/handler-manager';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface InteractionContract {
   /** @internal */
   _handlers: HandlerManager;

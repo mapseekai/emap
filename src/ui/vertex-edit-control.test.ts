@@ -14,7 +14,12 @@ function fakeMap() {
     }),
     setOptions: vi.fn(),
   };
-  return { vertexEdit: ve, getCanvasContainer: () => document.createElement('div') } as any;
+  return {
+    vertexEdit: ve,
+    getCanvasContainer: () => document.createElement('div'),
+    on: vi.fn(),
+    off: vi.fn(),
+  } as any;
 }
 
 describe('VertexEditControl (thin shell)', () => {
@@ -47,7 +52,7 @@ describe('VertexEditControl (thin shell)', () => {
     const map = fakeMap();
     const c = new VertexEditControl();
     const root = c.onAdd(map);
-    (root.querySelector('button') as HTMLButtonElement).click(); // active
+    (root.querySelector('button') as HTMLButtonElement).click();
     c.onRemove();
     expect(map.vertexEdit.disable).toHaveBeenCalled();
   });

@@ -1,9 +1,27 @@
 import type * as maplibregl from 'maplibre-gl';
-import { EventDispatcher, type EventListener } from '../../engine/core/events';
+import {
+  cloneService,
+  isResourceOverlayService,
+  isStyleOverlayService,
+  validateService,
+} from './service-definitions';
+import {
+  createStyleRequestResourceOwners,
+  errorDetailStrings,
+  findStyleResourceOwner,
+  indexPreparedOverlayResources,
+  type StyleRequestResourceOwners,
+  wrapStyleTransformRequest,
+} from './style-resource-owners';
+import { EventDispatcher, type EventListener } from '../../shared/events';
+import {
+  createOverlayResourceState,
+  MapLibreOverlayResources,
+  type OverlayResourceOwner,
+} from './overlay-resources';
 import type {
   MapLibreIntegrationOptions,
   MapLibreOverlayResourceService,
-  MapLibreOverlayService,
   MapLibreOverlayStyleService,
   MapLibreService,
   MapLibreServiceChangeEvent,
@@ -41,38 +59,11 @@ interface StylePreparation {
   promise: Promise<PreparedMapLibreOverlayStyle>;
 }
 
-interface ServiceRecord {
-  definition: MapLibreService;
-  state: MapLibreServiceState;
-  definitionRevision: number;
+interface ServiceRecord extends OverlayResourceOwner {
   operationRevision: number;
-  ownedSources: Map<string, OwnedResource>;
-  ownedLayers: Map<string, OwnedResource>;
-  installedDefinition?: MapLibreOverlayResourceService;
-  preparedStyle?: { definitionRevision: number; value: PreparedMapLibreOverlayStyle };
+  coordinatorLoadingRevision?: number;
   stylePreparation?: StylePreparation;
   removing?: boolean;
-}
-
-interface OwnedResource {
-  generation: number;
-  handle: unknown;
-  owner: 'runtime' | 'style';
-}
-
-interface MutationContext {
-  serviceId: string;
-  phase: 'source' | 'layer';
-  resourceId: string;
-  error?: Error;
-}
-
-interface StyleRequestResourceOwners {
-  sourceIds: Map<string, string>;
-  spriteIds: Map<string, string>;
-  glyphUrls: Map<string, string>;
-  resourceUrls: Map<string, string>;
-  runtimeUrls: Map<string, string>;
 }
 
 interface StyleRequest {
@@ -137,82 +128,6 @@ const MAP_DEFAULTS = {
   renderWorldCopies: true,
 } as const;
 
-const SOURCE_OPTIONAL_LAYER_TYPES = new Set(['background', 'custom', 'sky']);
-
-function isStyleOverlayService(
-  service: MapLibreOverlayService,
-): service is MapLibreOverlayStyleService {
-  return 'style' in service && service.style !== undefined;
-}
-
-function isResourceOverlayService(
-  service: MapLibreOverlayService,
-): service is MapLibreOverlayResourceService {
-  return 'sources' in service || 'layers' in service;
-}
-
-function cloneService(service: MapLibreService): MapLibreService {
-  if (service.role === 'basemap' || isStyleOverlayService(service)) {
-    return {
-      ...service,
-      style: typeof service.style === 'string' ? service.style : structuredClone(service.style),
-    };
-  }
-  return {
-    ...service,
-    sources: structuredClone(service.sources),
-    layers: structuredClone(service.layers),
-  };
-}
-
-function normalizeResourceUrl(url: string): string {
-  try {
-    return new URL(url).href.replaceAll('%7B', '{').replaceAll('%7D', '}');
-  } catch {
-    return url;
-  }
-}
-
-function errorDetailStrings(value: unknown, keys: readonly string[]): readonly string[] {
-  const values: string[] = [];
-  const pending = [value];
-  const visited = new Set<object>();
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (!current || typeof current !== 'object' || visited.has(current)) continue;
-    visited.add(current);
-    const details = current as Record<string, unknown>;
-    for (const key of keys) {
-      const candidate = details[key];
-      if (typeof candidate === 'string') values.push(candidate);
-    }
-    for (const key of ['data', 'resource', 'request', 'response', 'error']) {
-      const nested = details[key];
-      if (nested && typeof nested === 'object') pending.push(nested);
-    }
-  }
-  return values;
-}
-
-function resourceUrlMatches(template: string, url: string): boolean {
-  const normalizedTemplate = normalizeResourceUrl(template);
-  const normalizedUrl = normalizeResourceUrl(url);
-  if (normalizedTemplate === normalizedUrl) return true;
-  if (
-    normalizedUrl === `${normalizedTemplate}.json` ||
-    normalizedUrl === `${normalizedTemplate}.png` ||
-    normalizedUrl === `${normalizedTemplate}@2x.json` ||
-    normalizedUrl === `${normalizedTemplate}@2x.png`
-  ) {
-    return true;
-  }
-  if (!normalizedTemplate.includes('{')) return false;
-  const pattern = normalizedTemplate
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\\\{[^}]+\\\}/g, '[^/?]+');
-  return new RegExp(`^${pattern}$`).test(normalizedUrl);
-}
-
 function cloneError(error: Error | undefined): Error | undefined {
   if (!error) return undefined;
   const copy = new Error(error.message);
@@ -222,12 +137,6 @@ function cloneError(error: Error | undefined): Error | undefined {
 
 function cloneState(state: MapLibreServiceState): MapLibreServiceState {
   return { ...state, error: cloneError(state.error) };
-}
-
-function validateServiceId(id: string): void {
-  if (typeof id !== 'string' || id.trim() === '') {
-    throw new Error('MapLibre service id must be a non-empty string');
-  }
 }
 
 function toError(value: unknown): Error {
@@ -242,110 +151,6 @@ function isAbortError(value: unknown): boolean {
   return (
     typeof value === 'object' && value !== null && 'name' in value && value.name === 'AbortError'
   );
-}
-
-function validateOverlayDefinition(
-  service: MapLibreOverlayService,
-  registry: ReadonlyMap<string, ServiceRecord>,
-  replacingId?: string,
-): void {
-  const isStyle = isStyleOverlayService(service);
-  const isResource = isResourceOverlayService(service);
-  if (isStyle === isResource) {
-    throw new Error(
-      `MapLibre overlay service "${service.id}" must define exactly one of style or sources/layers`,
-    );
-  }
-  if (isStyle) {
-    if (
-      typeof service.style !== 'string' &&
-      (typeof service.style !== 'object' || service.style === null || Array.isArray(service.style))
-    ) {
-      throw new Error(`MapLibre overlay service "${service.id}" must define a valid style`);
-    }
-    return;
-  }
-
-  if (!service.sources || typeof service.sources !== 'object' || Array.isArray(service.sources)) {
-    throw new Error(`MapLibre overlay service "${service.id}" must define sources`);
-  }
-  if (!Array.isArray(service.layers)) {
-    throw new Error(`MapLibre overlay service "${service.id}" must define layers`);
-  }
-
-  const sourceIds = new Set(Object.keys(service.sources));
-  const layerIds = new Set<string>();
-  for (const [sourceId] of Object.entries(service.sources)) {
-    if (sourceId.trim() === '')
-      throw new Error('MapLibre overlay source id must be a non-empty string');
-  }
-
-  for (const layer of service.layers) {
-    if (
-      !layer ||
-      typeof layer !== 'object' ||
-      typeof layer.id !== 'string' ||
-      layer.id.trim() === ''
-    ) {
-      throw new Error('MapLibre overlay layer id must be a non-empty string');
-    }
-    if (layerIds.has(layer.id)) {
-      throw new Error(`MapLibre overlay layer "${layer.id}" already exists`);
-    }
-    layerIds.add(layer.id);
-
-    const layerRecord = layer as unknown as Record<string, unknown>;
-    if (Object.hasOwn(layerRecord, 'source')) {
-      const sourceId = layerRecord.source;
-      if (typeof sourceId !== 'string' || !sourceIds.has(sourceId)) {
-        throw new Error(
-          `MapLibre overlay layer "${layer.id}" references unknown source "${String(sourceId)}"`,
-        );
-      }
-    } else if (!SOURCE_OPTIONAL_LAYER_TYPES.has(layer.type)) {
-      throw new Error(`MapLibre overlay layer "${layer.id}" requires a source`);
-    }
-  }
-
-  for (const [serviceId, record] of registry) {
-    if (
-      serviceId === replacingId ||
-      record.definition.role !== 'overlay' ||
-      !isResourceOverlayService(record.definition)
-    ) {
-      continue;
-    }
-    for (const sourceId of Object.keys(record.definition.sources)) {
-      if (sourceIds.has(sourceId)) {
-        throw new Error(`MapLibre overlay source "${sourceId}" already exists`);
-      }
-    }
-    for (const layer of record.definition.layers) {
-      if (layerIds.has(layer.id)) {
-        throw new Error(`MapLibre overlay layer "${layer.id}" already exists`);
-      }
-    }
-  }
-}
-
-function validateService(
-  service: MapLibreService,
-  registry: ReadonlyMap<string, ServiceRecord>,
-  replacingId?: string,
-): void {
-  if (!service || typeof service !== 'object')
-    throw new Error('MapLibre service must be an object');
-  validateServiceId(service.id);
-  if (typeof service.name !== 'string' || service.name.trim() === '') {
-    throw new Error(`MapLibre service "${service.id}" must have a name`);
-  }
-  const role = (service as { role?: unknown }).role;
-  if (role !== 'basemap' && role !== 'overlay') {
-    throw new Error(`MapLibre service "${service.id}" has an invalid role`);
-  }
-  if (role === 'overlay') {
-    validateOverlayDefinition(service as MapLibreOverlayService, registry, replacingId);
-  }
 }
 
 /** @internal */
@@ -371,9 +176,19 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
   private _lastReadyBasemap: LastReadyBasemap | null = null;
   private _destroyed = false;
   private _suspended = false;
-  private _mutationContext: MutationContext | null = null;
   private _errorPhases = new WeakMap<Error, MapLibreServiceErrorEvent['phase']>();
   private _errorServiceIds = new WeakMap<Error, string>();
+  private readonly _overlayResources = new MapLibreOverlayResources<ServiceRecord>({
+    records: this._registry,
+    getMap: () => this._map,
+    getStyleGeneration: () => this._styleGeneration,
+    assertCurrentOperation: (record, revision) => this._assertCurrentOperation(record, revision),
+    assertStyleGeneration: (generation) => this._assertStyleGeneration(generation),
+    recordError: (error, phase, serviceId) => {
+      this._errorPhases.set(error, phase);
+      if (serviceId !== undefined) this._errorServiceIds.set(error, serviceId);
+    },
+  });
   private _reconciliationJobs = new WeakMap<
     ServiceRecord,
     { revision: number; promise: Promise<void> }
@@ -485,9 +300,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       },
       definitionRevision: ++this._definitionRevision,
       operationRevision: record.operationRevision,
-      ownedSources: new Map<string, OwnedResource>(record.ownedSources),
-      ownedLayers: new Map<string, OwnedResource>(record.ownedLayers),
-      installedDefinition: record.installedDefinition,
+      resources: createOverlayResourceState(record.resources),
     };
     this._registry.set(id, replacement);
     this._emitChange(replacement.definition, 'update', replacement.state);
@@ -590,7 +403,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         request?.preparedOverlays.some(({ record: candidate }) => candidate === record),
       );
       if (
-        (this._map && (record.preparedStyle || record.ownedLayers.size > 0)) ||
+        (this._map && (record.preparedStyle || record.resources.layers.size > 0)) ||
         hasPendingStyleOwnership
       ) {
         try {
@@ -604,7 +417,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         }
       }
       this._assertCurrentOperation(record, operationRevision);
-      this._clearStyleOwnership(record);
+      this._overlayResources.clearStyle(record);
       this._registry.delete(id);
       this._emitChange(record.definition, 'remove');
       this._syncVisibility();
@@ -615,7 +428,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._syncVisibility();
     if (record.definition.role === 'overlay' && this._map) {
       try {
-        await this._removeOverlayResources(record, operationRevision);
+        await this._overlayResources.remove(record, operationRevision);
         this._assertCurrentOperation(record, operationRevision);
       } catch (value) {
         this._handleTransitionFailure(record, operationRevision, value);
@@ -710,13 +523,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     });
     void promise.catch(() => undefined);
     return {
-      resourceOwners: {
-        sourceIds: new Map<string, string>(),
-        spriteIds: new Map<string, string>(),
-        glyphUrls: new Map<string, string>(),
-        resourceUrls: new Map<string, string>(),
-        runtimeUrls: new Map<string, string>(),
-      },
+      resourceOwners: createStyleRequestResourceOwners(),
       revision: ++this._styleRevision,
       basemapId,
       preparedOverlays: [],
@@ -733,87 +540,6 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     };
   }
 
-  private _indexPreparedOverlayResources(
-    preparedOverlays: StyleRequest['preparedOverlays'],
-    basemapId: string | null,
-    style: maplibregl.StyleSpecification,
-  ): StyleRequestResourceOwners {
-    const sourceIds = new Map<string, string>();
-    const spriteIds = new Map<string, string>();
-    const glyphUrls = new Map<string, string>();
-    const resourceUrls = new Map<string, string>();
-    const resourceOwners = {
-      sourceIds,
-      spriteIds,
-      glyphUrls,
-      resourceUrls,
-      runtimeUrls: new Map(),
-    };
-    if (basemapId) this._indexStyleResources(style, basemapId, resourceOwners);
-    for (const { prepared } of preparedOverlays) {
-      for (const sourceId of prepared.sourceIds) {
-        if (!sourceIds.has(sourceId)) sourceIds.set(sourceId, prepared.serviceId);
-      }
-      for (const spriteId of prepared.spriteIds) {
-        if (!spriteIds.has(spriteId)) spriteIds.set(spriteId, prepared.serviceId);
-      }
-      if (prepared.glyphs) {
-        const glyphUrl = normalizeResourceUrl(prepared.glyphs);
-        if (!glyphUrls.has(glyphUrl)) glyphUrls.set(glyphUrl, prepared.serviceId);
-      }
-      for (const url of prepared.resourceUrls) {
-        const resourceUrl = normalizeResourceUrl(url);
-        if (!resourceUrls.has(resourceUrl)) resourceUrls.set(resourceUrl, prepared.serviceId);
-      }
-    }
-    return resourceOwners;
-  }
-
-  private _indexStyleResources(
-    style: maplibregl.StyleSpecification,
-    serviceId: string,
-    owners: StyleRequestResourceOwners,
-  ): void {
-    const record = style as unknown as Record<string, unknown>;
-    const addResourceUrl = (value: unknown): void => {
-      if (typeof value !== 'string') return;
-      const url = normalizeResourceUrl(value);
-      if (!owners.resourceUrls.has(url)) owners.resourceUrls.set(url, serviceId);
-    };
-    const sources = record.sources;
-    if (sources && typeof sources === 'object' && !Array.isArray(sources)) {
-      for (const [sourceId, source] of Object.entries(sources)) {
-        if (!owners.sourceIds.has(sourceId)) owners.sourceIds.set(sourceId, serviceId);
-        if (!source || typeof source !== 'object') continue;
-        const sourceRecord = source as Record<string, unknown>;
-        addResourceUrl(sourceRecord.url);
-        addResourceUrl(sourceRecord.data);
-        if (Array.isArray(sourceRecord.tiles)) {
-          for (const tile of sourceRecord.tiles) addResourceUrl(tile);
-        }
-        if (Array.isArray(sourceRecord.urls)) {
-          for (const url of sourceRecord.urls) addResourceUrl(url);
-        }
-      }
-    }
-    if (typeof record.glyphs === 'string') {
-      const glyphUrl = normalizeResourceUrl(record.glyphs);
-      if (!owners.glyphUrls.has(glyphUrl)) owners.glyphUrls.set(glyphUrl, serviceId);
-      addResourceUrl(record.glyphs);
-    }
-    const sprites =
-      typeof record.sprite === 'string'
-        ? [{ id: 'default', url: record.sprite }]
-        : Array.isArray(record.sprite)
-          ? record.sprite
-          : [];
-    for (const sprite of sprites) {
-      if (!sprite || typeof sprite !== 'object') continue;
-      const { id, url } = sprite as { id?: unknown; url?: unknown };
-      if (typeof id === 'string' && !owners.spriteIds.has(id)) owners.spriteIds.set(id, serviceId);
-      addResourceUrl(url);
-    }
-  }
   private _resolveStyleRequest(request: StyleRequest): void {
     if (request.settled) return;
     request.settled = true;
@@ -1016,7 +742,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         if (typeof baseStyle === 'string') {
           throw new Error('MapLibre composite style base was not prepared');
         }
-        request.resourceOwners = this._indexPreparedOverlayResources(
+        request.resourceOwners = indexPreparedOverlayResources(
           request.preparedOverlays,
           request.basemapId,
           baseStyle,
@@ -1055,7 +781,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     if (isStyleOverlayService(record.definition)) {
       if (this._canFastSetStyleOverlayVisibility(record)) {
         this._setStatus(record, operationRevision, 'loading');
-        this._setStyleOverlayVisibility(record, visible, operationRevision);
+        this._overlayResources.setStyleVisibility(record, visible, operationRevision);
         this._setStatus(record, operationRevision, 'ready');
         this._syncVisibility();
         return;
@@ -1079,7 +805,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       try {
         this._setStatus(record, operationRevision, 'loading');
         if (this._map) {
-          await this._removeOverlayResources(record, operationRevision);
+          await this._overlayResources.remove(record, operationRevision);
           this._assertCurrentOperation(record, operationRevision);
         }
         this._setStatus(record, operationRevision, 'ready');
@@ -1090,46 +816,17 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
   }
 
-  private _setStyleOverlayVisibility(
-    record: ServiceRecord,
-    visible: boolean,
-    operationRevision: number,
-  ): void {
-    const map = this._map;
-    const prepared = record.preparedStyle?.value;
-
-    if (!map || !prepared) return;
-    for (const layerId of prepared.layerIds) {
-      this._assertCurrentOperation(record, operationRevision);
-      if (!map.getLayer(layerId)) continue;
-      map.setLayoutProperty(
-        layerId,
-        'visibility',
-        visible ? (prepared.layerVisibility.get(layerId) ?? 'visible') : 'none',
-      );
-    }
-  }
   private _canFastSetStyleOverlayVisibility(record: ServiceRecord): boolean {
-    const map = this._map;
-    const prepared = record.preparedStyle?.value;
-    const generation = this._readyStyle?.generation;
+    const ready = this._readyStyle;
     return (
-      map !== null &&
-      prepared !== undefined &&
-      generation !== undefined &&
+      ready !== null &&
       this._appliedRequest === null &&
       this._parsedRequest === null &&
-      this._readyStyle?.requestRevision === this._desiredRequest?.revision &&
-      prepared.layerIds.every((layerId) => {
-        const owned = record.ownedLayers.get(layerId);
-        return (
-          owned?.owner === 'style' &&
-          owned.generation === generation &&
-          owned.handle === map.getLayer(layerId)
-        );
-      })
+      ready.requestRevision === this._desiredRequest?.revision &&
+      this._overlayResources.hasStyleLayers(record, ready.generation)
     );
   }
+
   getServices(): readonly MapLibreService[] {
     return [...this._registry.values()].map((record) => cloneService(record.definition));
   }
@@ -1205,9 +902,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       if (this._errorPhases.get(error) === 'style' && !this._map) {
         try {
           this._resetRuntime();
-        } catch {
-          // Preserve the style failure while leaving runtime fields reset for a retry.
-        }
+        } catch {}
       }
       throw failure;
     }
@@ -1258,8 +953,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       },
       definitionRevision: ++this._definitionRevision,
       operationRevision: 0,
-      ownedSources: new Map<string, OwnedResource>(),
-      ownedLayers: new Map<string, OwnedResource>(),
+      resources: createOverlayResourceState(),
     };
     this._registry.set(definition.id, record);
     return record;
@@ -1341,7 +1035,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
             this._reconciliationFailures.delete(record);
             throw failure.error;
           }
-          if (this._isOverlayInstalled(record, generation)) return;
+          if (this._overlayResources.isInstalled(record, generation)) return;
           await this._reconcileOverlayForGeneration(record, operationRevision, generation);
           this._assertCurrentOperation(record, operationRevision);
         });
@@ -1381,9 +1075,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       } else if (pendingInitialization) {
         try {
           await pendingInitialization;
-        } catch {
-          // The current update takes over setup after a failed initial attempt.
-        }
+        } catch {}
         this._assertCurrentOperation(record, operationRevision);
       }
       if (!this._map && !this._mapPromise) {
@@ -1391,8 +1083,8 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         this._assertCurrentOperation(record, operationRevision);
       }
       await this._withStableStyleGeneration(record, operationRevision, async (generation) => {
-        if (this._isOverlayInstalled(record, generation)) return;
-        await this._removeOverlayResources(record, operationRevision, previousDefinition);
+        if (this._overlayResources.isInstalled(record, generation)) return;
+        await this._overlayResources.remove(record, operationRevision, previousDefinition);
         this._assertCurrentOperation(record, operationRevision);
         await this._reconcileOverlayForGeneration(record, operationRevision, generation);
       });
@@ -1420,7 +1112,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         try {
           this._setStatus(record, operationRevision, 'loading');
           await this._withStableStyleGeneration(record, operationRevision, async (generation) => {
-            await this._removeOverlayResources(record, operationRevision);
+            await this._overlayResources.remove(record, operationRevision);
             await this._reconcileOverlayForGeneration(record, operationRevision, generation);
           });
         } catch (rollbackValue) {
@@ -1506,299 +1198,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       throw abortError(`MapLibre service "${record.definition.id}" request was superseded`);
     }
     this._assertStyleGeneration(generation);
-    this._installOverlay(record, operationRevision, generation);
-  }
-
-  private _installOverlay(
-    record: ServiceRecord,
-    operationRevision: number,
-    generation: number,
-  ): void {
-    const map = this._map;
-    const definition = record.definition;
-    if (!map || definition.role !== 'overlay' || !isResourceOverlayService(definition)) {
-      throw new Error('MapLibre overlay runtime is unavailable');
-    }
-    const addedSourceIds: string[] = [];
-    const addedLayerIds: string[] = [];
-    try {
-      for (const [sourceId, source] of Object.entries(definition.sources)) {
-        this._assertCurrentOperation(record, operationRevision);
-        this._assertStyleGeneration(generation);
-        const existing = map.getSource(sourceId);
-        const owned = record.ownedSources.get(sourceId);
-        if (existing !== undefined) {
-          if (owned?.generation === generation && owned.handle === existing) continue;
-          throw this._phaseError(
-            'source',
-            `MapLibre overlay source "${sourceId}" collides with an unmanaged resource`,
-          );
-        }
-        try {
-          this._mutateResource(
-            record.definition.id,
-            'source',
-            sourceId,
-            () => {
-              map.addSource(sourceId, source);
-            },
-            () => map.getSource(sourceId) !== undefined,
-          );
-        } catch (error) {
-          const handle = map.getSource(sourceId);
-          if (handle !== undefined) {
-            record.ownedSources.set(sourceId, { generation, handle, owner: 'runtime' });
-            addedSourceIds.push(sourceId);
-          }
-          throw error;
-        }
-        this._assertCurrentOperation(record, operationRevision);
-        this._assertStyleGeneration(generation);
-        const handle = map.getSource(sourceId);
-        if (handle === undefined)
-          throw new Error(`MapLibre overlay source "${sourceId}" was not added`);
-        record.ownedSources.set(sourceId, { generation, handle, owner: 'runtime' });
-        addedSourceIds.push(sourceId);
-      }
-
-      for (const layer of definition.layers) {
-        this._assertCurrentOperation(record, operationRevision);
-        this._assertStyleGeneration(generation);
-        const existing = map.getLayer(layer.id);
-        const owned = record.ownedLayers.get(layer.id);
-        if (existing !== undefined) {
-          if (owned?.generation === generation && owned.handle === existing) continue;
-          throw this._phaseError(
-            'layer',
-            `MapLibre overlay layer "${layer.id}" collides with an unmanaged resource`,
-          );
-        }
-        const beforeId = this._findFollowingManagedLayer(record, layer.id, generation);
-        try {
-          this._mutateResource(
-            record.definition.id,
-            'layer',
-            layer.id,
-            () => {
-              map.addLayer(layer, beforeId);
-            },
-            () => map.getLayer(layer.id) !== undefined,
-          );
-        } catch (error) {
-          const handle = map.getLayer(layer.id);
-          if (handle !== undefined) {
-            record.ownedLayers.set(layer.id, { generation, handle, owner: 'runtime' });
-            addedLayerIds.push(layer.id);
-          }
-          throw error;
-        }
-        this._assertCurrentOperation(record, operationRevision);
-        this._assertStyleGeneration(generation);
-        const handle = map.getLayer(layer.id);
-        if (handle === undefined)
-          throw new Error(`MapLibre overlay layer "${layer.id}" was not added`);
-        record.ownedLayers.set(layer.id, { generation, handle, owner: 'runtime' });
-        addedLayerIds.push(layer.id);
-      }
-      record.installedDefinition = {
-        ...definition,
-        sources: structuredClone(definition.sources),
-        layers: structuredClone(definition.layers),
-      };
-    } catch (error) {
-      try {
-        this._rollbackAddedResources(record, addedLayerIds, addedSourceIds);
-      } catch {
-        // Retained ownership lets a later hide, removal, or rollback retry cleanup.
-      }
-      throw error;
-    }
-  }
-
-  private async _removeOverlayResources(
-    record: ServiceRecord,
-    operationRevision?: number,
-    definition = record.installedDefinition,
-  ): Promise<void> {
-    const map = this._map;
-    if (!map) return;
-    const assertCurrent = () => {
-      if (operationRevision !== undefined) this._assertCurrentOperation(record, operationRevision);
-    };
-    const orderedLayerIds = definition?.layers.map((layer) => layer.id) ?? [
-      ...record.ownedLayers.keys(),
-    ];
-    const remainingLayerIds = [...record.ownedLayers.keys()].filter(
-      (id) => !orderedLayerIds.includes(id),
-    );
-    for (const layerId of [...remainingLayerIds, ...orderedLayerIds].reverse()) {
-      this._removeOwnedResource(record, 'layer', layerId, {
-        assertCurrent,
-        deleteWhen: 'always',
-      });
-    }
-
-    const orderedSourceIds = definition
-      ? Object.keys(definition.sources)
-      : [...record.ownedSources.keys()];
-    const remainingSourceIds = [...record.ownedSources.keys()].filter(
-      (id) => !orderedSourceIds.includes(id),
-    );
-    for (const sourceId of [...remainingSourceIds, ...orderedSourceIds]) {
-      this._removeOwnedResource(record, 'source', sourceId, {
-        assertCurrent,
-        deleteWhen: 'always',
-      });
-    }
-    record.installedDefinition = undefined;
-  }
-
-  private _findFollowingManagedLayer(
-    targetRecord: ServiceRecord,
-    layerId: string,
-    generation: number,
-  ): string | undefined {
-    const map = this._map;
-    if (!map) return undefined;
-    const desired: Array<{ record: ServiceRecord; id: string }> = [];
-    for (const record of this._registry.values()) {
-      if (record.definition.role !== 'overlay') continue;
-      if (isResourceOverlayService(record.definition)) {
-        if (!record.state.active) continue;
-        for (const layer of record.definition.layers) desired.push({ record, id: layer.id });
-      } else if (isStyleOverlayService(record.definition)) {
-        for (const ownedLayerId of record.preparedStyle?.value.layerIds ?? []) {
-          desired.push({ record, id: ownedLayerId });
-        }
-      }
-    }
-    const index = desired.findIndex((item) => item.record === targetRecord && item.id === layerId);
-    for (const item of desired.slice(index + 1)) {
-      const owned = item.record.ownedLayers.get(item.id);
-      const current = map.getLayer(item.id);
-      if (owned?.generation === generation && owned.handle === current) return item.id;
-    }
-    return undefined;
-  }
-
-  private _isOverlayInstalled(record: ServiceRecord, generation: number): boolean {
-    const map = this._map;
-    if (
-      !map ||
-      record.definition.role !== 'overlay' ||
-      !isResourceOverlayService(record.definition) ||
-      !record.installedDefinition
-    ) {
-      return false;
-    }
-    const sourceIds = Object.keys(record.definition.sources);
-    const layerIds = record.definition.layers.map((layer) => layer.id);
-    if (JSON.stringify(record.installedDefinition) !== JSON.stringify(record.definition))
-      return false;
-    return (
-      sourceIds.every((id) => {
-        const owned = record.ownedSources.get(id);
-        return owned?.generation === generation && owned.handle === map.getSource(id);
-      }) &&
-      layerIds.every((id) => {
-        const owned = record.ownedLayers.get(id);
-        return owned?.generation === generation && owned.handle === map.getLayer(id);
-      })
-    );
-  }
-
-  private _mutateResource(
-    serviceId: string,
-    phase: 'source' | 'layer',
-    resourceId: string,
-    mutate: () => void,
-    verify: () => boolean,
-  ): void {
-    const context: MutationContext = { serviceId, phase, resourceId };
-    this._mutationContext = context;
-    try {
-      mutate();
-      if (context.error) throw context.error;
-      if (!verify()) {
-        throw new Error(`MapLibre ${phase} mutation failed its postcondition for "${resourceId}"`);
-      }
-    } catch (value) {
-      const error = toError(value);
-      this._errorPhases.set(error, phase);
-      this._errorServiceIds.set(error, serviceId);
-      throw error;
-    } finally {
-      if (this._mutationContext === context) this._mutationContext = null;
-    }
-  }
-
-  private _removeOwnedResource(
-    record: ServiceRecord,
-    kind: 'layer' | 'source',
-    id: string,
-    options: {
-      assertCurrent?: () => void;
-      deleteWhen?: 'always' | 'removed';
-      phaseErrorServiceId?: boolean;
-    } = {},
-  ): void {
-    const map = this._map;
-    if (!map) return;
-    const ownedResources = kind === 'layer' ? record.ownedLayers : record.ownedSources;
-    const owned = ownedResources.get(id);
-    if (!owned) return;
-    if (owned.owner === 'style') return;
-    options.assertCurrent?.();
-    const current = kind === 'layer' ? map.getLayer(id) : map.getSource(id);
-    if (current !== undefined && current !== owned.handle) {
-      throw this._phaseError(
-        kind,
-        `MapLibre overlay ${kind} "${id}" is no longer manager-owned`,
-        options.phaseErrorServiceId ? record.definition.id : undefined,
-      );
-    }
-    if (current !== undefined) {
-      this._mutateResource(
-        record.definition.id,
-        kind,
-        id,
-        () => {
-          if (kind === 'layer') map.removeLayer(id);
-          else map.removeSource(id);
-        },
-        () => (kind === 'layer' ? map.getLayer(id) : map.getSource(id)) === undefined,
-      );
-    }
-    options.assertCurrent?.();
-    if (
-      options.deleteWhen === 'always' ||
-      (kind === 'layer' ? map.getLayer(id) : map.getSource(id)) === undefined
-    ) {
-      ownedResources.delete(id);
-    }
-  }
-  private _clearStyleOwnership(record: ServiceRecord): void {
-    for (const [id, owned] of record.ownedLayers) {
-      if (owned.owner === 'style') record.ownedLayers.delete(id);
-    }
-    for (const [id, owned] of record.ownedSources) {
-      if (owned.owner === 'style') record.ownedSources.delete(id);
-    }
-  }
-
-  private _rollbackAddedResources(
-    record: ServiceRecord,
-    layerIds: readonly string[],
-    sourceIds: readonly string[],
-  ): void {
-    const map = this._map;
-    if (!map) return;
-    for (const layerId of [...layerIds].reverse()) {
-      this._removeOwnedResource(record, 'layer', layerId, { deleteWhen: 'removed' });
-    }
-    for (const sourceId of [...sourceIds].reverse()) {
-      this._removeOwnedResource(record, 'source', sourceId, { deleteWhen: 'removed' });
-    }
+    this._overlayResources.install(record, operationRevision, generation);
   }
 
   private _ensureWebMercator(): Promise<void> {
@@ -1867,11 +1267,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._parsedRequest = null;
     this._committedRequest = null;
     this._readyStyle = null;
-    for (const record of this._registry.values()) {
-      record.ownedLayers.clear();
-      record.ownedSources.clear();
-      record.installedDefinition = undefined;
-    }
+    this._overlayResources.reset();
     if (teardownError) throw teardownError;
   }
 
@@ -1911,8 +1307,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         this._readyStyle = null;
         this._parsedRequest = null;
         this._appliedRequest = request;
-        const transformRequest = this._wrapTransformRequest(
+        const transformRequest = wrapStyleTransformRequest(
           this._options.mapOptions?.transformRequest,
+          () => this._currentStyleRequests(),
         );
         map = new maplibre.Map({
           ...MAP_DEFAULTS,
@@ -1942,9 +1339,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           map.off('error', this._handleMapError);
           try {
             map.remove();
-          } catch {
-            // Preserve the setup error that made the runtime unusable.
-          }
+          } catch {}
         }
         container?.remove();
         if (this._container === container) this._container = null;
@@ -2029,8 +1424,13 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       return;
     }
 
+    if (this._overlayResources.installing) {
+      queueMicrotask(() => this._startDesiredStyleIfIdle());
+      return;
+    }
+
     try {
-      this._detachManagedOverlays();
+      this._overlayResources.detachBeforeStyleChange();
     } catch (value) {
       this._handleStyleDetachmentFailure(request, toError(value));
       return;
@@ -2210,78 +1610,6 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._syncVisibility();
   }
 
-  private _detachManagedOverlays(): void {
-    const map = this._map;
-    if (!map) return;
-    const records = [...this._registry.values()].filter(
-      (record) => record.definition.role === 'overlay',
-    );
-    const layers: Array<{ record: ServiceRecord; id: string }> = [];
-    for (const record of records) {
-      const orderedIds = record.installedDefinition?.layers.map((layer) => layer.id) ?? [];
-      for (const id of orderedIds) {
-        if (record.ownedLayers.has(id)) layers.push({ record, id });
-      }
-      for (const id of record.ownedLayers.keys()) {
-        if (!orderedIds.includes(id)) layers.push({ record, id });
-      }
-    }
-    for (const { record, id } of layers.reverse()) {
-      this._removeOwnedResource(record, 'layer', id, {
-        deleteWhen: 'always',
-        phaseErrorServiceId: true,
-      });
-    }
-
-    for (const record of records) {
-      for (const id of record.ownedSources.keys()) {
-        this._removeOwnedResource(record, 'source', id, {
-          deleteWhen: 'always',
-          phaseErrorServiceId: true,
-        });
-      }
-      record.installedDefinition = undefined;
-      this._clearStyleOwnership(record);
-    }
-  }
-
-  private _adoptStyleOverlayResources(
-    record: ServiceRecord,
-    prepared: PreparedMapLibreOverlayStyle,
-    generation: number,
-  ): void {
-    const map = this._map;
-    if (!map)
-      throw this._phaseError(
-        'style',
-        'MapLibre overlay runtime is unavailable',
-        record.definition.id,
-      );
-    for (const id of prepared.sourceIds) {
-      const handle = map.getSource(id);
-      if (handle === undefined) {
-        throw this._phaseError(
-          'source',
-          `MapLibre overlay source "${id}" was not composed`,
-          record.definition.id,
-        );
-      }
-      record.ownedSources.set(id, { generation, handle, owner: 'style' });
-    }
-    for (const id of prepared.layerIds) {
-      const handle = map.getLayer(id);
-      if (handle === undefined) {
-        throw this._phaseError(
-          'layer',
-          `MapLibre overlay layer "${id}" was not composed`,
-          record.definition.id,
-        );
-      }
-      record.ownedLayers.set(id, { generation, handle, owner: 'style' });
-    }
-    record.preparedStyle = { definitionRevision: record.definitionRevision, value: prepared };
-  }
-
   private async _finishParsedStyle(request: StyleRequest, generation: number): Promise<void> {
     for (const { record, prepared } of request.preparedOverlays) {
       if (this._desiredRequest !== request) break;
@@ -2294,7 +1622,8 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       }
       const operationRevision = record.operationRevision;
       try {
-        this._adoptStyleOverlayResources(record, prepared, generation);
+        this._overlayResources.adoptStyle(record, prepared, generation);
+        record.preparedStyle = { definitionRevision: record.definitionRevision, value: prepared };
       } catch (value) {
         const error = toError(value);
         this._parsedRequest = null;
@@ -2323,7 +1652,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         !this._reconciliationJobs.has(record);
       try {
         if (publishRecoveryLoading) {
-          coordinatorLoadingRevisions.set(record, operationRevision);
+          record.coordinatorLoadingRevision = operationRevision;
           this._setStatus(record, operationRevision, 'loading');
           if (this._desiredRequest !== request) break;
         }
@@ -2332,25 +1661,25 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           this._assertCurrentOperation(record, operationRevision);
         }
         this._reconciliationFailures.delete(record);
-        const coordinatorRevision = coordinatorLoadingRevisions.get(record);
+        const coordinatorRevision = record.coordinatorLoadingRevision;
         const independentJob = this._reconciliationJobs.has(record);
         if (
           coordinatorRevision === operationRevision &&
           (record.state.status !== 'loading' || independentJob)
         ) {
-          coordinatorLoadingRevisions.delete(record);
+          record.coordinatorLoadingRevision = undefined;
         }
         if (
           this._desiredRequest === request &&
           record.state.status === 'loading' &&
-          coordinatorLoadingRevisions.get(record) === operationRevision &&
+          record.coordinatorLoadingRevision === operationRevision &&
           !this._reconciliationJobs.has(record)
         ) {
           this._assertCurrentOperation(record, operationRevision);
           this._assertStyleGeneration(generation);
           this._setStatus(record, operationRevision, 'ready');
-          if (coordinatorLoadingRevisions.get(record) === operationRevision) {
-            coordinatorLoadingRevisions.delete(record);
+          if (record.coordinatorLoadingRevision === operationRevision) {
+            record.coordinatorLoadingRevision = undefined;
           }
           if (this._desiredRequest !== request) break;
         }
@@ -2359,9 +1688,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         if (error.name === 'AbortError') {
           if (
             !this._isCurrentOperation(record, operationRevision) &&
-            coordinatorLoadingRevisions.get(record) === operationRevision
+            record.coordinatorLoadingRevision === operationRevision
           ) {
-            coordinatorLoadingRevisions.delete(record);
+            record.coordinatorLoadingRevision = undefined;
           }
           break;
         }
@@ -2375,16 +1704,14 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           this._rejectStyleRequest(request, error);
           return;
         }
-        if (coordinatorLoadingRevisions.get(record) === operationRevision) {
-          coordinatorLoadingRevisions.delete(record);
+        if (record.coordinatorLoadingRevision === operationRevision) {
+          record.coordinatorLoadingRevision = undefined;
         }
         this._reconciliationFailures.set(record, { generation, error });
         if (record.state.status !== 'idle' && !this._reconciliationJobs.has(record)) {
           try {
             this._publishTransitionFailure(record, operationRevision, error);
-          } catch {
-            // Reentrant listeners may supersede the failed overlay.
-          }
+          } catch {}
         }
       }
     }
@@ -2541,15 +1868,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         }
         try {
           this._publishTransitionFailure(record, record.operationRevision, error);
-        } catch {
-          // Reentrant listeners may hide or remove a later initial overlay.
-        }
+        } catch {}
       }
       try {
         this._resetRuntime();
-      } catch {
-        // Preserve the original style failure for every public overlay waiter.
-      }
+      } catch {}
       return;
     }
     if (request.basemapId !== null) {
@@ -2665,57 +1988,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._detachStyleLoadListener();
     try {
       this._map?.setStyle(null);
-    } catch {
-      // The original style failure remains the public failure.
-    }
+    } catch {}
     this._readyStyle = null;
     this._parsedRequest = null;
     this._committedRequest = null;
-    for (const record of this._registry.values()) {
-      record.ownedLayers.clear();
-      record.ownedSources.clear();
-      record.installedDefinition = undefined;
-    }
-  }
-
-  private _wrapTransformRequest(
-    transformRequest: maplibregl.MapOptions['transformRequest'],
-  ): NonNullable<maplibregl.MapOptions['transformRequest']> {
-    const manager = this;
-    return function (this: unknown, url, resourceType) {
-      const result = transformRequest?.call(this, url, resourceType);
-      manager._recordRuntimeResourceUrl(url, result);
-      return result;
-    };
-  }
-
-  private _recordRuntimeResourceUrl(url: string, parameters: unknown): void {
-    const targets = this._currentStyleRequests()
-      .map((request) => ({ request, owner: this._findRequestResourceOwner(request, url) }))
-      .filter(
-        (target): target is { request: StyleRequest; owner: string } => target.owner !== undefined,
-      );
-    const record = (value: unknown): void => {
-      const transformedUrl =
-        value && typeof value === 'object' && 'url' in value && typeof value.url === 'string'
-          ? value.url
-          : url;
-      for (const { request, owner } of targets) {
-        if (this._currentStyleRequests().includes(request)) {
-          request.resourceOwners.runtimeUrls.set(normalizeResourceUrl(transformedUrl), owner);
-        }
-      }
-    };
-    if (
-      parameters &&
-      typeof parameters === 'object' &&
-      'then' in parameters &&
-      typeof parameters.then === 'function'
-    ) {
-      Reflect.apply(parameters.then, parameters, [record, () => undefined]);
-      return;
-    }
-    record(parameters);
+    this._overlayResources.reset();
   }
 
   private _currentStyleRequests(): StyleRequest[] {
@@ -2729,67 +2006,6 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     );
   }
 
-  private _findRequestResourceOwner(request: StyleRequest, url: string): string | undefined {
-    const normalizedUrl = normalizeResourceUrl(url);
-    return (
-      request.resourceOwners.runtimeUrls.get(normalizedUrl) ??
-      [...request.resourceOwners.glyphUrls].find(([template]) =>
-        resourceUrlMatches(template, normalizedUrl),
-      )?.[1] ??
-      [...request.resourceOwners.resourceUrls].find(([template]) =>
-        resourceUrlMatches(template, normalizedUrl),
-      )?.[1]
-    );
-  }
-
-  private _findOwnedSource(sourceId: string): ServiceRecord | undefined {
-    const current = this._map?.getSource(sourceId);
-    if (current === undefined) return undefined;
-    for (const record of this._registry.values()) {
-      const owned = record.ownedSources.get(sourceId);
-      if (owned?.generation === this._styleGeneration && owned.handle === current) return record;
-    }
-    return undefined;
-  }
-
-  private _findAppliedResourceOwner(
-    request: StyleRequest,
-    details: unknown,
-    error: Error,
-  ): ServiceRecord | undefined {
-    const owners = request.resourceOwners;
-    const values = [
-      ...errorDetailStrings(details, [
-        'sourceId',
-        'source',
-        'spriteId',
-        'sprite',
-        'glyphs',
-        'glyphUrl',
-        'resourceUrl',
-        'url',
-      ]),
-      ...errorDetailStrings(error, [
-        'sourceId',
-        'source',
-        'spriteId',
-        'sprite',
-        'glyphs',
-        'glyphUrl',
-        'resourceUrl',
-        'url',
-      ]),
-    ];
-    const serviceId = values
-      .map(
-        (value) =>
-          owners.sourceIds.get(value) ??
-          owners.spriteIds.get(value) ??
-          this._findRequestResourceOwner(request, value),
-      )
-      .find((id) => id !== undefined);
-    return serviceId ? this._registry.get(serviceId) : undefined;
-  }
   private _handleStyleLoad(request: StyleRequest, generation: number): void {
     if (
       this._destroyed ||
@@ -2821,18 +2037,16 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     const details =
       event && typeof event === 'object' ? (event as Record<string, unknown>) : undefined;
     const error = toError(details?.error ?? event);
-    if (this._mutationContext) {
-      this._mutationContext.error = error;
-      this._errorPhases.set(error, this._mutationContext.phase);
-      this._errorServiceIds.set(error, this._mutationContext.serviceId);
-      return;
-    }
+    if (this._overlayResources.captureMutationError(error)) return;
     const sourceId = errorDetailStrings(details, ['sourceId', 'source'])[0];
-    const ownedSource = sourceId ? this._findOwnedSource(sourceId) : undefined;
-    const request = this._currentStyleRequests()[0];
-    const requestOwner = request
-      ? this._findAppliedResourceOwner(request, details, error)
+    const ownedSource = sourceId
+      ? this._overlayResources.findOwnedSource(sourceId, this._styleGeneration)
       : undefined;
+    const request = this._currentStyleRequests()[0];
+    const requestOwnerId = request
+      ? findStyleResourceOwner(request.resourceOwners, details, error)
+      : undefined;
+    const requestOwner = requestOwnerId ? this._registry.get(requestOwnerId) : undefined;
     const owner = ownedSource ?? requestOwner;
     if (details?.tile !== undefined) {
       this.fire('error', {
@@ -2847,9 +2061,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       this._errorPhases.set(error, 'source');
       try {
         this._publishTransitionFailure(owner, owner.operationRevision, error);
-      } catch {
-        // Reentrant listeners may supersede the failing overlay.
-      }
+      } catch {}
       return;
     }
     if (request && (this._appliedRequest === request || owner)) {
@@ -2999,17 +2211,6 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._emitFatalError(record.definition.id, error);
   }
 
-  private _phaseError(
-    phase: MapLibreServiceErrorEvent['phase'],
-    message: string,
-    serviceId?: string,
-  ): Error {
-    const error = new Error(message);
-    this._errorPhases.set(error, phase);
-    if (serviceId !== undefined) this._errorServiceIds.set(error, serviceId);
-    return error;
-  }
-
   private _emitFatalError(serviceId: string, error: Error): void {
     const phase = this._errorPhases.get(error) ?? 'lifecycle';
     this.fire('error', {
@@ -3043,5 +2244,3 @@ export function createMapLibreServiceManager(
 ): MapLibreServiceManagerImpl {
   return new MapLibreServiceManagerImpl(host, options, loadMapLibre, fetchStyle);
 }
-
-const coordinatorLoadingRevisions = new WeakMap<ServiceRecord, number>();

@@ -4,6 +4,7 @@ import tseslint from 'typescript-eslint';
 export default defineConfig(
   globalIgnores([
     '.worktrees/**',
+    '.delta/worktrees/**',
     'dist/**',
     'test-results/**',
     '**/node_modules/**',
@@ -27,11 +28,8 @@ export default defineConfig(
       },
     },
     rules: {
-      // Async implementations and test doubles may only establish rejection semantics.
       '@typescript-eslint/require-await': 'off',
-      // Indexed-access assertions remain meaningful until the stricter index option is adopted.
       '@typescript-eslint/no-unnecessary-type-assertion': 'off',
-      // Adopt Promise ownership and unsafe-any checks first; keep other style rules in Biome/tsc.
       '@typescript-eslint/no-redundant-type-constituents': 'off',
       '@typescript-eslint/no-base-to-string': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
@@ -61,7 +59,6 @@ export default defineConfig(
       'packages/examples/src/mapshaper-global.ts',
     ],
     rules: {
-      // These modules adapt third-party objects and Worker payloads with incomplete upstream types.
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-argument': 'off',
@@ -73,7 +70,6 @@ export default defineConfig(
   {
     files: ['**/*.test.ts', 'test/**/*.ts'],
     rules: {
-      // Vitest inspects methods and deliberately constructs invalid boundary inputs.
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/unbound-method': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',

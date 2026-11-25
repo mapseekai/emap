@@ -1,6 +1,3 @@
-// bufferLayer — generate buffer polygons via mapshaper's `-buffer`
-// pipeline. Forwards every supported mapshaper option.
-
 import { Err } from '../op-result';
 import type { BufferOptions } from '../types';
 import { defineLayerOp } from './_define';
@@ -22,7 +19,6 @@ export const bufferLayer = defineLayerOp<BufferOptions>({
   command: 'buffer',
   label: (o) => `Buffer ${o.target}`,
   preGate: (o) => {
-    // radius — required, positive finite number OR non-empty expression.
     // Numeric strings ("5", "-3.2") are also bounds-checked since mapshaper
     // would otherwise accept them and produce empty or undefined buffers.
     if (typeof o.radius === 'number') {
@@ -35,11 +31,8 @@ export const bufferLayer = defineLayerOp<BufferOptions>({
       return Err.validation('radius', 'numeric string must be a positive number');
     }
   },
-  // Empty input is explicitly harmless to _allowExpressionEvaluation(), so
-  // numeric radii preserve the former conditional gate semantics.
   expressions: (o) => (typeof o.radius === 'string' ? [o.radius] : []),
   validate: (o, layer) => {
-    // Numeric performance/quality knobs — all optional, all positive.
     if (o.vertices !== undefined && !isPositiveInt(o.vertices)) {
       return Err.validation('vertices', 'must be a positive integer');
     }
@@ -73,7 +66,6 @@ export const bufferLayer = defineLayerOp<BufferOptions>({
     }
   },
   options: (o) => {
-    // Assemble snake_case option bag. Only include keys the caller actually set.
     const bufferOptions: Record<string, unknown> = { radius: String(o.radius) };
     if (o.capStyle !== undefined) bufferOptions.cap_style = o.capStyle;
     if (o.vertices !== undefined) bufferOptions.vertices = o.vertices;

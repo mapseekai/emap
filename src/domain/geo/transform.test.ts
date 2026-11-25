@@ -30,7 +30,7 @@ describe('AffineTransform.project / unproject', () => {
 
   it('project applies scale + translate per axis', () => {
     const t = new AffineTransform(2, 3, 10, 20);
-    expect(t.project(1, 2)).toEqual([12, 26]); // 1*2+10, 2*3+20
+    expect(t.project(1, 2)).toEqual([12, 26]);
   });
 
   it('unproject is the inverse of project', () => {
@@ -48,7 +48,6 @@ describe('AffineTransform.fromBounds', () => {
     const src = new Bounds(0, 0, 100, 50);
     const dst = new Bounds(0, 0, 200, 100);
     const t = AffineTransform.fromBounds(src, dst);
-    // Corners should map to corners.
     expect(t.project(0, 0)).toEqual([0, 0]);
     expect(t.project(100, 50)).toEqual([200, 100]);
   });
@@ -57,15 +56,9 @@ describe('AffineTransform.fromBounds', () => {
     const src = new Bounds(0, 0, 100, 50);
     const dst = new Bounds(0, 0, 200, 100);
     const t = AffineTransform.fromBounds(src, dst, true);
-    // src ymin=0 (geo south) → dst ymax=100 (canvas south of viewport top)
     expect(t.project(0, 0)).toEqual([0, 100]);
     expect(t.project(100, 50)).toEqual([200, 0]);
   });
-
-  // Note: a zero-width src bbox would produce mx=Infinity (the `|| 1`
-  // fallback only catches `0/x = 0`, not `x/0 = Infinity`). Callers
-  // should reject degenerate-bbox sources before calling fromBounds.
-  // Documented here so a future "fix" doesn't get reverted by surprise.
 });
 
 describe('AffineTransform.translate', () => {
@@ -87,21 +80,18 @@ describe('AffineTransform.translate', () => {
 
 describe('AffineTransform.scale', () => {
   it('scales around the given pixel pivot — pivot stays put', () => {
-    const t = new AffineTransform(); // identity
-    // Project the pivot (5, 5) to whatever it maps to (also (5,5) for identity).
-    // After scaling by k at pivot p, the projected pivot should still be p.
+    const t = new AffineTransform();
     const px = 5;
     const py = 5;
     t.scale(2, px, py);
     expect(t.project(px, py)[0]).toBeCloseTo(px);
     expect(t.project(px, py)[1]).toBeCloseTo(py);
-    // scale factor doubled
     expect(t.mx).toBe(2);
     expect(t.my).toBe(2);
   });
 
   it('repeated scaling compounds multiplicatively', () => {
-    const t = new AffineTransform(); // identity
+    const t = new AffineTransform();
     t.scale(2, 0, 0);
     t.scale(3, 0, 0);
     expect(t.mx).toBe(6);
@@ -114,7 +104,7 @@ describe('AffineTransform.clone', () => {
     const a = new AffineTransform(2, 3, 10, 20);
     const b = a.clone();
     b.translate(5, 5);
-    expect(a.bx).toBe(10); // unchanged
+    expect(a.bx).toBe(10);
     expect(b.bx).toBe(15);
   });
 });

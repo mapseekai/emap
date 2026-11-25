@@ -1,5 +1,3 @@
-// Generated from the public operation signatures by scripts/generate-capability-schemas.mjs.
-// Do not edit manually; run pnpm capabilities:generate.
 import type { InputSchema } from '../../services/capabilities';
 
 export const operationSchemas = {
@@ -45,30 +43,12 @@ export const operationSchemas = {
               'Rectangular clip / erase region as `[xmin, ymin, xmax, ymax]` in\nsource-data coordinates. Convenient when no full mask layer exists\n(e.g. crop to viewport, drop everything outside a bounding box).\nMutually exclusive with mask.',
           },
           cleanup: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Run mapshaper's `cleanup` step after clip / erase to fix sliver\npolygons / unclosed rings. Recommended when the mask geometry is\ncoarse or the target has overlapping shapes.",
           },
           removeSlivers: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               'Drop sliver polygons produced by the clip / erase. Implies a\npost-step similar to `filter-slivers`.',
           },
@@ -118,30 +98,12 @@ export const operationSchemas = {
               'Rectangular clip / erase region as `[xmin, ymin, xmax, ymax]` in\nsource-data coordinates. Convenient when no full mask layer exists\n(e.g. crop to viewport, drop everything outside a bounding box).\nMutually exclusive with mask.',
           },
           cleanup: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Run mapshaper's `cleanup` step after clip / erase to fix sliver\npolygons / unclosed rings. Recommended when the mask geometry is\ncoarse or the target has overlapping shapes.",
           },
           removeSlivers: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               'Drop sliver polygons produced by the clip / erase. Implies a\npost-step similar to `filter-slivers`.',
           },
@@ -204,16 +166,7 @@ export const operationSchemas = {
               "Pre-filter expression — only records where `where` evaluates truthy\nare included in the dissolve (mapshaper's `where=` option).",
           },
           multipart: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Make multipart features instead of dissolving polygon boundaries\n(mapshaper's `multipart` flag).",
           },
@@ -222,16 +175,7 @@ export const operationSchemas = {
             description: "Optional name for the output layer (mapshaper's `name=` option).",
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Keep the original layer alongside the new dissolved output.',
           },
         },
@@ -263,7 +207,7 @@ export const operationSchemas = {
               },
             ],
             description:
-              "Buffer radius. Either a positive finite `number` or a mapshaper\nexpression string (evaluated per record).\n\nUnit semantics:\n - **point** layers — always **metres** (mapshaper does geodetic\n   circles via `getGeodeticSegmentFunction`), unless planar\n   is `true`, in which case it's source-CRS units.\n - **polyline / polygon** layers — source-CRS units (degrees for\n   EPSG:4326, metres for a projected CRS).",
+              'Buffer radius. Accepts a positive finite number or a mapshaper expression string\nevaluated per record. With a known source CRS, unitless values are metres\nand are converted to projected coordinate units when needed. Without a\nknown CRS, unitless values use the source coordinates.',
           },
           capStyle: {
             anyOf: [
@@ -312,29 +256,12 @@ export const operationSchemas = {
             description: 'Single-sided buffer; meaningful for polyline layers.',
           },
           planar: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
-            description: 'Force planar (Cartesian) computation even for lat/lng data.',
+            type: 'boolean',
+            description:
+              'Forwarded to mapshaper; its current buffer implementation selects planar or geodetic computation from the dataset CRS.',
           },
           v2: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Enable the v2 buffering algorithm.',
           },
           sliceLength: {
@@ -367,7 +294,7 @@ export const operationSchemas = {
           expression: {
             type: 'string',
             description:
-              "JS expression evaluated per feature. Use `this.<field>` to read or write\nrecord attributes; mapshaper's standard feature context (`this.id`,\n`this.area`, `this.bounds`, etc.) is also available. Multiple\ncomma-separated assignments are allowed: `this.a = 1, this.b = 2`.",
+              'JS expression evaluated per feature. Use bare field names or\n`this.properties.<field>` to read or write record attributes. The feature\ncontext also exposes `this.id`, `this.area`, and `this.bounds`. Multiple\ncomma-separated assignments are allowed: `a = 1, b = 2`.',
           },
           where: {
             type: 'string',
@@ -396,32 +323,14 @@ export const operationSchemas = {
           expression: {
             type: 'string',
             description:
-              'JS expression evaluated per feature. Records that evaluate to false are\ndeleted (mapshaper convention). Same `this` context as\n`Emap.applyExpression`: `this.<field>`, `this.id`, etc.',
+              'JS expression evaluated per feature. Records that evaluate to false are\ndeleted. Read attributes through bare field names or `this.properties`;\n`this.id` and the other mapshaper feature-context properties are available.',
           },
           invert: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Flip the predicate (mapshaper's `invert` flag).",
           },
           removeEmpty: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Also delete features with null geometry (mapshaper's `remove-empty`).",
           },
         },
@@ -449,19 +358,11 @@ export const operationSchemas = {
           },
           minVertices: {
             type: 'number',
-            description: 'Drop islands with fewer than this many vertices (after dedup).',
+            description:
+              'Drop islands with at most this many vertices (excluding the closing duplicate).',
           },
           removeEmpty: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "After dropping islands, also drop features whose shape array becomes\nempty (mapshaper's `remove-empty`). Defaults to keeping empties.",
           },
@@ -487,19 +388,10 @@ export const operationSchemas = {
           minArea: {
             type: 'number',
             description:
-              'Drop polygons whose area falls below this threshold (source-CRS\nunits²). Required — mapshaper has no implicit default.',
+              'Minimum area in square metres when the source CRS is known, or squared\nsource-coordinate units otherwise. Required by emap; mapshaper otherwise\nderives an automatic sliver threshold.',
           },
           weighted: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               'Use a perimeter-weighted area metric (mapshaper\'s `weighted` flag).\nBetter for elongated slivers where bare area undershoots the\n"looks like a sliver" intuition.',
           },
@@ -591,16 +483,7 @@ export const operationSchemas = {
             description: 'Optional name for the output polyline layer.',
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "If true, the original polygon layer is preserved alongside the new\npolyline layer (mapshaper's `no-replace` flag). Default replaces.",
           },
@@ -629,16 +512,7 @@ export const operationSchemas = {
               'Snap distance in source-CRS units. When omitted, mapshaper picks a\nsmall default based on the dataset.',
           },
           endpoints: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Snap only line endpoints (mapshaper's `endpoints` flag).",
           },
           precision: {
@@ -646,16 +520,7 @@ export const operationSchemas = {
             description: 'Round all coordinates to a given decimal precision (e.g. 0.000001).',
           },
           fixGeometry: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Run a post-snap intersection-cut pass to repair geometry artefacts\nintroduced by rounding / snapping (mapshaper's `fix-geometry` flag).\nRecommended when `precision` or `interval` aggressively collapse\nvertices.",
           },
@@ -693,29 +558,11 @@ export const operationSchemas = {
             description: 'Coincident-vertex snap distance for the topology-build pre-pass.',
           },
           noSnap: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Skip the snap pre-pass entirely (mapshaper's `no-snap` flag).",
           },
           allowOverlaps: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Allow output polygons to overlap (disables gap fill).\nMaps to mapshaper's `allow-overlaps` flag.",
           },
@@ -742,58 +589,22 @@ export const operationSchemas = {
               "Tie-breaking rule when overlapping polygons are merged: which input\nrecord's attributes win. Maps to `overlap-rule=...`.",
           },
           allowEmpty: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Keep features with null geometry instead of removing them.\nMaps to mapshaper's `allow-empty` flag.",
           },
           rewind: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Fix CW/CCW winding-order errors in polygon rings.\nMaps to mapshaper's `rewind` flag.",
           },
           onlyArcs: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Only delete unused arcs, don't repair gaps / overlaps.\nMaps to mapshaper's `only-arcs` flag.",
           },
           noArcDissolve: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Skip the arc-dissolve sub-step.\nMaps to mapshaper's `no-arc-dissolve` flag.",
           },
@@ -822,29 +633,11 @@ export const operationSchemas = {
               "Snap distance for the topology-build pre-pass (mapshaper's `snap-interval=`).",
           },
           noSnap: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Skip the snap pre-pass entirely (mapshaper's `no-snap` flag).",
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Keep the original layer alongside the new mosaic (mapshaper's `no-replace`).",
           },
@@ -891,16 +684,7 @@ export const operationSchemas = {
             description: 'Optional name for the output layer.',
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Keep the original layers alongside the new union output.',
           },
         },
@@ -935,16 +719,7 @@ export const operationSchemas = {
               'Polygon fields to copy onto each line segment. Defaults to all fields of\nthe divider layer.',
           },
           force: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Replace existing same-named fields on the line records.',
           },
         },
@@ -1006,16 +781,7 @@ export const operationSchemas = {
             description: 'Optional name for the output point layer.',
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Keep the original layer alongside the new point layer (mapshaper's `no-replace`).",
           },
@@ -1051,16 +817,7 @@ export const operationSchemas = {
             description: 'Optional name for the new polyline layer.',
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Keep the original polygon layer alongside the new polyline output.',
           },
         },
@@ -1088,16 +845,7 @@ export const operationSchemas = {
               'Gap-snapping tolerance in source-CRS units. Forwarded only when\npositive; otherwise mapshaper picks its own default.',
           },
           fromRings: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "If true, take the fast path that assumes the input is already a layer\nof closed paths (mapshaper's `from-rings` flag).",
           },
@@ -1159,55 +907,19 @@ export const operationSchemas = {
             description: 'Weighted-Visvalingam coefficient (mapshaper default 0.7).',
           },
           planar: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Treat coordinates as planar (degrees), not 3D spherical.',
           },
           keepShapes: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Keep small polygon features that would otherwise vanish.',
           },
           lockBox: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Pin vertices that lie on the dataset bounding box.',
           },
           noRepair: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Skip the post-simplify topology repair pass.',
           },
         },
@@ -1239,16 +951,7 @@ export const operationSchemas = {
               "Source CRS override. Useful when the dataset doesn't have a stored\nCRS or when the stored value is wrong. Same string formats as `crs`.",
           },
           densify: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Add intermediate vertices along straight segments to approximate\ncurves under the destination projection (mapshaper's `densify` flag).\nRecommended when projecting from EPSG:4326 to azimuthal or pseudo-\ncylindrical projections to avoid visible angular distortion of long\ngeodesic segments.",
           },
@@ -1714,30 +1417,12 @@ export const operationSchemas = {
             description: 'Optional name for the output layer.',
           },
           force: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Allow merging layers with different geometry types or inconsistent data\nfields (mapshaper's `force` flag). Without this, mismatched-geometry\ntargets are rejected up-front to avoid an opaque mid-pipeline error.",
           },
           flatten: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "For polygon merges: rebuild as a flat mosaic with higher-id polygons\nwinning overlaps (mapshaper's `flatten` flag). Ignored by mapshaper\nfor non-polygon inputs.",
           },
@@ -1766,16 +1451,7 @@ export const operationSchemas = {
               "Field name (e.g. `'STATE'`) or JS expression for grouping. mapshaper\nauto-detects: a bare field reference uses that field's value; otherwise\nthe string is evaluated per feature as JS. Forwarded verbatim.",
           },
           noReplace: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Keep the original layer alongside the new split outputs.',
           },
         },
@@ -1822,16 +1498,7 @@ export const operationSchemas = {
               "JS expression evaluated per feature to produce the sort key. Bare field\nnames (`'POP'`) work because mapshaper exposes record fields as locals.",
           },
           descending: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Sort descending. Default `false` (ascending).',
           },
         },
@@ -1864,16 +1531,7 @@ export const operationSchemas = {
               'Maximum features per id; default `1`. Must be a positive integer when\nsupplied (`> 0`).',
           },
           invert: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Keep duplicates and drop unique features instead (mapshaper's `invert`).",
           },
         },
@@ -1901,19 +1559,10 @@ export const operationSchemas = {
               type: 'string',
             },
             description:
-              'Field names to retain. Each entry must be a non-empty string with no\n`,` characters. Use `[\'*\']` for "drop all" (mapshaper convention).',
+              'Field names to retain. Each entry must be a non-empty string with no\n`,` characters. `*` is treated as a literal field name, not a wildcard.',
           },
           invert: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: "Drop the listed fields and keep the rest (mapshaper's `invert` flag).",
           },
         },
@@ -1942,7 +1591,21 @@ export const operationSchemas = {
               type: 'string',
             },
             description:
-              'Map of `oldName -> newName`. Both keys and values must be non-empty\nafter trimming and contain neither `,` nor `=` (those would break\nthe comma-and-equals serialization mapshaper expects).',
+              'Map of `oldName -> newName`. Names are trimmed and must be non-empty\nand free of commas and equals signs. Renames are simultaneous, so a\ndestination may be another source in the same batch. An occupied\ndestination outside the batch or a duplicate destination fails the batch.',
+          },
+          direction: {
+            anyOf: [
+              {
+                type: 'string',
+                enum: ['old-to-new'],
+              },
+              {
+                type: 'string',
+                enum: ['new-to-old'],
+              },
+            ],
+            description:
+              "Set `'old-to-new'` to read keys as old names or `'new-to-old'` to read\nvalues as old names. When omitted, the operation infers one direction from\nthe current fields. If both readings are possible, it uses the historical\n`'new-to-old'` direction. Specify `'old-to-new'` for a forward cycle.\nThe historical direction uses the last destination for a repeated source.",
           },
         },
         required: ['source', 'target', 'mapping'],
@@ -2035,16 +1698,7 @@ export const operationSchemas = {
             description: 'Unlisted-category color for categorical (default: nullValue).',
           },
           invert: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description: 'Reverse color ramp order.',
           },
         },
@@ -2177,30 +1831,12 @@ export const operationSchemas = {
             description: 'JS expression for many-to-one aggregation.',
           },
           unjoined: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Keep target records that didn't match any source record (mapshaper's `unjoined`).",
           },
           unmatched: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Output unmatched source records as a separate layer (mapshaper's `unmatched`).",
           },
@@ -2230,19 +1866,10 @@ export const operationSchemas = {
           weightField: {
             type: 'string',
             description:
-              'Optional weighting field — when filling from multiple eligible\nneighbours, prefer the one with the largest value of this field\n(e.g. weight by `area` so big neighbours dominate).',
+              'Weighting field for choosing which same-value contiguous group to retain\nduring `contiguous` postprocessing. Ignored when `contiguous` is false.',
           },
           contiguous: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Restrict fills so a contiguous block of features can only adopt\none value (mapshaper's `contiguous` flag). Without it, isolated\npockets within a region can pick up different fill values.",
           },
@@ -2267,30 +1894,12 @@ export const operationSchemas = {
               'Coincident-vertex snap distance in source-CRS units. When omitted,\nmapshaper auto-detects based on the dataset bounds.',
           },
           noSnap: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Skip the snap pre-pass entirely. Faster, but won't fix near-coincident\nvertices that should share an arc.",
           },
           rebuildTopology: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
             description:
               "Force a `buildTopology` rerun even when the cut-detection pass found\nno changes. Useful after pure translates that didn't intersect anything\nnew but still need shared arcs re-derived against neighbours.",
           },
@@ -3019,16 +2628,7 @@ export const operationSchemas = {
                               'em units, converted to the existing screen-pixel placement offset.',
                           },
                           'text-allow-overlap': {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           'text-padding': {
                             type: 'number',
@@ -3190,16 +2790,7 @@ export const operationSchemas = {
                         type: 'object',
                         properties: {
                           enabled: {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           fontUrl: {
                             type: 'string',
@@ -3276,16 +2867,7 @@ export const operationSchemas = {
                         type: 'object',
                         properties: {
                           enabled: {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           anchor: {
                             type: 'array',
@@ -3316,16 +2898,7 @@ export const operationSchemas = {
                     type: 'object',
                     properties: {
                       enabled: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       field: {
                         type: 'string',
@@ -3426,16 +2999,7 @@ export const operationSchemas = {
                         description: 'Auto: above points, parallel to lines, interior of polygons.',
                       },
                       allowOverlap: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       priority: {
                         anyOf: [
@@ -3646,16 +3210,7 @@ export const operationSchemas = {
                               'em units, converted to the existing screen-pixel placement offset.',
                           },
                           'text-allow-overlap': {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           'text-padding': {
                             type: 'number',
@@ -3817,16 +3372,7 @@ export const operationSchemas = {
                         type: 'object',
                         properties: {
                           enabled: {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           fontUrl: {
                             type: 'string',
@@ -3903,16 +3449,7 @@ export const operationSchemas = {
                         type: 'object',
                         properties: {
                           enabled: {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           anchor: {
                             type: 'array',
@@ -3943,16 +3480,7 @@ export const operationSchemas = {
                     type: 'object',
                     properties: {
                       enabled: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       field: {
                         type: 'string',
@@ -4053,16 +3581,7 @@ export const operationSchemas = {
                         description: 'Auto: above points, parallel to lines, interior of polygons.',
                       },
                       allowOverlap: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       priority: {
                         anyOf: [
@@ -4153,16 +3672,7 @@ export const operationSchemas = {
                         type: 'string',
                       },
                       enabled: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       size: {
                         anyOf: [
@@ -4291,16 +3801,7 @@ export const operationSchemas = {
                         type: 'number',
                       },
                       'circle-fill': {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       'circle-shape': {
                         anyOf: [
@@ -4417,16 +3918,7 @@ export const operationSchemas = {
                               'em units, converted to the existing screen-pixel placement offset.',
                           },
                           'text-allow-overlap': {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           'text-padding': {
                             type: 'number',
@@ -4588,16 +4080,7 @@ export const operationSchemas = {
                         type: 'object',
                         properties: {
                           enabled: {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           fontUrl: {
                             type: 'string',
@@ -4674,16 +4157,7 @@ export const operationSchemas = {
                         type: 'object',
                         properties: {
                           enabled: {
-                            anyOf: [
-                              {
-                                type: 'boolean',
-                                enum: [false],
-                              },
-                              {
-                                type: 'boolean',
-                                enum: [true],
-                              },
-                            ],
+                            type: 'boolean',
                           },
                           anchor: {
                             type: 'array',
@@ -4714,16 +4188,7 @@ export const operationSchemas = {
                     type: 'object',
                     properties: {
                       enabled: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       field: {
                         type: 'string',
@@ -4824,16 +4289,7 @@ export const operationSchemas = {
                         description: 'Auto: above points, parallel to lines, interior of polygons.',
                       },
                       allowOverlap: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       priority: {
                         anyOf: [
@@ -5085,16 +4541,7 @@ export const operationSchemas = {
                           'em units, converted to the existing screen-pixel placement offset.',
                       },
                       'text-allow-overlap': {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       'text-padding': {
                         type: 'number',
@@ -5256,16 +4703,7 @@ export const operationSchemas = {
                     type: 'object',
                     properties: {
                       enabled: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       fontUrl: {
                         type: 'string',
@@ -5342,16 +4780,7 @@ export const operationSchemas = {
                     type: 'object',
                     properties: {
                       enabled: {
-                        anyOf: [
-                          {
-                            type: 'boolean',
-                            enum: [false],
-                          },
-                          {
-                            type: 'boolean',
-                            enum: [true],
-                          },
-                        ],
+                        type: 'boolean',
                       },
                       anchor: {
                         type: 'array',
@@ -5472,16 +4901,7 @@ export const operationSchemas = {
                     type: 'string',
                   },
                   enabled: {
-                    anyOf: [
-                      {
-                        type: 'boolean',
-                        enum: [false],
-                      },
-                      {
-                        type: 'boolean',
-                        enum: [true],
-                      },
-                    ],
+                    type: 'boolean',
                   },
                   size: {
                     anyOf: [
@@ -5595,16 +5015,7 @@ export const operationSchemas = {
                 type: 'object',
                 properties: {
                   enabled: {
-                    anyOf: [
-                      {
-                        type: 'boolean',
-                        enum: [false],
-                      },
-                      {
-                        type: 'boolean',
-                        enum: [true],
-                      },
-                    ],
+                    type: 'boolean',
                   },
                   field: {
                     type: 'string',
@@ -5705,16 +5116,7 @@ export const operationSchemas = {
                     description: 'Auto: above points, parallel to lines, interior of polygons.',
                   },
                   allowOverlap: {
-                    anyOf: [
-                      {
-                        type: 'boolean',
-                        enum: [false],
-                      },
-                      {
-                        type: 'boolean',
-                        enum: [true],
-                      },
-                    ],
+                    type: 'boolean',
                   },
                   priority: {
                     anyOf: [
@@ -5884,11 +5286,6 @@ export const operationSchemas = {
                         },
                         {
                           type: 'boolean',
-                          enum: [false],
-                        },
-                        {
-                          type: 'boolean',
-                          enum: [true],
                         },
                       ],
                     },
@@ -6011,16 +5408,7 @@ export const operationSchemas = {
         type: 'object',
         properties: {
           enabled: {
-            anyOf: [
-              {
-                type: 'boolean',
-                enum: [false],
-              },
-              {
-                type: 'boolean',
-                enum: [true],
-              },
-            ],
+            type: 'boolean',
           },
         },
         required: [],
@@ -6216,16 +5604,7 @@ export const operationSchemas = {
                 description: 't∈[0,1] → eased t. Default Tween.sineInOut.',
               },
               animate: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
                 description: 'false (or duration:0) ⇒ jump (no animation). Default true.',
               },
             },
@@ -6267,16 +5646,7 @@ export const operationSchemas = {
                 description: 't∈[0,1] → eased t. Default Tween.sineInOut.',
               },
               animate: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
                 description: 'false (or duration:0) ⇒ jump (no animation). Default true.',
               },
             },
@@ -6318,16 +5688,7 @@ export const operationSchemas = {
                 description: 't∈[0,1] → eased t. Default Tween.sineInOut.',
               },
               animate: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
                 description: 'false (or duration:0) ⇒ jump (no animation). Default true.',
               },
             },
@@ -6359,16 +5720,7 @@ export const operationSchemas = {
                 description: 't∈[0,1] → eased t. Default Tween.sineInOut.',
               },
               animate: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
                 description: 'false (or duration:0) ⇒ jump (no animation). Default true.',
               },
             },
@@ -6428,16 +5780,7 @@ export const operationSchemas = {
                 description: 't∈[0,1] → eased t. Default Tween.sineInOut.',
               },
               animate: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
                 description: 'false (or duration:0) ⇒ jump (no animation). Default true.',
               },
             },
@@ -6560,16 +5903,7 @@ export const operationSchemas = {
                 type: 'number',
               },
               fill: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
               },
               fillOpacity: {
                 type: 'number',
@@ -6613,16 +5947,7 @@ export const operationSchemas = {
                 type: 'number',
               },
               fill: {
-                anyOf: [
-                  {
-                    type: 'boolean',
-                    enum: [false],
-                  },
-                  {
-                    type: 'boolean',
-                    enum: [true],
-                  },
-                ],
+                type: 'boolean',
               },
               fillOpacity: {
                 type: 'number',

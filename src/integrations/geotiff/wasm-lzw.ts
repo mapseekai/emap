@@ -1,4 +1,3 @@
-// Avoid expanding the persistent WASM heap for unusually large TIFF blocks.
 const WASM_BLOCK_LIMIT = 4 * 1024 ** 2;
 type WasmLzw = typeof import('@developmentseed/lzw-tiff-decoder');
 let wasmModule: Promise<WasmLzw | null> | undefined;
@@ -6,7 +5,6 @@ let wasmModule: Promise<WasmLzw | null> | undefined;
 function loadWasmLzw(): Promise<WasmLzw | null> {
   return (wasmModule ??= import('@developmentseed/lzw-tiff-decoder')
     .then(async (module) => {
-      // CLEAR, byte 0, EOI: also initializes our lazy classic-Worker build.
       const probe = await module.decompress(new Uint8Array([0x80, 0x00, 0x20, 0x20]), 1);
       if (probe.length !== 1 || probe[0] !== 0) throw new Error('Invalid LZW decoder.');
       return module;
@@ -59,7 +57,6 @@ export function validatedLzwLength(
   }
 }
 
-/** null means WASM unavailable or outside its small-block memory envelope. */
 export async function decodeWasmLzw(
   buffer: ArrayBufferLike,
   capacity: number,

@@ -1,7 +1,5 @@
 import type { RasterReadResult, RasterWindow } from '../../domain/raster/types';
 
-/** Pack a texture subwindow from shared planar source data without allocating
- * intermediate cropped planes. Missing GPU channels are zero, not invented alpha. */
 export function packRasterWindow(
   result: RasterReadResult,
   readWindow: RasterWindow,
@@ -44,7 +42,6 @@ export function packRasterWindow(
   const [r, g, b, a] = data;
   let source = (window[1] - readWindow[1]) * stride + window[0] - readWindow[0],
     target = 0;
-  // Hoist channel selection and avoid the former inner dynamic band loop.
   for (let row = 0; row < rows; row++, source += stride) {
     for (let x = 0; x < width; x++, target += 4) {
       const i = source + x;

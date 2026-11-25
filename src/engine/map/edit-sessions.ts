@@ -1,7 +1,9 @@
-// Edit-session methods (translate/affine cursor-drag, rotate, scale).
-// Composed onto Emap as `emap.editSession`.
-
-import { CompositeCommand } from '../../domain/edit/commands/composite';
+import { canStartEdit, getEditScope } from '../../domain/edit/transaction';
+import {
+  applyEditCommands,
+  AtomicCompositeCommand,
+  CompositeCommand,
+} from '../../domain/edit/commands/composite';
 import {
   FeatureTranslateCommand,
   type TranslatedPointFeature,
@@ -25,7 +27,7 @@ import {
 } from '../../domain/edit/commands/split-shared-node';
 import type { EditCommand } from '../../domain/edit/edit-command';
 import type { MutableTopologySource } from '../../domain/source/source';
-import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
+import { absArcId, isPathLayer, type PathLayer } from '../../shared/types/mapshaper-types';
 import { normalizePointShape } from '../../domain/source/layer-utils';
 import type { EmapHostInternal } from './emap-host';
 import { Err, OK, type OpResult } from './op-result';
@@ -36,9 +38,6 @@ import type {
   FeatureTranslateSession,
 } from './types';
 
-/** Per-source selection grouping shared by the drag sessions and the
- * immediate translate/rotate/scale paths. `arcIds` are absolute (sign
- * stripped); `pointFeatures` carries (layer, featureId) pairs. */
 interface SelectionBucket {
   sourceId: string;
   source: MutableTopologySource;
@@ -71,16 +70,11 @@ export class EditSessions {
   constructor(private _emap: EmapHostInternal) {}
 
   splitSharedNode(ref: FeatureRef, vertexId: number): number[] | null {
+    if (!canStartEdit(this._emap)) return null;
     const source = this._emap._sources.get(ref.source);
     const layer = this._emap.layers.resolve(ref.source, ref.layer);
     if (!source || !layer) return null;
-    const plan = planSharedNodeSplit(
-      source,
-      layer,
-      ref.id,
-      vertexId,
-      source.getLayers() as MapshaperLayer[],
-    );
+    const plan = planSharedNodeSplit(source, layer, ref.id, vertexId, source.getLayers());
     if (!plan) return null;
 
     if (plan.appendedArcs.length > 0) {
@@ -95,6 +89,10 @@ export class EditSessions {
   }
 
   translateSelected(dx: number, dy: number): OpResult {
+    if (!canStartEdit(this._emap)) return Err.validation('transaction', 'commit is in progress');
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+      return Err.validation('offset', 'dx and dy must be finite');
+    }
     if (dx === 0 && dy === 0) return Err.validation('offset', 'dx and dy are both 0 (no-op)');
     const refs = this._emap._selection.getAll();
     if (refs.length === 0) return Err.validation('selection', 'selection is empty');
@@ -102,35 +100,19 @@ export class EditSessions {
     const built = this._buildSelectionBuckets(false);
     if (!built) return Err.validation('selection', 'no resolvable layers in selection');
 
-    const children: EditCommand[] = [];
-    const editedSourceIds: string[] = [];
-    for (const bucket of built.buckets) {
-      if (bucket.arcIds.length === 0 && bucket.pointFeatures.length === 0) continue;
-
-      const cmd = new FeatureTranslateCommand({
-        source: bucket.source,
-        arcs: bucket.source.getArcs(),
-        dx,
-        dy,
-        arcIds: bucket.arcIds,
-        pointFeatures: bucket.pointFeatures,
-      });
-      cmd.do();
-      children.push(cmd);
-      editedSourceIds.push(bucket.sourceId);
-    }
-
-    if (children.length === 0) return Err.validation('selection', 'every resolved layer was empty');
-
-    const pushed: EditCommand =
-      children.length === 1
-        ? children[0]
-        : new CompositeCommand(children, `Translate ${refs.length} features`);
-    this._emap._history.push(pushed);
-    this._emap._fireHistoryChange();
-    this._emap._clearSpatialIndexesForSources(editedSourceIds);
-    this._emap._scheduleRender();
-    return OK;
+    return this._applySelectionCommands(
+      built.buckets,
+      `Translate ${refs.length} features`,
+      (bucket) =>
+        new FeatureTranslateCommand({
+          source: bucket.source,
+          arcs: bucket.source.getArcs(),
+          dx,
+          dy,
+          arcIds: bucket.arcIds,
+          pointFeatures: bucket.pointFeatures,
+        }),
+    );
   }
 
   /**
@@ -162,20 +144,18 @@ export class EditSessions {
     buckets: SelectionBucket[];
     splitCmds: SplitSharedArcsCommand[];
   } | null {
+    if (!canStartEdit(this._emap)) return null;
     type Bucket = {
       sourceId: string;
       source: MutableTopologySource;
       arcIds: number[];
       pointFeatures: TranslatedPointFeature[];
-      pathFeatures: Array<{ layer: MapshaperLayer; featureId: number }>;
+      pathFeatures: Array<{ layer: PathLayer; featureId: number }>;
     };
 
     const refs = this._emap._selection.getAll();
     if (refs.length === 0) return null;
 
-    // First pass: classify selected refs into path / point per source.
-    // We DON'T compute arcIds yet — those need to wait until after the
-    // optional shared-arc split rewrites the shapes.
     const bySource = new globalThis.Map<string, Bucket>();
     for (const ref of refs) {
       const layer = this._emap.layers.resolve(ref.source, ref.layer);
@@ -199,53 +179,41 @@ export class EditSessions {
 
       if (layer.geometry_type === 'point') {
         bucket.pointFeatures.push({ layer, featureId: ref.id });
-      } else {
+      } else if (isPathLayer(layer)) {
         bucket.pathFeatures.push({ layer, featureId: ref.id });
       }
     }
 
     if (bySource.size === 0) return null;
 
-    // Optional shared-arc split per source. Plan reads the dataset's
-    // layers, the command's `do()` appends new arcs and rewrites the
-    // selected features' shape arrays in place.
     const splitCmds: SplitSharedArcsCommand[] = [];
+    const splitSources: string[] = [];
     if (splitShared) {
       for (const bucket of bySource.values()) {
         if (bucket.pathFeatures.length === 0) continue;
         const plan = planSharedArcSplit(
           bucket.source,
           bucket.pathFeatures,
-          bucket.source.getLayers() as MapshaperLayer[],
+          bucket.source.getLayers(),
         );
         if (!plan) continue;
-        const cmd = new SplitSharedArcsCommand(plan);
-        cmd.do();
-        splitCmds.push(cmd);
-        // Splitting appended new arcs onto the ArcCollection — the
-        // line-layer arc-flag cache is sized for the OLD arc count and
-        // will mis-treat the new ids as "not in this layer", silently
-        // dropping the duplicated boundaries from the line render.
-        this._emap._invalidateShapeCachesForSources([bucket.sourceId]);
+        splitCmds.push(new SplitSharedArcsCommand(plan));
+        splitSources.push(bucket.sourceId);
       }
+      applyEditCommands(splitCmds);
+      if (splitSources.length) this._emap._invalidateShapeCachesForSources(splitSources);
     }
 
-    // Second pass: now compute arcIds from the (possibly rewritten) shapes.
-    // pathFeatures are pre-filtered to non-point layers, so the shape is a
-    // PathShape (list of parts of signed arc ids).
     for (const bucket of bySource.values()) {
       const seen = new Set<number>();
       for (const pf of bucket.pathFeatures) {
-        const shape = pf.layer.shapes?.[pf.featureId] as
-          | import('../../shared/types/mapshaper-types').PathShape
-          | null
-          | undefined;
+        const shape = pf.layer.shapes?.[pf.featureId];
         if (!shape) continue;
         for (const part of shape) {
           if (!Array.isArray(part)) continue;
           for (const raw of part) {
             if (typeof raw !== 'number') continue;
-            const abs = raw >= 0 ? raw : ~raw;
+            const abs = absArcId(raw);
             if (!seen.has(abs)) {
               seen.add(abs);
               bucket.arcIds.push(abs);
@@ -301,6 +269,7 @@ export class EditSessions {
     getCumulative: () => TStep;
   } {
     const { buckets, splitCmds } = built;
+    const scope = getEditScope(this._emap);
     let accum = config.initial;
     let closed = false;
 
@@ -313,28 +282,22 @@ export class EditSessions {
 
     const session = {
       applyStep: (step: TStep) => {
-        if (closed) return;
-        if (config.isNoop(step)) return;
+        if (closed || !scope.isOpen || config.isNoop(step)) return;
+        const next = config.accumulate(accum, step);
         applyToBuckets(step);
-        accum = config.accumulate(accum, step);
+        accum = next;
         this._emap._scheduleRender();
       },
       commit: (label?: string) => {
-        if (closed) return false;
+        if (closed || !scope.isOpen) return false;
         closed = true;
+        unsubscribe();
         this._activeSessions.delete(session);
         if (config.isNoop(accum)) {
-          // Opened the session, didn't drag, committed: roll any
-          // split-shared-arcs work back — splitting alone with no visible
-          // movement isn't worth a history entry.
           for (let i = splitCmds.length - 1; i >= 0; i--) splitCmds[i].undo();
           if (splitCmds.length > 0) this._emap._scheduleRender();
           return false;
         }
-        // Geometry already moved by applyStep; build one cumulative command
-        // per bucket and push WITHOUT calling `.do()` — the post-do state
-        // is already live. `undo` inverts the cumulative value, `redo`
-        // re-applies it.
         const transformChildren: EditCommand[] = buckets.map((b) => config.apply(b, accum, label));
         const total = buckets.reduce((n, b) => n + b.arcIds.length + b.pointFeatures.length, 0);
         const children: EditCommand[] = [...splitCmds, ...transformChildren];
@@ -344,8 +307,6 @@ export class EditSessions {
             : new CompositeCommand(children, config.compositeLabel(total, label));
         this._emap._history.push(pushed);
         this._emap._fireHistoryChange();
-        // `_invalidateShapeCachesForSources` covers both the arc-flag cache
-        // (relevant when a split appended new arcs) and the spatial index.
         this._emap._invalidateShapeCachesForSources(buckets.map((b) => b.sourceId));
         this._emap._scheduleRender();
         return true;
@@ -353,6 +314,7 @@ export class EditSessions {
       cancel: () => {
         if (closed) return;
         closed = true;
+        unsubscribe();
         this._activeSessions.delete(session);
         if (!config.isNoop(accum)) applyToBuckets(config.invert(accum));
         for (let i = splitCmds.length - 1; i >= 0; i--) splitCmds[i].undo();
@@ -364,6 +326,7 @@ export class EditSessions {
       },
       getCumulative: () => accum,
     };
+    const unsubscribe = scope.onClose(session.cancel);
     this._activeSessions.add(session);
     return session;
   }
@@ -417,8 +380,6 @@ export class EditSessions {
     const built = this._buildSelectionBuckets(opts?.splitSharedArcs !== false);
     if (!built) return null;
 
-    // Pivot. Same default as `_applyAffineToSelection`: bbox centroid of
-    // every vertex the transform will touch.
     let ox: number;
     let oy: number;
     if (origin) {
@@ -426,7 +387,6 @@ export class EditSessions {
     } else {
       const centroid = this._computeSelectionCentroid(built.buckets);
       if (!centroid) {
-        // Roll back any speculative split before bailing out.
         for (let i = built.splitCmds.length - 1; i >= 0; i--) built.splitCmds[i].undo();
         return null;
       }
@@ -441,9 +401,17 @@ export class EditSessions {
     const session = this._beginDragSession<AffineMatrix>(built, {
       initial: { ...IDENTITY_MATRIX },
       isNoop: (m) => m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.tx === 0 && m.ty === 0,
-      // Cumulative is "delta · cumulative" — newer transforms apply after
-      // older ones, matching the visual sequence.
-      accumulate: (accum, m) => composeMatrix(m, accum),
+      accumulate: (accum, delta) => {
+        const matrix = composeMatrix(delta, accum);
+        const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
+        if (
+          !Number.isFinite(determinant) ||
+          !Object.values(invertMatrix(matrix)).every(Number.isFinite)
+        ) {
+          throw new Error('A drag transform must have a finite inverse');
+        }
+        return matrix;
+      },
       invert: (m) => invertMatrix(m),
       apply: (b, matrix, label) =>
         new FeatureAffineCommand({
@@ -501,17 +469,12 @@ export class EditSessions {
     );
   }
 
-  /**
-   * Shared scaffolding for rotate / scale: walks the current selection,
-   * groups by source, computes the bbox centroid (when no origin supplied),
-   * builds one `FeatureAffineCommand` per source, and pushes either the
-   * single command or a `CompositeCommand` wrapping all sources.
-   */
   _applyAffineToSelection(
     matrixForOrigin: (ox: number, oy: number) => AffineMatrix,
     origin: [number, number] | undefined,
     labelFor: (totalFeatures: number) => string,
   ): OpResult {
+    if (!canStartEdit(this._emap)) return Err.validation('transaction', 'commit is in progress');
     const refs = this._emap._selection.getAll();
     if (refs.length === 0) return Err.validation('selection', 'selection is empty');
 
@@ -521,9 +484,6 @@ export class EditSessions {
     }
     const buckets = built.buckets;
 
-    // Default origin = bbox centroid of every vertex the transform will
-    // touch. Picked once and reused across all per-source commands so
-    // multi-source selections rotate / scale around a single shared pivot.
     let ox: number;
     let oy: number;
     if (origin) {
@@ -542,42 +502,55 @@ export class EditSessions {
     }
 
     const matrix = matrixForOrigin(ox, oy);
-
-    const children: EditCommand[] = [];
-    const editedSourceIds: string[] = [];
-    for (const bucket of buckets) {
-      if (bucket.arcIds.length === 0 && bucket.pointFeatures.length === 0) continue;
-
-      const cmd = new FeatureAffineCommand({
-        source: bucket.source,
-        arcs: bucket.source.getArcs(),
-        matrix,
-        arcIds: bucket.arcIds,
-        pointFeatures: bucket.pointFeatures,
-      });
-      cmd.do();
-      children.push(cmd);
-      editedSourceIds.push(bucket.sourceId);
+    const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
+    if (
+      !Number.isFinite(determinant) ||
+      determinant === 0 ||
+      !Object.values(matrix).every(Number.isFinite) ||
+      !Object.values(invertMatrix(matrix)).every(Number.isFinite)
+    ) {
+      return Err.validation('transform', 'transform must have a finite inverse');
     }
 
-    if (children.length === 0) {
-      return Err.validation('selection', 'every resolved layer was empty');
-    }
+    return this._applySelectionCommands(
+      buckets,
+      labelFor(refs.length),
+      (bucket) =>
+        new FeatureAffineCommand({
+          source: bucket.source,
+          arcs: bucket.source.getArcs(),
+          matrix,
+          arcIds: bucket.arcIds,
+          pointFeatures: bucket.pointFeatures,
+        }),
+    );
+  }
 
-    const pushed: EditCommand =
-      children.length === 1 ? children[0] : new CompositeCommand(children, labelFor(refs.length));
-    this._emap._history.push(pushed);
+  private _applySelectionCommands(
+    buckets: readonly SelectionBucket[],
+    label: string,
+    create: (bucket: SelectionBucket) => EditCommand,
+  ): OpResult {
+    const edited = buckets.filter(
+      ({ arcIds, pointFeatures }) => arcIds.length || pointFeatures.length,
+    );
+    if (edited.length === 0) return Err.validation('selection', 'every resolved layer was empty');
+    let command: EditCommand;
+    try {
+      const children = edited.map(create);
+      command = children.length === 1 ? children[0]! : new AtomicCompositeCommand(children, label);
+      applyEditCommands([command]);
+    } catch (error) {
+      this._emap.fire('error', { error });
+      return Err.mapshaper(error, { operation: label });
+    }
+    this._emap._history.push(command);
     this._emap._fireHistoryChange();
-    this._emap._clearSpatialIndexesForSources(editedSourceIds);
+    this._emap._clearSpatialIndexesForSources(edited.map(({ sourceId }) => sourceId));
     this._emap._scheduleRender();
     return OK;
   }
 
-  /**
-   * Compute the bbox centroid of every vertex the buckets reference (across
-   * path-feature arcs and point-feature shapes). Returns `null` when no
-   * vertex was found (e.g., empty arcs).
-   */
   _computeSelectionCentroid(buckets: SelectionBucket[]): [number, number] | null {
     let xmin = Infinity,
       ymin = Infinity;
@@ -588,7 +561,6 @@ export class EditSessions {
     for (const bucket of buckets) {
       const source = bucket.source;
 
-      // Path features: walk the affected arcs' xx/yy slices.
       const arcs = source.getArcs();
       const data = arcs?.getVertexData?.();
       if (data && bucket.arcIds.length > 0) {
@@ -608,7 +580,6 @@ export class EditSessions {
         }
       }
 
-      // Point features: walk each shape's coords.
       for (const pf of bucket.pointFeatures) {
         const shape = pf.layer.shapes?.[pf.featureId];
         if (!shape) continue;

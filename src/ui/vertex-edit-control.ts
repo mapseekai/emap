@@ -12,6 +12,10 @@ export class VertexEditControl implements Control {
   private _container: HTMLElement | null = null;
   private _btn: HTMLButtonElement | null = null;
   private _opts: VertexEditControlOptions;
+  private readonly _onEditModeChange = (event: { mode: string }): void => {
+    const mode = this._map?.getEditMode?.() ?? event.mode;
+    this._setPressed(mode === 'vertex' && this._map?.vertexEdit.isEnabled() === true);
+  };
 
   constructor(options: VertexEditControlOptions = {}) {
     this._opts = options;
@@ -32,10 +36,13 @@ export class VertexEditControl implements Control {
       pressed: false,
     });
     this._container.appendChild(this._btn);
+    map.on('editmodechange', this._onEditModeChange);
+    this._setPressed(map.vertexEdit.isEnabled());
     return this._container;
   }
 
   onRemove(): void {
+    this._map?.off('editmodechange', this._onEditModeChange);
     if (this._map && this._map.vertexEdit.isEnabled()) this._map.vertexEdit.disable();
     if (this._container?.parentNode) this._container.parentNode.removeChild(this._container);
     this._map = null;
@@ -46,14 +53,13 @@ export class VertexEditControl implements Control {
   private _toggle(): void {
     if (!this._map) return;
     const ve = this._map.vertexEdit;
-    if (ve.isEnabled()) {
-      ve.disable();
-      this._btn?.classList.remove('active');
-      this._btn?.setAttribute('aria-pressed', 'false');
-    } else {
-      ve.enable();
-      this._btn?.classList.add('active');
-      this._btn?.setAttribute('aria-pressed', 'true');
-    }
+    if (ve.isEnabled()) ve.disable();
+    else ve.enable();
+    this._setPressed(ve.isEnabled());
+  }
+
+  private _setPressed(active: boolean): void {
+    this._btn?.classList.toggle('active', active);
+    this._btn?.setAttribute('aria-pressed', String(active));
   }
 }

@@ -37,8 +37,6 @@ function scriptOf(cp: number): string {
   return /\p{Letter}/u.test(String.fromCodePoint(cp)) ? 'Zzzz' : '';
 }
 
-/** Worker-only shaping and glyph generation; font bytes are owned and explicitly released.
- * Unicode bidi resolution precedes HarfBuzz shaping, with script/font fallback runs. */
 export class MsdfFontEngine {
   private fonts = new Map<string, LoadedFont>();
   private clock = 0;
@@ -155,8 +153,6 @@ export class MsdfFontEngine {
         if (font.unicodes.has(cp)) return font;
       }
     }
-    // Report missing outlines; the main-thread atlas can rasterize the whole
-    // run with browser fonts and expose that fallback in its diagnostics.
     const fallback = this.manifest[`sans-serif:${weight}`].find((a) =>
       a.ranges.some(([l, h]) => 65 >= l && 65 <= h),
     );
@@ -257,7 +253,6 @@ export class MsdfFontEngine {
   async glyph(request: GlyphRequest, signal: AbortSignal): Promise<GeneratedGlyph> {
     try {
       const f = await this.load(request.font, signal);
-      // A map backed by a complete glyph catalog never needs the msdfgen heap or WASM.
       this.loadingGenerator ??= this.readBytes(new URL('msdfgen.wasm', this.base).href)
         .then(MsdfGenerator.create)
         .then((generator) => {

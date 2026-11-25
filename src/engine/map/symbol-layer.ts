@@ -2,7 +2,6 @@ import { cloneLayerSpecification, type LayerSpecification } from './layer';
 import { compileSymbolStyle, type SymbolStyle, updateSymbolProperty } from './symbol';
 import { symbolStyleFromLegacy } from './symbol-compat';
 
-/** Materialize native settings once at the configuration boundary. Render hot paths remain unchanged. */
 export function materializeSymbolLayer(input: LayerSpecification): LayerSpecification {
   const declarative = { ...input };
   if (input.symbol !== undefined) {
@@ -16,7 +15,6 @@ export function materializeSymbolLayer(input: LayerSpecification): LayerSpecific
   if (layer.type === 'circle') layer.icon = native.icon;
   return layer;
 }
-/** Replacement of the attached symbol only. null restores native geometry without text/icons. */
 export function replaceLayerSymbol(
   input: LayerSpecification,
   style: SymbolStyle | null,

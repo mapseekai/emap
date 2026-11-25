@@ -1,18 +1,12 @@
 import {
   EMAP_THEME_COLORS,
   EMAP_THEME_FALLBACKS,
-  resolveThemeColor,
+  themeRoleForColor,
+  resolveRendererColor,
   type ThemeColorRole,
-} from '../../ui/theme/colors';
+} from '../../shared/theme-colors';
 import type { Rgba } from './types';
-const aliases: Record<ThemeColorRole, readonly string[]> = {
-  foreground: ['--foreground', '--emap-foreground'],
-  primary: ['--primary', '--emap-primary', '--emap-accent'],
-  muted: ['--muted', '--emap-muted'],
-  selection: ['--selection-bg', '--emap-selection-bg'],
-  destructive: ['--destructive', '--emap-destructive', '--emap-danger'],
-};
-/** Canvas is used only for browser CSS-color parsing, never to paint map geometry. */
+import { sampleCanvasColor } from '../../shared/canvas-color';
 export class GpuColors {
   private context: CanvasRenderingContext2D;
   private computed?: CSSStyleDeclaration;
@@ -29,28 +23,14 @@ export class GpuColors {
   }
   resolve(value: string | undefined, role: ThemeColorRole): Rgba {
     const color = value || EMAP_THEME_COLORS[role];
-    const tokenRole =
-      (Object.keys(EMAP_THEME_COLORS) as ThemeColorRole[]).find(
-        (key) => EMAP_THEME_COLORS[key] === color,
-      ) ?? role;
-    const resolved = resolveThemeColor(color, EMAP_THEME_FALLBACKS[tokenRole], (name) => {
+    const tokenRole = themeRoleForColor(color, role);
+    const resolved = resolveRendererColor(color, tokenRole, (name) => {
       this.computed ??= this.canvas.ownerDocument.defaultView?.getComputedStyle(this.canvas);
-      const names = color === EMAP_THEME_COLORS[tokenRole] ? aliases[tokenRole] : [name];
-      for (const variable of names) {
-        const v = this.computed?.getPropertyValue(variable).trim();
-        if (v) return v;
-      }
-      return '';
+      return this.computed?.getPropertyValue(name) ?? '';
     });
     const cached = this.cache.get(resolved);
     if (cached) return cached;
-    const ctx = this.context;
-    ctx.clearRect(0, 0, 1, 1);
-    ctx.fillStyle = EMAP_THEME_FALLBACKS[tokenRole];
-    ctx.fillStyle = resolved;
-    ctx.fillRect(0, 0, 1, 1);
-    const data = ctx.getImageData(0, 0, 1, 1).data;
-    const rgba: Rgba = [data[0] / 255, data[1] / 255, data[2] / 255, data[3] / 255];
+    const rgba = sampleCanvasColor(this.context, resolved, EMAP_THEME_FALLBACKS[tokenRole]);
     if (this.cache.size >= 512) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(resolved, rgba);
     return rgba;

@@ -10,10 +10,6 @@ export interface NativeHaloPlan {
   readonly dependencies: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Only require neighbor cores whose pixels may be sampled in the actual view.
- * A full offscreen ring would waste both CPU and GPU memory at deep zoom.
- * Keep one conservative source-pixel margin; integer texture copies retain all
- * original values, including NoData. No recursive halo dependencies. */
 export function planNativeHalo(
   metadata: RasterMetadata,
   visible: readonly NativeRasterTile[],
@@ -84,8 +80,6 @@ export function planNativeHalo(
   return { reads: [...tiles.values()], dependencies };
 }
 
-/** Use existing bounded batching with core-only read footprints. Packed RGBA
- * output gets its own byte check instead of assuming the source has four bands. */
 export function planPackedRasterBatch(
   candidates: readonly NativeRasterTile[],
   coreOnly: boolean,

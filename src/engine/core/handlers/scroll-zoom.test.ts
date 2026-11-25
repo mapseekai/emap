@@ -16,15 +16,13 @@ describe('ScrollZoomHandler', () => {
     const onZoom = vi.fn();
     h.on('mousewheel', onZoom);
 
-    // Re-emit one event while enabled — proves the wiring works (positive control).
     const wheel = Reflect.get(h, '_wheel') as { fire: (e: string, p: unknown) => void };
     wheel.fire('mousewheel', { direction: 1, multiplier: 1, x: 0, y: 0 });
     expect(onZoom).toHaveBeenCalledTimes(1);
 
-    // Now disable and re-emit — gate must suppress it.
     h.disable();
     wheel.fire('mousewheel', { direction: 1, multiplier: 1, x: 0, y: 0 });
-    expect(onZoom).toHaveBeenCalledTimes(1); // unchanged
+    expect(onZoom).toHaveBeenCalledTimes(1);
     h.destroy();
   });
 });

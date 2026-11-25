@@ -1,22 +1,9 @@
-/**
- * TypeScript interfaces for Mapshaper data structures.
- * These replace pervasive `any` usage across the codebase.
- */
-
-// ---------------------------------------------------------------------------
-// Arc iteration
-// ---------------------------------------------------------------------------
-
 /** Iterator returned by ArcCollection.getArcIter() */
 export interface ArcIterator {
   x: number;
   y: number;
   hasNext(): boolean;
 }
-
-// ---------------------------------------------------------------------------
-// Arc collection
-// ---------------------------------------------------------------------------
 
 /** Raw vertex storage exposed by ArcCollection.getVertexData() */
 export interface ArcVertexData {
@@ -60,7 +47,6 @@ export interface ArcCollection {
     cb: (i: number, j: number, xx: Float64Array, yy: Float64Array) => void,
   ): void;
 
-  // Simplification
   setRetainedInterval?(interval: number): ArcCollection;
   getRetainedInterval?(): number;
   getThresholdByPct?(pct: number, nth?: number): number;
@@ -73,7 +59,6 @@ export interface ArcCollection {
   /** Keep only arcs whose ids satisfy `test`, returning old-to-new arc ids. */
   deleteArcs?(test: (arcId: number) => boolean): Int32Array;
 
-  // Vertex access
   getPointCount?(): number;
   getVertexData?(): ArcVertexData;
   getVertex2?(vertexId: number): [number, number] | null;
@@ -88,7 +73,6 @@ export interface ArcCollection {
   /** Recompute the bounding box of a single arc after in-place vertex mutation */
   updateArcBounds?(arcId: number): void;
 
-  // Spatial queries
   getSimpleShapeBbox?(shapeIds: number[], bbox: number[]): void;
   arcIsSmaller?(i: number, minLen: number): boolean;
   arcIntersectsBBox?(i: number, bbox: number[]): boolean;
@@ -123,10 +107,6 @@ export interface ReadonlyArcCollection {
   arcIntersectsBBox?(i: number, bbox: number[]): boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Layer & Dataset
-// ---------------------------------------------------------------------------
-
 export type GeometryType = 'point' | 'polyline' | 'polygon';
 export type PathGeometryType = 'polyline' | 'polygon';
 
@@ -153,7 +133,6 @@ export type PathGeometryType = 'polyline' | 'polygon';
  */
 export type SignedArcId = number;
 
-/** Absolute arc id — strips the sign/`~` direction encoding of a {@link SignedArcId}. */
 export function absArcId(arcId: SignedArcId): number {
   return arcId >= 0 ? arcId : ~arcId;
 }
@@ -171,20 +150,54 @@ export type ReadonlyPathShape = readonly ReadonlyPathPart[];
 export type ReadonlyPointShape = readonly ReadonlyCoord2[];
 export type ReadonlyFeatureShape = ReadonlyPathShape | ReadonlyPointShape | ReadonlyCoord2;
 
-/** Mapshaper DataTable holding feature attributes for a layer */
-export interface DataTable {
-  getRecordAt?(id: number): Record<string, unknown>;
-  getRecords?(): Record<string, unknown>[];
+/** An attribute row slot, including null rows and undefined or sparse slots. */
+export type DataTableRow = Record<string, unknown> | null | undefined;
+
+/** Mapshaper attribute table. Use DataTable<DataTableRow> for positional row access. */
+export interface DataTable<Row extends DataTableRow = Record<string, unknown>> {
+  getRecordAt?(id: number): Row;
+  getRecords?(): Row[];
   getFields?(): string[];
   size?(): number;
 }
 
+/** Bulk tables preserve holes. An indexed reader can report only the value at each position. */
+export function readDataTableRows(
+  data: DataTable<DataTableRow>,
+  featureCount: number,
+): DataTableRow[] {
+  return (
+    data.getRecords?.() ??
+    Array.from({ length: data.size?.() ?? featureCount }, (_, id) => data.getRecordAt?.(id))
+  );
+}
+
+/** Native DBF table with read-only row access and lossless byte export. */
+export interface ShapefileDataTable<Row extends DataTableRow = Record<string, unknown>>
+  extends DataTable<Row> {
+  size(): number;
+  getReadOnlyRecordAt(id: number): Row;
+  isEmpty(): boolean;
+  exportAsDbf(options: object): ArrayBuffer | Uint8Array;
+}
+
 /** Query-only view of a mapshaper attribute table. */
-export interface ReadonlyDataTable {
-  getRecordAt?(id: number): Readonly<Record<string, unknown>>;
-  getRecords?(): readonly Readonly<Record<string, unknown>>[];
+export interface ReadonlyDataTable<Row extends DataTableRow = Record<string, unknown>> {
+  getRecordAt?(id: number): Readonly<Row>;
+  getRecords?(): readonly Readonly<Row>[];
   getFields?(): readonly string[];
   size?(): number;
+}
+
+/**
+ * Field metadata for a newly created layer. Types describe defaults, not an expression schema.
+ * @example
+ * const field: LayerFieldDefinition = { name: 'name', type: 'string', defaultValue: '' };
+ */
+export interface LayerFieldDefinition {
+  readonly name: string;
+  readonly type: 'string' | 'number' | 'boolean';
+  readonly defaultValue?: string | number | boolean | null;
 }
 
 /**
@@ -195,28 +208,29 @@ export interface ReadonlyDataTable {
  * {@link isPathLayer} / {@link isPointLayer} type guards to narrow to a
  * {@link PathLayer} / {@link PointLayer} where shapes carry a precise type.
  */
-export interface MapshaperLayer {
+export interface MapshaperLayer<Row extends DataTableRow = Record<string, unknown>> {
   /** Optional creation schema, retained even when there are no records. */
-  fields?: readonly import('../../domain/source/create-layer').LayerFieldDefinition[];
+  fields?: readonly LayerFieldDefinition[];
   name?: string;
   id?: string;
   geometry_type?: GeometryType;
   shapes: (FeatureShape | null)[] | null;
-  data?: DataTable;
+  data?: DataTable<Row>;
 }
 
 /** Deep read-only layer view exposed to package consumers. */
-export interface ReadonlyMapshaperLayer {
-  readonly fields?: readonly import('../../domain/source/create-layer').LayerFieldDefinition[];
+export interface ReadonlyMapshaperLayer<Row extends DataTableRow = Record<string, unknown>> {
+  readonly fields?: readonly LayerFieldDefinition[];
   readonly name?: string;
   readonly id?: string;
   readonly geometry_type?: GeometryType;
   readonly shapes: readonly (ReadonlyFeatureShape | null)[] | null;
-  readonly data?: ReadonlyDataTable;
+  readonly data?: ReadonlyDataTable<Row>;
 }
 
 /** Layer narrowed to path geometry. `shapes[i]` is `PathShape | null`. */
-export interface PathLayer extends MapshaperLayer {
+export interface PathLayer<Row extends DataTableRow = Record<string, unknown>>
+  extends MapshaperLayer<Row> {
   geometry_type: PathGeometryType;
   shapes: (PathShape | null)[] | null;
 }
@@ -225,24 +239,29 @@ export interface PathLayer extends MapshaperLayer {
  * Layer narrowed to point geometry. `shapes[i]` is `PointShape | LegacyPointShape | null`;
  * use `normalizePointShape` to coerce to a uniform `Coord2[]`.
  */
-export interface PointLayer extends MapshaperLayer {
+export interface PointLayer<Row extends DataTableRow = Record<string, unknown>>
+  extends MapshaperLayer<Row> {
   geometry_type: 'point';
   shapes: ((PointShape | LegacyPointShape) | null)[] | null;
 }
 
 /** True iff `layer.geometry_type` is `'polygon'` or `'polyline'`. */
-export function isPathLayer(layer: MapshaperLayer): layer is PathLayer {
+export function isPathLayer<Row extends DataTableRow>(
+  layer: MapshaperLayer<Row>,
+): layer is PathLayer<Row> {
   return layer.geometry_type === 'polygon' || layer.geometry_type === 'polyline';
 }
 
 /** True iff `layer.geometry_type` is `'point'`. */
-export function isPointLayer(layer: MapshaperLayer): layer is PointLayer {
+export function isPointLayer<Row extends DataTableRow>(
+  layer: MapshaperLayer<Row>,
+): layer is PointLayer<Row> {
   return layer.geometry_type === 'point';
 }
 
 /** A Mapshaper dataset containing layers and arcs */
-export interface MapshaperDataset {
-  layers: MapshaperLayer[];
+export interface MapshaperDataset<Row extends DataTableRow = Record<string, unknown>> {
+  layers: MapshaperLayer<Row>[];
   arcs?: ArcCollection;
   info?: {
     crs_string?: string;
@@ -280,8 +299,8 @@ export interface MapshaperDataset {
 }
 
 /** Deep read-only view of the live dataset owned by a TopologySource. */
-export interface ReadonlyMapshaperDataset {
-  readonly layers: readonly ReadonlyMapshaperLayer[];
+export interface ReadonlyMapshaperDataset<Row extends DataTableRow = Record<string, unknown>> {
+  readonly layers: readonly ReadonlyMapshaperLayer<Row>[];
   readonly arcs?: ReadonlyArcCollection;
   readonly info?: {
     readonly crs_string?: string;
@@ -313,10 +332,6 @@ export function bumpAttributeVersion(dataset: MapshaperDataset | null | undefine
   if (!dataset) return;
   dataset.attributeVersion = (dataset.attributeVersion ?? 0) + 1;
 }
-
-// ---------------------------------------------------------------------------
-// Render styles
-// ---------------------------------------------------------------------------
 
 /** Named line patterns supported by line and polygon-outline paint. */
 export type LineDashStyle = 'solid' | 'dash' | 'dot' | 'dash-dot' | 'arrow-dot';

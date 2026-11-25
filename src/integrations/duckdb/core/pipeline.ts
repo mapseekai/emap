@@ -106,7 +106,6 @@ export function arrowResultToDataset(
   }
 }
 
-/** Restore the known input type only when a geometry-preserving result has no typed geometry. */
 export function preserveEmptyGeometryType(
   result: MapshaperDataset,
   input: MapshaperDataset,

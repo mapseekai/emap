@@ -42,8 +42,6 @@ interface UploadBatch {
   next: number;
 }
 
-/** Bounded source reads and progressive, disjoint coverage. A data texture has a
- * stable source identity independent of the current viewport and display style. */
 export class NativeRasterLayer {
   private cache = new Map<string, NumericRasterTexture>();
   private active = new Set<ReadJob>();
@@ -242,7 +240,7 @@ export class NativeRasterLayer {
     if (this.scheduled || this.disposed || this.recovering || !this.gpu.available) return;
     this.scheduled = requestAnimationFrame(() => {
       this.scheduled = 0;
-      if (this.paused || this.recovering || !this.gpu.available) return; // Neither large packing loops nor uploads compete with gestures.
+      if (this.paused || this.recovering || !this.gpu.available) return;
       this.flush();
       this.pump();
     });
@@ -278,7 +276,6 @@ export class NativeRasterLayer {
             if (this.gpu.stats.liveTextureBytes + incoming > 256 * 1024 ** 2)
               throw new Error('UInt16 当前与过渡纹理达到 256 MiB 安全预算。');
           }
-          // Upload subwindows straight from the shared batch; no cropped plane copies.
           const entry =
             'bits' in item.result
               ? this.gpu.uploadPrepared(tile, item.result, item.batch.request.window, item.coreOnly)
@@ -303,8 +300,6 @@ export class NativeRasterLayer {
     if (this.uploads.length && !this.paused) this.schedule();
   }
   private pump(): void {
-    // At most two 8-MiB batch reads plus two completed batches. Even slow uploads
-    // cannot accumulate an unbounded queue of transferred original samples.
     if (
       this.paused ||
       this.disposed ||
@@ -329,9 +324,6 @@ export class NativeRasterLayer {
       let batch = packed
         ? planPackedRasterBatch(candidates, this.coreMode)
         : planNativeRasterBatch(candidates);
-      // A nonaligned large physical tile may exceed the specialized 8-MiB
-      // upload contract even though the ordinary bounded reader can handle it.
-      // Keep that compatibility path instead of leaving an unserviceable queue.
       if (!batch && candidates.length && packed) {
         packed = false;
         batch = planNativeRasterBatch(candidates.slice(0, 1));

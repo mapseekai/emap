@@ -49,7 +49,6 @@
 
       <section class="emap-example-section">
         <h2>地理 (经纬度)</h2>
-        <!-- Buttons get their CRS from data-crs; data-label is the friendly name -->
         <div class="emap-example-row">
           <button data-key="wgs84" data-label="WGS84 (EPSG:4326)"
                   data-crs="EPSG:4326">WGS84</button>
@@ -76,9 +75,6 @@
 
       <section class="emap-example-section">
         <h2>高斯-克吕格 (GK,CGCS2000)</h2>
-        <!-- Gauss-Krüger = Transverse Mercator with k=1, x_0=500000.
-             6° zones: zone N central meridian = 6N - 3; common China zones 19-22 (111-129°E).
-             3° zones: zone N central meridian = 3N; common China zones 37-40 (111-120°E). -->
         <div class="emap-example-row">
           <button data-key="gk6-117" data-label="GK 6° / 117°E (EPSG:4509)"
                   data-crs="EPSG:4509">6° 117°E</button>
@@ -176,15 +172,11 @@ async function loadFresh(file) {
         map.setExtent(source.getExtent());
         const resolved = source.getCRS?.() ?? 'unknown';
         setActive('wgs84', `${resolved} (initial)`);
-        // Resync pill + refit viewport whenever the dataset's CRS changes
-        // through a path we didn't initiate (Ctrl+Z / Ctrl+Y / external ops).
         source.on('data', ({ reason }) => {
             if (reason !== 'reproject' && reason !== 'replace')
                 return;
             map.setExtent(source.getExtent());
             const crs = source.getCRS?.() ?? 'unknown';
-            // If a known button matches the new CRS, light it up. Otherwise
-            // just print the raw CRS (e.g. after undo into a custom proj4).
             const match = buttons.find((b) => b.dataset.crs === crs);
             setActive(match?.dataset.key ?? null, match?.dataset.label ?? crs);
         });
@@ -240,8 +232,6 @@ reloadBtn.addEventListener('click', async () => {
     if (currentFile)
         void await loadFresh(currentFile);
 });
-// Custom Gauss-Krüger central meridian. Builds a synthetic button on the fly
-// so it reuses the same switchCRS pipeline (busy state, refit, error display).
 document.getElementById('btn-gk-custom').addEventListener('click', async () => {
     const raw = document.getElementById('gk-lon').value.trim();
     const lon = Number(raw);

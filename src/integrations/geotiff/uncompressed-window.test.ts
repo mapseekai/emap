@@ -98,7 +98,6 @@ describe('exact uncompressed strip windows', () => {
       getArrayForSample: (_: number, n: number | ArrayBuffer) =>
         typeof n === 'number' ? new Uint16Array(n) : new Uint16Array(n),
     };
-    // Two full rows per strip; third strip is shorter.
     fake.getFileDirectory = () => ({
       hasTag: () => true,
       getValue: () => 1,

@@ -118,7 +118,6 @@ function endpointKeys(shape: PathShape, arcs: NonNullable<MapshaperDataset['arcs
   return keys;
 }
 
-/** Splits each selected polygon independently against a single temporary polyline cutter. */
 export function splitSelectedPolygons(
   dataset: MapshaperDataset,
   layerIndex: number,

@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import { StyleResolver } from './style-resolver';
 import { DEFAULT_LAYER_COLOR, type FillLayerPaint } from './layer';
+import * as styleExpressions from './style-expression';
 
 function makeLayer(records: Array<Record<string, unknown>>, shapes: unknown[] | null = null) {
-  // 形状与记录一一对应的最小层夹具：resolver 只读 shapes.length 与 getRecords。
   return {
     geometry_type: 'polygon',
     shapes: shapes ?? records.map((_, i) => [[i]]),
@@ -72,7 +72,6 @@ describe('StyleResolver.resolveFill', () => {
       layer,
     })!;
     expect(res.styles[0]).toBe('#123456');
-    // 42 与缺失 → null 桶（最后一个桶，主题色）
     expect([...res.buckets[1]]).toEqual([1, 2]);
   });
 
@@ -97,7 +96,6 @@ describe('StyleResolver.resolveFill', () => {
     const r = new StyleResolver({ onWarn: (w) => warns.push(w) });
     const records = Array.from({ length: 300 }, (_, i) => ({ t: `c${i}` }));
     const layer = makeLayer(records);
-    // match 300 个不同类别全部命中 → K=300（无 null 桶），超 256 阈值
     const matchExpr: unknown[] = ['match', ['get', 't']];
     records.forEach((_, i) => matchExpr.push(`c${i}`, `#000${String(i).padStart(3, '0')}`));
     matchExpr.push('#ffffff');
@@ -124,7 +122,6 @@ describe('StyleResolver.resolveFill', () => {
       dataset,
       layer,
     });
-    // 指纹变化 + 求值器抛错（非法结构绕过 addLayer 校验直达 resolver 的场景）
     const bad = { 'fill-color': ['bogus-op', 1] };
     const second = r.resolveFill({
       layerId: 'a',
@@ -144,7 +141,6 @@ describe('StyleResolver.resolveFill', () => {
     const a1 = r.resolveFill({ layerId: 'a', paint, styleSource: undefined, dataset, layer });
     const a2 = r.resolveFill({ layerId: 'a', paint, styleSource: undefined, dataset, layer });
     expect(a2).toBe(a1);
-    // 夹具 dataset 可变：模拟 bumpAttributeVersion。
     (dataset as { attributeVersion: number }).attributeVersion = 1;
     const a3 = r.resolveFill({ layerId: 'a', paint, styleSource: undefined, dataset, layer });
     expect(a3).not.toBe(a1);
@@ -164,6 +160,75 @@ describe('StyleResolver.resolveFill', () => {
 });
 
 describe('StyleResolver non-color paint expressions', () => {
+  it('reuses compiled extras until an in-place expression edit invalidates the resolution', () => {
+    const r = new StyleResolver();
+    const expression = ['get', 'marker'];
+    const args = {
+      layerId: 'a',
+      paint: { 'circle-color': '#123456', 'circle-shape': expression },
+      styleSource: undefined,
+      dataset,
+      layer: makeLayer([{ marker: 'star', alternate: 'square' }]),
+    };
+    const compile = vi.spyOn(styleExpressions, 'compileStyleExpression');
+    try {
+      const first = r.resolveCircle(args);
+      expect(first?.extras).toEqual([{ shape: 'star' }]);
+      expect(r.resolveCircle(args)).toBe(first);
+      expect(compile).toHaveBeenCalledOnce();
+      expression[1] = 'alternate';
+      expect(r.resolveCircle(args)?.extras).toEqual([{ shape: 'square' }]);
+      expect(compile).toHaveBeenCalledTimes(2);
+    } finally {
+      compile.mockRestore();
+    }
+  });
+
+  it('warns on each resolution of an invalid extra while retaining the cached color', () => {
+    const onWarn = vi.fn();
+    const r = new StyleResolver({ onWarn });
+    const args = {
+      layerId: 'a',
+      paint: { 'circle-color': ['get', 'fill'], 'circle-shape': ['unknown-op'] },
+      styleSource: undefined,
+      dataset,
+      layer: makeLayer([{ fill: '#123456' }]),
+    };
+    const compile = vi.spyOn(styleExpressions, 'compileStyleExpression');
+    try {
+      const first = r.resolveCircle(args);
+      expect(first?.styles).toEqual(['#123456']);
+      expect(first?.extras).toBeUndefined();
+      expect(r.resolveCircle(args)).toBe(first);
+      expect(onWarn.mock.calls).toEqual([
+        [{ layerId: 'a', error: expect.objectContaining({ name: 'StyleExpressionError' }) }],
+        [{ layerId: 'a', error: expect.objectContaining({ name: 'StyleExpressionError' }) }],
+      ]);
+      expect(compile).toHaveBeenCalledTimes(2);
+    } finally {
+      compile.mockRestore();
+    }
+  });
+
+  it('warns and uses static paint when an invalid extra cannot be serialized', () => {
+    const onWarn = vi.fn();
+    const r = new StyleResolver({ onWarn });
+    expect(
+      r.resolveCircle({
+        layerId: 'a',
+        paint: { 'circle-color': '#123456', 'circle-shape': ['get', 1n] },
+        styleSource: undefined,
+        dataset,
+        layer: makeLayer([{}]),
+      }),
+    ).toBeNull();
+    expect(onWarn).toHaveBeenCalledOnce();
+    expect(onWarn).toHaveBeenCalledWith({
+      layerId: 'a',
+      error: expect.objectContaining({ name: 'StyleExpressionError' }),
+    });
+  });
+
   it('line-dashstyle expression buckets features and fills extras', () => {
     const r = new StyleResolver();
     const layer = makeLayer([{ k: 'a' }, { k: 'b' }, { k: 'a' }]);
@@ -279,7 +344,6 @@ describe('StyleResolver non-color paint expressions', () => {
       dataset,
       layer: makeLayer(records),
     })!;
-    // 三个值都是 Object.prototype 上的继承属性名，必须全部判定非法 → 空 extras、单一默认色桶。
     expect(res.extras).toEqual([{}]);
     expect(res.buckets.map((b) => [...b])).toEqual([[0, 1, 2]]);
   });
@@ -287,12 +351,10 @@ describe('StyleResolver non-color paint expressions', () => {
 
 const RUN = process.env.STYLE_BENCH === '1';
 
-// 基准不进默认 CI：STYLE_BENCH=1 显式开启。输出 cold/warm 毫秒供 spec §5/§9 回填。
 describe.skipIf(!RUN)('style resolution bench (STYLE_BENCH=1)', () => {
   for (const n of [100_000, 1_000_000]) {
     it(`resolves ${n} records and reports ms`, () => {
       const records = Array.from({ length: n }, (_, i) => ({ pop: i % 100 }));
-      // 基准夹具：resolver 只读 shapes.length 与 getRecords。
       const layer = {
         shapes: records.map((_, i) => [[i]]),
         data: { getRecords: () => records },
@@ -311,7 +373,7 @@ describe.skipIf(!RUN)('style resolution bench (STYLE_BENCH=1)', () => {
       console.log(
         JSON.stringify({ records: n, coldMs: +cold.toFixed(2), warmMs: +warm.toFixed(2) }),
       );
-      expect(warm).toBeLessThan(1); // 缓存命中 ≈ 0
+      expect(warm).toBeLessThan(1);
     });
   }
 });

@@ -99,7 +99,6 @@ for (const api of apis)
         const geometry = await page.evaluate(() => window.lumaBenchmark.lodStats);
         expect(geometry.omitted).toBe(0);
         expect(geometry.missingChunks).toBe(0);
-        // Force fresh full redraws; neither the CSS bitmap nor pixel readback is inside this timed loop.
         const full = await page.evaluate(async () => {
           const e = window.lumaBenchmark,
             gaps = [],
@@ -201,7 +200,6 @@ for (const api of apis)
           newUploadsDuringDrag: during.gpu.uploads - before.gpu.uploads,
         });
       }
-      // Resize invalidates the bitmap, then rebases the replacement instead of replaying a wrong DPR/size.
       const capturesBeforeResize = await page.evaluate(
         () => window.lumaBenchmark.navigationStats.captures,
       );
@@ -242,7 +240,6 @@ for (const api of apis)
         }));
         expect(active.nav.active).toBe(true);
         expect(active.gpu.drawCalls).toBe(before.gpu.drawCalls);
-        // A new pan starts before the wheel's settle timer: no premature full redraw during it.
         await page.mouse.down();
         await page.mouse.move(x + 25, y + 10);
         await page.waitForTimeout(400);

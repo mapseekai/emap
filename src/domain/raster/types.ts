@@ -234,7 +234,8 @@ export interface RasterProcessingStats {
   readonly blockCachePeakEntries: number;
   readonly blockCacheLimitBytes: number;
   readonly blockCacheOversizeSkips: number;
-  /** Actual decoded TIFF tile/strip access across all source-owned Workers. */
+  /** Block identity tracking is disabled by the GeoTIFF provider. In that mode the
+   * following identity counters are zero and workerBlockStats is empty. */
   readonly physicalBlockRequests: number;
   readonly uniquePhysicalBlocks: number;
   readonly blockLoads: number;

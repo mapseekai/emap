@@ -132,7 +132,6 @@ it('retains conservative join neighbors across a raw range boundary', () => {
     selected = new PathRangeIndex(geometry.pathRanges!, geometry.count).selectBounds([
       -1, -1, 1, 1,
     ]);
-  // Instances 1023 and 1026 only touch the view through their join-neighbor records.
   for (const first of [1023, 1024, 1025, 1026])
     expect(
       selected.ranges!.some(

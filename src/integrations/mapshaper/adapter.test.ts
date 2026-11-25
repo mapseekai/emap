@@ -1,15 +1,13 @@
 import mapshaper from 'mapshaper';
+import mproj from 'mproj';
 import { describe, expect, it, vi } from 'vitest';
-import { getDefaultMapshaperAdapter, parseMapshaperCrs } from './adapter';
+import { getDefaultMapshaperAdapter, parseMapshaperCrs, snapshotDatasetForExport } from './adapter';
 import type {
   ArcCollection,
   MapshaperDataset,
   PathShape,
 } from '../../shared/types/mapshaper-types';
 
-// Mock ArcCollection mirroring split-shared-arcs.test.ts: tracks vertex data
-// plus retained interval / flatness so the batch APIs can be asserted against
-// real adapter behavior without importing mapshaper internals.
 function makeArcs(options?: { withZz?: boolean }) {
   let nn: Int32Array = new Int32Array([2, 2]);
   let xx: Float64Array = new Float64Array([0, 0, 1, 1]);
@@ -42,7 +40,7 @@ function makeArcs(options?: { withZz?: boolean }) {
       xx = newXx;
       yy = newYy;
       zz = newZz;
-      retained = 0; // mapshaper resets `_zlimit` only when the new zz is null; this flat mock always does.
+      retained = 0;
     },
   } as any;
   return {
@@ -53,14 +51,52 @@ function makeArcs(options?: { withZz?: boolean }) {
 
 const adapter = getDefaultMapshaperAdapter();
 
+describe('live projection state during export', () => {
+  const coordinates = mproj as {
+    pj_fwd_deg(point: { lam: number; phi: number }, projection: object): { x: number; y: number };
+  };
+  it('binds the forward projection to the exported scale and preserves CRS aliases', () => {
+    const crs = Object.assign(parseMapshaperCrs('+proj=merc +datum=WGS84'), { k0: 3 });
+    const row = { projection: crs };
+    const snapshot = snapshotDatasetForExport(
+      { layers: [{ shapes: [null], data: adapter.createDataTable([row]) }], info: { crs } },
+      adapter,
+      false,
+    );
+    const copy = snapshot.info!.crs!;
+    const x = (value: object) => coordinates.pj_fwd_deg({ lam: 2, phi: 1 }, value).x;
+    expect(snapshot.layers[0].data!.getRecordAt!(0).projection).toBe(copy);
+    expect(x(copy)).toBeCloseTo(x(crs));
+    Reflect.set(copy, 'k0', 2);
+    expect(x(copy)).toBeCloseTo(445277.9631730943);
+    expect(x(crs)).toBeCloseTo(667916.9447596414);
+  });
+
+  it.each([
+    ['albersusa', -152, 63],
+    ['albersusa +PR', -66.431, 18.228],
+  ] as const)('preserves the inset of %s in a separate projection', (definition, lam, phi) => {
+    const crs = parseMapshaperCrs(definition);
+    const snapshot = snapshotDatasetForExport(
+      { layers: [], info: { crs, crs_string: definition } },
+      adapter,
+      false,
+    );
+    const mixed: object = Reflect.get(crs, '__mixed_crs');
+    const copy: object = Reflect.get(snapshot.info!.crs!, '__mixed_crs');
+    expect(copy).not.toBe(mixed);
+    expect(Reflect.get(copy, 'fwd')).not.toBe(Reflect.get(mixed, 'fwd'));
+    const expected = coordinates.pj_fwd_deg({ lam, phi }, mixed);
+    expect(Number.isFinite(expected.x) && Number.isFinite(expected.y)).toBe(true);
+    expect(coordinates.pj_fwd_deg({ lam, phi }, copy)).toEqual(expected);
+  });
+});
+
 type RingSplitterAdapter = typeof adapter & {
   splitSelfIntersectingPolygonRings(dataset: MapshaperDataset): void;
 };
 
 async function pinchedPolygonDataset(): Promise<MapshaperDataset> {
-  // One Shapefile-style pinched ring: the path enters a tangent hole at
-  // (10,5), returns to the same vertex, then resumes the exterior shell.
-  // It represents one shell plus one hole but arrives as a single part.
   const ring = [
     [0, 0],
     [10, 0],

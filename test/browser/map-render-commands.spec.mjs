@@ -5,7 +5,6 @@ async function boot(page,renderer){
   lumaBenchmark.dispose();document.body.replaceChildren();const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;width:800px;height:600px';document.body.append(host);
   window.commandMap=await emap.Emap.create({container:host,renderer,preset:'viewer'});window.commandErrors=[];commandMap.on('error',e=>commandErrors.push(String(e.error)));
   const p=commandMap.ctx.render._painter;
-  // Force independently allocated test meshes so tiny fixtures exercise real bundle recording.
   p.gpu.meshPagesEnabled=false;
   const features=[];
   for(let i=0;i<1800;i++){const x=(i%60)*.12-3.5,y=Math.floor(i/60)*.12-2;
@@ -27,8 +26,6 @@ async function commandStats(page){return page.evaluate(()=>{const s=commandMap.c
 async function warm(page,frames=4){
  const before=await commandStats(page);
  await page.evaluate(()=>{window.commandWarmView=commandMap.ctx.view._viewport.transform.clone();});
- // An unchanged retained frame skips GPU submission. Move the real camera, then
- // restore it exactly, so every warm pass exercises plans at the same final view.
  for(let i=0;i<frames;i++){
   await page.evaluate(async shift=>{await new Promise(requestAnimationFrame);const t=commandMap.ctx.view._viewport.transform;Object.assign(t,commandWarmView);t.translate(shift,0);commandMap.render();},i%2===0?1:0);
   await settled(page);
@@ -83,7 +80,6 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: cached mesh plans a
   await page.evaluate(()=>{commandMap.setFilter('area',['==',['get','group'],1]);commandMap.setFilter('line',['==',['get','group'],0]);commandMap.render();});await settled(page);await compare();
   await page.evaluate(()=>{commandMap.setFilter('area',null);commandMap.setFilter('line',null);commandMap.render();});await settled(page);await compare();
  }
- // Unsupported dash/alpha remains on the ordinary luma path, after native replay.
  await page.evaluate(()=>{commandMap.setPaintProperty('line','line-color','rgba(20,80,190,.5)');commandMap.setPaintProperty('line','line-dasharray',[2,3]);commandMap.render();});await settled(page);await compare();
  const released=await page.evaluate(async()=>{const p=commandMap.ctx.render._painter;await commandMap.dispose();return p.stats;});
  expect(released.renderCommands.entries).toBe(0);expect(released.liveBufferBytes).toBe(0);expect(await page.evaluate(()=>commandErrors)).toEqual([]);
@@ -103,7 +99,6 @@ test('webgpu: native MSAA replay interoperates with image commands, MSDF labels 
    g.drawMeshSequence=(...args)=>{commandOrder.push('mesh');return mesh(...args);};
    g.drawImage=(...args)=>{const before=g.stats.drawCalls;drawImage(...args);if(g.stats.drawCalls>before){commandOrder.push('image');commandImageDraws++;}};
    g.drawLabels=(...args)=>{commandOrder.push('labels');return labels(...args);};
-   // Interleave a genuine image draw between two native-eligible vector scopes.
    p.finishFrame=()=>{const before=p.commands.length;p.drawRasterImage(image,[-1,-1,1,1],.65,true,undefined,true);if(p.commands.length>before)p.commands.splice(1,0,p.commands.pop());finish();};
    commandMap.setLayerLabel('area',{field:'name',fontSize:18,maxLabels:3});commandMap.render();
   });
@@ -189,7 +184,6 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: selected shared-pag
  expect(batch.draws).toBeLessThan(direct.draws);expect(batch.candidates).toBe(direct.candidates);expect(batch.submitted).toBe(direct.submitted);expect(batch.fill).toBe(direct.fill);
  await page.evaluate(()=>{commandMap.ctx.view._viewport.transform.translate(11,-7);drawRangeCase(true);});const pan=await capture(page);
  await page.evaluate(()=>drawRangeCase(false));expect(await capture(page)).toEqual(pan);
- // A different selected interval must not reuse the previous range commands.
  await page.evaluate(()=>{rangePathDraws[0].ranges[0].firstInstance=0;rangeFillDraws[0].indexRanges[0].firstIndex=0;drawRangeCase(true);});const changed=await capture(page);
  await page.evaluate(()=>drawRangeCase(false));expect(await capture(page)).toEqual(changed);
  const stats=await page.evaluate(async()=>{const p=commandMap.ctx.render._painter;await commandMap.dispose();return p.stats;});

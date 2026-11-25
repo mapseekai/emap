@@ -7,7 +7,6 @@ import type { FeatureRef } from '../../map/types';
 import type { SelectionHandlerHost } from './selection-handler-host';
 import { addFeatureIdentity, type FeatureIdentityIndex } from '../../map/structured-keys';
 
-/** Visual style for the rubber-band lasso path. */
 export interface LassoSelectStyle {
   /** Stroke color. Default current theme primary. */
   stroke?: string;
@@ -46,7 +45,6 @@ export class LassoSelectHandler
   private _path: Array<[number, number]> | null = null;
   private _svg: SVGSVGElement | null = null;
   private _poly: SVGPolylineElement | null = null;
-  /** Set by HandlerManager.register. */
   _manager?: { isEnabledByName(name: string): boolean };
 
   constructor(private _map: SelectionHandlerHost) {

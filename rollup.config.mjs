@@ -7,79 +7,46 @@ import alias from '@rollup/plugin-alias';
 import json from '@rollup/plugin-json';
 import postcss from 'rollup-plugin-postcss';
 import { copyFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { transform } from 'esbuild';
 
-// `src/ui/controls.css` is a hand-maintained standalone stylesheet — it is
-// NOT imported by any TS module, so postcss never sees it. Ship it as a
-// first-class dist asset (`dist/emap.css`) so consumers can `import
-// '@mapseekai/emap/style.css'` instead of reaching into the unpublished src tree.
 function copyControlsCss() {
   return {
     name: 'copy-controls-css',
     writeBundle() {
       copyFileSync('src/ui/controls.css', 'dist/emap.css');
       copyFileSync('src/shared/types/style.css.d.ts', 'dist/style.css.d.ts');
+    },
+  };
+}
+
+function copyGeoPackageWasm() {
+  return {
+    name: 'copy-geopackage-wasm',
+    writeBundle() {
       copyFileSync('node_modules/@ngageoint/geopackage/dist/sql-wasm.wasm', 'dist/sql-wasm.wasm');
     },
   };
 }
 
-// mapshaper's CJS browser fallback chooses `require` before `window.modules`.
-// That is safe in Rollup production output, but Vite dev pre-bundling runs
-// through esbuild, which injects a callable `__require` shim. If that shim wins,
-// mapshaper tries `__require("iconv-lite")` at module evaluation time and
-// crashes in the browser. The vendor bundle is browser-targeted, so prefer the
-// browser module registry and keep require only as a non-browser fallback.
+// Vite's CJS shim supplies require even in the browser. Let Mapshaper use
+// the registry installed by browser-shim before bundling or minification.
 function preferBrowserMapshaperModules() {
-  const patterns = [
-    {
-      from: /"function"==typeof require\?require:"object"==typeof window&&window\.modules\?function\((\w+)\)\{return window\.modules\[\1\]\}:function\(\)\{\}/g,
-      to: '"object"==typeof window?function($1){var mod=window.modules&&window.modules[$1];return mod||("iconv-lite"===$1?{encodingExists:function(){return false},decode:function(buf){return buf&&buf.toString?buf.toString():buf},encode:function(str){return str}}:void 0)}:"function"==typeof require?require:function(){}',
-    },
-    {
-      // Unminified (dev) vendor: mapshaper emits the loader as an
-      // if / else-if / else block, not a ternary (terser never runs in dev
-      // to collapse it). Match the block and reorder it to prefer
-      // `window.modules` over `require` — same intent as the minified
-      // pattern above.
-      from: /if \(typeof require == 'function'\) \{[\s\S]*?f = require;[\s\S]*?\} else if \(typeof window == 'object' && window\.modules\) \{[\s\S]*?f = function\s*\((\w+)\) \{\s*return window\.modules\[\1\];\s*\};[\s\S]*?\} else \{[\s\S]*?f = function\s*\(\) \{\};?[\s\S]*?\}/g,
-      to: [
-        "if (typeof window == 'object') {",
-        '        f = function ($1) {',
-        '          var mod = window.modules && window.modules[$1];',
-        '          if (mod) return mod;',
-        "          if ($1 === 'iconv-lite') {",
-        '            return {',
-        '              encodingExists: function () { return false; },',
-        '              decode: function (buf) { return buf && buf.toString ? buf.toString() : buf; },',
-        '              encode: function (str) { return str; }',
-        '            };',
-        '          }',
-        '        };',
-        "      } else if (typeof require == 'function') {",
-        '        f = require;',
-        '      } else {',
-        '        f = function () {};',
-        '      }',
-      ].join('\n'),
-    },
-  ];
-
   return {
     name: 'prefer-browser-mapshaper-modules',
-    generateBundle(_opts, bundle) {
-      for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk' || !chunk.fileName.startsWith('mapshaper-vendor.')) continue;
-
-        let code = chunk.code;
-        for (const { from, to } of patterns) {
-          code = code.replace(from, to);
-        }
-        if (code === chunk.code) {
-          this.error(`Unable to patch mapshaper module loader in ${chunk.fileName}`);
-        }
-        chunk.code = code;
+    transform(code, id) {
+      if (!id.replaceAll('\\', '/').endsWith('/node_modules/mapshaper/mapshaper.js')) return null;
+      const gate = "if (typeof require == 'function') {";
+      if (code.split(gate).length !== 2 || !code.includes('return window.modules[name]')) {
+        this.error('Mapshaper module loader changed; review the browser shim.');
       }
+      return {
+        code: code.replace(
+          gate,
+          "if (typeof window != 'object' && typeof require == 'function') {",
+        ),
+        map: null,
+      };
     },
   };
 }
@@ -116,11 +83,7 @@ const isProduction = process.env.BUILD === 'production';
 const shouldWriteSourcemap = !isProduction;
 const browserSyntaxTarget = 'es2022';
 const mainOutput = isProduction ? 'dist/emap.js' : 'dist/emap-dev.js';
-// Worker file is always called emap-worker.js so consumers don't have to
-// branch by build mode. Minified in prod, sourcemapped in dev.
 const workerOutput = 'dist/emap-worker.js';
-// Vendor bundle filename is fixed too — referenced by URL from the worker
-// banner and by users' page <script> tags.
 const vendorOutput = 'dist/mapshaper-vendor.js';
 const mapshaperGlobal = {
   mapshaper: 'mapshaper',
@@ -189,10 +152,6 @@ function esbuildTypeScript() {
 
 function commonPlugins() {
   return [
-    lazyLzwDecoder(),
-    alias({
-      entries: [{ find: 'iconv-lite', replacement: 'src/shared/types/iconv-shim.ts' }],
-    }),
     nodeResolve({
       browser: true,
       preferBuiltins: false,
@@ -202,14 +161,27 @@ function commonPlugins() {
       ignoreDynamicRequires: true,
     }),
     json(),
-    postcss({
-      inject: true, // Inject CSS into <head>
-      minimize: isProduction,
-    }),
     nodePolyfills(),
     browserSafeMprojInitFallback(),
     esbuildTypeScript(),
     isProduction && terser(),
+  ];
+}
+
+function mapshaperVendorPlugins() {
+  const require = createRequire(import.meta.url);
+  const fromMapshaper = createRequire(require.resolve('mapshaper'));
+  return [
+    preferBrowserMapshaperModules(),
+    alias({
+      entries: [
+        {
+          find: '../../shared/types/iconv-shim',
+          replacement: fromMapshaper.resolve('iconv-lite'),
+        },
+      ],
+    }),
+    ...commonPlugins(),
   ];
 }
 
@@ -225,7 +197,6 @@ export default [
     },
     plugins: commonPlugins(),
   },
-  // Optional local GeoTIFF decoder. Classic Worker, self-contained; no vendor imports.
   {
     input: 'src/integrations/geotiff/worker-entry.ts',
     onwarn: quietKnownCircularWarnings,
@@ -235,13 +206,8 @@ export default [
       inlineDynamicImports: true,
       sourcemap: shouldWriteSourcemap,
     },
-    plugins: commonPlugins(),
+    plugins: [lazyLzwDecoder(), ...commonPlugins()],
   },
-  // Vendor IIFE — bundles mapshaper + the shim, registers
-  // `globalThis.mapshaper` as a side effect of loading. Both the main and
-  // worker bundles below treat `mapshaper` as an external global, so this
-  // file MUST load before they execute (page <script> order, or worker
-  // importScripts in the worker output's banner).
   {
     input: 'src/integrations/mapshaper/vendor.ts',
     onwarn: quietKnownCircularWarnings,
@@ -250,11 +216,8 @@ export default [
       format: 'iife',
       sourcemap: shouldWriteSourcemap,
     },
-    plugins: [...commonPlugins(), preferBrowserMapshaperModules(), copyControlsCss()],
+    plugins: mapshaperVendorPlugins(),
   },
-  // ESM vendor — same browser mapshaper build as the IIFE vendor, but a real
-  // ES module with `export default`. Imported by dist/emap.mjs (which marks
-  // `mapshaper` external and rewrites the specifier to ./mapshaper-vendor.mjs).
   {
     input: 'src/integrations/mapshaper/vendor-esm.ts',
     external: ['maplibre-gl'],
@@ -264,10 +227,8 @@ export default [
       format: 'es',
       sourcemap: shouldWriteSourcemap,
     },
-    plugins: [...commonPlugins(), preferBrowserMapshaperModules()],
+    plugins: mapshaperVendorPlugins(),
   },
-  // Main IIFE bundle exposing the `emap` global. Mapshaper is external here
-  // because script-tag users load `mapshaper-vendor.js` first.
   {
     input: 'src/index.ts',
     external: ['mapshaper'],
@@ -280,7 +241,11 @@ export default [
       inlineDynamicImports: true,
       globals: mapshaperGlobal,
     },
-    plugins: commonPlugins(),
+    plugins: [
+      ...commonPlugins(),
+      postcss({ inject: true, minimize: isProduction }),
+      copyControlsCss(),
+    ],
   },
   // Browser ESM bundle for Vite/Webpack/Bun consumers. mapshaper is EXTERNAL
   // here and rewritten to the sibling ESM vendor — it must NOT go through
@@ -310,21 +275,13 @@ export default [
       sourcemap: shouldWriteSourcemap,
       paths: { mapshaper: './mapshaper-vendor.mjs' },
     },
-    plugins: commonPlugins(),
+    plugins: [...commonPlugins(), postcss({ inject: true, minimize: isProduction })],
   },
-  // Arrow ESM bundle (`@mapseekai/emap/arrow`) — optional GeoParquet /
-  // GeoArrow support. apache-arrow is bundled INTO this file (it is not a
-  // core dependency); parquet-wasm stays external and loads lazily via
-  // dynamic import in the consumer's bundler. mapshaper is external and
-  // rewritten to the ESM vendor like the main module bundle.
-  // apache-arrow v21 ships `sideEffects:false` ESM that breaks when
-  // tree-shaken aggressively — keep its module side effects.
   {
     input: 'src/integrations/arrow/index.ts',
     external: ['cordis', 'maplibre-gl', 'mapshaper', 'parquet-wasm'],
     onwarn: quietKnownCircularWarnings,
     treeshake: {
-      // Codecs register only when explicitly mounted; retain Arrow library initialization.
       moduleSideEffects: (id) => id.includes('apache-arrow') || !id.includes('node_modules'),
     },
     output: {
@@ -335,16 +292,11 @@ export default [
     },
     plugins: commonPlugins(),
   },
-  // Arrow IIFE bundle for script-tag users (global `emapArrow`).
-  // parquet-wasm cannot be dynamically imported from an IIFE — GeoParquet
-  // users must call setParquetWasm() with a self-initialized module (the
-  // loader's error message says exactly that). GeoArrow needs no wasm.
   {
     input: 'src/integrations/arrow/index.ts',
     external: ['mapshaper', 'parquet-wasm'],
     onwarn: quietKnownCircularWarnings,
     treeshake: {
-      // Codecs register only when explicitly mounted; retain Arrow library initialization.
       moduleSideEffects: (id) => id.includes('apache-arrow') || !id.includes('node_modules'),
     },
     output: {
@@ -357,10 +309,6 @@ export default [
     },
     plugins: commonPlugins(),
   },
-  // ESM bundle (`@mapseekai/emap/duckdb`) — optional DuckDB-Wasm spatial
-  // processing support. Keep DuckDB runtime dependencies external/lazy so
-  // the main and Arrow bundles stay light. Reuse the browser-patched Mapshaper
-  // vendor so consumer pre-bundlers cannot activate its Node require fallback.
   {
     input: 'src/integrations/duckdb/index.ts',
     external: ['cordis', '@duckdb/duckdb-wasm', 'apache-arrow', 'mapshaper'],
@@ -392,7 +340,6 @@ export default [
     },
     plugins: commonPlugins(),
   },
-  // Optional GeoPackage worker: SQLite WASM, direct WKB decode, reprojection and topology.
   {
     input: 'src/integrations/geopackage/worker-entry.ts',
     external: ['mapshaper'],
@@ -405,6 +352,6 @@ export default [
       banner: "importScripts('mapshaper-vendor.js');",
       globals: mapshaperGlobal,
     },
-    plugins: commonPlugins(),
+    plugins: [...commonPlugins(), copyGeoPackageWasm()],
   },
 ];

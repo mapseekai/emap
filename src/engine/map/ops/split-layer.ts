@@ -1,11 +1,6 @@
-// splitLayer — partition a single layer into one output layer per
 // distinct grouping value via mapshaper's `-split`. The `expression`
 // argument may be a bare field name or a JS expression — mapshaper
 // auto-detects.
-//
-// v1 omits the `apart` flag (which produces independent datasets); the
-// one-source-one-dataset model in emap doesn't expose those. Use
-// `loadSnapshot` with `defaultIds` if that workflow is needed.
 
 import { Err } from '../op-result';
 import type { SplitLayerOptions } from '../types';

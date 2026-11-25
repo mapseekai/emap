@@ -45,7 +45,7 @@ describe('summaries honour 划分不变量', () => {
   it('categorical counts + otherCount + nullCount === total', () => {
     const s = summarizeCategorical(['a', 'b', 'c', 'c', null, 7], ['a', 'b']);
     expect(s.counts).toEqual([1, 1]);
-    expect(s.otherCount).toBe(3); // 'c'×2, 7
+    expect(s.otherCount).toBe(3);
     expect(s.nullCount).toBe(1);
   });
 

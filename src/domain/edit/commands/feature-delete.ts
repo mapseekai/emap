@@ -1,9 +1,11 @@
 import type { EditCommand } from '../edit-command';
-import type { FeatureShape, MapshaperLayer } from '../../../shared/types/mapshaper-types';
+import type {
+  DataTableRow,
+  FeatureShape,
+  MapshaperLayer,
+} from '../../../shared/types/mapshaper-types';
 import type { TopologySource } from '../../source/source';
-import type { FeatureRef } from '../../../engine/map/types';
-import type { Selection, SelectionDiff, SelectionSnapshot } from '../../../engine/map/selection';
-import { markShapeCountChanged, SelectionDiffTracker } from './_shared';
+import { markShapeCountChanged, WithSelectionCommand, type SelectionEditOptions } from './_shared';
 
 export interface FeatureDeleteCommandOptions {
   /** The layer object that owns the feature. */
@@ -38,14 +40,16 @@ export interface FeatureDeleteCommandOptions {
  */
 export class FeatureDeleteCommand implements EditCommand {
   readonly label = 'Delete feature';
-  private readonly opts: FeatureDeleteCommandOptions;
+  private readonly opts: Omit<FeatureDeleteCommandOptions, 'record'>;
+  private readonly deletedRecord: DeletedRecordSlot | undefined;
 
-  constructor(opts: FeatureDeleteCommandOptions) {
-    this.opts = {
-      ...opts,
-      shape: cloneFeatureShape(opts.shape),
-      record: opts.record ? { ...opts.record } : opts.record,
-    };
+  constructor({ record, ...opts }: FeatureDeleteCommandOptions) {
+    this.opts = { ...opts, shape: cloneFeatureShape(opts.shape) };
+    this.deletedRecord = snapshotRecordSlot(
+      opts.layer.data?.getRecords?.(),
+      opts.featureId,
+      record,
+    );
   }
 
   do(): void {
@@ -58,11 +62,15 @@ export class FeatureDeleteCommand implements EditCommand {
   }
 
   undo(): void {
-    const { layer, featureId, shape, record } = this.opts;
+    const { layer, featureId, shape } = this.opts;
     if (!layer.shapes) layer.shapes = [];
-    layer.shapes.splice(featureId, 0, shape);
-    const records: Array<Record<string, unknown> | null> | undefined = layer.data?.getRecords?.();
-    records?.splice(featureId, 0, record);
+    layer.shapes.splice(featureId, 0, cloneFeatureShape(shape));
+    const records: DataTableRow[] | undefined = layer.data?.getRecords?.();
+    if (records && this.deletedRecord) {
+      const { value } = this.deletedRecord;
+      records.splice(featureId, 0, value === rowHole ? undefined : cloneRecord(value));
+      if (value === rowHole) Reflect.deleteProperty(records, featureId);
+    }
     markShapeCountChanged(this.opts.source);
   }
 }
@@ -70,6 +78,37 @@ export class FeatureDeleteCommand implements EditCommand {
 function cloneFeatureShape(shape: FeatureShape | null): FeatureShape | null {
   if (!shape) return shape;
   return shape.map((part) => (Array.isArray(part) ? part.slice() : part)) as FeatureShape;
+}
+
+function cloneRecord(record: DataTableRow): DataTableRow {
+  return record ? { ...record } : record;
+}
+
+const rowHole = Symbol('sparse table row');
+
+interface DeletedRecordSlot {
+  id: number;
+  value: DataTableRow | typeof rowHole;
+}
+
+function snapshotRecordSlot(
+  records: readonly DataTableRow[] | undefined,
+  id: number,
+  record: Record<string, unknown> | null,
+): DeletedRecordSlot | undefined {
+  if (!records || id >= records.length) return undefined;
+  if (!Object.hasOwn(records, id)) return { id, value: rowHole };
+  // Older callers use null for a row that may be explicitly undefined.
+  return {
+    id,
+    value: record === null && records[id] === undefined ? undefined : cloneRecord(record),
+  };
+}
+
+function moveRecordSlot(records: DataTableRow[], from: number, to: number): void {
+  if (from === to) return;
+  if (Object.hasOwn(records, from)) records[to] = records[from];
+  else Reflect.deleteProperty(records, to);
 }
 
 export interface BulkFeatureDeleteCommandOptions {
@@ -104,20 +143,24 @@ export interface BulkFeatureDeleteCommandOptions {
  */
 export class BulkFeatureDeleteCommand implements EditCommand {
   readonly label: string;
-  private readonly sortedSnapshots: BulkFeatureDeleteCommandOptions['snapshots'];
-  private readonly deletedIds: ReadonlySet<number>;
+  private readonly sortedSnapshots: Array<{ id: number; shape: FeatureShape | null }> = [];
+  private readonly deletedRecords: DeletedRecordSlot[] = [];
+  private readonly deletedIds = new Set<number>();
 
   constructor(private readonly opts: BulkFeatureDeleteCommandOptions) {
     this.label = `Delete ${opts.snapshots.length} feature${opts.snapshots.length === 1 ? '' : 's'}`;
-    this.sortedSnapshots = [...opts.snapshots].sort((a, b) => a.id - b.id);
-    const deletedIds = new Set<number>();
-    for (const snapshot of this.sortedSnapshots) deletedIds.add(snapshot.id);
-    this.deletedIds = deletedIds;
+    const records = opts.layer.data?.getRecords?.();
+    for (const { id, shape, record } of opts.snapshots.slice().sort((a, b) => a.id - b.id)) {
+      this.sortedSnapshots.push({ id, shape: cloneFeatureShape(shape) });
+      this.deletedIds.add(id);
+      const slot = snapshotRecordSlot(records, id, record);
+      if (slot) this.deletedRecords.push(slot);
+    }
   }
 
   do(): void {
-    const { layer, snapshots } = this.opts;
-    if (!layer.shapes || snapshots.length === 0) return;
+    const { layer } = this.opts;
+    if (!layer.shapes || this.sortedSnapshots.length === 0) return;
 
     const del = this.deletedIds;
 
@@ -131,11 +174,11 @@ export class BulkFeatureDeleteCommand implements EditCommand {
     }
     layer.shapes = newShapes;
 
-    const records = layer.data?.getRecords?.();
+    const records: DataTableRow[] | undefined = layer.data?.getRecords?.();
     if (records) {
       let rdst = 0;
       for (let i = 0; i < records.length; i++) {
-        if (!del.has(i)) records[rdst++] = records[i];
+        if (!del.has(i)) moveRecordSlot(records, i, rdst++);
       }
       records.length = rdst;
     }
@@ -155,7 +198,7 @@ export class BulkFeatureDeleteCommand implements EditCommand {
     for (let dst = shapes.length - 1; dst >= 0; dst--) {
       const snapshot = snapshots[snapshotIndex];
       if (snapshot && snapshot.id === dst) {
-        shapes[dst] = snapshot.shape;
+        shapes[dst] = cloneFeatureShape(snapshot.shape);
         snapshotIndex--;
       } else {
         shapes[dst] = shapes[shapeSource--];
@@ -163,66 +206,36 @@ export class BulkFeatureDeleteCommand implements EditCommand {
     }
     layer.shapes = shapes;
 
-    const records: Array<Record<string, unknown> | null> | undefined = layer.data?.getRecords?.();
-    if (!records) {
-      markShapeCountChanged(this.opts.source);
-      return;
-    }
-    const compactedRecordCount = records.length;
-    records.length = compactedRecordCount + snapshots.length;
-    let recordSource = compactedRecordCount - 1;
-    snapshotIndex = snapshots.length - 1;
-    for (let dst = records.length - 1; dst >= 0; dst--) {
-      const snapshot = snapshots[snapshotIndex];
-      if (snapshot && snapshot.id === dst) {
-        records[dst] = snapshot.record;
-        snapshotIndex--;
-      } else {
-        records[dst] = records[recordSource--];
+    const records: DataTableRow[] | undefined = layer.data?.getRecords?.();
+    if (records && this.deletedRecords.length > 0) {
+      let recordSource = records.length - 1;
+      let recordIndex = this.deletedRecords.length - 1;
+      records.length += this.deletedRecords.length;
+      for (let dst = records.length - 1; dst >= 0; dst--) {
+        const snapshot = this.deletedRecords[recordIndex];
+        if (snapshot && snapshot.id === dst) {
+          if (snapshot.value === rowHole) Reflect.deleteProperty(records, dst);
+          else records[dst] = cloneRecord(snapshot.value);
+          recordIndex--;
+        } else {
+          moveRecordSlot(records, recordSource--, dst);
+        }
       }
     }
     markShapeCountChanged(this.opts.source);
   }
 }
 
-export interface FeatureDeleteWithSelectionCommandOptions extends FeatureDeleteCommandOptions {
-  source: TopologySource;
-  selection: Selection;
-  beforeSelection: SelectionSnapshot;
-  afterSelection: FeatureRef[];
-  publishSelection: (diff: SelectionDiff) => void;
+export interface FeatureDeleteWithSelectionCommandOptions
+  extends FeatureDeleteCommandOptions,
+    SelectionEditOptions {
   label: string;
 }
 
-/**
- * Source-aware wrapper around {@link FeatureDeleteCommand} for op-driven
- * deletions (e.g. `deletePart` removing a feature's last part). Adds the
- * selection snapshot/remap and publish contract (`data` + one selection diff)
- * around the inner command. Cache invalidation / render / history events stay
- * with the runner.
- */
-export class FeatureDeleteWithSelectionCommand implements EditCommand {
-  readonly label: string;
-  private readonly inner: FeatureDeleteCommand;
-  private readonly _selectionTracker: SelectionDiffTracker;
-
+export class FeatureDeleteWithSelectionCommand extends WithSelectionCommand {
   constructor(opts: FeatureDeleteWithSelectionCommandOptions) {
-    this.inner = new FeatureDeleteCommand(opts);
-    this.label = opts.label;
-    this._selectionTracker = new SelectionDiffTracker(opts);
-  }
-
-  do(): void {
-    this.inner.do();
-    this._selectionTracker.applyAfter();
-  }
-
-  undo(): void {
-    this.inner.undo();
-    this._selectionTracker.restoreBefore();
-  }
-
-  publish(): void {
-    this._selectionTracker.publish('edit');
+    super(new FeatureDeleteCommand(opts), opts.label, opts, () => {
+      opts.source.fire?.('data', { reason: 'edit' });
+    });
   }
 }

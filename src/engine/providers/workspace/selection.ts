@@ -10,7 +10,6 @@ interface Dependencies {
   signals: RenderSignals;
 }
 
-/** selection implementation, wired through explicit service dependencies. */
 export class SelectionServiceImpl {
   public setHighlightedFeatures(
     features: Array<QueriedFeature | FeatureRef>,

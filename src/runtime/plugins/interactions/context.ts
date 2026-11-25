@@ -13,7 +13,6 @@ import type { SplitFeatureHandler } from '../../../engine/core/handlers/split-fe
 import type { TransformFeatureHandler } from '../../../engine/core/handlers/transform-feature';
 import type { VertexEditHandler } from '../../../engine/core/handlers/vertex-edit';
 
-/** Native Cordis service contracts; no emap-specific service container. */
 declare module 'cordis' {
   interface Context {
     dragPan: Pick<DragPanHandler, keyof DragPanHandler>;

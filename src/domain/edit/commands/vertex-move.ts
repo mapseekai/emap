@@ -38,10 +38,6 @@ export interface VertexMoveCommandOptions {
 export class VertexMoveCommand implements EditCommand {
   readonly label = 'Move vertex';
 
-  /**
-   * Wall-clock at construction time; refreshed by `merge()`. Used by
-   * `mergeable()` to bound coalescence to a short interactive window.
-   */
   private _mergeAt = Date.now();
 
   constructor(private readonly opts: VertexMoveCommandOptions) {}
@@ -71,9 +67,6 @@ export class VertexMoveCommand implements EditCommand {
 
   merge(next: EditCommand): void {
     if (!(next instanceof VertexMoveCommand)) return;
-    // Keep our `from` (oldest pre-drag snapshot); adopt the newest `to`.
-    // `do/undo` continue to work because they use the post-merge values:
-    // undo snaps to the original `from`, do snaps to the updated `to`.
     this.opts.to = next.opts.to;
     this._mergeAt = Date.now();
   }

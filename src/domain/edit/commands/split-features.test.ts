@@ -22,7 +22,6 @@ function makeArcs() {
       yy = newYy;
     },
   };
-  // Focused fixture: the command only exercises these ArcCollection members.
   const arcCollection = arcs as unknown as ArcCollection;
   return { arcs, arcCollection, state: () => ({ nn, xx, yy }) };
 }
@@ -72,7 +71,6 @@ function makeFixture(options: { records?: Record<string, unknown>[]; noTable?: b
     shapes: [[[0]], [[0]]],
     ...(options.noTable ? {} : { data: { getRecords: () => records } }),
   };
-  // Focused fixture omits unrelated mapshaper layer members.
   const mapshaperLayer = layer as unknown as MapshaperLayer;
   const source = {
     getArcs: () => arcCollection,
@@ -80,7 +78,6 @@ function makeFixture(options: { records?: Record<string, unknown>[]; noTable?: b
     markDisplayArcsDirty: vi.fn(),
     fire: vi.fn(),
   };
-  // Focused fixture omits unrelated source capabilities.
   const topologySource = source as unknown as TopologySource;
   const selection = new Selection();
   selection.apply([{ ...BEFORE_REF }], 'replace');

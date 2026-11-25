@@ -77,7 +77,6 @@ export interface CapabilityRegistryContract {
   dispose(): void;
 }
 
-/** Native Cordis service contracts; no emap-specific service container. */
 declare module 'cordis' {
   interface Context {
     capabilities: CapabilityRegistryContract;

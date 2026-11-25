@@ -135,8 +135,6 @@ async function load(bytes, filename, sourceCrs) {
     const source = new TopologySource('gpkg', { formats: map.formats });
     await source.setData({ filename, content: new Uint8Array(bytes) });
     if (run !== generation || abort.signal.aborted) return;
-    // Validate under a temporary id so the current map stays visible while a
-    // missing/invalid CRS is supplied. Registration retains the example's gpkg id.
     const preflight = await map.preflightSource({ id: `gpkg-check-${run}`, source, sourceCrs });
     if (run !== generation || abort.signal.aborted) return;
     if (preflight.status === 'needs-input') {

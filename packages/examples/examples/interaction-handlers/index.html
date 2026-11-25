@@ -60,7 +60,6 @@ const togglePan = document.getElementById('toggle-pan');
 const toggleZoom = document.getElementById('toggle-zoom');
 const toggleShift = document.getElementById('toggle-shift');
 function refreshStatus() {
-    // isEnabled() reads the live handler state — no private access.
     status.textContent =
         `dragPan: ${map.dragPan.isEnabled() ? '启用' : '禁用'} · ` +
             `scrollZoom: ${map.scrollZoom.isEnabled() ? '启用' : '禁用'} · ` +
@@ -75,10 +74,6 @@ toggleZoom.addEventListener('change', () => {
     refreshStatus();
 });
 toggleShift.addEventListener('change', () => {
-    // setOptions is part of the unified Handler contract. NOTE: in this
-    // Phase-1 release skipShiftDrag is fixed at construction in the
-    // underlying primitive — setOptions stores it (getOptions reflects it)
-    // but it takes runtime effect from a later phase's arbitration layer.
     map.dragPan.setOptions({ skipShiftDrag: toggleShift.checked });
     refreshStatus();
 });
@@ -107,7 +102,6 @@ document.getElementById('file-input').addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);

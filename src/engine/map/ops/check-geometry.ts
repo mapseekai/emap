@@ -1,14 +1,3 @@
-// checkGeometry — read-only topology validation pass over a source's
-// arcs via `MapshaperAdapter.findSegmentIntersections`. Reports
-// self-intersection count and a sample of intersection points; does NOT
-// mutate the dataset or push to history.
-//
-// Returns `OpResult<GeometryCheckReport>` — the outer `ok` reflects
-// whether the *check itself* could run; the inner `value.ok` is the
-// "no intersections found" flag. Lighter than `cleanLayer` (heavy +
-// destructive) and complementary to `rebuildTopology` (which fixes
-// what this command finds).
-
 import { Err, okValue, type OpResult } from '../op-result';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { CheckGeometryOptions, GeometryCheckReport } from '../types';

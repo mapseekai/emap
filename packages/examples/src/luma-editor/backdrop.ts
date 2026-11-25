@@ -2,10 +2,6 @@ import { AffineTransform } from '../../../../src/domain/geo/transform';
 import type { GpuRenderer } from '../../../../src/integrations/luma/gpu-renderer';
 import type { Rect } from '../../../../src/integrations/luma/types';
 
-/** Cache the completed base map, not the edit overlay. Original handles and preview
- * segments are drawn afresh through luma every frame, including while a Worker
- * is rebuilding a complex polygon. No blocking pixel readbacks on pointermove.
- */
 export class EditorBackdrop {
   private image: ImageBitmap | null = null;
   private bounds: Rect = [0, 0, 1, 1];
@@ -43,7 +39,6 @@ export class EditorBackdrop {
       this.stats.overlayFrames++;
       return performance.now() - start;
     }
-    // Keep normal rendering if a browser cannot capture this source.
     if (!ready || this.pending === key || this.failed === key) return base(overlay);
     const epoch = ++this.epoch;
     this.pending = key;
@@ -92,7 +87,6 @@ export class EditorBackdrop {
           this.invalidate();
         }
       });
-    // Capture the base before drawing the overlay, so old handles never leave ghosts.
     return ms + base(overlay);
   }
   private drop(): void {

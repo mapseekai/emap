@@ -107,7 +107,6 @@ describe.skipIf(process.env.DUCKDB_WASM_INTEGRATION !== '1')(
             expect(scalar('SELECT sum(value)::INT AS value FROM retained')).toBe(41);
           }
         }
-        // Compare the installed engine's error state with and without EMap cleanup.
         const control = db.connect();
         control.query('BEGIN TRANSACTION');
         control.useUnsafe((bindings, id) => {

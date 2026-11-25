@@ -2,8 +2,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { StatusControl } from './status-control';
 
-/** Minimal Emap stub: on/off registry + getCRS (the exact surface the
- * thin-shell StatusControl now consumes — no raw canvas access). */
 function stubMap(crs = 'EPSG:4326') {
   const listeners: Record<string, Function[]> = {};
   return {

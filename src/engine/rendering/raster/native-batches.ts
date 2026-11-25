@@ -14,10 +14,6 @@ const union = (a: RasterWindow, b: RasterWindow): RasterWindow => [
   Math.max(a[3], b[3]),
 ];
 
-/** Select a small complete rectangle with the largest avoided physical-block
- * footprint. COGs usually favor 2x2 tiles; strips favor a single row. Never read
- * across absent/cached tiles, mix levels, or change individual texture identities.
- * At most four tiles / 8 MiB output, with bounded candidate lookahead. */
 export function planNativeRasterBatch(
   candidates: readonly NativeRasterTile[],
 ): NativeRasterBatch | null {
@@ -69,8 +65,6 @@ export function planNativeRasterBatch(
       } catch {
         continue;
       }
-      // Equal savings: take an edge-aligned rectangle so a center-first batch
-      // does not split the remaining work into two separately decoded fringes.
       const edge =
         Number(envelope[0] === extent[0] || envelope[2] === extent[2]) +
         Number(envelope[1] === extent[1] || envelope[3] === extent[3]);

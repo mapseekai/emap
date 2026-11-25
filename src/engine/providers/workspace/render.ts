@@ -8,6 +8,7 @@ import { AffineTransform } from '../../../domain/geo/transform';
 import type { PointLodPick } from '../../map/feature-query';
 import { renderLayers } from '../../map/layer-renderer';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
+import { planCanvasDirtyRegion, type CanvasDirtyRegion } from '../../rendering/canvas-dirty-region';
 import { EditOverlayRenderer } from '../../rendering/edit-overlay-renderer';
 import { type EditPainter } from '../../rendering/painter';
 import { pointLodForPainter } from '../../rendering/point-lod';
@@ -53,7 +54,6 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_viewport'>;
 }
 
-/** render implementation, wired through explicit service dependencies. */
 export class CanvasRenderService {
   private _disposed = false;
   get backend() {
@@ -61,6 +61,7 @@ export class CanvasRenderService {
   }
   private _labels: BoundLabelManager | null = null;
   private _initialLabelsQueued = false;
+  private _initialRenderRequested = false;
   private _icons: PointIconImages | null = null;
   private readonly _passes = new Map<RenderPass, RenderPassStage>();
   private _sourceOrder: string[] = [];
@@ -163,7 +164,6 @@ export class CanvasRenderService {
   _pendingRender = 0;
 
   private _dirtyBounds: readonly [number, number, number, number] | null = null;
-  private _dirtyQueryBounds: readonly number[] | null = null;
 
   _rafId = 0;
 
@@ -183,8 +183,6 @@ export class CanvasRenderService {
 
   _ensureNavSnapshot(): void {
     if (this._navSnapshotTransform) return;
-    // A new gesture may overtake the previous gesture's queued settle redraw.
-    // Its reference is the pixels we actually painted, not the current camera.
     const t = this._paintedTransform ?? this.deps.view._viewport.transform;
     this._painter?.cancelFrame?.();
     this._navSnapshotTransform = { mx: t.mx, my: t.my, bx: t.bx, by: t.by };
@@ -216,7 +214,6 @@ export class CanvasRenderService {
     }
     this._painter?.setInteracting?.(false);
     this._scheduler.notifyInteractionEnd(hasPendingNav);
-    // Adaptive navigation can finish without a queued redraw for the final label layout.
     if (refreshLabels || this._painter?.frameComplete === false)
       this._scheduleRender('redraw', undefined, true);
     this.deps.events.fire('interactionend');
@@ -238,7 +235,7 @@ export class CanvasRenderService {
     settleRedraw = false,
     dirtyBounds?: readonly [number, number, number, number],
   ): void {
-    if (this.deps.document._removed || this.deps.signal.aborted) return;
+    if (this._disposed || this.deps.document._removed || this.deps.signal.aborted) return;
     this._dirtyBounds =
       dirtyBounds &&
       !this._pendingRender &&
@@ -283,7 +280,6 @@ export class CanvasRenderService {
       !this._initialLabelsQueued
     ) {
       this._initialLabelsQueued = true;
-      // Layer/source updates and fit-to-view can share a turn. Prepare the resulting view before paint.
       queueMicrotask(() => {
         this._initialLabelsQueued = false;
         if (
@@ -305,13 +301,12 @@ export class CanvasRenderService {
 
   private _schedulePreparedRender(): void {
     if (this._disposed) return;
-    // The pending settle redraw consumes geometry, icons and labels prepared mid-gesture.
     if (this._navSnapshotTransform && this._scheduler.fastActive) return;
     this._scheduleRender();
   }
 
   _scheduleOverlayRender(): void {
-    if (this.deps.document._removed || this.deps.signal.aborted) return;
+    if (this._disposed || this.deps.document._removed || this.deps.signal.aborted) return;
     this._overlayPending = true;
     if (this._rafId === 0) {
       this._rafId = requestAnimationFrame(() => this._doRender());
@@ -320,6 +315,7 @@ export class CanvasRenderService {
 
   _doRender(): void {
     this._rafId = 0;
+    if (this._disposed || this.deps.signal.aborted) return;
     if (this._pendingRender > 0) {
       this._pendingRender = 0;
       const req: RenderRequest = { action: this._pendingAction };
@@ -333,7 +329,8 @@ export class CanvasRenderService {
   }
 
   public render(req?: RenderRequest): void {
-    this._scheduler.schedule(req ?? { action: 'redraw' });
+    if (this._disposed || this.deps.signal.aborted) return;
+    this._scheduler?.schedule(req ?? { action: 'redraw' });
   }
 
   private _frameStarted = 0;
@@ -363,7 +360,6 @@ export class CanvasRenderService {
       } else this._paintedTransform = null;
       return;
     }
-    // A full frame replaces the bitmap that all subsequent fast-nav gestures transform.
     const { mx, my, bx, by } = this.deps.view._viewport.transform;
     this._paintedTransform = { mx, my, bx, by };
     if (this._navSnapshotTransform) this._navSnapshotTransform = this._paintedTransform;
@@ -399,7 +395,7 @@ export class CanvasRenderService {
   }
   private _deletionRegion(
     bounds: readonly [number, number, number, number] | null,
-  ): [number, number, number, number] | null {
+  ): CanvasDirtyRegion | null {
     const view = this.deps.view._viewport;
     const painted = this._paintedTransform;
     const transform = view.transform;
@@ -414,54 +410,20 @@ export class CanvasRenderService {
       !painted ||
       view.screenPathFiltering ||
       (view.geometryLodTolerance ?? 0) > 0 ||
-      ['mx', 'my', 'bx', 'by'].some(
-        (key) => Reflect.get(transform, key) !== Reflect.get(painted, key),
-      )
+      transform.mx !== painted.mx ||
+      transform.my !== painted.my ||
+      transform.bx !== painted.bx ||
+      transform.by !== painted.by
     )
       return null;
-    let padding = 2;
-    for (const layer of this.deps.layers._getEffectiveLayers()) {
-      if (layer.layout?.visibility === 'none') continue;
-      if (
-        layer.label ||
-        layer.filter ||
-        layer.styleSource ||
-        Object.values(layer.paint ?? {}).some((value) => typeof value === 'object')
-      )
-        return null;
-      // Global stroke/opaque-point batch boundaries can move far beyond the deleted bounds.
-      if (layer.type !== 'circle') {
-        if (layer.type !== 'fill' || layer.paint?.['line-width'] !== 0) return null;
-      } else {
-        const color = layer.paint?.['circle-color'];
-        const translucent =
-          typeof color === 'string' &&
-          ((/^#[\da-f]{8}$/i.test(color) && color.slice(-2).toLowerCase() !== 'ff') ||
-            /^rgba\([^()]+,\s*(?:0(?:\.\d+)?|\.\d+)\s*\)$/i.test(color));
-        if (layer.icon || layer.pointLod || layer.paint?.['circle-fill'] === false || !translucent)
-          return null;
-        const radius = layer.paint?.['circle-radius'] ?? 4;
-        if (!Number.isFinite(radius) || radius < 0) return null;
-        padding = Math.max(padding, radius + 2);
-      }
-    }
-    const ratio = window.devicePixelRatio || 1;
-    const [ax, ay] = transform.project(bounds[0], bounds[1]);
-    const [bx, by] = transform.project(bounds[2], bounds[3]);
-    const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - padding) * ratio));
-    const y0 = Math.max(0, Math.floor((Math.min(ay, by) - padding) * ratio));
-    const x1 = Math.min(this._canvas.width, Math.ceil((Math.max(ax, bx) + padding) * ratio));
-    const y1 = Math.min(this._canvas.height, Math.ceil((Math.max(ay, by) + padding) * ratio));
-    if (x1 <= x0 || y1 <= y0) return null;
-    const first = transform.unproject(x0 / ratio - padding, y0 / ratio - padding);
-    const last = transform.unproject(x1 / ratio + padding, y1 / ratio + padding);
-    this._dirtyQueryBounds = [
-      Math.min(first[0], last[0]),
-      Math.min(first[1], last[1]),
-      Math.max(first[0], last[0]),
-      Math.max(first[1], last[1]),
-    ];
-    return [x0, y0, x1 - x0, y1 - y0];
+    return planCanvasDirtyRegion({
+      bounds,
+      transform,
+      layers: this.deps.layers._getEffectiveLayers(),
+      pixelRatio: window.devicePixelRatio || 1,
+      canvasWidth: this._canvas.width,
+      canvasHeight: this._canvas.height,
+    });
   }
 
   _renderImpl(): void {
@@ -503,21 +465,20 @@ export class CanvasRenderService {
     this._dirtyBounds = null;
     this._painter.setTransform(transform);
 
-    if (region) this._painter.clearRegion!(region);
+    if (region) this._painter.clearRegion!(region.clipRect);
     else this._painter.clear();
 
     const lineScale = this.deps.view._viewport.getLineScale();
     const pixelSize = 1 / Math.abs(transform.mx);
     try {
       this._renderPasses('before-layers');
-      this._renderLayers(pixelSize, lineScale);
+      this._renderLayers(pixelSize, lineScale, undefined, undefined, region?.queryBounds);
       this._painter.setLayerContext?.(null);
       this._renderPasses('after-layers');
       this._renderBoundLabels();
     } finally {
       this._painter.setLayerContext?.(null);
       this._painter.finishFrame?.();
-      this._dirtyQueryBounds = null;
     }
     this._renderEditOverlay();
   }
@@ -580,8 +541,6 @@ export class CanvasRenderService {
       this._paintedTransform = { mx, my, bx, by };
       if (this._navSnapshotTransform) this._navSnapshotTransform = this._paintedTransform;
     } else {
-      // Keep the full-size last frame for the rest of this gesture, just as Canvas does.
-      // Settling or an explicit content/size invalidation supplies the next full frame.
       this._canvas.style.transformOrigin = 'top left';
       this._canvas.style.transform = `translate(${delta.tx}px,${delta.ty}px) scale(${delta.sx},${delta.sy})`;
     }
@@ -599,6 +558,7 @@ export class CanvasRenderService {
     lineScale: number,
     selectedLayers?: readonly ReturnType<LayerServiceImpl['_getEffectiveLayers']>[number][],
     retainLayerIds?: ReadonlySet<string>,
+    queryBounds?: CanvasDirtyRegion['queryBounds'],
   ): void {
     if (
       selectedLayers === undefined &&
@@ -615,7 +575,8 @@ export class CanvasRenderService {
         painter: this._painter,
       };
       for (const block of sourceRenderBlocks(all, this._passes, this._sourceOrder)) {
-        if ('layers' in block) this._renderLayers(pixelSize, lineScale, block.layers, retain);
+        if ('layers' in block)
+          this._renderLayers(pixelSize, lineScale, block.layers, retain, queryBounds);
         else this._renderPass(block.pass, frame);
       }
       return;
@@ -634,11 +595,8 @@ export class CanvasRenderService {
           this.deps.document.layers.resolve(sourceId, sourceLayerName),
         getLayerArcIds: (sourceId, ml, arcs) => this.deps.cache._getLayerArcIds(sourceId, ml, arcs),
         getRenderCandidates: (sourceId, ml, bounds) =>
-          this.deps.cache._featureQuery?.getRenderCandidates(
-            sourceId,
-            ml,
-            this._dirtyQueryBounds ?? bounds,
-          ) ?? null,
+          this.deps.cache._featureQuery?.getRenderCandidates(sourceId, ml, queryBounds ?? bounds) ??
+          null,
       },
       pixelSize,
       lineScale,
@@ -733,7 +691,7 @@ export class CanvasRenderService {
     this._painter = await this._createPainter(this._canvas, 'main');
     this._painter.setFrameCallback?.(
       (transform) => {
-        if (this._disposed || this.deps.signal.aborted) return;
+        if (!this._scheduler || this._disposed || this.deps.signal.aborted) return;
         this._clearFastTransform();
         const { mx, my, bx, by } = transform;
         this._paintedTransform = { mx, my, bx, by };
@@ -765,6 +723,10 @@ export class CanvasRenderService {
       getSnapshot: () => this._captureRenderSnapshot(),
     });
     this._updateSize();
+    if (this._initialRenderRequested) {
+      this._initialRenderRequested = false;
+      this._scheduleRender();
+    }
   }
   private async _createPainter(
     canvas: HTMLCanvasElement,
@@ -776,8 +738,13 @@ export class CanvasRenderService {
         role,
         signal,
         invalidate: (reason) => {
+          if (this._disposed || signal.aborted) return;
+          if (!this._scheduler) {
+            this._initialRenderRequested = true;
+            return;
+          }
           if (role === 'main' && reason === 'geometry') this._schedulePreparedRender();
-          else if (!this._disposed) this._scheduleRender();
+          else this._scheduleRender();
         },
         report: (error) => {
           if (!this._disposed) this.deps.events.fire('error', { error });
@@ -841,6 +808,7 @@ export class CanvasRenderService {
       return;
     }
     this._disposed = true;
+    this._initialRenderRequested = false;
     this._frameCurrent = () => false;
     this._paintedTransform = null;
     this._icons?.dispose();

@@ -2,7 +2,6 @@ import type { EventDispatcher } from '../../core/events';
 import type { AffineDelta, RenderAction } from '../../map/types';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 
-/** A render invalidation port: data services never depend on a renderer implementation. */
 export class RenderSignals {
   constructor(
     private readonly events: EventDispatcher,

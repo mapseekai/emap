@@ -28,7 +28,6 @@ export async function createPolygonDrawing() {
       ops,
       pushCommand: (command) => host._history.push(command),
       fire: events.fire.bind(events),
-      // Keep the close threshold in pixels separate from the small XY fixture.
       project: (x, y) => [x * 100, y * 100],
       unproject: (x, y) => [x / 100, y / 100],
     }),

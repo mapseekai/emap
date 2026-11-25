@@ -3,6 +3,7 @@ import '../../runtime/plugins/raster/plugin';
 import { pluginSignal } from '../../runtime/context/cancellation';
 import { RasterError } from '../../domain/raster/policy';
 import type { RasterMetadata, RasterStyle, RasterReference } from '../../domain/raster/types';
+import { createAbortScope } from '../../shared/abort-scope';
 import { openGeoTIFF, openGeoTIFFHandle, type OpenGeoTIFFOptions } from './source';
 
 export interface GeoTIFFPluginOptions {
@@ -37,8 +38,6 @@ export function geoTIFFPlugin(options: GeoTIFFPluginOptions = {}): Plugin.Object
       const lifetime = pluginSignal(ctx),
         loading = new Set<string>(),
         owned = new WeakSet<RasterMetadata>();
-      // Only currently registered layers own strong references; removed metadata
-      // must remain collectible even while this loader plugin stays mounted.
       const raster = ctx.raster;
       const add = async (
         id: string,
@@ -58,24 +57,22 @@ export function geoTIFFPlugin(options: GeoTIFFPluginOptions = {}): Plugin.Object
             'At most four raster metadata reads may be pending.',
           );
         loading.add(id);
-        const controller = new AbortController();
-        const abort = () => controller.abort(config.signal?.reason ?? lifetime.reason);
-        lifetime.addEventListener('abort', abort, { once: true });
-        config.signal?.addEventListener('abort', abort, { once: true });
+        const scope = createAbortScope([lifetime, config.signal]);
         try {
+          scope.signal.throwIfAborted();
           const openOptions = {
             workerRuntime:
               options.workerUrl || config.workerUrl ? undefined : ctx.get('options')?.workerRuntime,
             ...options,
             ...config,
-            signal: controller.signal,
+            signal: scope.signal,
           };
           const source =
             'getFile' in input
               ? await openGeoTIFFHandle(input, openOptions)
               : await openGeoTIFF(input, openOptions);
           try {
-            controller.signal.throwIfAborted();
+            scope.signal.throwIfAborted();
             raster.addSource(id, source, config.style);
           } catch (error) {
             source.dispose();
@@ -85,8 +82,7 @@ export function geoTIFFPlugin(options: GeoTIFFPluginOptions = {}): Plugin.Object
           return source.metadata;
         } finally {
           loading.delete(id);
-          lifetime.removeEventListener('abort', abort);
-          config.signal?.removeEventListener('abort', abort);
+          scope.dispose();
         }
       };
       ctx.effect(function* () {

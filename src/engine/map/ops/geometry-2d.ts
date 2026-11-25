@@ -1,13 +1,24 @@
 import type { AppendedArc, MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import Flatbush from 'flatbush';
+import { Bounds } from '../../../domain/geo/bounds';
 import type { MapshaperDataset, PathShape } from '../../../shared/types/mapshaper-types';
 import { SplitGeometryValidationError } from './split-selected-error';
 
 const EPSILON = Number.EPSILON * 1024;
-/** Tolerance shared by reshape contact tests and conservative planner bounds. */
 export const CONTACT_EPSILON = EPSILON;
 
 export type Coordinate = readonly [number, number];
+
+export function coordinateBounds(coordinates: readonly Coordinate[]): Bounds {
+  const bounds = new Bounds();
+  for (const [x, y] of coordinates) bounds.mergePoint(x, y);
+  return bounds;
+}
+
+export function coordinateScale(coordinates: readonly Coordinate[]): number {
+  const bounds = coordinateBounds(coordinates);
+  return Math.max(1, bounds.width, bounds.height);
+}
 
 export function coordinateKey([x, y]: Coordinate): string {
   return `${x},${y}`;
@@ -76,23 +87,33 @@ export function normalizeConsecutiveCoordinates(coordinates: readonly Coordinate
   );
 }
 
+export function pathCoordinates(
+  path: readonly number[],
+  arcs: NonNullable<MapshaperDataset['arcs']>,
+): Coordinate[] {
+  const points: Coordinate[] = [];
+  for (const id of path) {
+    const iterator = arcs.getArcIter(unsignedArcId(id));
+    const arc: Coordinate[] = [];
+    while (iterator.hasNext()) arc.push([iterator.x, iterator.y]);
+    if (id < 0) arc.reverse();
+    for (let index = points.length === 0 ? 0 : 1; index < arc.length; index++) {
+      points.push(arc[index]!);
+    }
+  }
+  return points;
+}
+
 export function shapeSegments(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
 ): Array<[Coordinate, Coordinate]> {
   const segments: Array<[Coordinate, Coordinate]> = [];
   for (const part of shape) {
-    const points: Coordinate[] = [];
-    for (const id of part) {
-      const iterator = arcs.getArcIter(unsignedArcId(id));
-      const arc: Coordinate[] = [];
-      while (iterator.hasNext()) arc.push([iterator.x, iterator.y]);
-      if (id < 0) arc.reverse();
-      if (!points.length) points.push(...arc);
-      else points.push(...arc.slice(1));
-    }
-    for (let index = 1; index < points.length; index++)
+    const points = pathCoordinates(part, arcs);
+    for (let index = 1; index < points.length; index++) {
       segments.push([points[index - 1]!, points[index]!]);
+    }
   }
   return segments;
 }
@@ -129,14 +150,6 @@ export function segmentsConflict(
 
 export type SegmentPair = readonly [Coordinate, Coordinate];
 
-/**
- * Flatbush broad-phase over segment AABBs replacing the O(S²) all-pairs
- * `segmentsConflict` scans. Boxes are padded by an EPSILON-scaled segment
- * extent so the exact predicate's parameter slack (t/u ∈ [-ε, 1+ε]) and its
- * absolute containment pad can never fire between segments whose padded boxes
- * do not overlap — filtering is false-negative free and `segmentsConflict`
- * remains the exact final test.
- */
 export class SegmentConflictIndex {
   private readonly _segments: SegmentPair[] = [];
   private readonly _ringOf: number[] = [];
@@ -183,11 +196,6 @@ export class SegmentConflictIndex {
   private readonly _closedRings: boolean;
   private readonly _allowRingTouching: boolean;
 
-  /**
-   * True when any two indexed segments conflict. Adjacent segments of the same
-   * ring (plus the closing pair for closed rings) are exempt, matching the
-   * exemption rules of the former all-pairs loops.
-   */
   hasConflict(): boolean {
     if (!this._index) return false;
     for (let left = 0; left < this._segments.length; left++) {
@@ -232,11 +240,6 @@ export class SegmentConflictIndex {
     return this._ringsCrossAtContact(left, hit, right);
   }
 
-  /**
-   * Vertex-vertex contact: the rings cross at `point` iff their rays
-   * interleave angularly around it; a tangent (non-interleaved) contact is
-   * exempt.
-   */
   private _ringsCrossAtContact(left: number, point: Coordinate, right: number): boolean {
     const [lu, lv] = this._raysAtContact(left, point);
     const [ru, rv] = this._raysAtContact(right, point);
@@ -250,12 +253,10 @@ export class SegmentConflictIndex {
     const span = norm(angle(lv) - base);
     const toRu = norm(angle(ru) - base);
     const toRv = norm(angle(rv) - base);
-    // A ray collinear with one of the left ring's rays grazes — not a cross.
     if (toRu === 0 || toRv === 0 || toRu === span || toRv === span) return false;
     return toRu < span !== toRv < span;
   }
 
-  /** Far endpoints of the two segments of `index`'s ring that meet at `point`. */
   private _raysAtContact(index: number, point: Coordinate): [Coordinate, Coordinate] {
     const position = this._positionOf[index]!;
     const size = this._ringSizeOf[index]!;
@@ -269,7 +270,6 @@ export class SegmentConflictIndex {
     return [ownFar, neighborFar];
   }
 
-  /** True when any query segment conflicts with any indexed segment (no exemptions). */
   conflictsWithAny(segments: ReadonlyArray<SegmentPair>): boolean {
     if (!this._index) return false;
     for (const [a, b] of segments) {
@@ -296,11 +296,6 @@ function coincident(p: Coordinate, q: Coordinate): boolean {
   return p[0] === q[0] && p[1] === q[1];
 }
 
-/**
- * Positive-length overlap test for the collinear branch of
- * `segmentsConflict` (no crossing point): contact shorter than the
- * parameter-scale tolerance is a touch, not a conflict.
- */
 function collinearOverlap(a: Coordinate, b: Coordinate, c: Coordinate, d: Coordinate): boolean {
   const dx = Math.abs(b[0] - a[0]);
   const dy = Math.abs(b[1] - a[1]);
@@ -400,7 +395,6 @@ export function shoelaceArea(ring: readonly Coordinate[]): number {
   );
 }
 
-/** Pack planar coordinates into one appendable arc snapshot (no zz). */
 export function coordinatesToArcSnapshot(points: readonly Coordinate[]): AppendedArc {
   const xx = new Float64Array(points.length);
   const yy = new Float64Array(points.length);

@@ -1,5 +1,3 @@
-// filterIslands — drop tiny disconnected polygon parts (digitisation
-// noise, single-pixel dots, etc.) via mapshaper's `-filter-islands`.
 // Operates on polygon layers; on polylines mapshaper accepts the
 // command but it's typically a no-op.
 

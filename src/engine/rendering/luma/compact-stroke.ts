@@ -3,15 +3,9 @@ import { perspectiveActive } from '../../../domain/geo/perspective-transform';
 import type { GeometryBuffer } from '../../../integrations/luma/types';
 import { PATH_STRIDE } from './path-geometry';
 
-/** Two hi/lo endpoints and two (outer miter xy, inner limit, turn/cap/reversal) records.
- * Only source-anchored affine opaque MSAA paths use this render-only format. */
 export const COMPACT_STROKE_STRIDE = 16;
-/** Lossless only when BOTH high/low endpoint low parts are exactly zero. */
 export const COMPACT_STROKE_XY_STRIDE = 12;
 
-/** Precompute width-independent joins and submit only valid segments. Long paths
- * with little padding retain the shared-neighbor format to avoid a memory penalty.
- * Neither authoritative coordinates nor the source path representation is changed. */
 export function compactStrokeGeometry(g: GeometryBuffer, maxExpansion = 1.125): GeometryBuffer {
   return packCompactStrokes(g, maxExpansion, false)[0];
 }
@@ -107,10 +101,8 @@ function compactParts(
   return separated ? [make(exact, true), make(valid - exact, false)] : [make(valid, xyOnly)];
 }
 
-/** Both packers use the stored Float32 words, not the unquantized Float64 input. */
 function compactJoinWriter(word: (vertex: number, axis: number) => number) {
   const xy = (i: number, axis: number) => word(i, axis) + word(i, axis + 2);
-  // A segment's end and the next segment's start share the same source vertex.
   let joined = -1,
     ax = 0,
     ay = 0,
@@ -168,7 +160,6 @@ function compactJoinWriter(word: (vertex: number, axis: number) => number) {
       data[at + 3] = 0;
       return;
     }
-    // Exact stored backtracks use a whole-segment capsule; near reversals keep their joins.
     if (
       word(prev, 0) === word(next, 0) &&
       word(prev, 1) === word(next, 1) &&
@@ -189,7 +180,6 @@ function compactJoinWriter(word: (vertex: number, axis: number) => number) {
   };
 }
 
-/** Pack already filtered paths without padded neighbors, distances or discarded bounds. */
 export function flatCompactStrokeParts(
   xy: Float64Array,
   offsets: Uint32Array,
@@ -223,7 +213,6 @@ export function flatCompactStrokeParts(
   if (!parts) return undefined;
   const cursors = [0, 0],
     members: number[][] = [[], []];
-  // Global filtered vertex IDs keep the shared-join cache distinct across paths.
   const join = compactJoinWriter(word);
   for (let r = 0; r + 1 < offsets.length; r++) {
     const a = offsets[r],
@@ -277,7 +266,6 @@ export function flatCompactStrokeParts(
   return { parts, inputCount: Math.max(0, capacity - 3) };
 }
 
-/** Cached join directions require a positive uniform screen similarity. */
 export function compactStrokeCompatible(
   view: AffineTransform,
   frame?: readonly [number, number, number, number],

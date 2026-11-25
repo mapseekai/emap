@@ -40,7 +40,6 @@ describe('path snapping geometry', () => {
         callback(id * 2, id * 2 + 1, vertexData.xx, vertexData.yy),
     );
     const arcs = { forEachArcSegment } as unknown as ArcCollection;
-    // Reversed x axis verifies bbox normalization; scaling distinguishes world and pixel distance.
     const map = {
       project: vi.fn((x: number, y: number): [number, number] => [100 - 2 * x, 200 + 2 * y]),
       unproject: vi.fn((x: number, y: number): [number, number] => [(100 - x) / 2, (y - 200) / 2]),

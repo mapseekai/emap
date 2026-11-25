@@ -1,7 +1,3 @@
-// style-expression — MapLibre 静态表达式子集求值器（纯函数、无 eval）。
-// 支持原子：get / match / step / interpolate(linear) / == != < <= > >= / ! / all / any。
-// 编译期结构校验（非法即抛 StyleExpressionError），运行期零分配闭包。
-
 /** MapLibre-style expression array accepted by supported dynamic paint properties. */
 export type StyleExpression = readonly unknown[];
 export type CompiledExpression = (record: Record<string, unknown> | null | undefined) => unknown;
@@ -10,7 +6,6 @@ export class StyleExpressionError extends Error {
   override readonly name = 'StyleExpressionError';
 }
 
-/** 颜色插值 t 的量化级数（spec §4.2 桶基数策略，默认 256）。 */
 const INTERPOLATE_LEVELS = 256;
 
 export function isStyleExpression(value: unknown): value is StyleExpression {
@@ -115,7 +110,6 @@ function compileNode(node: unknown, path: string): Node {
       };
     }
     case 'step': {
-      // step args = [input, out0, (stop, out)…] → 偶数且 ≥ 4
       if (args.length < 4 || args.length % 2 !== 0)
         fail(path, 'step expects input, out0, (stop, out)…');
       const input = compileNode(args[0], at(0));
@@ -137,16 +131,11 @@ function compileNode(node: unknown, path: string): Node {
       };
     }
     case 'interpolate': {
-      // interpolate args = ['linear', input, (stop, out)…] → 偶数且 ≥ 6（至少两对 stop/out）
       if (args.length < 6 || args[0] !== 'linear' || args.length % 2 !== 0)
         fail(path, "interpolate expects 'linear', input, (stop, out)…");
       const input = compileNode(args[1], at(1));
       const stops: number[] = [];
       const outs: Node[] = [];
-      // 颜色输出对的连续插值会产出 K≈N 种颜色；量化输入到全域 256 级以约束桶基数
-      //（spec §4.2）。数值输出不量化（精确语义留给 radius 等场景）。
-      // ≤257 保证仅适用于全静态输出：动态输出（如 ['get','color']）不受此帽约束，
-      // 其基数由 resolver 的 K>256 warn 兜底（spec §4.2 双机制）。
       let quantize = false;
       for (let i = 2; i < args.length; i += 2) {
         const s = args[i];

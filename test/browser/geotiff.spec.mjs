@@ -84,7 +84,6 @@ test('a sparse original file above 2GiB is rejected before any pixel decoding', 
     const bytes = new Uint8Array(await readFile(resolve('packages/examples/public/fixtures/example-geotiff.tif')));
     const view = new DataView(bytes.buffer);
     const ifd = view.getUint32(4, true), count = view.getUint16(ifd, true);
-    // Disconnect all overview directories while retaining a valid base TIFF.
     view.setUint32(ifd + 2 + count * 12, 0, true);
     const handle = await open(filename, 'w');
     try { await handle.write(bytes); await handle.truncate(2 * 1024 ** 3 + 1); } finally { await handle.close(); }
@@ -161,7 +160,6 @@ test('cached zoom levels do not multiply layer opacity', async ({ page }) => {
 
 
 async function idleRaster(page) {
-  // The metadata/queue can settle before the host's scheduled Canvas frame.
   const renderedFrame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await renderedFrame();
   await expect.poll(() => page.evaluate(() => {
@@ -251,7 +249,6 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
     await info.attach('continuous-wheel',{body:JSON.stringify({before,timing,...probe},null,2),contentType:'application/json'});
     expect(probe.error).toBeNull();expect(probe.events).toHaveLength(8);expect(probe.samples).toHaveLength(8);
     expect(probe.events.every(event=>event.trusted&&event.deltaY<0)).toBe(true);
-    // The native stream must span at least the renderer's 250ms idle window.
     expect(timing.span).toBeGreaterThanOrEqual(250);
     expect(probe.boundaries.filter(value=>value.type==='start')).toHaveLength(1);
     expect(probe.boundaries.filter(value=>value.type==='end').every(value=>value.eventsSeen===8)).toBe(true);
@@ -269,7 +266,6 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
     expect(ends).toHaveLength(1);expect(ends[0].eventsSeen).toBe(8);
     expect(ends[0].stats.readRequests).toBe(before.readRequests);expect(ends[0].stats.committedFrames).toBe(before.committedFrames);
   }catch(error){failed=true;throw error;}finally{
-    // Drain every native input before this page can close or another test can start.
     await Promise.allSettled([wheels]);
     if(!page.isClosed())try{
       await page.evaluate(()=>window.disposeWheelRasterProbe?.());

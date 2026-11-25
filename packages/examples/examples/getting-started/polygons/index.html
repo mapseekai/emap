@@ -83,7 +83,6 @@ document.getElementById('file-input').addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);

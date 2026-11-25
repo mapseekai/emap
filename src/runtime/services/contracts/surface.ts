@@ -1,7 +1,6 @@
 import type { MapOptions } from '../../../engine/map/types';
 import type { ControlPosition } from '../../../ui/control';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface SurfaceContract {
   /** @internal */
   _container: HTMLElement;

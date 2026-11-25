@@ -1,11 +1,9 @@
+import { digestFile, examplesPrefix as prefix, serveBenchmarkExamples } from './lib/benchmark-server.mjs';
 import { chromium } from '@playwright/test';
 import {createRequire} from 'node:module';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
-import {createReadStream} from 'node:fs';
-import { createServer } from 'node:http';
-import { readFile, stat, mkdir, writeFile } from 'node:fs/promises';
-import { join, resolve, extname } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 const base=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const arg=(key,fallback)=>{const i=process.argv.indexOf(key);return i<0?fallback:process.argv[i+1];};
 const directory=arg('--data-dir',process.env.EMAP_BENCHMARK_DATA_DIR);
@@ -27,15 +25,11 @@ if(reference){
  await esbuild.build({entryPoints:[join(base,'test/browser/fixtures/geoarrow-points.mjs')],bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:referenceBundle,
   alias:{'point-reference/core':join(root,'node_modules/@deck.gl/core/dist/index.js'),'point-reference/arrow':join(root,'node_modules/apache-arrow/Arrow.mjs'),'point-reference/scatterplot':join(root,'src/layers/scatterplot-layer.ts')},define:{'process.env.NODE_ENV':'"production"'}});
 }
-const digest=async file=>{const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex');};
-let dir=base+'/packages/examples/dist';const prefix='/mapseekai/emap/examples/';
-const server=createServer(async(req,res)=>{try{let name=decodeURIComponent(new URL(req.url,'http://localhost').pathname);let file;
- if(name==='/point-reference.js')file=referenceBundle;else{if(!name.startsWith(prefix)){res.writeHead(404).end();return;}name=name.slice(prefix.length);file=resolve(dir,name);if(!file.startsWith(dir+'/'))throw Error('path');if((await stat(file)).isDirectory())file=join(file,'index.html');}
- res.setHeader('Content-Type',({'.js':'text/javascript','.html':'text/html','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.json':'application/json'})[extname(file)]??'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404).end();}});
-await new Promise((r,j)=>{server.once('error',j);server.listen(port,'127.0.0.1',r);});
+let dir = join(base, 'packages/examples/dist');
+const server = await serveBenchmarkExamples(port, () => dir, new Map([['/point-reference.js', referenceBundle]]));
 try{for(const file of files)for(const variant of variants){
  dir=variant==='baseline'?resolve(backup):base+'/packages/examples/dist';
- const record={file,variant,api,frames,radiusCssPx:3,opacity:1,geometryMode:'full',sha256:await digest(join(directory,file)),trials:[],errors:[]};
+ const record={file,variant,api,frames,radiusCssPx:3,opacity:1,geometryMode:'full',sha256:await digestFile(join(directory,file)),trials:[],errors:[]};
  const browser=await chromium.launch({channel:'chrome',headless:true});
  try{const page=await browser.newPage({viewport:{width:1280,height:900},deviceScaleFactor:1.25});
   page.on('pageerror',e=>record.errors.push(e.message));page.on('console',m=>{if(m.type()==='error')record.errors.push(m.text());});
@@ -68,7 +62,7 @@ try{for(const file of files)for(const variant of variants){
    await page.screenshot({path:join(resolve(arg('--output','test-results/luma-points')),`${file}-${variant}-${view}.png`)});
   }
   if(variant==='reference')await page.evaluate(()=>window.pointReference.dispose());
-  await page.evaluate(()=>window.lumaBenchmark.dispose());await page.waitForTimeout(100);record.disposal=await page.evaluate(()=>window.lumaBenchmark.gpuStats);record.workers=page.workers().length;if(record.disposal.liveBufferBytes||record.workers)throw Error('Unreleased resources');record.sourceUnchanged=record.sha256===await digest(join(directory,file));if(!record.sourceUnchanged)throw Error('Source file changed');record.status='done';
+  await page.evaluate(()=>window.lumaBenchmark.dispose());await page.waitForTimeout(100);record.disposal=await page.evaluate(()=>window.lumaBenchmark.gpuStats);record.workers=page.workers().length;if(record.disposal.liveBufferBytes||record.workers)throw Error('Unreleased resources');record.sourceUnchanged=record.sha256===await digestFile(join(directory,file));if(!record.sourceUnchanged)throw Error('Source file changed');record.status='done';
  }catch(e){record.status='failed';record.failure=String(e);console.log('FAILED',record.failure,record.errors);}
  finally{await browser.close();}records.push(record);await writeFile(output,JSON.stringify({scope:'Fixed-view complete real point inputs; 6 warmup frames, identical radius=3px opacity=1 and 4x MSAA; near emap spatial culling retained; reference submits all points',measuredAt:new Date().toISOString(),records},null,2));
 }}finally{await new Promise(r=>server.close(r));}

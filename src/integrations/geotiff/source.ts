@@ -42,157 +42,19 @@ import {
   rasterWorkerCount,
 } from './worker-capacity';
 
-const MIB = 1024 ** 2;
-const SOURCE_BLOCK_CACHE_BYTES = 8 * MIB;
-const TILED_WORKING_SET_BLOCKS = 10;
-const TILED_WORKER_CACHE_MAX_BYTES = 16 * MIB;
-const STRIPED_WORKING_SET_BLOCKS = 384;
-const STRIPED_PRIMARY_CACHE_MIN_BYTES = 32 * MIB;
-const STRIPED_PRIMARY_CACHE_MAX_BYTES = 128 * MIB;
-
-function isRowStripedLevel(level: RasterMetadata['levels'][number]): boolean {
-  return level.tileWidth >= level.width && level.tileHeight < level.height;
-}
-
-function isTiledLevel(level: RasterMetadata['levels'][number]): boolean {
-  return (
-    !isRowStripedLevel(level) && (level.tileWidth < level.width || level.tileHeight < level.height)
-  );
-}
-
-function decodedBlockBytes(level: RasterMetadata['levels'][number]): number {
-  const bytesPerPixel = level.bits.reduce((sum, bits, band) => {
-    const bytes = level.formats[band] === 3 && bits === 16 ? 4 : Math.max(1, Math.ceil(bits / 8));
-    return sum + bytes;
-  }, 0);
-  return level.tileWidth * level.tileHeight * bytesPerPixel;
-}
-
-function workerBlockCacheBytes(metadata: RasterMetadata, workers: number): number {
-  const baseline = Math.floor(SOURCE_BLOCK_CACHE_BYTES / Math.max(1, workers));
-  const largestTiledBlock = metadata.levels
-    .filter(isTiledLevel)
-    .reduce((largest, level) => Math.max(largest, decodedBlockBytes(level)), 0);
-  if (!largestTiledBlock) return baseline;
-  const workingSet = Math.ceil((largestTiledBlock * TILED_WORKING_SET_BLOCKS) / MIB) * MIB;
-  return Math.min(TILED_WORKER_CACHE_MAX_BYTES, Math.max(baseline, workingSet));
-}
-
-function stripedPrimaryCacheBytes(metadata: RasterMetadata, baseline: number): number {
-  const largestStripedBlock = metadata.levels
-    .filter(isRowStripedLevel)
-    .reduce((largest, level) => Math.max(largest, decodedBlockBytes(level)), 0);
-  if (!largestStripedBlock) return baseline;
-  // A 256px display tile can approach ~1.4 source rows/display-pixel before a 2x tiled
-  // overview becomes preferable. 384 strips covers that row working set plus warp padding.
-  const workingSet = Math.ceil((largestStripedBlock * STRIPED_WORKING_SET_BLOCKS) / MIB) * MIB;
-  return Math.min(
-    STRIPED_PRIMARY_CACHE_MAX_BYTES,
-    Math.max(STRIPED_PRIMARY_CACHE_MIN_BYTES, baseline, workingSet),
-  );
-}
-
-function commandLevel(command: GeoTIFFWorkerCommand): number | null {
-  if (command.type === 'read' || command.type === 'texture') return command.request.level;
-  if (command.type === 'render') return command.request.read.level;
-  if (command.type === 'render-batch') return command.requests[0]?.read.level ?? null;
-  return null;
-}
-
-function commandWindow(command: GeoTIFFWorkerCommand): RasterReadRequest['window'] | null {
-  if (command.type === 'read' || command.type === 'texture') return command.request.window;
-  if (command.type === 'render') return command.request.read.window;
-  if (command.type === 'render-batch' && command.requests.length)
-    return [
-      Math.min(...command.requests.map((request) => request.read.window[0])),
-      Math.min(...command.requests.map((request) => request.read.window[1])),
-      Math.max(...command.requests.map((request) => request.read.window[2])),
-      Math.max(...command.requests.map((request) => request.read.window[3])),
-    ];
-  return null;
-}
-
-function commandRenderRequests(command: GeoTIFFWorkerCommand): readonly RasterRenderRequest[] {
-  if (command.type === 'render') return [command.request];
-  if (command.type === 'render-batch') return command.requests;
-  return [];
-}
-
-interface SourceBlockFootprint {
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minY: number;
-  readonly maxY: number;
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
-  readonly tileWidth: number;
-  readonly tileHeight: number;
-}
-
-function sourceBlockFootprint(
-  level: RasterMetadata['levels'][number],
-  command: GeoTIFFWorkerCommand,
-): SourceBlockFootprint | null {
-  const window = commandWindow(command);
-  if (!window) return null;
-  const tileWidth = Math.max(1, level.tileWidth);
-  const tileHeight = Math.max(1, level.tileHeight);
-  const left = Math.max(0, Math.min(level.width, window[0]));
-  const right = Math.max(left, Math.min(level.width, window[2]));
-  const top = Math.max(0, Math.min(level.height, window[1]));
-  const bottom = Math.max(top, Math.min(level.height, window[3]));
-  return {
-    minX: Math.floor(Math.min(level.width - 1, left) / tileWidth),
-    maxX: Math.floor(Math.max(0, Math.min(level.width - 1, Math.ceil(right) - 1)) / tileWidth),
-    minY: Math.floor(Math.min(level.height - 1, top) / tileHeight),
-    maxY: Math.floor(Math.max(0, Math.min(level.height - 1, Math.ceil(bottom) - 1)) / tileHeight),
-    left,
-    right,
-    top,
-    bottom,
-    tileWidth,
-    tileHeight,
-  };
-}
-
-/** Keep whole block columns on one Worker and score boundary requests by pixel overlap. */
-function affinitySlotIndex(
-  level: RasterMetadata['levels'][number],
-  command: GeoTIFFWorkerCommand,
-  slots: number,
-): number | null {
-  if (slots < 1) return null;
-  const footprint = sourceBlockFootprint(level, command);
-  if (!footprint) return 0;
-  const weights = new Array<number>(slots).fill(0);
-  // Shift pairs by one column so common 3-column viewports keep both Workers active
-  // while cutting affinity boundaries roughly in half versus alternating every column.
-  const ownerFor = (blockX: number) => Math.floor((blockX + 1) / 2) % slots;
-  for (let y = footprint.minY; y <= footprint.maxY; y++) {
-    const blockTop = y * footprint.tileHeight;
-    const blockBottom = Math.min(level.height, blockTop + footprint.tileHeight);
-    const overlapY = Math.max(
-      0,
-      Math.min(footprint.bottom, blockBottom) - Math.max(footprint.top, blockTop),
-    );
-    for (let x = footprint.minX; x <= footprint.maxX; x++) {
-      const blockLeft = x * footprint.tileWidth;
-      const blockRight = Math.min(level.width, blockLeft + footprint.tileWidth);
-      const overlapX = Math.max(
-        0,
-        Math.min(footprint.right, blockRight) - Math.max(footprint.left, blockLeft),
-      );
-      weights[ownerFor(x)] += overlapX * overlapY;
-    }
-  }
-  const centerX = Math.max(0, Math.min(level.width - 1, (footprint.left + footprint.right) / 2));
-  let owner = ownerFor(Math.floor(centerX / footprint.tileWidth));
-  for (let index = 0; index < weights.length; index++)
-    if (weights[index] > weights[owner]) owner = index;
-  return owner;
-}
+import {
+  MIB,
+  SOURCE_BLOCK_CACHE_BYTES,
+  isRowStripedLevel,
+  isTiledLevel,
+  workerBlockCacheBytes,
+  stripedPrimaryCacheBytes,
+  commandLevel,
+  commandRenderRequests,
+  sourceBlockFootprint,
+  affinitySlotIndex,
+} from './worker-routing';
+import { addRenderCounters, createRenderCounters } from './render-counters';
 
 export interface OpenGeoTIFFOptions extends GeoTIFFOpenOptions {
   /** Tiled-reader routing. Cache-aware uses idle replicas and their bounded resident footprint.
@@ -209,8 +71,6 @@ export interface OpenGeoTIFFOptions extends GeoTIFFOpenOptions {
   readonly blockCacheBytes?: number;
 }
 interface Slot {
-  // Direct calls use this Session. Group calls are tracked on the primary client;
-  // response.sessionId identifies the physical reader for cache gauges.
   client: RasterWorkerClient;
   ready: boolean;
   session: WorkerSession;
@@ -220,7 +80,6 @@ interface Slot {
   cachePeakEntries: number;
   cacheLimitBytes: number;
 }
-/** Gauges apply to raw numeric reads too; a source read is not a rendered display tile. */
 function recordSlotCacheMemory(slot: Slot, d?: RasterTaskDiagnostics): void {
   if (!d) return;
   slot.cacheBytes = d.blockCacheBytes;
@@ -245,10 +104,6 @@ interface Job {
   startedAt?: number;
 }
 
-/** Source-owned tile pipeline pool. Independent workers can execute CPU decoding
- * and colorization simultaneously; each worker's I/O budget remains serialized.
- * Shared source metadata/statistics are validated once, then reused by replicas.
- */
 class WorkerRasterSource implements RasterSource {
   metadata!: RasterMetadata;
   private readonly slots: Slot[] = [];
@@ -269,36 +124,12 @@ class WorkerRasterSource implements RasterSource {
   private renderedTiles = 0;
   private lastLevel: number | null = null;
   private readonly levelActivity = new Map<number, MutableLevelStats>();
-  private workerMs = 0;
-  private fileReadMs = 0;
-  private fileReadBytes = 0;
-  private fileReadOps = 0;
-  private pageCacheHits = 0;
-  private pageCacheMisses = 0;
-  private blockCacheHits = 0;
-  private blockCacheMisses = 0;
-  private blockCacheEvictions = 0;
-  private blockCacheEvictedBytes = 0;
-  private blockCacheAdmittedBytes = 0;
-  private blockCachePeakBytes = 0;
-  private blockCachePeakEntries = 0;
-  private blockCacheLimitBytes = 0;
+  private readonly renderCounters = createRenderCounters();
   private blockCacheOversizeSkips = 0;
-  private nativeDeflateBlocks = 0;
-  private nativeDeflateFallbacks = 0;
-  private nativeDeflateMs = 0;
-  private fastLzwBlocks = 0;
-  private fastLzwFallbacks = 0;
-  private fastLzwMs = 0;
-  private deinterleaveMs = 0;
-  private directRgb8Tiles = 0;
   private nativeDeflateAvailable = false;
   private nativeDeflateEligible = false;
   private nativeDeflateDisabledReason: RasterNativeDeflateStatus['disabledReason'] = null;
   private readonly nativeDeflateCompressionCodes = new Set<number>();
-  private blockLoadMs = 0;
-  private assembleMs = 0;
-  private colorizeMs = 0;
   private transferMs = 0;
   private queuedMeshBytes = 0;
   private target = 1;
@@ -349,7 +180,6 @@ class WorkerRasterSource implements RasterSource {
       throw new RasterError('RASTER_WORKER_PROTOCOL', 'Expected raster metadata.');
     this.lifetime.signal.throwIfAborted();
     this.metadata = result.metadata;
-    // Keep duplicated directory arrays within the original 32MiB per-source envelope.
     const cost = result.directoryBytes ?? 32 * 1024 ** 2;
     this.target = Math.min(
       this.requested,
@@ -384,23 +214,11 @@ class WorkerRasterSource implements RasterSource {
     }
     primary.cacheLimitBytes = primaryCacheBytes;
     primary.ready = true;
-    // Warm the second metadata-only replica during the host's initial view settle.
-    // This starts no pixel reads and never runs before mandatory pyramid validation.
     if (this.target > 1) this.startReplica();
     this.lifetime.signal.throwIfAborted();
   }
   private createSlot(session: WorkerSession, cacheLimitBytes = 0): Slot {
-    const slot: Slot = {
-      client: undefined as unknown as RasterWorkerClient,
-      ready: false,
-      session,
-      cacheBytes: 0,
-      cacheEntries: 0,
-      cachePeakBytes: 0,
-      cachePeakEntries: 0,
-      cacheLimitBytes,
-    };
-    slot.client = new RasterWorkerClient(
+    const client = new RasterWorkerClient(
       session,
       () => this.pump(),
       (error) => this.fail(error),
@@ -411,6 +229,16 @@ class WorkerRasterSource implements RasterSource {
         );
       },
     );
+    const slot: Slot = {
+      client,
+      ready: false,
+      session,
+      cacheBytes: 0,
+      cacheEntries: 0,
+      cachePeakBytes: 0,
+      cachePeakEntries: 0,
+      cacheLimitBytes,
+    };
     this.slots.push(slot);
     return slot;
   }
@@ -484,28 +312,7 @@ class WorkerRasterSource implements RasterSource {
         submitted: 0,
         completed: 0,
         cancelled: 0,
-        workerMs: 0,
-        fileReadMs: 0,
-        fileReadBytes: 0,
-        fileReadOps: 0,
-        pageCacheHits: 0,
-        pageCacheMisses: 0,
-        blockCacheHits: 0,
-        blockCacheMisses: 0,
-        blockCacheEvictions: 0,
-        blockCacheEvictedBytes: 0,
-        blockCacheAdmittedBytes: 0,
-        nativeDeflateBlocks: 0,
-        nativeDeflateFallbacks: 0,
-        nativeDeflateMs: 0,
-        fastLzwBlocks: 0,
-        fastLzwFallbacks: 0,
-        fastLzwMs: 0,
-        deinterleaveMs: 0,
-        directRgb8Tiles: 0,
-        blockLoadMs: 0,
-        assembleMs: 0,
-        colorizeMs: 0,
+        ...createRenderCounters(),
       };
       this.levelActivity.set(level, stats);
     }
@@ -566,9 +373,6 @@ class WorkerRasterSource implements RasterSource {
       return primary?.ready && !primary.client.busy ? primary : undefined;
     }
     if (isTiledLevel(level) && this.scheduling === 'cache-aware') {
-      // Re-evaluate cold overflow after current decodes populate the cache.
-      // This also lets newly opened replicas join the first batch. Warm waits
-      // do not consume these permits or block cold work on an idle reader.
       if (this.coldGroups >= this.slots.filter((slot) => slot.ready).length) return undefined;
       return this.slots[0]?.ready ? this.slots[0] : undefined;
     }
@@ -636,8 +440,6 @@ class WorkerRasterSource implements RasterSource {
           return keys.reduce((hits, key) => hits + Number(resident.has(key)), 0);
         });
         best = Math.max(0, ...scores);
-        // Native groups prefer any idle reader. Restrict warm requests to the
-        // best resident set to avoid decoding again on an idle, cold replica.
         if (best) members = members.filter((_, index) => scores[index] === best);
       }
       const cold = grouped && !best;
@@ -690,63 +492,10 @@ class WorkerRasterSource implements RasterSource {
             }
             const d = rendered[0]?.diagnostics;
             if (d) {
-              if (levelStats) {
-                levelStats.workerMs += d.workerMs;
-                levelStats.fileReadMs += d.fileReadMs;
-                levelStats.fileReadBytes += d.fileReadBytes;
-                levelStats.fileReadOps += d.fileReadOps;
-                levelStats.pageCacheHits += d.pageCacheHits;
-                levelStats.pageCacheMisses += d.pageCacheMisses;
-                levelStats.blockCacheHits += d.blockCacheHits;
-                levelStats.blockCacheMisses += d.blockCacheMisses;
-                levelStats.blockCacheEvictions += d.blockCacheEvictions;
-                levelStats.blockCacheEvictedBytes += d.blockCacheEvictedBytes;
-                levelStats.blockCacheAdmittedBytes += d.blockCacheAdmittedBytes;
-                levelStats.nativeDeflateBlocks += d.nativeDeflateBlocks;
-                levelStats.nativeDeflateFallbacks += d.nativeDeflateFallbacks;
-                levelStats.nativeDeflateMs += d.nativeDeflateMs;
-                levelStats.fastLzwBlocks += d.fastLzwBlocks;
-                levelStats.fastLzwFallbacks += d.fastLzwFallbacks;
-                levelStats.fastLzwMs += d.fastLzwMs;
-                levelStats.deinterleaveMs += d.deinterleaveMs;
-                levelStats.directRgb8Tiles += d.directRgb8Tiles;
-                levelStats.blockLoadMs += d.blockLoadMs;
-                levelStats.assembleMs += d.assembleMs;
-                levelStats.colorizeMs += d.colorizeMs;
-              }
-              this.workerMs += d.workerMs;
-              this.fileReadMs += d.fileReadMs;
-              this.fileReadBytes += d.fileReadBytes;
-              this.fileReadOps += d.fileReadOps;
-              this.pageCacheHits += d.pageCacheHits;
-              this.pageCacheMisses += d.pageCacheMisses;
-              this.blockCacheHits += d.blockCacheHits;
-              this.blockCacheMisses += d.blockCacheMisses;
-              if (executedSlot) recordSlotCacheMemory(executedSlot, d);
-              this.blockCacheEvictions += d.blockCacheEvictions;
-              this.blockCacheEvictedBytes += d.blockCacheEvictedBytes;
-              this.blockCacheAdmittedBytes += d.blockCacheAdmittedBytes;
-              this.blockCachePeakBytes = Math.max(this.blockCachePeakBytes, d.blockCachePeakBytes);
-              this.blockCachePeakEntries = Math.max(
-                this.blockCachePeakEntries,
-                d.blockCachePeakEntries,
-              );
-              this.blockCacheLimitBytes = Math.max(
-                this.blockCacheLimitBytes,
-                d.blockCacheLimitBytes,
-              );
+              if (levelStats) addRenderCounters(levelStats, d);
+              addRenderCounters(this.renderCounters, d);
               this.blockCacheOversizeSkips += d.blockCacheOversizeSkips;
-              this.nativeDeflateBlocks += d.nativeDeflateBlocks;
-              this.nativeDeflateFallbacks += d.nativeDeflateFallbacks;
-              this.nativeDeflateMs += d.nativeDeflateMs;
-              this.fastLzwBlocks += d.fastLzwBlocks;
-              this.fastLzwFallbacks += d.fastLzwFallbacks;
-              this.fastLzwMs += d.fastLzwMs;
-              this.deinterleaveMs += d.deinterleaveMs;
-              this.directRgb8Tiles += d.directRgb8Tiles;
-              this.blockLoadMs += d.blockLoadMs;
-              this.assembleMs += d.assembleMs;
-              this.colorizeMs += d.colorizeMs;
+              if (executedSlot) recordSlotCacheMemory(executedSlot, d);
               this.transferMs += Math.max(
                 0,
                 performance.now() - (job.startedAt ?? performance.now()) - d.workerMs,
@@ -914,25 +663,13 @@ class WorkerRasterSource implements RasterSource {
       levelActivity: [...this.levelActivity.entries()]
         .sort(([a], [b]) => a - b)
         .map(([level, stats]) => ({ level, ...stats })),
-      workerMs: this.workerMs,
-      fileReadMs: this.fileReadMs,
-      fileReadBytes: this.fileReadBytes,
-      fileReadOps: this.fileReadOps,
-      pageCacheHits: this.pageCacheHits,
-      pageCacheMisses: this.pageCacheMisses,
-      blockCacheHits: this.blockCacheHits,
-      blockCacheMisses: this.blockCacheMisses,
-      blockCacheEvictions: this.blockCacheEvictions,
-      blockCacheEvictedBytes: this.blockCacheEvictedBytes,
-      blockCacheAdmittedBytes: this.blockCacheAdmittedBytes,
+      ...this.renderCounters,
       blockCacheBytes: slots.reduce((sum, slot) => sum + slot.cacheBytes, 0),
       blockCachePeakBytes: slots.reduce((sum, slot) => sum + slot.cachePeakBytes, 0),
       blockCacheEntries: slots.reduce((sum, slot) => sum + slot.cacheEntries, 0),
       blockCachePeakEntries: slots.reduce((sum, slot) => sum + slot.cachePeakEntries, 0),
       blockCacheLimitBytes: slots.reduce((sum, slot) => sum + slot.cacheLimitBytes, 0),
       blockCacheOversizeSkips: this.blockCacheOversizeSkips,
-      // Block identity diagnostics are temporarily disabled to avoid retaining
-      // per-block keys and cloning them across Worker boundaries.
       physicalBlockRequests: 0,
       uniquePhysicalBlocks: 0,
       blockLoads: 0,
@@ -941,23 +678,12 @@ class WorkerRasterSource implements RasterSource {
       crossWorkerDuplicateLoads: 0,
       blockDiagnosticsTruncated: false,
       workerBlockStats: [],
-      nativeDeflateBlocks: this.nativeDeflateBlocks,
-      nativeDeflateFallbacks: this.nativeDeflateFallbacks,
-      nativeDeflateMs: this.nativeDeflateMs,
       nativeDeflateStatus: {
         compressionCodes: [...this.nativeDeflateCompressionCodes].sort((a, b) => a - b),
         available: this.nativeDeflateAvailable,
         eligible: this.nativeDeflateEligible,
         disabledReason: this.nativeDeflateEligible ? null : this.nativeDeflateDisabledReason,
       },
-      fastLzwBlocks: this.fastLzwBlocks,
-      fastLzwFallbacks: this.fastLzwFallbacks,
-      fastLzwMs: this.fastLzwMs,
-      deinterleaveMs: this.deinterleaveMs,
-      directRgb8Tiles: this.directRgb8Tiles,
-      blockLoadMs: this.blockLoadMs,
-      assembleMs: this.assembleMs,
-      colorizeMs: this.colorizeMs,
       transferMs: this.transferMs,
     };
   }

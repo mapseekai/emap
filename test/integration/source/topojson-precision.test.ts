@@ -3,8 +3,6 @@ import { TopologySource } from '../../../src/domain/source/topology-source';
 import { projectLayer } from '../../../src/engine/map/ops/project';
 import type { OpContext } from '../../../src/engine/map/ops/_context';
 
-// Irregular, non-grid-aligned coordinates catch lossy serialization that simple
-// rectangles and integer-only fixtures cannot expose.
 const ring = [
   [116.123456789012, 39.234567890123],
   [117.987654321098, 39.345678901234],

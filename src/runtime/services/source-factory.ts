@@ -6,7 +6,6 @@ import type {
 } from '../../domain/source/topology-source';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 
-/** Topology source construction belongs to its provider, not the facade or snapshot service. */
 export interface SourceFactoryContract {
   create(id: string, options: CreateLayerOptions): Promise<TopologySource>;
   fromInput(

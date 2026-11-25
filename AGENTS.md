@@ -1,4 +1,4 @@
-# AGENTS.md — Rules for AI agents working in `emap`
+# Rules for AI agents working in `emap`
 
 `emap` is a browser-only TypeScript topology-oriented map rendering and editing
 engine built on `mapshaper` data structures and HTML5 Canvas.
@@ -24,7 +24,7 @@ Read only the relevant sections and follow deeper references as needed. This is 
 browser-only project with optional DuckDB-Wasm, not a server database application;
 do not invent a database migration or deployment workflow.
 
-## Hard Rules — Source and test layout
+## Source and test layout
 
 - `src/` has exactly six responsibility zones: `domain`, `engine`, `runtime`, `integrations`, `ui`, and `shared`; do not add a new top-level source area without an ADR.
 - `domain` must stay independent of Cordis, DOM, UI and concrete providers. Runtime composition belongs in `runtime`; hot map/render/interaction paths belong in `engine`; third-party bridges belong in `integrations`.
@@ -43,7 +43,7 @@ When RTK is installed, prefix shell commands with `rtk`; use
 `rtk proxy <command>` when unfiltered output is needed. Without RTK, run commands
 directly. Tool setup must not block otherwise safe, verifiable work.
 
-## Hard Rules — Code Conventions
+## Code conventions
 
 - Use `EventDispatcher` (`on` / `fire`) for internal signals, never raw DOM events at the engine layer.
 - All coordinate math goes through `AffineTransform`, never ad-hoc matrices.

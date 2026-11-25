@@ -1,4 +1,3 @@
-/** Shared helpers for the formats test suite (not part of the public API). */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { getDefaultMapshaperAdapter } from '../../src/integrations/mapshaper/adapter';
@@ -8,11 +7,6 @@ import {
   type ParquetWasmModule,
 } from '../../src/integrations/arrow/parquet-wasm-loader';
 
-/**
- * Import a GeoJSON object through real mapshaper into a dataset — the same
- * pipeline `TopologySource.setData` uses. Test fixtures only; production
- * conversion never goes through GeoJSON.
- */
 export async function datasetFromGeoJSON(geojson: unknown): Promise<MapshaperDataset> {
   const adapter = getDefaultMapshaperAdapter();
   return adapter.runImport('-i "fixture.geojson"', {

@@ -24,7 +24,6 @@ for(const gpu of ['webgl','webgpu'])for(const route of ['luma-benchmark','luma-2
  await page.locator('#file-input').setInputFiles({name:'mapped-symbols.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(data))});
  if(route==='luma-benchmark')await page.evaluate(()=>lumaBenchmark.loadFile(document.querySelector('#file-input').files[0]));
  await page.waitForFunction(name=>window[name].state==='ready',name);
- // Leave room for the marker and its fixed above-point label; fit covers geometry only.
  await page.evaluate(async name=>{const a=window[name];if(name==='lumaBenchmark')await a.setView(.75);else a.zoom(.75);},name);
  const before=await page.evaluate(name=>window[name].layers.map(l=>[l.id,l.type]),name);
  await page.evaluate(({name,svg})=>{const a=window[name];for(const l of a.layers)a.setLayerSymbol(l.id,{
@@ -53,7 +52,6 @@ for(const gpu of ['webgl','webgpu'])for(const route of ['luma-benchmark','luma-2
  expect(state.label.textureUploads).toBe(warm.label.textureUploads);
  const rejected=await page.evaluate(({name,id})=>{const a=window[name],before=JSON.stringify(a.layers);let message='';try{a.setSymbolLayoutProperty(id,'icon-image','unregistered');}catch(e){message=e.message;}return {message,unchanged:before===JSON.stringify(a.layers)};},{name,id:pointId});
  expect(rejected.message).toContain('unregistered');expect(rejected.unchanged).toBe(true);
- // The 2.5D panels write the canonical layout/paint object, preserving the other channel.
  if(route==='luma-25d') {
  await page.locator('#label-settings>summary').click();await page.locator('#label-owner').selectOption(pointId);
  await page.locator('#label-size').fill('22');await page.locator('#label-size').dispatchEvent('change');await settle(page,name);
@@ -101,7 +99,6 @@ test('local image URLs live as long as their named symbol resource, not only its
  expect(image.url.startsWith('blob:')).toBe(true);
  await page.evaluate(({id})=>{luma25d.setSymbolLayoutProperty(id,'icon-image',null);luma25d.draw('luma');},image);
  await page.waitForFunction(()=>luma25d.iconStats.images===0);
- // Allow the normal UI refresh that used to revoke still-declared resources.
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  expect(await page.evaluate(async({url})=>{try{return (await fetch(url)).ok;}catch{return false;}},image)).toBe(true);
  await page.evaluate(({id,name})=>luma25d.setSymbolLayoutProperty(id,'icon-image',name),image);await settle(page,'luma25d');

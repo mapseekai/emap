@@ -13,10 +13,10 @@ import { screenPathFrame } from './luma/screen-path-frame';
 import { normalizePointShape } from '../../domain/source/layer-utils';
 import {
   EMAP_THEME_COLORS,
-  EMAP_THEME_FALLBACKS,
-  resolveThemeColor,
+  themeRoleForColor,
+  resolveRendererColor,
   type ThemeColorRole,
-} from '../../ui/theme/colors';
+} from '../../shared/theme-colors';
 import {
   absArcId,
   type ArcCollection,
@@ -35,8 +35,6 @@ const ARROW_DOT_BATCH_SEGMENT_LIMIT = 12_000;
 const VERTEX_DOT_BATCH_LIMIT = 100;
 const ARROW_DOT_CACHE_ENTRY_LIMIT = 64;
 const ARROW_DOT_CACHE_BYTE_LIMIT = 32 * 1024 * 1024;
-// Retain exact point-only contours in bounded typed arrays; real rings keep
-// their source precision, matching GPU fill tessellation.
 const FILL_PATH_CACHE_BYTES = 32 * 1024 * 1024;
 type LayerContext = Parameters<NonNullable<EditPainter['setLayerContext']>>[0];
 interface FillPathCache {
@@ -46,7 +44,6 @@ interface FillPathCache {
   arcs: ArcCollection;
   view: string;
   interval: number | undefined;
-  /** 0 immediate, 1 move-only fill, 2 empty fill, 3 fully culled. */
   states: Uint8Array;
   points: Float64Array;
   bytes: number;
@@ -56,20 +53,6 @@ const DEFAULT_ARROW_DOT_SIZE = 6;
 const MIN_ARROW_DOT_VALUE = 0.1;
 const STAR_INNER_RADIUS_RATIO = 0.45;
 const CROSS_ARM_RADIUS_RATIO = 0.4;
-const THEME_TOKEN_ROLES: Record<string, ThemeColorRole> = {
-  [EMAP_THEME_COLORS.foreground]: 'foreground',
-  [EMAP_THEME_COLORS.primary]: 'primary',
-  [EMAP_THEME_COLORS.muted]: 'muted',
-  [EMAP_THEME_COLORS.selection]: 'selection',
-  [EMAP_THEME_COLORS.destructive]: 'destructive',
-};
-const THEME_ROLE_VARIABLES: Record<ThemeColorRole, readonly string[]> = {
-  foreground: ['--foreground', '--emap-foreground'],
-  primary: ['--primary', '--emap-primary', '--emap-accent'],
-  muted: ['--muted', '--emap-muted'],
-  selection: ['--selection-bg', '--emap-selection-bg'],
-  destructive: ['--destructive', '--emap-destructive', '--emap-danger'],
-};
 
 function addRegularPolygonPath(
   ctx: CanvasRenderingContext2D,
@@ -347,9 +330,7 @@ export class CanvasPainter implements EditPainter {
   private _submit(iterator: Generator<void>, arcs?: ArcCollection): void {
     if (this._disposed || this._frameOptions.signal?.aborted) return;
     if (!this._recording || this._executing) {
-      while (!iterator.next().done) {
-        /* Synchronous painters keep the same primitives. */
-      }
+      while (!iterator.next().done) {}
       return;
     }
     this._jobs.push({
@@ -407,7 +388,6 @@ export class CanvasPainter implements EditPainter {
         if (failure) {
           if (job.pass) {
             job.pass.failed = true;
-            // Error listeners can dispose, cancel, or start an entirely new frame.
             job.pass.report(failure.error);
             if (!ownsFrame()) return;
             this._jobIndex++;
@@ -532,23 +512,17 @@ export class CanvasPainter implements EditPainter {
   private _resolveColor(value: string | undefined, role: ThemeColorRole): string {
     const color = value || EMAP_THEME_COLORS[role];
     if (!color.trim().startsWith('var(')) return color;
-    const fallbackRole = THEME_TOKEN_ROLES[color] ?? role;
+    const fallbackRole = themeRoleForColor(color, role);
     if (this._computedStyle === undefined) {
       const view = this._canvas.ownerDocument?.defaultView;
       this._computedStyle = view?.getComputedStyle?.(this._canvas) ?? null;
     }
     const computed = this._computedStyle;
-    const semanticToken = EMAP_THEME_COLORS[fallbackRole];
-    return resolveThemeColor(color, EMAP_THEME_FALLBACKS[fallbackRole], (name) => {
-      if (color === semanticToken && name === semanticToken.slice(4, -1)) {
-        for (const variable of THEME_ROLE_VARIABLES[fallbackRole]) {
-          const value = computed?.getPropertyValue(variable).trim();
-          if (value) return value;
-        }
-        return '';
-      }
-      return computed?.getPropertyValue(name) ?? '';
-    });
+    return resolveRendererColor(
+      color,
+      fallbackRole,
+      (name) => computed?.getPropertyValue(name) ?? '',
+    );
   }
 
   setTransform(transform: AffineTransform): void {
@@ -642,8 +616,6 @@ export class CanvasPainter implements EditPainter {
     filter: ((i: number) => boolean) | undefined,
   ): FillPathCache | undefined {
     const layer = this._layerContext;
-    // Unversioned overlays and arbitrary dynamic filters keep immediate paths.
-    // Bounds-based part culling is reproducible from the view key below.
     if (!layer || (filter && (!viewBBox || !arcs.getSimpleShapeBbox))) return;
     const { mx, my, bx, by } = this._transform;
     const view = [mx, my, bx, by, this._pixelRatio, ...(viewBBox ?? [])].join(',');
@@ -808,7 +780,6 @@ export class CanvasPainter implements EditPainter {
     return this._arcVisitEpoch;
   }
 
-  // Direct arc rendering for maximum performance (bypasses shape iteration)
   drawArcs(
     arcs: ArcCollection,
     style: StrokeStyle,
@@ -931,7 +902,6 @@ export class CanvasPainter implements EditPainter {
     return iterator;
   }
 
-  // Screen cells select vertices without moving their source positions.
   private *drawPathSnapping(
     iter: ArcIterator,
     ctx: CanvasRenderingContext2D,
@@ -1441,7 +1411,6 @@ export class CanvasPainter implements EditPainter {
             const x = iter.x * mx + bx;
             const y = iter.y * my + by;
             if (x < left || x > right || y < top || y > bottom) continue;
-            // Skip hover vertex (drawn separately with larger radius).
             if (hoverPx && Math.abs(x - hoverPx[0]) < 1 && Math.abs(y - hoverPx[1]) < 1) continue;
             if (dotCount >= VERTEX_DOT_BATCH_LIMIT) flushDots();
             ctx.moveTo(x + dotRadius, y);
@@ -1464,9 +1433,6 @@ export class CanvasPainter implements EditPainter {
       ctx.fill();
     }
 
-    // Draw hover highlight: circle for actual vertex, square for interpolated
-    // edge-midpoint (drag-to-insert affordance) — same convention as
-    // DrawFeatureControl's snap indicator (vertex=⭕, edge=⬜).
     if (hoverPx) {
       ctx.fillStyle = hoverColor;
       ctx.beginPath();
@@ -1500,14 +1466,6 @@ export class CanvasPainter implements EditPainter {
     ctx.restore();
   }
 
-  /**
-   * Draw a fill for polygon shapes in vertex edit mode.
-   *
-   * IMPORTANT: Must use getShapeIter (not getArcIter) so that reversed arcs
-   * (~arcId) are traversed backwards, preserving correct polygon winding order.
-   * This is what mapshaper does via ShapeIter and is the reason plain getArcIter
-   * produces incorrect fills (doesn't cover the whole polygon, or fills holes).
-   */
   drawPolygonFill(
     shapes: readonly (FeatureShape | null | undefined)[],
     arcs: ArcCollection,
@@ -1529,15 +1487,10 @@ export class CanvasPainter implements EditPainter {
     arcs: ArcCollection,
     fillColor: string,
     filter?: (i: number) => boolean,
-    /**
-     * Multiplier on top of `fillColor`'s own alpha. `1` (default) leaves
-     * the colour as-is; `0.5` halves the resulting alpha. Matches MapLibre's
-     * `fill-opacity` semantics, independent of the colour's own alpha.
-     */
     opacity?: number,
     options: PolygonFillOptions = {},
   ): Generator<void> {
-    if (!arcs.getShapeIter) return; // guard: need shape-aware iterator
+    if (!arcs.getShapeIter) return;
 
     const ctx = this._ctx;
 
@@ -1643,10 +1596,8 @@ export class CanvasPainter implements EditPainter {
     const verts = state.vertices;
     const cursor = state.cursorCoord;
 
-    // Project helper
     const proj = (c: [number, number]): [number, number] => [c[0] * mx + bx, c[1] * my + by];
 
-    // Draw placed segments (solid line)
     if (verts.length > 0) {
       ctx.strokeStyle = color;
       ctx.lineWidth = 2 * pr;
@@ -1663,7 +1614,6 @@ export class CanvasPainter implements EditPainter {
       ctx.stroke();
     }
 
-    // Draw rubber-band line from last vertex to cursor (dashed)
     if (verts.length > 0 && cursor) {
       const lastP = proj(verts[verts.length - 1]);
       const curP = proj(cursor);
@@ -1675,7 +1625,6 @@ export class CanvasPainter implements EditPainter {
       ctx.moveTo(lastP[0], lastP[1]);
       ctx.lineTo(curP[0], curP[1]);
 
-      // For polygon: draw closing line from cursor to first vertex
       if (state.geometryType === 'polygon' && verts.length >= 2) {
         const firstP = proj(verts[0]);
         ctx.moveTo(curP[0], curP[1]);
@@ -1685,7 +1634,6 @@ export class CanvasPainter implements EditPainter {
       ctx.setLineDash([]);
     }
 
-    // Draw vertex dots at each placed point
     if (verts.length > 0) {
       const dotRadius = 4 * pr;
       ctx.fillStyle = color;
@@ -1698,8 +1646,6 @@ export class CanvasPainter implements EditPainter {
       ctx.fill();
     }
 
-    // Draw snap indicator. Edge snap uses a square (GIS convention for
-    // "snap to segment"), vertex snap uses a circle. Same colour, same size.
     if (state.snapCoord) {
       const sp = proj(state.snapCoord);
       const snapRadius = 7 * pr;

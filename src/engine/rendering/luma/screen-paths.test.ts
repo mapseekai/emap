@@ -55,9 +55,7 @@ function canvasCommands(path: number[][], view: AffineTransform, pixelRatio: num
     ctx,
     true,
   ) as Generator<void>;
-  while (!trace.next().done) {
-    // Compare complete native commands after draining the cooperative primitive.
-  }
+  while (!trace.next().done) {}
   return commands;
 }
 describe('Canvas screen-path parity (not geometry LOD)', () => {

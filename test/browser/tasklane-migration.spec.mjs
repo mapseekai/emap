@@ -5,7 +5,6 @@ test('native reader cache reports and trimming preserve pixels and release resid
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   page.on('requestfailed', request => errors.push(`${request.url()}: ${request.failure()?.errorText}`));
-  // Serve the actual public ESM entry and shared chunks, alongside the built IIFE runtime.
   await page.route(/\/(?:emap[^/]*|mapshaper-vendor)\.mjs$/, route => route.fulfill({
     path: resolve('dist', basename(new URL(route.request().url()).pathname)),
     contentType: 'text/javascript',
@@ -54,7 +53,6 @@ test('Mapshaper binary tasks preserve 50000 point shapes and release borrowed ru
     const source = new emap.TopologySource('worker-fixture');
     await source.setData({filename:'points.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:Array.from({length:50000},(_,i)=>({type:'Feature',properties:{value:i},geometry:{type:'Point',coordinates:[i/10000,-i/10000]}}))}))});
     const packed = await mapshaper.internal.exportDatasetsToPack([source.getDataset()],{compact:false});
-    // Public pool accepts mapshaper sessions; emap ops perform the equivalent CRS sanitization.
     packed.datasets[0].info.crs_string = '+proj=longlat +datum=WGS84 +no_defs';
     const runtime = emap.createEmapWorkerRuntime({urls:{mapshaper:new URL('../emap-worker.js',location.href).href},sizes:{mapshaper:2}});
     const pool = new emap.MapshaperWorkerPool({workerUrl:'unused.js',workerRuntime:runtime,poolSize:2});

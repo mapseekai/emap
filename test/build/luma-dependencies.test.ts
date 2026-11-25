@@ -23,7 +23,6 @@ it('resolves adapters and their WGSL parser to the same luma release', () => {
 
 it('bundles the installed WebGL adapter without circular dependencies', async () => {
   const cycles: string[] = [];
-  // Inspect the actual dependency graph, independent of emap's warning filter.
   const bundle = await rollup({
     input: fileURLToPath(import.meta.resolve('@luma.gl/webgl')),
     plugins: [nodeResolve({ browser: true })],
@@ -55,7 +54,7 @@ it('forwards GL state changes after creating a replacement device on the same co
     isEnabled: () => false,
   };
   new WebGLStateTracker(gl).trackState(gl, { copyState: false });
-  gl.enable(3042); // BLEND
+  gl.enable(3042);
   expect(calls).toBe(1);
   // Browser context restoration resets native GL state; the wrapper object survives.
   new WebGLStateTracker(gl).trackState(gl, { copyState: false });

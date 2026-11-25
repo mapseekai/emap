@@ -46,7 +46,6 @@ export function duckDbPlugin(options: DuckDbRuntimeOptions = {}): Plugin.Object 
   };
 }
 
-/** Native Cordis service contracts; no emap-specific service container. */
 declare module 'cordis' {
   interface Context {
     duckDb: Pick<DuckDbRuntimeScope, 'get' | 'peek'>;

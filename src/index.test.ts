@@ -11,7 +11,6 @@ describe('public export surface (DX P1 additions)', () => {
   });
 
   it('public DragPanHandler is the new handler, not the old primitive', () => {
-    // Guards the breaking 0.3.0 consolidation against regression.
     expect(emap.DragPanHandler).toBe(NewDragPan);
   });
 

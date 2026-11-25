@@ -5,7 +5,6 @@ import type { LayerRegistry } from '../../../engine/map/layer-registry';
 import type { Selection } from '../../../engine/map/selection';
 import type { MutableTopologySource } from '../../../domain/source/source';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface DocumentContract {
   /** @internal */
   _sources: globalThis.Map<string, MutableTopologySource>;

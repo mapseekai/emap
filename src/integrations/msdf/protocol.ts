@@ -1,4 +1,3 @@
-/** Serializable worker contracts. Font outlines and rasterization never run in the render loop. */
 export interface FontSelection {
   family: string;
   weight: number;
@@ -18,7 +17,6 @@ export interface ShapedGlyph {
 export interface ShapedText {
   key: string;
   glyphs: ShapedGlyph[];
-  /** Ink/advance bounds in em units, y down. */
   left: number;
   top: number;
   right: number;
@@ -36,11 +34,9 @@ export interface GeneratedGlyph {
   width: number;
   height: number;
   data: Uint8Array;
-  /** Quad bounds relative to the glyph origin, em units, y down. */
   plane: [number, number, number, number];
   range: number;
   emPixels: number;
-  /** Shaped outline for the Canvas reference path, not for GPU texture generation. */
   path: string;
   upem: number;
 }
@@ -58,7 +54,6 @@ export interface WorkerStats {
 }
 export const MSDF_EM_PIXELS = 48;
 export const PACK_HEADER_LIMIT = 2 * 1024 ** 2;
-// Partition physical glyph IDs, including unencoded HarfBuzz substitutions.
 export const GLYPHS_PER_SHARD = 16;
 export const GLYPH_RANGES = [32, 64, 128, 256] as const;
 export interface GlyphCatalog {
@@ -66,7 +61,6 @@ export interface GlyphCatalog {
   assets: string;
   ranges: number[];
   defaultFont?: { face: string; family: string; weight: number };
-  /** SDK faces are relative to msdf/; a project font is relative to this catalog. */
   faces: Record<string, number>;
 }
 export function shardPath(assets: string, face: string, range: number, start: number): string {

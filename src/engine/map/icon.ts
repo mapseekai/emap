@@ -58,6 +58,9 @@ export function validateIconOptions(icon: IconOptions): void {
     resolved.password
   )
     throw new Error('Unsupported icon URL or embedded credentials.');
+  validateIconAppearance(icon);
+}
+export function validateIconAppearance(icon: Omit<IconOptions, 'url'>): void {
   if (icon.enabled !== undefined && typeof icon.enabled !== 'boolean')
     throw new Error('Invalid icon.enabled.');
   if (
@@ -109,7 +112,6 @@ export function cloneIconOptions(icon: IconOptions): IconOptions {
     ...(icon.rect ? { rect: [...icon.rect] as [number, number, number, number] } : {}),
   };
 }
-/** Local symbol geometry only; source-to-screen coordinates still use AffineTransform. */
 export function iconMetrics(icon: IconOptions, width: number, height: number) {
   const rect = icon.rect ?? ([0, 0, width, height] as const);
   if (rect[0] + rect[2] > width || rect[1] + rect[3] > height)

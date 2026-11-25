@@ -11,27 +11,17 @@ export interface PointerMoveEvent {
 
 type Cb = (e: PointerMoveEvent) => void;
 
-/** Minimal surface the dispatcher needs from Emap (keeps it unit-testable). */
 export interface PointerEventMapHost {
   unproject(x: number, y: number): [number, number];
 }
 
-/**
- * Delegated pointer-move event registry. Fed normalized pointer events by
- * `HandlerManager`'s sink (non-gesture move) via `Emap._syncPointerSink`.
- * Move-only by design (P8 §17.3) — `click` is covered by P3
- * `feature:click`; `down`/`up`/`wheel`/`dblclick`/`contextmenu` have no
- * consumer. No hit-test, no filter (it is not feature-scoped).
- */
 export class PointerEventDispatcher {
   private _cbs: Cb[] = [];
-  /** Maps user cb → its once-wrapper so `off(type, userCb)` resolves the wrap. */
   private _onceWrap = new Map<Cb, Cb>();
   private _onChange?: () => void;
 
   constructor(private _host: PointerEventMapHost) {}
 
-  /** Install a callback invoked whenever the registry changes (drives sink install/teardown). */
   setOnChange(fn: () => void): void {
     this._onChange = fn;
   }
@@ -51,7 +41,6 @@ export class PointerEventDispatcher {
     const wrap: Cb = (e) => {
       this.off(type, cb);
       cb(e);
-      // onChange already fired inside off(); no second call needed.
     };
     this._onceWrap.set(cb, wrap);
     this._cbs.push(wrap);

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import * as adapter from '../../integrations/mapshaper/adapter';
+import { describe, expect, it, vi } from 'vitest';
 import { formatScaleDistance, ScaleCalculator, selectScaleDistance } from './scale-calculator';
 
 function geographicView(latitude: number) {
@@ -26,6 +27,22 @@ function projectedView(crs: string, origin: [number, number]) {
 }
 
 describe('ScaleCalculator', () => {
+  it('retries construction for the same CRS after a transient adapter failure', async () => {
+    const calculator = new ScaleCalculator();
+    const build = vi.spyOn(adapter, 'createGeographicCoordinateTransformer');
+    try {
+      build.mockImplementationOnce(() => {
+        throw new Error('projection temporarily unavailable');
+      });
+      const read = () => calculator.getMetrics(geographicView(0));
+      expect(await read()).toBeNull();
+      expect(await read()).not.toBeNull();
+      expect(await read()).not.toBeNull();
+      expect(build).toHaveBeenCalledTimes(2);
+    } finally {
+      build.mockRestore();
+    }
+  });
   it('reports fewer metres per pixel at 60° latitude than at the equator', async () => {
     const calculator = new ScaleCalculator();
     const equator = await calculator.getMetrics(geographicView(0));

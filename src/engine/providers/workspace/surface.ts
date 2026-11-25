@@ -1,7 +1,6 @@
 import { type MapOptions } from '../../map/types';
 import type { ControlPosition } from '../../../ui/control';
 
-/** surface implementation, wired through explicit service dependencies. */
 export class SurfaceServiceImpl {
   _container!: HTMLElement;
 

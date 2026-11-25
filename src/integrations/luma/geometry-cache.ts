@@ -16,7 +16,6 @@ import {
   geometryYield,
   partitionGeometry,
   selectGeometryJobs,
-  packGeometryJob,
   type GeometryInput,
   type GeometryPartition,
   type GeometryJob,
@@ -29,6 +28,8 @@ import { AffineTransform } from '../../domain/geo/transform';
 import type { GeometryResult } from '../../engine/rendering/luma/geometry-packet';
 import type { GpuMesh, GpuRenderer } from './gpu-renderer';
 import { GeometryWorker } from './geometry-worker';
+import { hashJob, sameArray, sameJob } from './geometry-job-key';
+import { GeometryPayloadCache, resultByteLength } from './geometry-payload-cache';
 
 export interface GeometryOwner {
   id: string;
@@ -47,21 +48,6 @@ interface StableSelection {
   used: number;
   controller: AbortController;
 }
-interface PackedSource {
-  owner: GeometryOwner;
-  arcs: GeometryInput['arcs'];
-  interval: number;
-  packet: GeometryPacket;
-  lengths: readonly [number, number, number];
-  bytes: number;
-}
-interface FillResult {
-  owner: GeometryOwner;
-  partition: string;
-  job: GeometryJob;
-  result: Pick<GeometryResult, 'geometries' | 'screenSpace'>;
-  bytes: number;
-}
 interface Plan {
   key: string;
   sourceId: string;
@@ -76,7 +62,6 @@ interface Plan {
 export interface GeometryEntry {
   id: string;
   family: string;
-  /** Chunk numbers are meaningful only inside this exact partition. */
   partition: string;
   owner: GeometryOwner;
   job: GeometryJob;
@@ -85,7 +70,6 @@ export interface GeometryEntry {
   ranges: (PathRangeIndex | undefined)[];
   screenSpace: boolean;
   screenView?: readonly [number, number, number, number];
-  /** Only whole-layer affine filtering can cover a coarser physical resolution. */
   screenDetail?: {
     interval: number;
     resolution: readonly [number, number];
@@ -97,16 +81,13 @@ export interface GeometryEntry {
   bytes: number;
   used: number;
   screenStats?: GeometryResult['screenStats'];
-  /** Observed CPU reconstruction cost, never a reservation or memory allowance. */
   preparationMs?: number;
   retentionPriority?: number;
   error?: Error;
   requiredBytes?: number;
-  /** Exact-detail coverage of a derived fill; never reused across membership/LOD. */
   coverage?: { bounds: NonNullable<GeometryInput['storageBounds']>; interval: number };
 }
 export interface GeometryRequest {
-  /** Stable ordinal within a source/paint family; distinct same-colour draws stay isolated. */
   slot?: number;
   selectionKey?: string;
   input: GeometryInput;
@@ -116,14 +97,11 @@ export interface GeometryRequest {
   key: string;
   entries: GeometryEntry[] | null;
   fallback?: GeometryEntry[];
-  /** Same-partition presentation, independent of viewport-dependent membership hashes. */
   fallbackChunks?: Map<number, GeometryEntry[]>;
   fallbackGroups?: GeometryHandoffGroup[];
   error?: Error;
-  /** Includes any partial allocation, so its cleanup alone cannot trigger another attempt. */
   requiredMetadataBytes?: number;
   frame: number;
-  /** Monotone cursor through this immutable selection; no repeated prefix scans. */
   cursor: number;
 }
 type GeometryTransport = Pick<GeometryWorker, 'build' | 'dispose' | 'stats'> &
@@ -134,12 +112,9 @@ interface Options {
   workerRuntime?: WorkerRuntime;
   workerUrl: URL;
   cacheBytes?: number;
-  /** Shared by plans, stable selections, source packets and final fill results. */
   partitionCacheBytes?: number;
   externalBytes?: () => number;
-  /** Keep the composited image visible while its geometry is retired. */
   retainPresentation?: () => boolean;
-  /** Internal test/host transport seam, not a second source dataset. */
   transport?: GeometryTransport;
 }
 class GeometryAdmissionError extends RangeError {
@@ -154,53 +129,13 @@ class GeometryMetadataAdmissionError extends GeometryAdmissionError {
 function containsBounds(a: readonly number[], b: readonly number[]): boolean {
   return a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
 }
-function sameArray(a: ArrayLike<number> | undefined, b: ArrayLike<number> | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-function sameJob(a: GeometryJob, b: GeometryJob): boolean {
-  return sameArray(a.members, b.members) && sameArray(a.components, b.components);
-}
-function hashJob(job: GeometryJob): number {
-  let h = 2166136261;
-  for (const a of [job.members, job.components]) {
-    h = Math.imul(h ^ (a?.length ?? 0), 16777619);
-    if (a) for (const n of a) h = Math.imul(h ^ n, 16777619);
-  }
-  return h >>> 0;
-}
-function resultByteLength(result: GeometryResult, job?: GeometryJob): number {
-  const buffers = new Set<ArrayBufferLike>();
-  for (const g of result.geometries)
-    for (const a of [
-      g.vertices,
-      g.indices,
-      g.pathRanges?.bounds,
-      g.pathRanges?.segments,
-      g.pathRanges?.uncullable,
-      g.fillRanges?.bounds,
-      g.memberRanges,
-    ])
-      if (a) buffers.add(a.buffer);
-  for (const a of [job?.members, job?.components]) if (a) buffers.add(a.buffer);
-  return [...buffers].reduce((n, b) => n + b.byteLength, 0);
-}
-/** Stable spatial chunk resources, separate from small immediate-mode draw slots.
- * All builds happen after rendering yields; only selected XY packets cross the Worker.
- */
 export class GeometryChunkCache {
   private requests = new Map<string, GeometryRequest>();
-  private plans = new Map<string, Plan>();
+  private readonly plans = new Map<string, Plan>();
   private entries = new Map<string, GeometryEntry>();
-  private selections = new Map<string, StableSelection>();
-  private packed = new Map<GeometryJob, PackedSource>();
-  private packedBytes = 0;
-  private fillResults = new Map<string, FillResult>();
-  private fillResultBytes = 0;
-  private jobHashes = new WeakMap<GeometryJob, number>();
-  private jobSelections = new WeakMap<GeometryJob, AbortController>();
+  private readonly selections = new Map<string, StableSelection>();
+  private readonly payloads: GeometryPayloadCache;
+  private readonly jobHashes = new WeakMap<GeometryJob, number>();
   private identities = new WeakMap<object, number>();
   private serial = 0;
   private frame = 0;
@@ -212,7 +147,6 @@ export class GeometryChunkCache {
   private trimCursor = 0;
   private presentationCost = 0;
   private firstPresentation = true;
-  /** Dirty only when requests or pinned ownership change, not after every job. */
   private selectionChanged(): void {
     this.wantedCache = this.protectedCache = null;
     this.trimCandidates = null;
@@ -240,12 +174,9 @@ export class GeometryChunkCache {
   private handoffOwner: GeometryOwner | undefined;
   private handoffRequests: GeometryRequest[] = [];
   private disposed = false;
-  /** Diagnostic seam; changing batching never changes logical chunks or GPU precision. */
   batchJobs = GEOMETRY_BATCH_JOBS;
   private active: { entries: Set<GeometryEntry>; controller: AbortController } | null = null;
   private clock = 0;
-  // GreedyDual-size inflation ages out even an expensive unused mesh eventually.
-  // Current/presenting/pinned entries remain protected independently of this score.
   private retentionAge = 0;
   private touch(entry: GeometryEntry): void {
     entry.used = ++this.clock;
@@ -253,6 +184,7 @@ export class GeometryChunkCache {
       this.retentionAge + (entry.preparationMs ?? 0) / Math.max(1, entry.bytes);
   }
   private bytes = 0;
+  private reservedUploadBytes = 0;
   private externalEstimate = 0;
   private admittedScene = '';
   private admittedBytes = 0;
@@ -262,6 +194,9 @@ export class GeometryChunkCache {
   private settledRequests: GeometryRequest[] = [];
   private get externalBytes(): number {
     return this.options.externalBytes?.() ?? this.externalEstimate;
+  }
+  private get workingSetBytes(): number {
+    return this.bytes + this.reservedUploadBytes + this.externalBytes;
   }
   private limit: number;
   readonly counters = {
@@ -305,6 +240,15 @@ export class GeometryChunkCache {
   ) {
     this.worker = options.transport ?? new GeometryWorker(options.workerUrl, options.workerRuntime);
     this.limit = options.cacheBytes ?? 256 * 1024 ** 2;
+    this.payloads = new GeometryPayloadCache({
+      plans: this.plans,
+      selections: this.selections,
+      jobHashes: this.jobHashes,
+      counters: this.counters,
+      currentRequests: () => this.current(),
+      availableBytes: () => this.payloadLimit,
+      ownsEntry: (entry) => !this.disposed && this.entries.get(entry.id) === entry,
+    });
   }
   get stats() {
     const requests = this.current(),
@@ -323,9 +267,9 @@ export class GeometryChunkCache {
       entries: this.entries.size,
       visibleChunks: this.wanted().size,
       visibleMeshes: [...this.wanted()].reduce((n, e) => n + e.meshes.length, 0),
-      bytes: this.bytes,
+      bytes: this.bytes + this.reservedUploadBytes,
       budgetBytes: this.limit,
-      workingSetOverBudgetBytes: Math.max(0, this.bytes + this.externalBytes - this.limit),
+      workingSetOverBudgetBytes: Math.max(0, this.workingSetBytes - this.limit),
       partitionBytes: [...this.plans.values()].reduce((n, p) => n + p.count * 4 + p.boundsBytes, 0),
       pending,
       queued,
@@ -335,10 +279,10 @@ export class GeometryChunkCache {
       planningRequests,
       failedRequests: requests.filter((r) => this.failed(r)).length,
       selectionCacheBytes: [...this.selections.values()].reduce((n, s) => n + s.bytes, 0),
-      packedCacheBytes: this.packedBytes,
-      packedCacheEntries: this.packed.size,
-      fillResultCacheBytes: this.fillResultBytes,
-      fillResultCacheEntries: this.fillResults.size,
+      packedCacheBytes: this.payloads.packedCacheBytes,
+      packedCacheEntries: this.payloads.packedCacheEntries,
+      fillResultCacheBytes: this.payloads.fillResultCacheBytes,
+      fillResultCacheEntries: this.payloads.fillResultCacheEntries,
       paused: false,
       interacting: this.interacting,
       triangulation: this.worker.triangulation ? { ...this.worker.triangulation } : null,
@@ -355,9 +299,8 @@ export class GeometryChunkCache {
   }
   admitExternal(incoming: number): void {
     this.trim(incoming);
-    if (this.bytes + this.externalBytes + incoming > this.limit * 2)
-      this.retirePresentation(incoming);
-    if (this.bytes + this.externalBytes + incoming > this.limit * 2)
+    if (this.workingSetBytes + incoming > this.limit * 2) this.retirePresentation(incoming);
+    if (this.workingSetBytes + incoming > this.limit * 2)
       throw new RangeError('Shared geometry working set exceeds its bounded allocation limit.');
   }
   identity(value: object | undefined): number {
@@ -404,8 +347,6 @@ export class GeometryChunkCache {
   }
   request(input: GeometryInput, owner: GeometryOwner): GeometryRequest {
     this.selectionChanged();
-    // Empty expression buckets may disappear as the viewport moves. Number slots
-    // within each paint/content family, not across all colours in the layer.
     const ownerId = JSON.stringify([owner.sourceId, owner.id, owner.content, input.kind]),
       slot = this.slots.get(ownerId) ?? 0;
     this.slots.set(ownerId, slot + 1);
@@ -414,7 +355,7 @@ export class GeometryChunkCache {
       previous = this.requests.get(id);
     const retryMetadata =
       previous?.requiredMetadataBytes !== undefined &&
-      this.bytes + this.externalBytes + previous.requiredMetadataBytes <= this.limit * 2;
+      this.workingSetBytes + previous.requiredMetadataBytes <= this.limit * 2;
     if (
       previous?.key === key &&
       sameArray(previous.input.ids, input.ids) &&
@@ -423,9 +364,6 @@ export class GeometryChunkCache {
     ) {
       previous.frame = this.frame;
       previous.plan.used = ++this.clock;
-      // Completion requires resident entries, not only an old ready flag.
-      // Recreate a lost selection defensively rather than leaving it pending
-      // forever or presenting an incomplete frame as complete.
       if (previous.entries?.some((entry) => this.entries.get(entry.id) !== entry)) {
         previous.cursor = 0;
         previous.entries = previous.entries.map((entry) =>
@@ -459,7 +397,7 @@ export class GeometryChunkCache {
     let plan = this.plans.get(planKey);
     if (!plan) {
       const signal = new AbortController();
-      plan = {
+      const retained: Plan = {
         key: planKey,
         sourceId: owner.sourceId,
         controller: signal,
@@ -468,22 +406,20 @@ export class GeometryChunkCache {
         revision: owner.revision,
         used: ++this.clock,
         ready: false,
-        promise: Promise.resolve(null as unknown as GeometryPartition),
+        promise: geometryYield(signal.signal)
+          .then(() => partitionGeometry(snapshot, signal.signal))
+          .then((result) => {
+            retained.count = result.membership.length;
+            retained.boundsBytes =
+              (result.bounds?.byteLength ?? 0) + (result.batchIds?.byteLength ?? 0);
+            retained.ready = true;
+            this.counters.partitions++;
+            return result;
+          }),
       };
-      const retained = plan;
-      retained.promise = (async () => {
-        await geometryYield(signal.signal);
-        const result = await partitionGeometry(snapshot, signal.signal);
-        retained.count = result.membership.length;
-        retained.boundsBytes =
-          (result.bounds?.byteLength ?? 0) + (result.batchIds?.byteLength ?? 0);
-        retained.ready = true;
-        this.counters.partitions++;
-        return result;
-      })();
-      // Request-specific consumers report the error; never leave an unhandled abort rejection.
       void retained.promise.catch(() => {});
       this.plans.set(planKey, retained);
+      plan = retained;
     } else {
       plan.used = ++this.clock;
       this.counters.partitionHits++;
@@ -504,9 +440,6 @@ export class GeometryChunkCache {
         previous.input.shapes === input.shapes &&
         previous.input.kind === input.kind &&
         (previous.plan.key === planKey ||
-          // stableSourceBounds retains this array per source/dataset/revision.
-          // Reference equality, unchanged topology IDs and the revision/content
-          // guards distinguish a DisplayArcs LOD switch from source replacement.
           (previous.input.bounds === input.bounds &&
             previous.input.ordered === input.ordered &&
             previous.input.arcs?.size() === input.arcs?.size())) &&
@@ -552,8 +485,6 @@ export class GeometryChunkCache {
         request.fallback = retained;
       }
       controller.signal.throwIfAborted();
-      // Resolve reuse before charging metadata, and protect the whole shared
-      // selection while admitting missing members without intermediate trimming.
       const reused = jobs.map((job) => this.entry(job, request, true));
       this.admitting = new Set(reused.filter((entry): entry is GeometryEntry => !!entry));
       this.selectionChanged();
@@ -563,9 +494,9 @@ export class GeometryChunkCache {
             n + (reused[i] ? 0 : job.members.byteLength + (job.components?.byteLength ?? 0)),
           0,
         );
-        if (this.bytes + this.externalBytes + metadataBytes > this.limit * 2)
+        if (this.workingSetBytes + metadataBytes > this.limit * 2)
           this.trim(metadataBytes, request);
-        if (this.bytes + this.externalBytes + metadataBytes > this.limit * 2)
+        if (this.workingSetBytes + metadataBytes > this.limit * 2)
           this.retirePresentation(metadataBytes);
         const allocatedBefore = this.bytes;
         try {
@@ -603,8 +534,6 @@ export class GeometryChunkCache {
       if (controller.signal.aborted || this.disposed) return;
       request.error = error instanceof Error ? error : new Error(String(error));
       if (request.error instanceof GeometryMetadataAdmissionError) {
-        // finish() first removes this selection's unpublished metadata prefix
-        // and presents other owners before deciding whether admission is terminal.
         if (request.requiredMetadataBytes! <= this.limit * 2) {
           this.notify();
           return;
@@ -620,8 +549,7 @@ export class GeometryChunkCache {
   private admissionCapacity(owner: GeometryOwner): number {
     return (
       this.limit * 2 -
-      this.bytes -
-      this.externalBytes +
+      this.workingSetBytes +
       this.provisionalAtomicEntries(owner).reduce(
         (n, e) => n + e.bytes - e.job.members.byteLength - (e.job.components?.byteLength ?? 0),
         0,
@@ -658,8 +586,6 @@ export class GeometryChunkCache {
     if (this.running || this.active) return true;
     const current = this.current();
     if (current.some((r) => this.canPrepare(r))) return true;
-    // A real dependency walk can publish already prepared progressive geometry.
-    // Planning that depends only on this failed selection cannot free capacity.
     return (
       this.presentationPlanning &&
       current.some(
@@ -697,8 +623,6 @@ export class GeometryChunkCache {
       slot,
     ]);
   }
-  /** Reuse immutable source/style membership; camera changes only select chunk boxes.
-   * Arbitrary filters, ordered icons and callers with view-dependent IDs stay exact. */
   private async selectJobs(
     request: GeometryRequest,
     partition: GeometryPartition,
@@ -755,7 +679,7 @@ export class GeometryChunkCache {
         }
         for (const job of jobs) {
           job.bounds = bounds.get(job.chunk);
-          this.jobSelections.set(job, controller);
+          this.payloads.rememberSelection(job, controller);
         }
         retained.bytes =
           (stable.ids?.byteLength ?? 0) +
@@ -788,8 +712,6 @@ export class GeometryChunkCache {
             ),
         )
       : jobs;
-    // Keep complete boundary chunks resident; draw-range culling and the GPU
-    // viewport clip them without rebuilding their membership on every pan.
     return visible;
   }
 
@@ -823,12 +745,11 @@ export class GeometryChunkCache {
     let bytes = [...this.selections.values()].reduce((n, s) => n + s.bytes, 0);
     for (const [key, s] of [...this.selections].sort((a, b) => a[1].used - b[1].used)) {
       if (bytes <= limit && this.selections.size <= 128) break;
-      // Evict completed membership only; current requests already own their selected jobs.
       if (!s.ready) continue;
       bytes -= s.bytes;
       this.selections.delete(key);
     }
-    this.trimFillResults();
+    this.payloads.trim();
   }
   private get payloadLimit(): number {
     return Math.max(
@@ -837,196 +758,6 @@ export class GeometryChunkCache {
         [...this.plans.values()].reduce((n, p) => n + p.count * 4 + p.boundsBytes, 0) -
         [...this.selections.values()].reduce((n, s) => n + s.bytes, 0),
     );
-  }
-  private get packedLimit(): number {
-    return Math.max(0, this.payloadLimit - this.fillResultBytes);
-  }
-  private fillResultKey(request: GeometryRequest, entry: GeometryEntry): string | undefined {
-    const input = request.input;
-    if (!input.sourceSelection || input.kind !== 'fill' || input.screen || entry.coverage)
-      return undefined;
-    return JSON.stringify([
-      request.owner.sourceId,
-      request.owner.id,
-      request.owner.revision,
-      request.owner.content,
-      request.plan.key,
-      entry.job.chunk,
-      this.jobHashes.get(entry.job) ?? hashJob(entry.job),
-      input.interval,
-      input.forward,
-      input.spatialOrder,
-      input.compactStroke,
-    ]);
-  }
-  private fillResult(request: GeometryRequest, entry: GeometryEntry): GeometryResult | undefined {
-    const key = this.fillResultKey(request, entry),
-      retained = key === undefined ? undefined : this.fillResults.get(key);
-    if (
-      !retained ||
-      this.disposed ||
-      this.entries.get(entry.id) !== entry ||
-      !this.plans.has(retained.partition) ||
-      !sameJob(retained.job, entry.job)
-    )
-      return undefined;
-    this.fillResults.delete(key!);
-    this.fillResults.set(key!, retained);
-    return retained.result;
-  }
-  private dropFillResult(key: string): void {
-    const result = this.fillResults.get(key);
-    if (!result) return;
-    this.fillResultBytes -= result.bytes;
-    this.fillResults.delete(key);
-    this.counters.fillResultEvictions++;
-  }
-  private trimFillResults(): void {
-    // Offscreen chunks and temporarily absent paint buckets remain reusable.
-    for (const [key, result] of this.fillResults)
-      if (!this.plans.has(result.partition)) this.dropFillResult(key);
-    this.trimPacked();
-    const limit = this.payloadLimit;
-    for (const key of this.fillResults.keys()) {
-      if (this.fillResultBytes <= limit) break;
-      this.dropFillResult(key);
-    }
-  }
-  private retainFillResult(
-    request: GeometryRequest,
-    entry: GeometryEntry,
-    result: GeometryResult,
-  ): void {
-    const key = this.fillResultKey(request, entry);
-    if (
-      key === undefined ||
-      this.disposed ||
-      this.entries.get(entry.id) !== entry ||
-      !this.plans.has(entry.partition) ||
-      this.fillResults.has(key) ||
-      result.screenSpace ||
-      result.geometries.some((g) => g.kind !== 'fill')
-    )
-      return;
-    if (this.packedBytes + this.fillResultBytes > this.payloadLimit) this.trimFillResults();
-    // Charge backing allocations once, plus conservative key/object/view metadata.
-    const bytes =
-      resultByteLength(result, entry.job) +
-      512 +
-      (key.length +
-        entry.partition.length +
-        entry.owner.sourceId.length +
-        entry.owner.id.length +
-        (entry.owner.content?.length ?? 0)) *
-        2 +
-      result.geometries.length * 512;
-    // Keep a warm subset instead of cycling through a working set that cannot fit.
-    if (this.fillResultBytes + bytes > this.payloadLimit) return;
-    for (const job of this.packed.keys()) {
-      if (this.packedBytes + this.fillResultBytes + bytes <= this.payloadLimit) break;
-      this.dropPacked(job);
-    }
-    this.fillResults.set(key, {
-      owner: { ...entry.owner },
-      partition: entry.partition,
-      job: entry.job,
-      result: { geometries: result.geometries, screenSpace: false },
-      bytes,
-    });
-    this.fillResultBytes += bytes;
-  }
-  private dropPacked(job: GeometryJob): void {
-    const packet = this.packed.get(job);
-    if (packet) this.packedBytes -= packet.bytes;
-    this.packed.delete(job);
-  }
-  private trimPacked(): void {
-    const requests = this.current();
-    const live = new Set([...this.selections.values()].map((s) => s.controller));
-    const jobs = requests.every((r) => r.entries !== null || r.error)
-      ? new Set(requests.flatMap((r) => (r.entries ?? []).map((e) => e.job)))
-      : null;
-    for (const [job, packet] of this.packed)
-      if (
-        (this.jobSelections.has(job)
-          ? !live.has(this.jobSelections.get(job)!)
-          : jobs && !jobs.has(job)) ||
-        !requests.some(
-          (r) =>
-            r.input.arcs === packet.arcs &&
-            r.input.interval === packet.interval &&
-            r.owner.sourceId === packet.owner.sourceId &&
-            r.owner.id === packet.owner.id &&
-            r.owner.revision === packet.owner.revision &&
-            r.owner.content === packet.owner.content,
-        )
-      )
-        this.dropPacked(job);
-    const limit = this.packedLimit;
-    for (const job of this.packed.keys()) {
-      if (this.packedBytes <= limit) break;
-      this.dropPacked(job);
-    }
-  }
-  private async pack(
-    request: GeometryRequest,
-    entry: GeometryEntry,
-    signal: AbortSignal,
-  ): Promise<GeometryPacket> {
-    signal.throwIfAborted();
-    const input =
-      request.input.kind === 'fill'
-        ? { ...request.input, storageBounds: entry.coverage?.bounds }
-        : request.input;
-    const reusable = input.sourceSelection && input.kind === 'path' && !!input.screen;
-    const old = this.packed.get(entry.job);
-    if (
-      reusable &&
-      old &&
-      old.arcs === input.arcs &&
-      old.interval === input.interval &&
-      old.owner.sourceId === request.owner.sourceId &&
-      old.owner.id === request.owner.id &&
-      old.owner.revision === request.owner.revision &&
-      old.owner.content === request.owner.content &&
-      old.packet.coordinates.length === old.lengths[0] &&
-      old.packet.offsets.length === old.lengths[1] &&
-      old.packet.features.length === old.lengths[2]
-    ) {
-      this.packed.delete(entry.job);
-      this.packed.set(entry.job, old);
-      this.counters.packedHits++;
-      old.packet.screen = input.screen;
-      old.packet.compactStroke = input.compactStroke;
-      old.packet.storageBounds = input.storageBounds;
-      return old.packet;
-    }
-    if (old) this.dropPacked(entry.job);
-    const packet = await packGeometryJob(input, entry.job, signal);
-    signal.throwIfAborted();
-    if (reusable) {
-      this.counters.packedMisses++;
-      const bytes =
-        packet.coordinates.byteLength +
-        packet.offsets.byteLength +
-        packet.features.byteLength +
-        entry.job.members.byteLength +
-        (entry.job.components?.byteLength ?? 0);
-      // Keep warm inputs when the working set exceeds capacity; cyclic eviction would miss every time.
-      if (bytes <= GEOMETRY_BATCH_BYTES && this.packedBytes + bytes <= this.packedLimit) {
-        packet.recycleInput = true;
-        this.packed.set(entry.job, {
-          owner: request.owner,
-          arcs: input.arcs,
-          interval: input.interval,
-          bytes,
-          packet,
-          lengths: [packet.coordinates.length, packet.offsets.length, packet.features.length],
-        });
-        this.packedBytes += bytes;
-      }
-    }
-    return packet;
   }
   private entry(job: GeometryJob, request: GeometryRequest): GeometryEntry;
   private entry(
@@ -1062,8 +793,6 @@ export class GeometryChunkCache {
       family = base + ':' + ++collision;
       old = this.latest.get(family);
     }
-    // A resident full-coverage mesh already contains this smaller view. Reuse
-    // it rather than uploading a clipped duplicate solely because the camera moved.
     if (request.input.kind === 'fill') {
       const full = this.entries.get(
         JSON.stringify([family, request.input.interval, request.input.screen, undefined]),
@@ -1140,7 +869,6 @@ export class GeometryChunkCache {
         : undefined;
     const oldDetail = old?.screenDetail,
       oldStats = old?.screenStats,
-      // Wider reuse must not pin extra segments or larger coordinate layouts.
       detailScaleLimit =
         oldStats?.collapsedArcs === 0 &&
         oldStats.outputSegments === oldStats.outputVertices - oldStats.outputSegments &&
@@ -1155,7 +883,6 @@ export class GeometryChunkCache {
       old?.screenSpace &&
       old.screenView &&
       old.screenStats &&
-      // Each nonempty retained arc contributes one more vertex than segment.
       old.screenStats.outputSegments <=
         2 * (old.screenStats.outputVertices - old.screenStats.outputSegments) &&
       old.state === 'ready' &&
@@ -1172,14 +899,13 @@ export class GeometryChunkCache {
       compactStrokeCompatible(new AffineTransform(...screen.view), old.screenView)
     ) {
       validateScreenPathRequest(screen);
-      // Finer cells retain exact positions and endpoints; zoom-out only reprojects them.
       this.touch(old);
       this.counters.cacheHits++;
       return old;
     }
     if (lookupOnly) return undefined;
     const metadataBytes = job.members.byteLength + (job.components?.byteLength ?? 0);
-    if (this.bytes + this.externalBytes + metadataBytes > this.limit * 2)
+    if (this.workingSetBytes + metadataBytes > this.limit * 2)
       throw new GeometryMetadataAdmissionError(metadataBytes);
     const entry: GeometryEntry = {
       id,
@@ -1206,7 +932,6 @@ export class GeometryChunkCache {
     this.bytes += entry.bytes;
     return entry;
   }
-  /** Withdraw exactly one failed render-pass request without retiring sibling owners. */
   cancel(request: GeometryRequest): void {
     for (const [id, current] of this.requests) {
       if (current !== request) continue;
@@ -1217,9 +942,6 @@ export class GeometryChunkCache {
       return;
     }
   }
-  /** A membership change is not a presentation commit. Keep each stable spatial
-   * chunk's previous image until its replacement can draw, never both versions.
-   * Other chunks (including newly visible coverage) can progress independently. */
   drawable(request: GeometryRequest): GeometryEntry[] {
     const resident = (
       entry: GeometryEntry | undefined,
@@ -1239,8 +961,6 @@ export class GeometryChunkCache {
         ? fallback
         : undefined;
     });
-    // Ordered icon batches may revisit one spatial chunk. Mixing old and new
-    // runs would duplicate members or change their order: commit the run together.
     if (request.input.ordered) {
       const fallback = request.fallback?.filter(resident);
       if (fallback?.length && selected.some((entry) => !entry)) return fallback;
@@ -1266,7 +986,6 @@ export class GeometryChunkCache {
     }
     return result;
   }
-  /** A presentation reference must still own a resident, fully uploaded entry. */
   isResident(entry: GeometryEntry): boolean {
     return entry.state === 'ready' && this.entries.get(entry.id) === entry;
   }
@@ -1313,8 +1032,6 @@ export class GeometryChunkCache {
       current = this.current();
     if (!active || !current.every((r) => r.entries !== null || r.error)) return;
     const wanted = this.wanted();
-    // A bounded batch may finish while any member remains useful, including a
-    // same-content camera refinement. Explicit source retirement still aborts it.
     if (
       [...active.entries].every(
         (entry) =>
@@ -1328,9 +1045,6 @@ export class GeometryChunkCache {
               r.entries?.some(
                 (e) =>
                   e.family === entry.family ||
-                  // A bounded boundary-chunk refinement can finish while the same
-                  // source chunk is still selected. Do not terminate the Worker
-                  // (and its tessellation cache) for each small camera movement.
                   (r.input.sourceSelection &&
                     r.plan.key === entry.partition &&
                     e.job.chunk === entry.job.chunk),
@@ -1392,7 +1106,7 @@ export class GeometryChunkCache {
       if (
         entry.state === 'error' &&
         entry.requiredBytes !== undefined &&
-        this.bytes + this.externalBytes + entry.requiredBytes <= this.limit * 2
+        this.workingSetBytes + entry.requiredBytes <= this.limit * 2
       ) {
         for (const r of this.current()) r.cursor = 0;
       }
@@ -1400,7 +1114,7 @@ export class GeometryChunkCache {
       current.some(
         (request) =>
           request.requiredMetadataBytes !== undefined &&
-          this.bytes + this.externalBytes + request.requiredMetadataBytes <= this.limit * 2,
+          this.workingSetBytes + request.requiredMetadataBytes <= this.limit * 2,
       )
     )
       this.notify();
@@ -1464,14 +1178,9 @@ export class GeometryChunkCache {
     if (!requests.every((request) => this.complete(request))) return;
     let bytes = 0;
     for (const entry of this.wanted()) bytes += entry.bytes;
-    // Remember a completed visible set, never transient overlap or an enlarged budget.
     if (bytes + this.externalBytes <= this.limit * 2)
       this.admittedBytes = Math.max(this.admittedBytes, bytes);
   }
-  /** Retain compact completed spatial plans across full/low-detail switches.
-   * Exact arc identity remains in the key; different LOD bounds are not aliased.
-   * Inactive plans are bounded and disappear with their source/revision.
-   */
   private trimPlans(): void {
     const active = new Set([...this.requests.values()].map((r) => r.plan));
     const revisions = new Map<string, Set<number>>();
@@ -1502,14 +1211,10 @@ export class GeometryChunkCache {
   }
   setInteracting(value: boolean): void {
     this.interacting = value;
-    // One bounded task at a time continues during navigation. Repaint notifications
-    // are coalesced more aggressively instead of withholding newly visible content.
     this.schedule();
   }
   private notify(): void {
     if (this.disposed || this.notification !== null) return;
-    // Do not rescan every request's complete prefix after each tiny Worker task.
-    // The timer is a UI progress deadline, not an instruction to redraw at 30fps.
     const delay = this.firstPresentation
       ? 0
       : Math.max(this.interacting ? 80 : 32, Math.min(250, this.presentationCost * 4));
@@ -1551,7 +1256,6 @@ export class GeometryChunkCache {
       if (entry.state === 'queued' && request.input.kind === 'fill') {
         const reused = this.entry(entry.job, request, true);
         if (reused !== entry && reused && this.isResident(reused)) {
-          // A containing build may have completed after this selection was queued.
           request.entries = request.entries.map((selected) =>
             selected === entry ? reused : selected,
           );
@@ -1569,13 +1273,10 @@ export class GeometryChunkCache {
           continue;
         }
       }
-      // A failed member must not starve independent chunks behind it.
       if (entry.state === 'error') {
-        // Select retries against current capacity; waking every individually
-        // fitting failure would make later ones rebuild after that room is spent.
         if (
           entry.requiredBytes !== undefined &&
-          this.bytes + this.externalBytes + entry.requiredBytes <= this.limit * 2
+          this.workingSetBytes + entry.requiredBytes <= this.limit * 2
         )
           return entry;
         request.cursor++;
@@ -1613,9 +1314,6 @@ export class GeometryChunkCache {
     if (this.handoffOwner) {
       const owner = this.handoffOwner;
       const group = current.filter((r) => sameOwner(r.owner, owner));
-      // A continuous gesture can replace this owner's requests before its
-      // handoff completes. Its old priority no longer describes the current
-      // retirement opportunity; reselect before spending more headroom.
       const unchanged =
         group.length === this.handoffRequests.length &&
         group.every((r, i) => r === this.handoffRequests[i]);
@@ -1628,8 +1326,6 @@ export class GeometryChunkCache {
             pending(r) &&
             [...this.pinned].some((e) => sameOwner(e.owner, r.owner) && !this.wanted().has(e)),
         );
-      // acceptResult() waits for presentation only when the hard budget needs
-      // old pins released; the soft budget must not serialize every owner on rAF.
       if (
         !unchanged ||
         progressiveWaiting ||
@@ -1646,11 +1342,7 @@ export class GeometryChunkCache {
         this.handoffRequests = [];
       }
     }
-    if (!this.handoffOwner && this.bytes + this.externalBytes > this.limit) {
-      // Round-robin across many LOD replacements can fill the hard limit while
-      // no polygon has both its fill and outline ready to retire the old meshes.
-      // Finish one layer's paint requests together, starting with the most old
-      // residency to release. Cold loading keeps the normal fair scheduling.
+    if (!this.handoffOwner && this.workingSetBytes > this.limit) {
       const owners = new Map<
         string,
         { owner: GeometryOwner; entries: Set<GeometryEntry>; progressive: boolean }
@@ -1671,10 +1363,6 @@ export class GeometryChunkCache {
         progressive = false;
       for (const { owner, entries, progressive: canProgress } of owners.values()) {
         const bytes = [...entries].reduce((sum, e) => sum + e.bytes, 0);
-        // Planning order is asynchronous too: a large retiring layer must not
-        // lose priority just because a smaller, growing layer planned first.
-        // With no dispatchable work, a cold known-cost owner can also need
-        // foreign unpublished payload rollback before its first admission.
         const preparing = current.some((r) => sameOwner(r.owner, owner) && pending(r));
         if (
           preparing &&
@@ -1713,7 +1401,7 @@ export class GeometryChunkCache {
           available = current.filter((r) => !!this.queued(r));
           if (
             retry.request.requiredMetadataBytes !== undefined &&
-            this.bytes + this.externalBytes + retry.bytes <= this.limit * 2
+            this.workingSetBytes + retry.bytes <= this.limit * 2
           )
             this.notify();
         }
@@ -1770,7 +1458,7 @@ export class GeometryChunkCache {
       result.geometries.reduce((n, g) => n + (g.memberRanges?.byteLength ?? 0), 0);
     this.trim(cost, request);
     if (
-      this.bytes + this.externalBytes + cost > this.limit * 2 &&
+      this.workingSetBytes + cost > this.limit * 2 &&
       (this.waitedPresentationVersion !== this.presentationVersion ||
         this.waitedExternal !== this.externalBytes) &&
       [...this.pinned].some((e) => !this.wanted().has(e)) &&
@@ -1778,8 +1466,6 @@ export class GeometryChunkCache {
     ) {
       this.waitedPresentationVersion = this.presentationVersion;
       this.waitedExternal = this.externalBytes;
-      // Keep this bounded Worker result until presentation retires the ready
-      // replacements' predecessors, rather than discarding and rebuilding it.
       await new Promise<void>((resolve) => {
         const resume = () => {
           signal.removeEventListener('abort', resume);
@@ -1793,23 +1479,18 @@ export class GeometryChunkCache {
       signal.throwIfAborted();
       this.trim(cost, request);
     }
-    if (this.bytes + this.externalBytes + cost > this.limit * 2) this.retirePresentation(cost);
+    if (this.workingSetBytes + cost > this.limit * 2) this.retirePresentation(cost);
     signal.throwIfAborted();
-    if (this.bytes + this.externalBytes + cost > this.limit * 2) {
+    if (this.workingSetBytes + cost > this.limit * 2) {
       entry.requiredBytes = cost;
       throw new GeometryAdmissionError(
         'Visible GPU geometry exceeds the bounded working-set limit; zoom in or hide layers. Source data was not simplified or truncated.',
       );
     }
-    // Reserve the whole result before yielding: immediate draws must not spend
-    // this capacity. Partial buffers belong to the building entry for cancellation,
-    // but drawable() exposes only fully committed entries (or their old fallback).
-    entry.bytes += cost;
-    this.bytes += cost;
+    this.reservedUploadBytes = cost;
     this.counters.pendingUploadBytes = payload;
-    this.counters.peakBytes = Math.max(this.counters.peakBytes, this.bytes);
+    this.counters.peakBytes = Math.max(this.counters.peakBytes, this.bytes + cost);
     const meshes: GpuMesh[] = [];
-    entry.meshes = meshes;
     let slice = performance.now(),
       sliceBytes = 0;
     try {
@@ -1857,25 +1538,27 @@ export class GeometryChunkCache {
         performance.now() - slice,
       );
     } catch (error) {
-      if (this.entries.get(entry.id) === entry) {
-        entry.meshes = [];
-        entry.bytes -= cost;
-        this.bytes -= cost;
-        const failures: unknown[] = [error];
-        for (const mesh of meshes) {
-          try {
-            this.gpu.destroyMesh(mesh);
-          } catch (cleanupError) {
-            failures.push(cleanupError);
-          }
+      const failures: unknown[] = [error];
+      for (const mesh of meshes) {
+        try {
+          this.gpu.destroyMesh(mesh);
+        } catch (cleanupError) {
+          failures.push(cleanupError);
         }
-        if (failures.length > 1)
-          throw new AggregateError(failures, 'Geometry upload rollback failed');
+      }
+      if (failures.length > 1) {
+        const failure = new AggregateError(failures, 'Geometry upload rollback failed');
+        if (signal.aborted) this.options.report(failure);
+        throw failure;
       }
       throw error;
     } finally {
+      this.reservedUploadBytes = 0;
       this.counters.pendingUploadBytes = 0;
     }
+    entry.meshes = meshes;
+    entry.bytes += cost;
+    this.bytes += cost;
     entry.ranges = ranges;
     entry.fillRanges = fillRanges;
     entry.memberRanges = result.geometries.map((g) => g.memberRanges);
@@ -1898,7 +1581,7 @@ export class GeometryChunkCache {
     this.counters.directFeatures += result.directFeatures ?? 0;
     this.counters.pathInputInstances += result.pathInputInstances ?? 0;
     this.counters.pathOutputInstances += result.pathOutputInstances ?? 0;
-    this.retainFillResult(request, entry, result);
+    this.payloads.retainFillResult(request, entry, result);
   }
   private async pump(): Promise<void> {
     if (this.running || this.disposed) return;
@@ -1907,7 +1590,7 @@ export class GeometryChunkCache {
     let replaySlice = performance.now();
     try {
       while (!this.disposed) {
-        if (this.packedBytes + this.fillResultBytes > this.payloadLimit) this.trimFillResults();
+        this.payloads.trimOverBudget();
         const first = this.nextQueued();
         if (!first) break;
         const controller = new AbortController();
@@ -1917,7 +1600,6 @@ export class GeometryChunkCache {
         let bytes = 0;
         let retryBytes = 0;
         const packingStarted = performance.now();
-        // First feedback never waits for a batch. Large/unknown jobs stay isolated.
         const maxJobs =
           this.counters.builds === 0 || first.request.cursor === 0 || !this.worker.buildBatch
             ? 1
@@ -1930,8 +1612,6 @@ export class GeometryChunkCache {
               );
         try {
           for (let i = 0; i < maxJobs; i++) {
-            // Keep a batch inside one parent/paint request. A slow upper
-            // layer must not hold a lower layer's first result in the same reply.
             const entryAfterFirst = i === 0 ? undefined : this.queued(first.request);
             const next =
               i === 0
@@ -1941,10 +1621,10 @@ export class GeometryChunkCache {
                   : undefined;
             if (!next) break;
             const { request, entry } = next;
-            const retained = this.fillResult(request, entry);
+            const retained = this.payloads.getFillResult(request, entry);
             if (
               entry.requiredBytes !== undefined &&
-              this.bytes + this.externalBytes + retryBytes + entry.requiredBytes > this.limit * 2
+              this.workingSetBytes + retryBytes + entry.requiredBytes > this.limit * 2
             )
               break;
             if (tasks.length && !retained) {
@@ -1983,7 +1663,7 @@ export class GeometryChunkCache {
             const packing = performance.now();
             let packet: GeometryPacket;
             try {
-              packet = await this.pack(request, entry, controller.signal);
+              packet = await this.payloads.pack(request, entry, controller.signal);
               if (packet.kind === 'fill') {
                 packet.sourceId = request.owner.sourceId;
                 packet.cacheKey = JSON.stringify([
@@ -2038,8 +1718,6 @@ export class GeometryChunkCache {
               if (request) this.preparationError(request, entry, error);
             }
           }
-          // Reserved cursors advance before dispatch; cancellation must rewind
-          // them or a reselected useful member could remain queued forever.
           for (const request of this.current()) request.cursor = 0;
         } finally {
           this.residencyVersion++;
@@ -2069,7 +1747,6 @@ export class GeometryChunkCache {
         !wanted.has(entry) && !this.admitting.has(entry) && !this.active?.entries.has(entry),
     );
     if (!retired.length || !this.options.retainPresentation?.()) return;
-    // The retained image frees presentation pins; warm meshes can still be reused.
     this.presentationRetained = true;
     this.pinned.clear();
     this.presentationPlanning = false;
@@ -2082,7 +1759,7 @@ export class GeometryChunkCache {
       );
     for (const entry of retired) {
       if (selective) {
-        if (this.bytes + this.externalBytes + incoming <= this.limit * 2) break;
+        if (this.workingSetBytes + incoming <= this.limit * 2) break;
         this.retentionAge = Math.max(this.retentionAge, entry.retentionPriority ?? 0);
       }
       this.evict(entry);
@@ -2124,9 +1801,8 @@ export class GeometryChunkCache {
       this.options.cacheBytes === undefined && admitted > this.limit
         ? Math.min(this.limit * 2, admitted + (request ? 0 : incoming))
         : this.limit;
-    if (this.bytes + this.externalBytes + incoming <= target) return;
+    if (this.workingSetBytes + incoming <= target) return;
     if (!this.trimCandidates) {
-      // Protect requests from the preceding frame until all current slots exist.
       const wanted = this.collecting
         ? (this.protectedCache ??= new Set(
             [...this.requests.values()]
@@ -2134,18 +1810,13 @@ export class GeometryChunkCache {
               .flatMap((r) => r.entries ?? []),
           ))
         : this.wanted();
-      // A ready fallback can be needed before it has reached the next GPU frame.
-      // Protect it even when a pending upload triggers eviction between frames.
       const presenting = new Set(
         (this.presentationRetained
           ? []
           : this.collecting
             ? [...this.requests.values()]
             : this.current()
-        ).flatMap((r) =>
-          // Atomic layers pin their committed frame; provisional buckets may be superseded unseen.
-          r.input.wholeLayer ? [] : this.drawable(r),
-        ),
+        ).flatMap((r) => (r.input.wholeLayer ? [] : this.drawable(r))),
       );
       this.trimCandidates = [...this.entries.values()]
         .filter(
@@ -2161,20 +1832,18 @@ export class GeometryChunkCache {
     }
     while (
       this.trimCursor < this.trimCandidates.length &&
-      this.bytes + this.externalBytes + incoming > target
+      this.workingSetBytes + incoming > target
     ) {
       const entry = this.trimCandidates[this.trimCursor++];
       if (this.entries.get(entry.id) !== entry) continue;
       this.retentionAge = Math.max(this.retentionAge, entry.retentionPriority ?? 0);
       this.evict(entry);
     }
-    if (request && this.bytes + this.externalBytes + incoming > this.limit * 2) {
+    if (request && this.workingSetBytes + incoming > this.limit * 2) {
       for (const entry of this.provisionalAtomicEntries(request.owner)) {
-        if (this.bytes + this.externalBytes + incoming <= this.limit * 2) break;
+        if (this.workingSetBytes + incoming <= this.limit * 2) break;
         if (!this.isResident(entry) || this.pinned.has(entry) || this.active?.entries.has(entry))
           continue;
-        // An incomplete atomic owner still draws its committed pins. Release
-        // only its unpublished payload; keep metadata and identity for retry.
         const metadata = entry.job.members.byteLength + (entry.job.components?.byteLength ?? 0);
         this.evict(entry);
         entry.bytes = metadata;
@@ -2244,8 +1913,7 @@ export class GeometryChunkCache {
         this.requests.delete(id);
       }
     const errors: unknown[] = [];
-    for (const [key, result] of this.fillResults)
-      if (matches(result.owner)) this.dropFillResult(key);
+    this.payloads.clearFillResults(matches);
     for (const e of this.entries.values())
       if (matches(e.owner)) {
         try {
@@ -2290,10 +1958,7 @@ export class GeometryChunkCache {
         this.plans.clear();
         for (const selection of this.selections.values()) selection.controller.abort();
         this.selections.clear();
-        this.packed.clear();
-        this.packedBytes = 0;
-        this.fillResults.clear();
-        this.fillResultBytes = 0;
+        this.payloads.clear();
         this.entries.clear();
         this.bytes = 0;
         this.pinned.clear();

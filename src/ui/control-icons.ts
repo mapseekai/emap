@@ -11,6 +11,7 @@ export type ControlIconName =
   | 'polygon'
   | 'point'
   | 'edit'
+  | 'auto-complete'
   | 'basemap'
   | 'layers'
   | 'undo'
@@ -26,10 +27,14 @@ export function createControlIcon(name: ControlIconName): SVGSVGElement {
   icon.setAttribute('aria-hidden', 'true');
   icon.setAttribute('focusable', 'false');
 
-  for (const { d, fillRule } of paths) {
+  for (const { d, fillRule, strokeWidth } of paths) {
     const path = document.createElementNS(SVG_NAMESPACE, 'path');
     path.setAttribute('d', d);
-    path.setAttribute('fill', 'currentColor');
+    path.setAttribute('fill', strokeWidth ? 'none' : 'currentColor');
+    if (strokeWidth) {
+      path.setAttribute('stroke', 'currentColor');
+      path.setAttribute('stroke-width', String(strokeWidth));
+    }
     if (fillRule) path.setAttribute('fill-rule', fillRule);
     icon.appendChild(path);
   }
@@ -38,25 +43,15 @@ export function createControlIcon(name: ControlIconName): SVGSVGElement {
 }
 
 export interface ControlButtonOptions {
-  /** Full class list, conventionally `emap-ctrl-<id>`. */
   className: string;
-  /** Tooltip; also mirrored to aria-label by callers that need it. */
   title: string;
-  /** Icon node (see {@link createControlIcon}) or a plain string label. */
   icon: string | Node;
   onClick: (event: MouseEvent) => void;
-  /** Start disabled (e.g. undo/redo before history exists). */
   disabled?: boolean;
-  /** Toggle buttons: initial aria-pressed value. */
   pressed?: boolean;
-  /** Extra ARIA attributes, e.g. `{ 'aria-haspopup': 'true' }`. */
   aria?: Record<string, string>;
 }
 
-/**
- * The shared control-button shell: `<button type=button>` with a title,
- * an `.emap-ctrl-icon` span wrapping the icon, and a click listener.
- */
 export function createControlButton(options: ControlButtonOptions): HTMLButtonElement {
   const btn = document.createElement('button');
   btn.className = options.className;

@@ -94,7 +94,6 @@ function relationOutputColumn(
   return trimmedOutputColumn;
 }
 
-/** Shared binary-relation runner for spatial filter, relation attributes and distance tools. */
 export async function runRelationTool(
   inputDataset: MapshaperDataset,
   maskDataset: MapshaperDataset,

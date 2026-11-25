@@ -8,7 +8,6 @@ async function idle(page){
       +(p?.busyWorkers ?? 0)+(p?.queuedTasks ?? 0)+Number((p?.reservedBytes ?? 0)>0);
   });
   await expect.poll(pending).toBe(0);
-  // A completed presentation requests another frame; require quiescence after it.
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await expect.poll(pending).toBe(0);
 }
@@ -18,8 +17,6 @@ async function installProbe(page,synchronize=false){
     Object.defineProperty(navigator,'hardwareConcurrency',{get:()=>8});
     const NativeWorker=Worker;
     const events={created:0,renderWorkers:[],rawResults:0,rendered:0,invalidResults:0,peak:0,active:0};
-    // Hold the first render until both real Workers receive work. A tiny image can
-    // otherwise finish on the primary before the metadata-only replica starts.
     const starts=new Map();
     window.rasterParallelProbe=events;
     window.Worker=class extends NativeWorker{

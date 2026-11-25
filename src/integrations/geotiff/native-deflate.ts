@@ -54,10 +54,7 @@ async function nativeInflate(buffer: ArrayBufferLike, capacity: number): Promise
         ? new Uint8Array(buffer)
         : new Uint8Array(new Uint8Array(buffer)),
     output = new Uint8Array(capacity);
-  // The decoder borrows immutable compressed input until the awaited stream completes.
   const write = writer.write(input).then(() => writer.close());
-  // The readable side can cancel first on an output-budget violation. Attach a
-  // rejection handler immediately so the corresponding writer failure is never unhandled.
   void write.catch(() => undefined);
   let total = 0;
   try {

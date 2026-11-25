@@ -1,21 +1,10 @@
-// SimplifyControl — toolbar button that opens a small popup for running
-// `emap.ops.simplifyLayer` on a configured source. The popup exposes the
-// most useful parameters (percentage slider + method dropdown + flags).
-// "Apply" fires one simplify op (a single undoable history entry); the
-// slider does NOT live-preview — it only sets the value that Apply will
-// use, so the undo stack stays clean.
-//
-// Construction:
-//   new SimplifyControl({ source: 's1' })                  // simplify whole source
-//   new SimplifyControl({ source: 's1', target: 'parks' }) // simplify single layer
-
+import { listenForPopupDismissal } from './popup-dismissal';
 import type { SimplifyMethod } from '../engine/map/types';
 import type { ControlContext } from '../runtime/services/controls';
 import type { Control } from './control';
 import { createControlButton, createControlIcon } from './control-icons';
 
 export interface SimplifyControlOptions {
-  /** Source ID to simplify. Required. */
   source: string;
   /** Optional layer name — when omitted, the whole source dataset is simplified. */
   target?: string;
@@ -47,8 +36,7 @@ export class SimplifyControl implements Control {
   private _planar: HTMLInputElement | null = null;
   private _applyBtn: HTMLButtonElement | null = null;
   private _statusEl: HTMLElement | null = null;
-  private _onDocClick: ((e: MouseEvent) => void) | null = null;
-  private _onDocKey: ((e: KeyboardEvent) => void) | null = null;
+  private _stopDismissal?: () => void;
 
   constructor(opts: SimplifyControlOptions) {
     this._opts = opts;
@@ -78,7 +66,8 @@ export class SimplifyControl implements Control {
   }
 
   onRemove(): void {
-    this._teardownDocListeners();
+    this._stopDismissal?.();
+    this._stopDismissal = undefined;
     if (this._container?.parentNode) {
       this._container.parentNode.removeChild(this._container);
     }
@@ -195,37 +184,25 @@ export class SimplifyControl implements Control {
   }
 
   private _togglePopup(): void {
-    if (!this._popup) return;
+    if (!this._popup || !this._container) return;
     const open = this._popup.style.display === 'none';
     this._popup.style.display = open ? 'block' : 'none';
     this._btn?.classList.toggle('active', open);
     this._btn?.setAttribute('aria-expanded', String(open));
     if (open) {
-      this._setupDocListeners();
+      this._stopDismissal = listenForPopupDismissal(
+        this._container,
+        this._container.ownerDocument,
+        (restoreFocus) => {
+          this._togglePopup();
+          if (restoreFocus) this._btn?.focus();
+        },
+      );
       this._setStatus('');
     } else {
-      this._teardownDocListeners();
+      this._stopDismissal?.();
+      this._stopDismissal = undefined;
     }
-  }
-
-  private _setupDocListeners(): void {
-    this._onDocClick = (e) => {
-      if (this._container && !this._container.contains(e.target as Node)) {
-        this._togglePopup();
-      }
-    };
-    this._onDocKey = (e) => {
-      if (e.key === 'Escape') this._togglePopup();
-    };
-    document.addEventListener('mousedown', this._onDocClick);
-    document.addEventListener('keydown', this._onDocKey);
-  }
-
-  private _teardownDocListeners(): void {
-    if (this._onDocClick) document.removeEventListener('mousedown', this._onDocClick);
-    if (this._onDocKey) document.removeEventListener('keydown', this._onDocKey);
-    this._onDocClick = null;
-    this._onDocKey = null;
   }
 
   private _setStatus(msg: string): void {

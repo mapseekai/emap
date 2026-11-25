@@ -10,20 +10,13 @@ interface OrderedPiece {
 }
 
 export interface SplitPiecesPlan {
-  /** Per split target: the largest piece as the target's after shape (mini ids). */
   targetAfterShapes: Array<{ featureId: number; shape: PathShape }>;
-  /** Remaining pieces in legacy append order (mini ids). */
   appendedShapes: PathShape[];
-  /** appendedShapes[i] clones the record of this feature id. */
   appendedRecordSource: number[];
   resultFeatures: FeatureRef[];
   splitTargetCount: number;
 }
 
-/**
- * Plans split target replacement and feature appends without modifying the
- * mini dataset. The largest output remains at each original feature id.
- */
 export function planSplitPieces(opts: {
   layer: PathLayer;
   selectedIds: ReadonlySet<number>;

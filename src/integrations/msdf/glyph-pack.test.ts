@@ -58,7 +58,7 @@ describe('font catalog sharding', () => {
         );
       if (url === sdk + 'assets.sha256') return new Response(assets);
       if (url === root + shardPath(assets, own, 32, 0)) return body.promise;
-      if (url === root + shardPath(assets, face, 32, 0)) return new Response(shard(own, 1)); // Wrong physical face for the URL.
+      if (url === root + shardPath(assets, face, 32, 0)) return new Response(shard(own, 1));
       throw new Error('Unexpected download: ' + url);
     });
     vi.stubGlobal('fetch', fetch);

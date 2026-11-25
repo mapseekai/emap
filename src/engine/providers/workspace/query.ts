@@ -27,7 +27,6 @@ interface Dependencies {
   selection: Pick<SelectionServiceImpl, 'isSelected'>;
 }
 
-/** query implementation, wired through explicit service dependencies. */
 export class QueryServiceImpl {
   public features!: FeatureAccessor;
 

@@ -1,6 +1,7 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import type { OpResult } from '../../map/op-result';
 import type { EditHandlerHost } from './edit-handler-host';
+import { bindModalEdit, SketchSubmission } from './modal-edit';
 import { SketchSession, type SketchSnapTarget } from './sketch-session';
 import {
   findVertexSnapTarget,
@@ -26,8 +27,8 @@ export class PartEditHandler implements Handler<PartEditOptions> {
   readonly name = 'partEdit';
   private _enabled = false;
   private _opts: PartEditOptions;
-  private _generation = 0;
-  private _submissionGeneration: number | null = null;
+  private readonly _submission: SketchSubmission;
+  private _unbindMode?: () => void;
   private _selectionKey: string | null = null;
   private _snapContext: SnapSelectionContext | null = null;
   private _session: SketchSession | null = null;
@@ -41,6 +42,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
     options: PartEditOptions = {},
   ) {
     const { snapThreshold, ...rest } = options;
+    this._submission = new SketchSubmission(_map);
     this._opts = {
       ...DEFAULT_OPTIONS,
       ...rest,
@@ -48,9 +50,6 @@ export class PartEditHandler implements Handler<PartEditOptions> {
         ? { snapThreshold }
         : {}),
     };
-    this._map.on('editmodechange', (event: { mode: string }) => {
-      if (event.mode !== 'part' && this._enabled) this._quietDisable();
-    });
   }
 
   enable(): void {
@@ -59,24 +58,34 @@ export class PartEditHandler implements Handler<PartEditOptions> {
       const context = this._resolveSelectionContext();
       if (!context) throw new Error('partEdit: selection must contain exactly one path feature');
       this._selectionKey = context.key;
-      this._generation++;
+      this._submission.reset();
       this._session = this._createSession(context);
     }
     this._enabled = true;
-    this._map.setEditMode('part');
-    window.addEventListener('keydown', this._onKeyDownBound);
+    this._unbindMode = bindModalEdit(
+      this._map,
+      'part',
+      () => this._disable(false),
+      this._onKeyDownBound,
+    );
     this._map.on('selectionchange', this._onSelectionChangeBound);
+    this._map.setEditMode('part');
     this._manager?.refreshCursor();
   }
 
   disable(): void {
+    this._disable(true);
+  }
+
+  private _disable(clearMode: boolean): void {
     if (!this._enabled) return;
-    this._generation++;
+    this._submission.reset();
     this._enabled = false;
+    this._unbindMode?.();
+    this._unbindMode = undefined;
     this._session?.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._map.off('selectionchange', this._onSelectionChangeBound);
-    this._map.setEditMode('none');
+    if (clearMode) this._map.setEditMode('none');
     this._manager?.refreshCursor();
     this._map.render();
   }
@@ -102,7 +111,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
       return;
     }
     if (!modeChanged) return;
-    this._generation++;
+    this._submission.reset();
     this._session?.clear();
     this._session = null;
     if (this._opts.mode === 'add') {
@@ -123,10 +132,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
 
   handlePointer(event: NormalizedPointerEvent): HandlerResult {
     if (!this._enabled) return 'passthrough';
-    if (
-      event.kind === 'click' &&
-      (event.button !== 0 || this._submissionGeneration === this._generation)
-    )
+    if (event.kind === 'click' && (event.button !== 0 || this._submission.busy))
       return 'passthrough';
     if (this._opts.mode === 'delete') {
       if (event.kind !== 'click') return 'passthrough';
@@ -145,7 +151,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
     }
     this._snapContext = context;
     try {
-      if (event.kind === 'contextmenu' && this._submissionGeneration === this._generation) {
+      if (event.kind === 'contextmenu' && this._submission.busy) {
         event.originalEvent.preventDefault();
         return 'consumed';
       }
@@ -160,19 +166,9 @@ export class PartEditHandler implements Handler<PartEditOptions> {
     this.disable();
   }
 
-  private _quietDisable(): void {
-    this._generation++;
-    this._enabled = false;
-    this._session?.clear();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._map.off('selectionchange', this._onSelectionChangeBound);
-    this._manager?.refreshCursor();
-    this._map.render();
-  }
-
   private _onSelectionChange(): void {
     if (this._opts.mode !== 'add') return;
-    this._generation++;
+    this._submission.reset();
     this._session?.clear();
     const context = this._resolveSelectionContext();
     this._selectionKey = context?.key ?? null;
@@ -205,7 +201,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
   }
 
   private async _submit(operation: () => Promise<OpResult<void>>): Promise<void> {
-    if (this._submissionGeneration === this._generation) return;
+    if (this._submission.busy) return;
     if (this._opts.mode === 'add') {
       const context = this._resolveSelectionContext();
       if (!context || !this._isCurrentSelection(context)) {
@@ -213,16 +209,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
         return;
       }
     }
-    const generation = this._generation;
-    this._submissionGeneration = generation;
-    try {
-      const result = await operation();
-      if (generation === this._generation && !result.ok)
-        this._map.fire('error', { error: result.error });
-    } finally {
-      if (this._submissionGeneration === generation) this._submissionGeneration = null;
-      if (generation === this._generation) this._map.render();
-    }
+    await this._submission.submit(operation);
   }
 
   private _findSnapTarget(

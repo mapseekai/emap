@@ -8,9 +8,6 @@ function makeHost(
   target: { sourceId: string; layerId: string } | null = null,
   mask: Uint8Array | null = null,
 ): EmapHostInternal {
-  // Tiny fake host with just enough surface for the accessor to call
-  // through. The accessor only reads `_host.layers.resolve(...)` so
-  // every other field can be a no-op.
   const host: any = {
     _removed: false,
     _sources: new globalThis.Map(),
@@ -107,7 +104,6 @@ describe('FeatureAccessor.get', () => {
     expect(() => {
       (f.properties as Record<string, unknown>).name = 'B';
     }).toThrow();
-    // Underlying record untouched.
     expect(records[0].name).toBe('A');
   });
 

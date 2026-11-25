@@ -38,7 +38,6 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
             const packet = encodeWorkerPacket(part.value.message, part.value.transfers);
             return output(packet, workerPacketTransfers(packet));
           },
-          // The iterator owns the dataset; output buffers belong to the receiver.
           dispose: () => {},
         };
       },

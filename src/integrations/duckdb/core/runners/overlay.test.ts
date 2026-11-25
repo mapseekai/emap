@@ -244,10 +244,11 @@ describe('runOverlayTool', () => {
   it('converts an empty no-geometry mask as an empty mask table', async () => {
     const input = await inputDataset();
     const mask = await emptyMaskDataset();
+    delete mask.layers[0]!.name;
     const resultTable = toArrowTable(input, { encoding: 'wkb' });
     const runtime = new FakeRuntime(resultTable);
 
-    await runOverlayTool(input, mask, {}, INTERSECTION_SPEC, runtime);
+    await runOverlayTool(input, mask, { maskLayer: 'layer-0' }, INTERSECTION_SPEC, runtime);
 
     expect(runtime.connection.inserted[1]?.table.numRows).toBe(0);
     expect(runtime.connection.queries[0]).toContain('ST_Intersection');

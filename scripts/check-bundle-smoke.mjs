@@ -1,5 +1,7 @@
-import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { build } from 'esbuild';
+import { browserRuntimeImports } from './browser-runtime-imports.mjs';
 
 const root = process.cwd();
 const requiredBundles = [
@@ -16,26 +18,15 @@ const requiredBundles = [
   'dist/index.d.ts',
 ];
 
-for (const relativePath of requiredBundles) {
-  const path = resolve(root, relativePath);
-  await access(path);
-  if ((await stat(path)).size === 0) {
-    throw new Error(`Bundle smoke check failed: ${relativePath} is empty`);
-  }
-}
-
 const browserJavaScript = (await readdir(resolve(root, 'dist'))).filter(path => /\.(?:m?js)$/.test(path)).map(path => `dist/${path}`);
-const forbiddenNodeRuntimePatterns = [
-  /(?:from\s*|import\s*\()\s*['"]node:/,
-  /\brequire\s*\(\s*['"](?:assert|buffer|child_process|crypto|fs|http|https|os|path|stream|url|util|worker_threads)(?:\/[^'"]*)?['"]\s*\)/,
-];
+const forbiddenRequires = /^(?:assert|buffer|child_process|crypto|fs|http|https|os|path|stream|url|util|worker_threads)(?:\/|$)/;
 
 for (const relativePath of browserJavaScript) {
   const source = await readFile(resolve(root, relativePath), 'utf8');
-  for (const pattern of forbiddenNodeRuntimePatterns) {
-    if (pattern.test(source)) {
+  for (const { kind, specifier } of browserRuntimeImports(source, relativePath)) {
+    if (specifier.startsWith('node:') || (kind === 'require' && forbiddenRequires.test(specifier))) {
       throw new Error(
-        `Bundle smoke check failed: ${relativePath} contains a Node-only runtime import matching ${pattern}`,
+        `Bundle smoke check failed: ${relativePath} contains a Node-only runtime import of ${specifier}`,
       );
     }
   }
@@ -54,10 +45,30 @@ function collectExportTargets(value) {
 }
 
 collectExportTargets(packageJson.exports);
-for (const relativePath of exportTargets) {
-  await access(resolve(root, relativePath));
+for (const relativePath of new Set([...requiredBundles, ...exportTargets])) {
+  const file = await stat(resolve(root, relativePath));
+  if (!file.isFile() || file.size === 0) {
+    throw new Error(`Bundle smoke check failed: ${relativePath} must be a non-empty file`);
+  }
+  if (relativePath.endsWith('.wasm') && !WebAssembly.validate(await readFile(resolve(root, relativePath)))) {
+    throw new Error(`Bundle smoke check failed: ${relativePath} is not a valid WebAssembly module`);
+  }
 }
 
+// Link the published ESM entries as a browser bundler would, including their
+// shared chunks and optional integration peers installed in this checkout.
+const esmEntries = [...exportTargets].filter((file) => file.endsWith('.mjs'));
+await build({
+  entryPoints: esmEntries,
+  outdir: resolve(root, 'dist/.bundle-smoke'),
+  bundle: true,
+  splitting: true,
+  format: 'esm',
+  platform: 'browser',
+  write: false,
+  logLevel: 'silent',
+});
+
 console.log(
-  `Bundle smoke check passed: ${requiredBundles.length} required files and ${exportTargets.size} package export targets verified.`,
+  `Bundle smoke check passed: ${requiredBundles.length} required files and ${exportTargets.size} package export targets verified; ${esmEntries.length} browser ESM entries linked.`,
 );

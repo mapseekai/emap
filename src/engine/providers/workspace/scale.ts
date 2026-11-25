@@ -74,7 +74,6 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_viewport' | 'getCRS' | 'getZoom'>;
 }
 
-/** scale implementation, wired through explicit service dependencies. */
 export class ScaleServiceImpl {
   _scaleCalculator?: ScaleCalculator;
 

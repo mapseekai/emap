@@ -30,7 +30,6 @@ installExampleRendererToolbar();
 const initial = getExampleRenderer();
 backendInput.value = initial === 'webgpu' ? 'webgpu' : initial === 'canvas2d' ? 'canvas' : 'webgl';
 const emap = await loadExampleRuntime({ mode: 'local' });
-// This map supplies the affine view/interaction host; native GPU raster owns a separate canvas.
 const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: 'canvas2d' });
 monitorExampleMap(map, document);
 const fiber = map.ctx.plugin(rasterPlugin({ cacheBytes: 32 * 1024 ** 2, concurrency: 2 }));
@@ -217,8 +216,6 @@ async function load(nextFile: File, nextOverview?: File, fit = true): Promise<vo
     openMs = performance.now() - loadingStarted;
     const m = opening.metadata;
     if (fit) style = { ...style, bands: undefined, ranges: undefined };
-    // This first data-texture path deliberately preserves the source CRS. It does
-    // not fake reprojection by drawing a geographic bounding rectangle.
     await resolveProjectCrs(m.crs);
     signal.throwIfAborted();
     map.setCRS(m.crs);

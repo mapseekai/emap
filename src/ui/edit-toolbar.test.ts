@@ -69,6 +69,47 @@ function fakeMap() {
 }
 
 describe('EditToolbar', () => {
+  it('mounts the element returned by each child, including delegated and dynamic controls', () => {
+    const group = document.createElement('div');
+    const output = document.createElement('output');
+    const button = document.createElement('button');
+    const click = vi.fn();
+    group.addEventListener('click', click);
+    group.append(button, output);
+    const direct = document.createElement('button');
+    const toolbar = new EditToolbar({
+      controls: [
+        { onAdd: () => group, onRemove: vi.fn() },
+        { onAdd: () => direct, onRemove: vi.fn() },
+      ],
+    });
+    const root = toolbar.onAdd(fakeMap() as unknown as Emap);
+    button.click();
+    expect(click).toHaveBeenCalledOnce();
+    expect([...root.children]).toEqual([group, direct]);
+    output.value = 'Updated';
+    expect(root.textContent).toContain('Updated');
+    toolbar.onRemove();
+  });
+
+  it('releases previously mounted children after a later child fails to mount', () => {
+    const mounted = buttonControl('A');
+    const failed = {
+      onAdd: () => {
+        throw Error('mount failed');
+      },
+      onRemove: vi.fn(),
+    };
+    const last = buttonControl('C');
+    const toolbar = new EditToolbar({ controls: [mounted, failed, last] });
+    expect(() => toolbar.onAdd(fakeMap() as unknown as Emap)).toThrow('mount failed');
+    expect(mounted.onRemove).toHaveBeenCalledOnce();
+    expect(last.onAdd).not.toHaveBeenCalled();
+    toolbar.onRemove();
+    expect(mounted.onRemove).toHaveBeenCalledOnce();
+    expect(last.onRemove).not.toHaveBeenCalled();
+  });
+
   it('renders explicit controls instead of default edit/draw controls', () => {
     const first = buttonControl('A');
     const second = buttonControl('B');

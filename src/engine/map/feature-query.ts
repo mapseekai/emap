@@ -14,15 +14,12 @@ import type {
 } from '../../shared/types/mapshaper-types';
 import { hasLayerKey, type VisibleLayerLookup } from './structured-keys';
 
-/** Pixel distance for a bullseye hit on point features */
 const POINT_BULLSEYE_DIST = 2;
 
-/** Default pixel threshold for point hit-testing */
 const POINT_HIT_THRESHOLD = 25;
 
 type FlatbushIndex = InstanceType<typeof Flatbush>;
 
-/** Sentinel returned by `_getOrBuildIndex` for layers with no shapes. */
 type IndexedLayer = {
   index: FlatbushIndex;
   shapeCount: number;
@@ -56,10 +53,6 @@ interface HitCandidate {
   info?: { distance: number };
 }
 
-/**
- * Handles spatial feature queries (point hit-testing, bbox selection).
- * Extracted from Emap to keep the map class focused on coordination.
- */
 export class FeatureQuery {
   private _sources: globalThis.Map<string, MutableTopologySource>;
   private _getTransform: () => AffineTransform;
@@ -80,15 +73,6 @@ export class FeatureQuery {
     this._pointLodProvider = provider;
   }
 
-  // Per-(source, layer) Flatbush spatial index cache. Each entry records
-  // shape count, arc count, and edit version so any change invalidates it:
-  //   1. Dataset-replace ops change shape and/or arc counts.
-  //   2. In-place edits (vertex move / translate / shared-arc split / …)
-  //      bump `dataset.editVersion` via `bumpEditVersion`, which lands in
-  //      the cache key.
-  //   3. Manual `clear(sourceId)` calls (kept as an escape hatch for
-  //      callers that mutate via paths that don't go through edit
-  //      commands).
   private _indexCache: globalThis.Map<string, globalThis.Map<number, IndexedLayerCacheEntry>> =
     new globalThis.Map<string, Map<number, IndexedLayerCacheEntry>>();
 
@@ -111,10 +95,6 @@ export class FeatureQuery {
   ): void {
     this._featureMaskProvider = fn;
   }
-
-  // ---------------------------------------------------------------------------
-  // Spatial index — public surface
-  // ---------------------------------------------------------------------------
 
   /**
    * Eagerly build spatial indexes for every layer of one source (or all
@@ -181,11 +161,8 @@ export class FeatureQuery {
       width > 0 ? (Math.min(xmax, extent[2]) - Math.max(xmin, extent[0])) / width : 1;
     const yFraction =
       height > 0 ? (Math.min(ymax, extent[3]) - Math.max(ymin, extent[1])) / height : 1;
-    // A cheap coverage estimate avoids even searching near full extent. Skewed
-    // distributions still use the actual candidate-count guard below.
     if (xFraction * yFraction >= RENDER_INDEX_MAX_FRACTION) return remember(null);
     const ids: number[] = indexed.index.search(xmin, ymin, xmax, ymax);
-    // Avoid the expensive sort/materialization when drawing most of the layer anyway.
     if (ids.length >= indexed.shapeCount * RENDER_INDEX_MAX_FRACTION) return remember(null);
     const candidates = Uint32Array.from(ids.sort((a, b) => a - b));
     return remember(candidates);
@@ -206,10 +183,6 @@ export class FeatureQuery {
     this._indexCache.delete(sourceId);
   }
 
-  // ---------------------------------------------------------------------------
-  // Spatial index — internals
-  // ---------------------------------------------------------------------------
-
   private _prebuildSource(sourceId: string, source: MutableTopologySource): void {
     if (source.type !== 'topology') return;
     const layers = source.getLayers();
@@ -220,30 +193,15 @@ export class FeatureQuery {
     }
   }
 
-  /**
-   * Lazily build a Flatbush index for one layer, cached by
-   * (sourceId, layerIndex, shapeCount, arcCount). Returns `null` for
-   * shape-less layers — caller falls back to the no-index loop.
-   *
-   * Per-shape bbox: point layers union of their coords; path layers
-   * union of `arcs.getSimpleShapeBbox()` over each part. Same precision
-   * as the existing inline test, just memoized.
-   */
   private _getOrBuildIndex(
     sourceId: string,
     layerIndex: number,
     layer: MapshaperLayer,
     arcs: ArcCollection | undefined,
-    /**
-     * Optional dataset reference. When supplied, its `editVersion` is
-     * folded into the cache key so in-place edits that don't change
-     * shape or arc counts (vertex move, translate, …) auto-invalidate.
-     */
     dataset?: { editVersion?: number },
   ): IndexedLayer {
     const shapes = layer?.shapes;
     if (!shapes || shapes.length === 0) return null;
-    // A conservative full-detail bbox is shared by picking and every render LOD.
     const source = this._sources.get(sourceId);
     const datasetIdentity = source?.getDataset?.();
     arcs = source?.getArcs() ?? arcs;
@@ -270,9 +228,8 @@ export class FeatureQuery {
     for (let id = 0; id < shapes.length; id++) {
       const shp = shapes[id];
       if (!shp) {
-        // Null shape: still must add an entry so flatbush ids stay aligned
-        // with shape ids. Degenerate bbox at the origin won't match real
-        // queries.
+        // Null shapes still need entries so Flatbush IDs match shape IDs.
+        // The origin placeholder can be returned as a broad-phase candidate.
         index.add(0, 0, 0, 0);
         continue;
       }
@@ -350,10 +307,6 @@ export class FeatureQuery {
     return this._queryFeaturesInBBox(bbox, opts, visibleLayers);
   }
 
-  // ---------------------------------------------------------------------------
-  // Helpers
-  // ---------------------------------------------------------------------------
-
   private _layerMatchesFilter(layer: MapshaperLayer, index: number, layers?: string[]): boolean {
     if (!layers || layers.length === 0) return true;
     const layerId = getLayerId(layer, index);
@@ -380,10 +333,6 @@ export class FeatureQuery {
     return this._getHitBuffer(pix);
   }
 
-  // ---------------------------------------------------------------------------
-  // Hit-testing primitives (promoted from local functions)
-  // ---------------------------------------------------------------------------
-
   private _findHitCandidates(
     sourceId: string,
     layerIndex: number,
@@ -401,9 +350,6 @@ export class FeatureQuery {
     const shapes = layer.shapes;
     if (!shapes) return cands;
 
-    // Spatial index prefilter — only iterate shapes whose stored bbox
-    // overlaps `[x ± dist, y ± dist]`. The per-part inner test below is
-    // unchanged so precision stays identical.
     const indexed = this._getOrBuildIndex(sourceId, layerIndex, layer, arcs, dataset);
     const candidateIds = indexed
       ? indexed.index.search(x - dist, y - dist, x + dist, y + dist)
@@ -478,9 +424,6 @@ export class FeatureQuery {
     const shapes = layer.shapes;
     if (!shapes) return [];
 
-    // Spatial index prefilter — query bbox = `[x ± hitThresholdInData,
-    // y ± hitThresholdInData]`. Since we're working in data-space here,
-    // convert the pixel threshold to data units via `1 / toPx`.
     const dataThresh = hitThreshold / (toPx || 1);
     const lod = this._pointLodProvider?.(sourceId, layer, [
       x - dataThresh,
@@ -605,9 +548,10 @@ export class FeatureQuery {
     dataset?: { editVersion?: number },
     mask?: Uint8Array | null,
   ): number[] {
-    const a = this._polygonTest(sourceId, layerIndex, layer, arcs, x, y, dataset, mask);
-    const b = this._polylineTest(sourceId, layerIndex, layer, arcs, x, y, 5, dataset, mask);
-    return a.length ? a : b;
+    const hits = this._polygonTest(sourceId, layerIndex, layer, arcs, x, y, dataset, mask);
+    return hits.length
+      ? hits
+      : this._polylineTest(sourceId, layerIndex, layer, arcs, x, y, 5, dataset, mask);
   }
 
   private _eachQueryableLayer(
@@ -662,10 +606,6 @@ export class FeatureQuery {
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Point query
-  // ---------------------------------------------------------------------------
-
   private _queryFeaturesAtPoint(
     point: [number, number],
     options: QueryFeaturesOptions,
@@ -700,10 +640,6 @@ export class FeatureQuery {
     return results;
   }
 
-  // ---------------------------------------------------------------------------
-  // BBox query
-  // ---------------------------------------------------------------------------
-
   private _queryFeaturesInBBox(
     bbox: [[number, number], [number, number]],
     options: QueryFeaturesOptions,
@@ -730,9 +666,6 @@ export class FeatureQuery {
         const table = layer.data;
         const bboxTmp: number[] = [];
 
-        // Spatial index prefilter — `index.search` returns only shape ids
-        // whose stored bbox overlaps the query bbox. Falls back to a full
-        // scan for shape-less / un-indexed layers.
         const indexed = this._getOrBuildIndex(sourceId, layerIndex, layer, arcs, dataset);
         const candidateIds = indexed ? indexed.index.search(xmin, ymin, xmax, ymax) : null;
         const idCount = candidateIds !== null ? candidateIds.length : layer.shapes!.length;

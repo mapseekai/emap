@@ -18,7 +18,6 @@ type Options = {
   farFirst?: boolean;
   scenario?: 'closed' | 'caps' | 'open' | 'tiny' | 'near' | 'precise';
 };
-// Independent screen-space finite-segment distance; no production join or envelope math.
 function distance(x: number, y: number, path: Point[]): number {
   let best = Infinity;
   for (let i = 1; i < path.length; i++) {
@@ -144,7 +143,6 @@ function preciseLayout(g: GeometryBuffer): GeometryBuffer {
       gpu.destroyMesh(mesh);
       return { pixels, width: out.width, height: out.height };
     };
-    // The ordinary straight segment preserves hardware MSAA along its body.
     const bodyReference =
       scenario === 'closed' && angle === 0
         ? (await capture(pathGeometry([[path[0], path[1]]]))).pixels

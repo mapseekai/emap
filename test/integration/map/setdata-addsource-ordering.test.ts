@@ -8,7 +8,6 @@ import { TopologySource } from '../../../src/domain/source/topology-source';
 function setPrivate(target: object, key: string, value: unknown): void {
   fixtureSet(target, key, value);
 }
-/** Bare Emap with only the state addSource()'s data path touches. */
 async function createBareMap(): Promise<{
   map: Emap;
   scheduleRender: ReturnType<typeof vi.fn>;
@@ -25,8 +24,6 @@ async function createBareMap(): Promise<{
   setPrivate(map, '_selection', new Selection());
   setPrivate(map, '_history', new EditHistory());
   setPrivate(map, '_scheduleRender', scheduleRender);
-  // CRS adoption in addSource's normalizer reads _projection.crs back after
-  // setCRS, so the stub must actually store the assigned CRS like Projection.
   const projection: {
     crs: string | null;
     setCRS: ReturnType<typeof vi.fn>;
@@ -81,9 +78,9 @@ describe('setData/addSource registration ordering', () => {
   it('await setData BEFORE addSource: addSource back-fills + render scheduled', async () => {
     const { map, scheduleRender } = await createBareMap();
     const src = new TopologySource('s');
-    await src.setData(input); // data event fires here, no listener yet
-    expect(src.getDataset()).toBeTruthy(); // promise did NOT resolve early
-    await map.addSource('s', src); // must back-fill from already-loaded dataset
+    await src.setData(input);
+    expect(src.getDataset()).toBeTruthy();
+    await map.addSource('s', src);
     expect(scheduleRender).toHaveBeenCalled();
   });
 });

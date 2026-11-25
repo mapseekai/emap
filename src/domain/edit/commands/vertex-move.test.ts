@@ -17,9 +17,6 @@ describe('VertexMoveCommand', () => {
   });
 
   function makeSource(): TopologySource {
-    // PR-13: edit commands now mark the LOD dirty (lazy) instead of calling
-    // the eager `refreshDisplayArcs`. Mock both so older + newer assertions
-    // can both inspect call counts.
     return {
       refreshDisplayArcs: vi.fn(),
       markDisplayArcsDirty: vi.fn(),
@@ -137,7 +134,6 @@ describe('VertexMoveCommand', () => {
       const a = new VertexMoveCommand({ vertexIds: [1], from: [0, 0], to: [1, 1], arcs, source });
       const b = new VertexMoveCommand({ vertexIds: [1], from: [1, 1], to: [5, 7], arcs, source });
       a.merge(b);
-      // do() now goes to [5,7]; undo() reverts all the way to [0,0].
       a.do();
       expect(snapSpy).toHaveBeenLastCalledWith([1], [5, 7], arcs);
       a.undo();

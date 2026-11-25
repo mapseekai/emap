@@ -88,7 +88,6 @@ function validateSelectedPolylines(
   }
 }
 
-/** Split selected lines or polygons with a point or polyline cutter. */
 export async function splitSelected(
   ctx: OpContext,
   options: SplitSelectedOptions,

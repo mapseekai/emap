@@ -55,7 +55,6 @@ export function decodeFont(input: Uint8Array): Uint8Array {
       source = input.subarray(offset, offset + compressed);
     if (compressed === size) target.set(source);
     else {
-      // Preallocated output bounds the decompression working set for untrusted fonts.
       const decoded = unzlibSync(source, { out: target });
       if (decoded.length !== size) throw new Error('Invalid WOFF decompressed table size.');
     }

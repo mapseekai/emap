@@ -7,13 +7,7 @@ import { asMutableTopologySource, type MutableTopologySource } from '../../domai
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import { isPathLayer } from '../../shared/types/mapshaper-types';
 import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
-
-// `HighlightManager` is the transient hover/selection render state —
-// distinct from `Selection` (persistent state). These tests pin the
-// state-mgmt API (set / clear / size / style merge) and the render
-// dispatch path (filters by source/layer, points vs paths, visible-layer
-// gate).
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 
 function makePainterStub() {
   return {
@@ -57,7 +51,7 @@ describe('HighlightManager state', () => {
       { source: 'src1', layer: 'parks', id: 2, geometryType: 'polygon', properties: {} },
       { source: 'src2', layer: 'roads', id: 5, geometryType: 'polyline', properties: {} },
     ]);
-    expect(h.size).toBe(2); // two source keys
+    expect(h.size).toBe(2);
   });
 
   it('setHighlightedFeatures replaces prior state (not append)', () => {
@@ -68,7 +62,7 @@ describe('HighlightManager state', () => {
     h.setHighlightedFeatures([
       { source: 'src2', layer: 'roads', id: 5, geometryType: 'polyline', properties: {} },
     ]);
-    expect(h.size).toBe(1); // only src2 — src1 was wiped
+    expect(h.size).toBe(1);
   });
 
   it('setHighlightedFeatures([]) clears state', () => {
@@ -106,7 +100,7 @@ describe('HighlightManager state', () => {
 
   it('setHighlightStyle returns true iff highlights are active', () => {
     const h = new HighlightManager();
-    expect(h.setHighlightStyle({ color: '#fff' })).toBe(false); // empty
+    expect(h.setHighlightStyle({ color: '#fff' })).toBe(false);
     h.setHighlightedFeatures([
       { source: 's', layer: 'l', id: 1, geometryType: 'polygon', properties: {} },
     ]);
@@ -121,8 +115,8 @@ describe('HighlightManager state', () => {
       { source: 's', layer: 'b', id: 2, geometryType: 'polygon', properties: {} },
     ]);
     expect(h.removeLayer('s', 'a')).toBe(true);
-    expect(h.removeLayer('s', 'a')).toBe(false); // already gone
-    expect(h.removeLayer('s', 'b')).toBe(true); // sibling layer unaffected until removed
+    expect(h.removeLayer('s', 'a')).toBe(false);
+    expect(h.removeLayer('s', 'b')).toBe(true);
     expect(h.size).toBe(0);
   });
 
@@ -232,7 +226,6 @@ describe('HighlightManager.renderHighlights', () => {
       { source: 'src1', layer: 'parks', id: 0, geometryType: 'polygon', properties: {} },
     ]);
     const painter = makePainterStub();
-    // Filter excludes 'src1:parks' → no draw call.
     h.renderHighlights(
       painter,
       sources,
@@ -241,7 +234,6 @@ describe('HighlightManager.renderHighlights', () => {
       new Map([['src1', new Set(['other'])]]),
     );
     expect(painter.drawPaths).not.toHaveBeenCalled();
-    // Filter includes 'src1:parks' → drawPaths fires.
     h.renderHighlights(
       painter,
       sources,
@@ -292,13 +284,11 @@ describe('HighlightManager.renderHighlights', () => {
     const sources = new globalThis.Map<string, MutableTopologySource>([
       ['src1', makeSource([parks, roads])],
     ]);
-    // Highlight only roads.
     h.setHighlightedFeatures([
       { source: 'src1', layer: 'roads', id: 0, geometryType: 'polyline', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1);
-    // Exactly one draw call, for roads.
     expect(painter.drawPaths).toHaveBeenCalledTimes(1);
   });
 
@@ -312,13 +302,11 @@ describe('HighlightManager.renderHighlights', () => {
     const sources = new globalThis.Map<string, MutableTopologySource>([
       ['src1', makeSource([layer])],
     ]);
-    // Highlight an out-of-range id.
     h.setHighlightedFeatures([
       { source: 'src1', layer: 'parks', id: 99, geometryType: 'polygon', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1);
-    // shapes[99] is undefined → no draw call (early-skip).
     expect(painter.drawPaths).not.toHaveBeenCalled();
   });
 });

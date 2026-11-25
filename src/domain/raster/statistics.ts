@@ -11,7 +11,6 @@ const GRID_SIZE = 4;
 const WINDOW_SIZE = 64;
 const SAMPLE_LIMIT = GRID_SIZE ** 2 * WINDOW_SIZE ** 2;
 
-/** Bounded source-wide stratified sampling, normally executed inside the decoder Worker. */
 export async function collectRasterStatistics(
   source: RasterSource,
   signal?: AbortSignal,
@@ -28,7 +27,6 @@ export async function collectRasterStatistics(
   const counts = Array(base.samples).fill(0) as number[];
   const samples = Array.from({ length: base.samples }, (_, i) => i);
   let pixels = 0;
-  // Each stratum contributes at most 64x64 positions; no full-sized output array.
   for (let row = 0; row < GRID_SIZE; row++)
     for (let col = 0; col < GRID_SIZE; col++) {
       signal?.throwIfAborted();
@@ -71,7 +69,6 @@ export async function collectRasterStatistics(
       const position = (count - 1) * p,
         lower = Math.floor(position),
         weight = position - lower;
-      // Weighted addition avoids overflow for large, opposite-sign Float64 samples.
       return values[lower] * (1 - weight) + values[Math.min(count - 1, lower + 1)] * weight;
     };
     return {
@@ -85,7 +82,6 @@ export async function collectRasterStatistics(
   });
 }
 
-/** Explicit ranges override stretch modes; all tiles share the same source statistics. */
 export function resolveRasterRanges(
   metadata: RasterMetadata,
   style: RasterStyle,

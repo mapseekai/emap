@@ -1,4 +1,3 @@
-// Reproducible full-file benchmark of the formal map, not the experimental renderer.
 import { chromium } from '@playwright/test';
 import { build } from 'esbuild';
 import { createReadStream } from 'node:fs';
@@ -34,7 +33,6 @@ const probe = await build({
   entryPoints: ['test/browser/fixtures/performance-matrix.mjs'], bundle: true, write: false, format: 'iife', platform: 'browser',
   define: { 'import.meta.env.BASE_URL': JSON.stringify(base.pathname), 'import.meta.url': JSON.stringify(new URL('emap.js', base).href) },
   alias: { mapshaper: resolve('packages/examples/src/mapshaper-global.ts') },
-  // Unused mproj disk-file fallback; actual CRS work uses the built emap runtime.
   external: ['fs', 'path'],
   plugins: [{ name: 'built-example-worker', setup(builder) {
     builder.onResolve({ filter: /\?worker&url$/ }, () => ({ path: 'import-worker', namespace: 'built-worker' }));
@@ -92,7 +90,7 @@ for (const input of result.inputs) for (const renderer of renderers) {
           item.stopReason = rss > 10 * 1024 ** 3 ? 'Isolated browser RSS exceeded 10 GiB' : 'Case exceeded 12 minutes';
           await browser.close();
         }
-      } catch { /* Process may already be closed. */ } finally { monitoring = false; }
+      } catch {   } finally { monitoring = false; }
     }, 1000);
     await page.goto(new URL('geopackage-viewer/?renderer=' + renderer, base).href);
     await page.waitForFunction(() => window.geopackageDemo?.source && !geopackageDemo.loading);
@@ -131,8 +129,6 @@ for (const input of result.inputs) for (const renderer of renderers) {
     }
     console.log(JSON.stringify({ case: name, phase: 'loaded', readyMs: loaded.load.readyMs, features: loaded.state.features }));
     await checkpoint();
-    // An explicit diagnostic mode waits for background display LOD too. Keep it
-    // separate from initial-visible-frame measurements and record the extra wait.
     if (process.argv.includes('--wait-lod')) {
       item.displayLodWaitMs = await page.evaluate(async () => {
         const start = performance.now();

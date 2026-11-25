@@ -13,7 +13,6 @@ export interface RasterBlockCacheLease {
   release(): void;
 }
 
-/** Runtime-wide lifetime reservations; Scope cleanup retains bytes until physical release. */
 export function acquireRasterBlockCache(
   scope: RuntimeScope,
   runtime: WorkerRuntime,
@@ -61,7 +60,6 @@ export function rasterWorkerCount(value?: number): number {
   return value ?? (cores >= 3 ? 2 : 1);
 }
 
-/** Waiting admissions are demand for tasklane's controller; main-thread queues are not. */
 function canGrowRasterPool(runtime: WorkerRuntime): boolean {
   const diagnostics = runtime.diagnostics();
   const pool = diagnostics.pools.find((pool) => pool.name === 'geotiff');
@@ -73,7 +71,6 @@ function canGrowRasterPool(runtime: WorkerRuntime): boolean {
   );
 }
 
-/** Native admission owns physical capacity and only reclaims explicitly optional readers. */
 export async function acquireRasterPrimary(
   scope: RuntimeScope,
   runtime: WorkerRuntime,
@@ -88,8 +85,6 @@ export async function acquireRasterPrimary(
   } catch (error) {
     if (!isWorkerRuntimeError(error) || error.code !== 'CAPACITY_UNAVAILABLE')
       throw workerError(error);
-    // Preserve fast failure when only mandatory readers occupy capacity. A
-    // bounded wait lets tasklane reclaim idle replicas and confirm termination.
     const poolFull = (error as SessionAdmissionError).reasons.includes('pool-capacity');
     const reclaimable = runtime
       .diagnostics()

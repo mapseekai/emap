@@ -29,7 +29,6 @@ import { readNumericWindow } from '../../../src/integrations/geotiff/read-window
     [0.2, 0.8],
     [0.8, 0.2],
   ].map((p) => [Math.floor(screen.width * p[0]), Math.floor(screen.height * p[1])]);
-  // Explicit native block seams, in addition to viewport-interior samples.
   for (const entry of app.native.entries) {
     if (entry.tile.level.id !== level.id) continue;
     const b = entry.tile.bounds,
@@ -164,7 +163,6 @@ import { readNumericWindow } from '../../../src/integrations/geotiff/read-window
   const source = new LocalRasterFileSource(file);
   const tiff = await GeoTIFF.fromSource(source, { cache: false });
   const image = await tiff.getImage();
-  // Warm directory arrays only; pixel bytes remain cold for each comparison.
   await image.getFileDirectory().loadValue('StripOffsets');
   await image.getFileDirectory().loadValue('StripByteCounts');
   const rows = [];

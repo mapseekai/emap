@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Selection } from '../../../engine/map/selection';
+import { DefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type {
   DataTable,
+  DataTableRow,
   MapshaperDataset,
   MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
@@ -80,6 +82,34 @@ describe('FeatureDeleteCommand', () => {
 
     expect(layer.shapes).toEqual([[[0, 1]]]);
     expect(records).toEqual([{ a: 1 }]);
+  });
+
+  it.each([
+    'hole',
+    'own undefined',
+    'out of range',
+  ] as const)('restores a %s slot using the legacy record option', (kind) => {
+    const data = new DefaultMapshaperAdapter().createDataTable([{ a: 0 }, {}, { a: 2 }]);
+    const records: DataTableRow[] = data.getRecords!();
+    if (kind === 'hole') Reflect.deleteProperty(records, '1');
+    else if (kind === 'own undefined') records[1] = undefined;
+    else records.length = 1;
+    const before = records.slice();
+    const layer = { shapes: [[[0]], [[1]], [[2]]], data };
+    const command = new FeatureDeleteCommand({
+      layer,
+      featureId: 1,
+      shape: layer.shapes[1],
+      record: null,
+      source: makeSource(),
+    });
+
+    command.do();
+    command.undo();
+
+    expect(records).toStrictEqual(before);
+    expect(Object.hasOwn(records, 1)).toBe(kind === 'own undefined');
+    expect(data.getRecords!()).toBe(records);
   });
 
   it('layers without a data table are handled', () => {
@@ -225,6 +255,31 @@ describe('BulkFeatureDeleteCommand', () => {
   });
 });
 
+it.each([
+  'single',
+  'bulk',
+])('preserves the %s delete snapshots across repeated restores', (kind) => {
+  const shapes = [[[0, 1]]];
+  const records = [{ label: 'original' }];
+  const layer = { shapes, data: { getRecords: () => records } };
+  const source = makeSource();
+  const shape = shapes[0]!;
+  const record = records[0]!;
+  const command =
+    kind === 'single'
+      ? new FeatureDeleteCommand({ layer, source, featureId: 0, shape, record })
+      : new BulkFeatureDeleteCommand({ layer, source, snapshots: [{ id: 0, shape, record }] });
+  command.do();
+  command.undo();
+  layer.shapes[0]![0]![0] = 2;
+  records[0]!.label = 'changed';
+  command.do();
+  command.undo();
+
+  expect(layer.shapes).toEqual([[[0, 1]]]);
+  expect(records).toEqual([{ label: 'original' }]);
+});
+
 describe('nullable feature records', () => {
   it.each([
     ['single', [0]],
@@ -319,7 +374,7 @@ describe('FeatureDeleteWithSelectionCommand', () => {
     const selection = new Selection();
     selection.apply(
       [
-        { source: 's', layer: 'l', id: 1 }, // the feature about to be deleted
+        { source: 's', layer: 'l', id: 1 },
         { source: 's', layer: 'l', id: 0 },
       ],
       'add',

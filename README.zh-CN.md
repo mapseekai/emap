@@ -10,17 +10,17 @@
 
 ## emap 支持什么
 
-- **数据格式**：内置 GeoJSON、TopoJSON、Shapefile ZIP、KML 和 MSX 快照；通过可选的 `@mapseekai/emap/arrow` 入口支持 GeoArrow 与 GeoParquet。
-- **图层**：`fill`、`line`、`circle` 三种图层，支持三种渲染后端，支持视域裁剪、随简化级别切换的显示弧段和属性驱动的分桶填色。
-- **样式与符号**：属性表达式、分级设色、虚线与箭头线、点标记、标注和图片符号。
-- **本地栅格**：通过 `/geotiff` 使用 Worker 按窗口读取 GeoTIFF/BigTIFF，支持金字塔、波段选择和渐进显示。
-- **GeoPackage**：通过 `/geopackage` 导入多图层矢量数据，保留共享拓扑，支持主线程和 Worker 执行。
-- **编辑**：选择、绘制、平移、旋转、缩放、拆分、合并、整形、多边形自动闭合，以及顶点、环、洞和多部件编辑。
-- **历史**：编辑命令和数据集操作支持撤销、重做、事务、校验和选择状态恢复。
-- **数据集操作**：`map.ops` 提供裁剪、擦除、融合、缓冲区、过滤、简化、分级、关联、投影、修复和环/部件操作（完整清单见 API 参考中的 `MapshaperOps`）。
-- **执行**：数据集操作可卸载到 Web Worker，并在提交前校验结果是否过期。
-- **分析**：通过类型化的 `@mapseekai/emap/duckdb` 入口运行可选的 DuckDB-Wasm SQL 与空间分析。
-- **底图**：可选 MapLibre 服务管理栅格/矢量底图和在线叠加图层；可编辑业务图层始终由 emap 管理。
+- **数据格式。** 内置 GeoJSON、TopoJSON、Shapefile ZIP、KML 和 MSX 快照；通过可选的 `@mapseekai/emap/arrow` 入口支持 GeoArrow 与 GeoParquet。
+- **图层。** 支持 `fill`、`line`、`circle` 三种图层及三种渲染后端，支持视域裁剪、随简化级别切换的显示弧段和属性驱动的分桶填色。
+- **样式与符号。** 属性表达式、分级设色、虚线与箭头线、点标记、标注和图片符号。
+- **本地栅格。** 通过 `/geotiff` 使用 Worker 按窗口读取 GeoTIFF/BigTIFF，支持金字塔、波段选择和渐进显示。
+- **GeoPackage。** 通过 `/geopackage` 导入多图层矢量数据，保留共享拓扑，支持主线程和 Worker 执行。
+- **编辑。** 选择、绘制、平移、旋转、缩放、拆分、合并、整形、多边形自动闭合，以及顶点、环、洞和多部件编辑。
+- **历史。** 编辑命令和数据集操作支持撤销、重做、事务、校验和选择状态恢复。
+- **数据集操作。** `map.ops` 提供裁剪、擦除、融合、缓冲区、过滤、简化、分级、关联、投影、修复和环/部件操作（完整清单见 API 参考中的 `MapshaperOps`）。
+- **执行。** 数据集操作可卸载到 Web Worker，并在提交前校验结果是否过期。
+- **分析。** 通过类型化的 `@mapseekai/emap/duckdb` 入口运行可选的 DuckDB-Wasm SQL 与空间分析。
+- **底图。** 可选 MapLibre 服务管理栅格/矢量底图和在线叠加图层；可编辑业务图层始终由 emap 管理。
 
 ## 可以构建哪些应用
 
@@ -34,12 +34,16 @@
 | 可扩展业务应用 | Cordis 服务与插件、可配置预设、控件、事件和类型化 AI 能力注册 |
 
 创建地图时选择渲染器，三种渲染器共用数据源、样式、选择、编辑与历史服务。
-[渲染器指南](docs/renderer-backends.md)介绍部署资源和浏览器适配器要求；
+[渲染器指南](docs/renderer-backends.md)介绍部署资源和浏览器适配器要求，
 [示例目录](packages/examples/examples)提供可运行的使用流程。
 
 ## 本地栅格文件
 
-可选的 [`/geotiff` 集成](https://mapseekai.github.io/mapseekai/emap/data/geotiff) 通过 Worker 从文件引用按窗口读取本地 GeoTIFF/BigTIFF。超过 2GiB 的文件使用有效的内部或外部金字塔完成按需解码。组合 `rasterPlugin()` 与 `geoTIFFPlugin()`，部署 `emap-geotiff-worker.js`；工程保存外部引用，文件句柄由宿主负责。高位深自动拉伸到 8 位显示，同时保留原始数值；导航期间保留已有画面，停止后逐块更新，未就绪区域继续使用裁剪后的旧分辨率缓存。示例目录新增 `geotiff-viewer`，包含整数和浮点测试影像，以及 RGB / 单波段灰度和波段选择。支持 north-up 网格；输入编码、金字塔配置、资源预算和已测数据规模见指南。
+可选的 [`/geotiff` 集成](https://mapseekai.github.io/mapseekai/emap/data/geotiff) 通过 Worker 从文件引用按窗口读取本地 GeoTIFF/BigTIFF。超过 2GiB 的文件需要先具备有效的内部或外部金字塔，再按需解码。
+
+使用时组合 `rasterPlugin()` 与 `geoTIFFPlugin()` 并部署 `emap-geotiff-worker.js`。工程保存外部引用，文件句柄由宿主负责。读取后高位深数值会自动拉伸到 8 位显示并保留原始数值；导航期间保留已有画面，停止后逐块更新，未就绪区域继续显示裁剪后的旧分辨率缓存。
+
+`geotiff-viewer` 示例包含整数和浮点测试影像，以及 RGB / 单波段灰度和波段选择。栅格需要 north-up 网格，编码格式、金字塔配置、资源预算和已测数据规模见指南。
 
 ## 安装
 
@@ -250,7 +254,7 @@ import { fromArrowTable, toArrowTable } from '@mapseekai/emap/arrow';
 
 ## GeoPackage 矢量直接导入
 
-可选 `/geopackage` 入口通过 NGA SQLite WASM → GP Binary/WKB → TypedArray 直接转换矢量要素表。一个 GeoPackage 的全部矢量表保留在一个 dataset，使用共享 ArcCollection；支持主线程或 Web Worker 两种执行方式。
+可选 `/geopackage` 入口通过 NGA SQLite WASM 读取矢量要素表，经 GP Binary 或 WKB 转为 TypedArray。一个 GeoPackage 的全部矢量表保留在一个 dataset，使用共享 ArcCollection，支持主线程和 Web Worker 两种执行方式。
 
 ```ts
 import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
@@ -329,11 +333,11 @@ const map = await Emap.create({
 - [DuckDB 指南](https://mapseekai.github.io/mapseekai/emap/data/duckdb)
 - [兼容性](https://mapseekai.github.io/mapseekai/emap/reference/compatibility)
 - [可运行示例](packages/examples/examples)
-- [llms.txt](https://mapseekai.github.io/mapseekai/emap/llms.txt) — 面向 AI 编程助手的文档站点索引
+- [llms.txt](https://mapseekai.github.io/mapseekai/emap/llms.txt)，面向 AI 编程助手的文档站点索引
 
 ## 架构
 
-公共 `Emap` 类保持统一门面。仓库内部现在只保留六个一级职责区，让运行时组合、引擎热路径、GIS 领域状态、第三方集成、UI 和共享声明在目录上直接区分：
+`Emap` 是公共入口类。源码按职责分为六个顶层目录：
 
 ```text
 src/
@@ -348,7 +352,7 @@ src/
 
 运行时直接使用官方 `cordis@4.0.0-rc.10`。`map.ctx` 就是原生 `Context`；服务通过 Context declaration merging 与 `ctx.provide()` 定义，Feature/Provider 使用原生 `inject / apply / effect`，生命周期使用原生 `Fiber`。插件依赖、服务可用性、副作用与释放均由 Cordis 管理。
 
-主要执行路径仍然是直接的 GIS 热路径：
+主执行路径如下：
 
 ```text
 DOM 指针输入
@@ -415,7 +419,7 @@ TypeDoc 的生成结果位于 `dist/api/`，由 `api:build` 重新生成，不�
 
 DuckDB 集成套件通过 `pnpm run test:duckdb` 运行，该命令对 `src/integrations/duckdb` 与 `test/integration/duckdb` 全目录设置 `DUCKDB_WASM_INTEGRATION=1`。
 
-修改 mapshaper 支持的操作时，遵循 [代码约定](AGENTS.md#hard-rules--code-conventions)，并验证受影响的历史、选择、Worker 和过期操作行为。
+修改 mapshaper 支持的操作时，遵循 [代码约定](AGENTS.md#code-conventions)，并验证受影响的历史、选择、Worker 和过期操作行为。
 
 ## 安全
 

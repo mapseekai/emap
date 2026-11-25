@@ -2,7 +2,7 @@ import type { EditMode } from '../map/edit-state-store';
 import type { HistoryStateSnapshot } from '../../domain/edit/edit-history';
 import type { FeatureRef } from '../map/types';
 import type { LayerSpecification } from '../map/layer';
-import type { ValidatorResult } from '../../domain/validation/validator';
+import type { ValidatorResult } from '../map/validation/validator';
 import type { FeatureEvent } from './feature-event-dispatcher';
 import type { PointerMoveEvent } from './pointer-event-dispatcher';
 import type { StyleExpression } from '../map/style-expression';
@@ -43,21 +43,13 @@ export interface LayerChangeEvent {
  * ```
  */
 export interface EmapEventMap {
-  // Camera lifecycle (P9) — always a full CameraEvent
   movestart: CameraEvent;
   moveend: CameraEvent;
   zoomstart: CameraEvent;
   zoom: CameraEvent;
   zoomend: CameraEvent;
-  // Fired BOTH bare (viewport pan / wheel → this.fire('move')) AND as a
-  // full CameraEvent (camera) → every field optional (truthful union).
   move: Partial<CameraEvent>;
 
-  // Lifecycle / data
-  // No payload. `Record<never, never>` (not `Record<string, never>`) so the
-  // keyed-overload intersection `{ type: K } & EmapEventMap[K]` stays valid:
-  // a `[string]: never` index signature would reject the `{ type }` object
-  // that `EventDispatcher.fire` produces for a no-arg event.
   crschange: Record<never, never>;
   resize: Record<never, never>;
   data: {
@@ -68,17 +60,19 @@ export interface EmapEventMap {
   };
   layerchange: LayerChangeEvent;
   editmodechange: { mode: EditMode };
+  /** A standalone vertex editor requested actions at these client coordinates. */
+  vertex_contextmenu: {
+    clientX: number;
+    clientY: number;
+    deleteNode?: () => void;
+    splitNode?: () => void;
+  };
   error: { error: Error; layerId?: string; filterExpression?: StyleExpression; valueType?: string };
-  // Fired bare AND with a snapshot → Partial.
-  historychange: Partial<HistoryStateSnapshot>;
+  historychange: Partial<HistoryStateSnapshot> & { action?: 'undo' | 'redo' };
   selectionchange: { selected: FeatureRef[]; added: FeatureRef[]; removed: FeatureRef[] };
   validationfailed: { results: ValidatorResult[]; label: string };
-  // 样式解析诊断：桶数超阈值 / 表达式重建失败（stale 渲染保留）。
   warning: { layerId: string; buckets?: number; error?: unknown };
 
-  // Delegated pointer / feature events (P3/P8). These are routed through
-  // Emap.on/off/once overloads rather than EventDispatcher.fire(), but they
-  // are still public Emap events and belong in the integration event map.
   mousemove: PointerMoveEvent;
   'feature:click': FeatureEvent;
   'feature:hover': FeatureEvent;

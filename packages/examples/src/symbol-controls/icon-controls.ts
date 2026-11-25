@@ -21,7 +21,6 @@ export const presets = {
     '<path d="M15 58V7h3v51z" fill="#334155"/><path d="M19 8h35L44 20l10 12H19z" fill="#ed8b29" stroke="white" stroke-width="2"/>',
   ),
 };
-/** Parent point-layer settings, not another entry in the layer tree. */
 export function installIconControls(
   host: HTMLElement,
   renderer: SymbolControlTarget,

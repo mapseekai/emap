@@ -12,7 +12,6 @@ export const formatsPlugin: Plugin.Object = {
     });
   },
 };
-/** Turn any codec into an ordinary scoped feature contribution. */
 export function formatPlugin(format: DatasetFormatPlugin): Plugin.Object {
   return {
     name: `feature.format.${format.name}`,

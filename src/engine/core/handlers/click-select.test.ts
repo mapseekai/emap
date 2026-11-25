@@ -70,7 +70,6 @@ describe('ClickSelectHandler', () => {
       ...fakeMap([{ source: 's', layer: 'l', id: 1 }]),
       getEditMode: () => 'split' as const,
     };
-    // Partial host stub: only the members handlePointer touches are present.
     const h = new ClickSelectHandler(map as unknown as SelectionHandlerHost);
     h.enable();
     expect(h.handlePointer(clickEv(10, 20))).toBe('passthrough');
@@ -81,7 +80,6 @@ describe('ClickSelectHandler', () => {
   it('resumes consuming clicks once the edit mode clears', () => {
     let mode: 'none' | 'split' = 'split';
     const map = { ...fakeMap([]), getEditMode: () => mode };
-    // Partial host stub: only the members handlePointer touches are present.
     const h = new ClickSelectHandler(map as unknown as SelectionHandlerHost);
     h.enable();
     expect(h.handlePointer(clickEv(0, 0))).toBe('passthrough');

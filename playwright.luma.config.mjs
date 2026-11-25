@@ -1,7 +1,6 @@
 import { defineConfig } from '@playwright/test';
 import base from './playwright.config.mjs';
 
-// Isolate benchmark runs from any user-owned example preview server.
 export default defineConfig({
   ...base,
   testMatch: [
@@ -33,7 +32,6 @@ export default defineConfig({
     'luma-zoom-out.spec.mjs',
   ],
   workers: 1,
-  // Keep browser cleanup isolated from persisted performance reports.
   outputDir: 'test-results/luma-browser',
   use: { ...base.use, baseURL: 'http://127.0.0.1:4193', viewport: { width: 1280, height: 900 } },
   projects: [{ name: 'chrome', use: { browserName: 'chromium', channel: 'chrome' } }],

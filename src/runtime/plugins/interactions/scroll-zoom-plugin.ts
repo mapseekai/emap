@@ -3,7 +3,7 @@ import type { Plugin } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 export const scrollZoomPlugin: Plugin.Object = {
   name: 'feature.interaction.scroll-zoom',
-  inject: ['interaction', 'view', 'surface', 'options', 'render', 'query', 'mapEvents'],
+  inject: ['interaction', 'view', 'surface', 'options', 'render', 'mapEvents'],
   provide: ['scrollZoom'],
   apply(ctx) {
     ctx.effect(function* () {

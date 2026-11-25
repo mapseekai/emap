@@ -38,7 +38,7 @@ describe('affine opaque compact stroke geometry', () => {
       packed.count * (packed.compactStrokeXY ? 12 : COMPACT_STROKE_STRIDE),
     );
     expect(packed.vertices.every(Number.isFinite)).toBe(true);
-    expect(packed.vertices[packed.compactStrokeXY ? 7 : 11]).not.toBe(0); // closed start is a join, not an endpoint
+    expect(packed.vertices[packed.compactStrokeXY ? 7 : 11]).not.toBe(0);
     expect(packed.vertices[packed.compactStrokeXY ? 11 : 15]).not.toBe(0);
   });
   it('retains the original representation when compaction would increase long-path storage', () => {
@@ -370,7 +370,7 @@ describe('direct filtered compact records', () => {
       ],
     ])!.parts[0];
     expect(tiny.compactStrokeXY).toBe(true);
-    expect(tiny.count).toBe(1); // Nonzero source segment survives low-word underflow.
+    expect(tiny.count).toBe(1);
     expect([...tiny.vertices]).toEqual(Array(12).fill(0));
     const open = compare([
       [
@@ -382,7 +382,7 @@ describe('direct filtered compact records', () => {
     expect(open.vertices[7]).toBe(0);
     expect(open.vertices[11]).toBe(2);
     expect(open.vertices[19]).toBe(2);
-    expect(open.vertices[23]).toBe(0); // Quantized endpoints coincide; the Float64 path is open.
+    expect(open.vertices[23]).toBe(0);
     const signed = compare(
       [
         [

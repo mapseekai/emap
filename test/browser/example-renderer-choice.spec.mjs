@@ -25,7 +25,6 @@ async function loadNativeVectorFixture(page, id) {
   await page.locator(benchmark ? '#load-file' : '#load').click();
   await expect.poll(() => page.evaluate(benchmark => (benchmark ? window.lumaBenchmark : window.lumaEditor)?.state, benchmark)).toBe('ready');
 }
-// Every route is visited, including generated DuckDB workflows and the standalone GPU experiments.
 for (const example of examples) {
   test(`${example.id}: shared renderer controls and default backend`, async ({page}) => {
   await page.goto(base+example.id+'/');

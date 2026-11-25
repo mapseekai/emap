@@ -1,0 +1,442 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Bounds } from '../../../src/domain/geo/bounds';
+import { TopologySource } from '../../../src/domain/source/topology-source';
+import { EventDispatcher } from '../../../src/engine/core/events';
+import { HandlerManager } from '../../../src/engine/core/handler-manager';
+import { DrawFeatureHandler } from '../../../src/engine/core/handlers/draw-feature';
+import type { EditMode } from '../../../src/engine/map/edit-state-store';
+import { createEditHandlerFixture } from '../../utils/edit-handler-host';
+import type { NormalizedPointerEvent } from '../../../src/engine/core/handler';
+import { Emap } from '../../../src/engine/map/map';
+import { mapLibrePlugin } from '../../../src/integrations/maplibre/plugin';
+import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
+import { drawFeaturePlugin } from '../../../src/runtime/plugins/interactions/draw-feature-plugin';
+
+let container: HTMLElement;
+let map: Emap | undefined;
+
+beforeEach(() => {
+  container = document.createElement('div');
+  Object.defineProperty(container, 'clientWidth', { value: 800 });
+  Object.defineProperty(container, 'clientHeight', { value: 600 });
+  document.body.append(container);
+  const getContext = function (this: HTMLCanvasElement) {
+    return new Proxy(
+      { canvas: this, measureText: () => ({ width: 0 }) },
+      { get: (target, key) => Reflect.get(target, key) ?? (() => undefined) },
+    );
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    getContext as unknown as typeof HTMLCanvasElement.prototype.getContext,
+  );
+});
+
+afterEach(async () => {
+  await map?.dispose();
+  map = undefined;
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+async function addRoads(map: Emap): Promise<void> {
+  const source = new TopologySource('roads');
+  await source.replaceDataset({
+    info: { crs_string: 'EPSG:4326' },
+    arcs: getDefaultMapshaperAdapter().createArcCollection([
+      { xx: new Float64Array([2, 5, 8]), yy: new Float64Array([5, 5, 5]) },
+    ]),
+    layers: [{ name: 'roads', geometry_type: 'polyline', shapes: [[[0]]] }],
+  });
+  await map.addSource('roads', source);
+  map.addLayer({ id: 'local-roads', source: 'roads', type: 'line' });
+  map.setExtent(new Bounds(0, 0, 10, 10));
+}
+
+describe('controls mounted through the workspace', () => {
+  it('reports an already mounted optional provider once and reports its removal once', async () => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const provider = map.ctx.plugin(mapLibrePlugin);
+    await provider;
+    const seen = vi.fn();
+    let unsubscribe: (() => void) | undefined;
+    await map.addControl({
+      onAdd(context) {
+        unsubscribe = context.watchMapLibreServices!(seen);
+        return document.createElement('div');
+      },
+      onRemove() {
+        unsubscribe?.();
+      },
+    });
+    expect(seen.mock.calls).toHaveLength(1);
+    expect(seen.mock.calls[0][0]).toBeDefined();
+    await provider.dispose();
+    expect(seen.mock.calls.slice(1)).toEqual([[undefined]]);
+  });
+  it.each([
+    'viewer',
+    undefined,
+  ] as const)('toggles a local layer in preset %s without MapLibre', async (preset) => {
+    map = await Emap.create({ container, preset, renderer: 'canvas2d' });
+    await addRoads(map);
+    await map.controls.add('layers');
+    container.querySelector<HTMLButtonElement>('.emap-panel-trigger')!.click();
+
+    const checkbox = container.querySelector<HTMLInputElement>('input[value="local-roads"]')!;
+    expect(checkbox.checked).toBe(true);
+    checkbox.click();
+    expect(map.getRenderedLayers()[0]?.layout?.visibility).toBe('none');
+    expect(container.querySelector<HTMLElement>('.emap-layer-group--online')?.hidden).toBe(true);
+  });
+
+  it('updates the online section when MapLibre is installed and removed', async () => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const control = await map.controls.add('layers');
+    const online = container.querySelector<HTMLElement>('.emap-layer-group--online')!;
+    const provider = map.ctx.plugin(mapLibrePlugin);
+    await provider;
+    const manager = map.mapLibreServices;
+    await manager.addService({
+      id: 'traffic',
+      name: 'Traffic',
+      role: 'overlay',
+      sources: {
+        traffic: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+      },
+      layers: [{ id: 'traffic', type: 'line', source: 'traffic' }],
+    });
+    expect(online.hidden).toBe(false);
+    expect(online.querySelector<HTMLInputElement>('input')?.value).toBe('traffic');
+
+    await provider.dispose();
+    expect(online.hidden).toBe(true);
+    expect(online.querySelector('input')).toBeNull();
+
+    const next = map.ctx.plugin(mapLibrePlugin);
+    await next;
+    expect(online.hidden).toBe(false);
+    await map.removeControl(control);
+    expect(online.isConnected).toBe(false);
+    await next.dispose();
+  });
+
+  it('keeps all vertex buttons in sync when the handler or another tool changes modes', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await map.controls.add('vertex-edit');
+    const button = container.querySelector<HTMLButtonElement>('button.emap-ctrl-edit')!;
+    button.click();
+    expect(map.getEditMode()).toBe('vertex');
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+
+    map.setEditMode('none');
+    expect(map.vertexEdit.isEnabled()).toBe(false);
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+
+    map.vertexEdit.enable();
+    await map.controls.add('edit-toolbar');
+    const toolbarButton = container.querySelector<HTMLButtonElement>(
+      '.emap-edit-toolbar button.emap-ctrl-edit',
+    )!;
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(toolbarButton.getAttribute('aria-pressed')).toBe('true');
+
+    map.measure.enable();
+    expect(map.getEditMode()).toBe('measure');
+    expect(map.vertexEdit.isEnabled()).toBe(false);
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(toolbarButton.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('preserves vertex editing when a synchronous mode listener returns to vertex', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await map.controls.add('vertex-edit');
+    const button = container.querySelector<HTMLButtonElement>('button.emap-ctrl-edit')!;
+    map.on('editmodechange', ({ mode }) => {
+      if (mode === 'measure') map!.setEditMode('vertex');
+    });
+    button.click();
+    map.measure.enable();
+
+    expect(map.getEditMode()).toBe('vertex');
+    expect(map.vertexEdit.isEnabled()).toBe(true);
+    expect(map.measure.isEnabled()).toBe(false);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it.each([
+    false,
+    true,
+  ])('discards the drag preview on a tool switch (batch: %s)', async (batch) => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await addRoads(map);
+    map.vertexEdit.setOptions({ snapToEdge: false, snapToVertex: false });
+    map.vertexEdit.enable();
+    const vertices = () => {
+      const arcs = map!.getSource('roads')?.getArcs();
+      return [arcs?.getVertex2?.(0), arcs?.getVertex2?.(1)];
+    };
+    const pointer = (kind: NormalizedPointerEvent['kind'], longitude: number, latitude: number) => {
+      const [x, y] = map!.project(longitude, latitude);
+      map!.vertexEdit.handlePointer({
+        kind,
+        point: { x, y },
+        modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+        button: 0,
+        originalEvent: new MouseEvent(kind),
+      });
+    };
+    if (batch) {
+      pointer('down', 1, 4);
+      pointer('move', 6, 6);
+      pointer('up', 6, 6);
+    }
+    pointer('move', 5, 5);
+    pointer('down', 5, 5);
+    pointer('move', 6, 7);
+    const [first, second] = vertices();
+    expect(second).not.toEqual([5, 5]);
+    if (batch) expect(first).not.toEqual([2, 5]);
+    else expect(first).toEqual([2, 5]);
+    expect(map.canUndo()).toBe(false);
+
+    map.measure.enable();
+    expect(map.getEditMode()).toBe('measure');
+    expect(vertices()).toEqual([
+      [2, 5],
+      [5, 5],
+    ]);
+    expect(map.canUndo()).toBe(false);
+  });
+
+  it('drops stale vertex hover after each history traversal', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await addRoads(map);
+    map.vertexEdit.enable();
+    for (const label of ['one', 'two']) map.pushCommand({ label, do() {}, undo() {} });
+
+    const [x, y] = map.project(5, 5);
+    const pointer = (kind: NormalizedPointerEvent['kind']): NormalizedPointerEvent => ({
+      kind,
+      point: { x, y },
+      modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+      button: 0,
+      originalEvent: new MouseEvent(kind),
+    });
+    const hover = () => map!.vertexEdit.handlePointer(pointer('move'));
+    const contextMenu = () => map!.vertexEdit.handlePointer(pointer('contextmenu'));
+    hover();
+    contextMenu();
+    expect(document.querySelector('#emap-ctx-menu')).toBeTruthy();
+    map.vertexEdit.disable();
+    map.vertexEdit.enable();
+
+    for (const traverse of [
+      () => map!.undo(),
+      () => map!.undo(),
+      () => map!.redo(),
+      () => map!.redo(),
+    ]) {
+      hover();
+      expect(traverse()).toBe(true);
+      contextMenu();
+      expect(document.querySelector('#emap-ctx-menu')).toBeNull();
+    }
+  });
+});
+
+it('releases direct handler subscriptions after mode switches, toggles and unregister', () => {
+  const bus = new EventDispatcher();
+  const on = vi.spyOn(bus, 'on');
+  const off = vi.spyOn(bus, 'off');
+  let mode: EditMode = 'none';
+  const setEditMode = (next: EditMode) => {
+    if (mode === next) return;
+    mode = next;
+    bus.fire('editmodechange', { mode });
+  };
+  const host = createEditHandlerFixture({
+    on: bus.on.bind(bus),
+    off: bus.off.bind(bus),
+    getEditMode: () => mode,
+    setEditMode,
+  });
+  const handler = new DrawFeatureHandler(host, { source: 'roads', type: 'polyline' });
+  const unregister = new HandlerManager().register(handler);
+
+  expect(on.mock.calls.filter(([type]) => type === 'editmodechange')).toHaveLength(0);
+  handler.enable();
+  setEditMode('vertex');
+  expect(handler.isEnabled()).toBe(false);
+  expect(mode).toBe('vertex');
+  handler.enable();
+  handler.disable();
+  handler.enable();
+  unregister();
+  expect(handler.isEnabled()).toBe(false);
+  expect(mode).toBe('none');
+  const modeListeners = on.mock.calls.filter(([type]) => type === 'editmodechange');
+  expect(modeListeners).toHaveLength(3);
+  expect(new Set(modeListeners.map(([, listener]) => listener)).size).toBe(1);
+  expect(off.mock.calls.filter(([type]) => type === 'editmodechange')).toEqual(modeListeners);
+});
+
+it('releases active Cordis handlers and keeps cleanup bounded across tool toggles', async () => {
+  map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+  const fiber = map.ctx.plugin(drawFeaturePlugin);
+  await fiber;
+  const handler = map.drawFeature;
+  handler.setOptions({ source: 'roads', type: 'polyline' });
+  const effectCount = fiber.getEffects().length;
+  for (let cycle = 0; cycle < 3; cycle++) {
+    handler.enable();
+    expect(handler.isEnabled()).toBe(true);
+    handler.disable();
+    expect(handler.isEnabled()).toBe(false);
+  }
+  expect(fiber.getEffects()).toHaveLength(effectCount);
+  const bus = map.ctx.mapEvents;
+  const on = vi.spyOn(bus, 'on');
+  const off = vi.spyOn(bus, 'off');
+  handler.enable();
+  const subscription = on.mock.calls.find(([type]) => type === 'editmodechange');
+  expect(subscription).toBeDefined();
+  await fiber.dispose();
+  expect(off.mock.calls).toContainEqual(subscription);
+  expect(handler.isEnabled()).toBe(false);
+  expect(map.getEditMode()).toBe('none');
+});
+
+describe('keyboard ownership with two editors in one document', () => {
+  let first: Emap;
+  let second: Emap;
+  let other: HTMLElement;
+
+  beforeEach(async () => {
+    other = document.createElement('div');
+    Object.defineProperty(other, 'clientWidth', { value: 800 });
+    Object.defineProperty(other, 'clientHeight', { value: 600 });
+    document.body.append(other);
+    first = map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    second = await Emap.create({ container: other, preset: 'editor', renderer: 'canvas2d' });
+    await Promise.all([addRoads(first), addRoads(second)]);
+  });
+
+  afterEach(async () => {
+    await second?.dispose();
+    other.remove();
+  });
+
+  const pointer = (
+    editor: Emap,
+    kind: NormalizedPointerEvent['kind'],
+    longitude: number,
+    latitude: number,
+  ): NormalizedPointerEvent => {
+    const [x, y] = editor.project(longitude, latitude);
+    return {
+      kind,
+      point: { x, y },
+      modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+      button: 0,
+      originalEvent: new MouseEvent(kind),
+    };
+  };
+
+  function enableVertexEditing() {
+    for (const editor of [first, second]) {
+      editor.vertexEdit.enable();
+      editor.vertexEdit.handlePointer(pointer(editor, 'move', 5, 5));
+    }
+  }
+
+  it('deletes a hovered vertex only in the editor containing the key target', () => {
+    enableVertexEditing();
+
+    const secondCanvas = second.getCanvasContainer();
+    secondCanvas.tabIndex = -1;
+    secondCanvas.focus();
+    secondCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+
+    expect(first.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(3);
+    expect(second.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(2);
+    expect(first.canUndo()).toBe(false);
+    expect(second.canUndo()).toBe(true);
+  });
+
+  it('routes an unscoped Delete to the last canvas that received the pointer', () => {
+    enableVertexEditing();
+
+    const { x, y } = pointer(first, 'move', 5, 5).point;
+    first
+      .getCanvasContainer()
+      .dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
+
+    expect(first.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(2);
+    expect(second.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(3);
+  });
+
+  it('keeps unscoped Delete available to the sole active editor', () => {
+    first.vertexEdit.enable();
+    first.vertexEdit.handlePointer(pointer(first, 'move', 5, 5));
+    second
+      .getCanvasContainer()
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    expect(first.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(3);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
+    expect(first.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(2);
+    expect(second.getSource('roads')?.getArcs()?.getPointCount?.()).toBe(3);
+  });
+
+  it('keeps the other editor’s measurement when Escape cancels this one', async () => {
+    for (const editor of [first, second]) {
+      editor.measure.enable();
+      await vi.waitFor(() => {
+        editor.measure.handlePointer(pointer(editor, 'click', 3, 5));
+        expect(editor.measure.getResult().vertices.length).toBeGreaterThan(0);
+      });
+    }
+    second
+      .getCanvasContainer()
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(first.measure.getResult().vertices.length).toBeGreaterThan(0);
+    expect(second.measure.getResult().vertices).toHaveLength(0);
+  });
+
+  it('keeps the other editor’s translation active when Escape cancels this one', () => {
+    for (const editor of [first, second]) {
+      editor.select([{ source: 'roads', layer: 'roads', id: 0 }]);
+      editor.transformFeature.enable();
+      expect(editor.transformFeature.handlePointer(pointer(editor, 'down', 5, 5))).toBe(
+        'exclusive',
+      );
+      editor.transformFeature.handlePointer(pointer(editor, 'move', 6, 6));
+    }
+    second
+      .getCanvasContainer()
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    first.transformFeature.handlePointer(pointer(first, 'up', 6, 6));
+    second.transformFeature.handlePointer(pointer(second, 'up', 6, 6));
+    expect(first.canUndo()).toBe(true);
+    expect(second.canUndo()).toBe(false);
+  });
+
+  it('keeps a draw sketch when Escape is targeted at another editor’s ring sketch', () => {
+    first.drawFeature.setOptions({ source: 'roads', type: 'polyline' });
+    first.drawFeature.enable();
+    second.ringEdit.enable();
+    first.drawFeature.handlePointer(pointer(first, 'click', 2, 5));
+    second.ringEdit.handlePointer(pointer(second, 'click', 3, 4));
+    expect(first.ctx.editState._editState.draw?.vertices).toHaveLength(1);
+    expect(second.ctx.editState._editState.draw?.vertices).toHaveLength(1);
+
+    second
+      .getCanvasContainer()
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(first.ctx.editState._editState.draw?.vertices).toHaveLength(1);
+    expect(second.ctx.editState._editState.draw).toBeNull();
+  });
+});

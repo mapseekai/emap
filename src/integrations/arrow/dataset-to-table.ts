@@ -19,13 +19,15 @@ import {
   type ExportedPath,
   type MapshaperAdapter,
 } from '../mapshaper/adapter';
-import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import { isWebMercatorCrs, resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import { webMercatorLatitude, webMercatorLongitude } from '../../domain/geo/web-mercator';
 import { resolveLayerInList } from '../../engine/map/layer-registry';
 import { getLayerId, normalizePointShape } from '../../domain/source/layer-utils';
-import type {
-  ArcCollection,
-  MapshaperDataset,
-  MapshaperLayer,
+import {
+  isPathLayer,
+  type ArcCollection,
+  type MapshaperDataset,
+  type MapshaperLayer,
 } from '../../shared/types/mapshaper-types';
 import { groupPolygonRings } from './group-polygon-rings';
 import {
@@ -49,7 +51,7 @@ export interface ToArrowTableOptions {
   geometryColumn?: string;
   /** Optional GeoParquet 1.1 covering bbox struct column name. */
   bboxColumn?: string | false;
-  /** Reproject EPSG:3857 coordinates to GeoParquet's default OGC:CRS84 lon/lat output. */
+  /** Reproject Web Mercator coordinates to GeoParquet's default OGC:CRS84 lon/lat output. */
   reprojectToWgs84?: boolean;
   /** Optional authority lookup for writing full CRS PROJJSON objects. */
   crsProjjsonLookup?: CrsProjjsonLookup;
@@ -73,7 +75,6 @@ export function toArrowTable(dataset: MapshaperDataset, opts: ToArrowTableOption
   return prepareArrowTable(dataset, opts, false);
 }
 
-/** Integration-only reuse; cached tables never escape through the public converter. */
 export function toCachedArrowTable(
   dataset: MapshaperDataset,
   opts: ToArrowTableOptions = {},
@@ -88,7 +89,10 @@ function prepareArrowTable(
 ): Table {
   const layer = resolveArrowLayer(dataset, opts.layer);
   const sourceCrsString = resolveDatasetCRSMetadata(dataset);
-  const reprojectToWgs84 = opts.reprojectToWgs84 === true && isWebMercatorCrs(sourceCrsString);
+  const reprojectToWgs84 =
+    opts.reprojectToWgs84 === true &&
+    sourceCrsString !== undefined &&
+    isWebMercatorCrs(sourceCrsString);
   const crs =
     opts.projjsonCrs !== undefined
       ? opts.projjsonCrs
@@ -126,19 +130,14 @@ function convertToArrowTable(
   reprojectToWgs84: boolean,
 ): Table {
   const adapter = getDefaultMapshaperAdapter();
-  const geometryType = layer.geometry_type;
-  if (!geometryType) {
-    throw new Error('Layer has no geometry; attribute-only export is not supported');
-  }
   const shapes = layer.shapes ?? [];
   const arcs = dataset.arcs;
   const useWkb = opts.encoding === 'wkb';
   const geometryColumn = opts.geometryColumn || 'geometry';
 
   const geometry = collectGeometry(
-    shapes,
+    layer,
     arcs,
-    geometryType,
     adapter,
     getLayerId(layer, dataset.layers.indexOf(layer)),
   );
@@ -146,9 +145,8 @@ function convertToArrowTable(
 
   const { geomData, encoding } = useWkb
     ? buildWkbColumn(outputGeometry)
-    : buildNativeColumn(outputGeometry, geometryType);
+    : buildNativeColumn(outputGeometry);
 
-  // Attribute columns
   const records = layer.data?.getRecords?.() ?? [];
   const fieldNames = collectFieldNames(records, shapes.length);
   const fields: Field[] = [];
@@ -168,7 +166,6 @@ function convertToArrowTable(
     children.push(data);
   }
 
-  // Geometry field: geoarrow extension metadata (+ crs when known)
   const extMeta = new Map<string, string>([
     [ARROW_EXTENSION_NAME, extensionNameFromEncoding(encoding)],
   ]);
@@ -202,10 +199,6 @@ function convertToArrowTable(
   return new Table(schema, [new RecordBatch(schema, structData)]);
 }
 
-// ---------------------------------------------------------------------------
-// Layer resolution
-// ---------------------------------------------------------------------------
-
 export function resolveArrowLayer(
   dataset: MapshaperDataset,
   selector?: number | string,
@@ -229,121 +222,90 @@ export function resolveArrowLayer(
   return layer;
 }
 
-// ---------------------------------------------------------------------------
-// Geometry accumulation (coord-run model)
-// ---------------------------------------------------------------------------
-
-/** [start, end) run into the shared xs/ys arrays. */
 type CoordRun = [number, number];
 
-interface CollectedGeometry {
-  /** Shared coordinate buffers (filled length = `coordCount`). */
+interface CollectedCoordinates {
   xs: Float64Array;
   ys: Float64Array;
   coordCount: number;
-  /**
-   * Per-feature structure, `null` for null/empty shapes:
-   * - point layers: index range of this feature's points
-   * - polyline: one run per path
-   * - polygon: polygons → rings → run (shell first, holes after)
-   */
-  features: Array<null | CoordRun | CoordRun[] | CoordRun[][]>;
-  geometryType: 'point' | 'polyline' | 'polygon';
-  /** Max parts in any feature — picks singular vs Multi* arrow type. */
   maxParts: number;
   bbox: number[];
   geometryTypes: string[];
 }
 
+type CollectedGeometry = CollectedCoordinates &
+  (
+    | { geometryType: 'point'; features: Array<CoordRun | null> }
+    | { geometryType: 'polyline'; features: Array<CoordRun[] | null> }
+    | { geometryType: 'polygon'; features: Array<CoordRun[][] | null> }
+  );
+
 function collectGeometry(
-  shapes: ReadonlyArray<unknown>,
+  layer: MapshaperLayer,
   arcs: ArcCollection | undefined,
-  geometryType: 'point' | 'polyline' | 'polygon',
   adapter: MapshaperAdapter,
   layerId: string,
 ): CollectedGeometry {
   const grow = new GrowableCoords();
-  const features: CollectedGeometry['features'] = new Array<
-    CoordRun | CoordRun[] | CoordRun[][] | null
-  >(shapes.length);
   let maxParts = 0;
   const geometryTypes = new Set<string>();
 
-  for (let i = 0; i < shapes.length; i++) {
-    const shape = shapes[i];
-    if (!shape) {
-      features[i] = null;
-      continue;
-    }
-
-    if (geometryType === 'point') {
-      const points = normalizePointShape(shape as never);
-      if (points.length === 0) {
-        features[i] = null;
-        continue;
-      }
-      const start = grow.count;
-      for (const p of points) grow.push(p[0], p[1]);
-      features[i] = [start, grow.count] as CoordRun;
-      maxParts = Math.max(maxParts, points.length);
-      geometryTypes.add(points.length > 1 ? 'MultiPoint' : 'Point');
-      continue;
-    }
-
-    if (!arcs) {
-      features[i] = null;
-      continue;
-    }
-
-    const exported = adapter.exportPathData(shape as number[][], arcs, geometryType);
-    if (exported.pathData.length === 0) {
-      features[i] = null;
-      continue;
-    }
-
-    if (geometryType === 'polyline') {
-      const runs: CoordRun[] = exported.pathData.map((path) => grow.pushPath(path));
-      features[i] = runs;
-      maxParts = Math.max(maxParts, runs.length);
-      geometryTypes.add(runs.length > 1 ? 'MultiLineString' : 'LineString');
-    } else {
-      const groups = groupPolygonRings(exported.pathData, arcs, adapter);
-      const groupedRings = groups.reduce((count, rings) => count + rings.length, 0);
-      if (groupedRings !== exported.pathData.filter((path) => (path.area ?? 0) !== 0).length) {
-        throw new Error(
-          `Cannot convert polygon in layer "${layerId}", feature ${i}: invalid ring winding or containment; repair ring directions before exporting`,
-        );
-      }
-      if (groups.length === 0) {
-        features[i] = null;
-        continue;
-      }
-      const polygons: CoordRun[][] = groups.map((rings) =>
-        rings.map((ring) => grow.pushPath(ring)),
-      );
-      features[i] = polygons;
-      maxParts = Math.max(maxParts, polygons.length);
-      geometryTypes.add(polygons.length > 1 ? 'MultiPolygon' : 'Polygon');
-    }
-  }
-
-  return {
+  const finish = (): CollectedCoordinates => ({
     xs: grow.xs,
     ys: grow.ys,
     coordCount: grow.count,
-    features,
-    geometryType,
     maxParts,
     bbox: grow.bbox(),
     geometryTypes: Array.from(geometryTypes),
-  };
-}
+  });
 
-const WEB_MERCATOR_RADIUS = 6378137;
-const RADIANS_TO_DEGREES = 180 / Math.PI;
+  if (layer.geometry_type === 'point') {
+    const features = Array.from(layer.shapes ?? [], (shape): CoordRun | null => {
+      const points = normalizePointShape(shape);
+      if (points.length === 0) return null;
+      const start = grow.count;
+      for (const [x, y] of points) grow.push(x, y);
+      maxParts = Math.max(maxParts, points.length);
+      geometryTypes.add(points.length > 1 ? 'MultiPoint' : 'Point');
+      return [start, grow.count];
+    });
+    return { geometryType: 'point', features, ...finish() };
+  }
 
-function isWebMercatorCrs(crsString: string | undefined): boolean {
-  return /^EPSG:3857$/i.test(crsString ?? '');
+  if (!isPathLayer(layer))
+    throw new Error('Layer has no geometry; attribute-only export is not supported');
+
+  if (layer.geometry_type === 'polyline') {
+    const features = Array.from(layer.shapes ?? [], (shape) => {
+      if (!shape || !arcs) return null;
+      const { pathData } = adapter.exportPathData(shape, arcs, 'polyline');
+      if (pathData.length === 0) return null;
+      const runs = pathData.map((path) => grow.pushPath(path));
+      maxParts = Math.max(maxParts, runs.length);
+      geometryTypes.add(runs.length > 1 ? 'MultiLineString' : 'LineString');
+      return runs;
+    });
+    return { geometryType: 'polyline', features, ...finish() };
+  }
+
+  const features = Array.from(layer.shapes ?? [], (shape, i) => {
+    if (!shape || !arcs) return null;
+    const { pathData } = adapter.exportPathData(shape, arcs, 'polygon');
+    if (pathData.length === 0) return null;
+    const groups = groupPolygonRings(pathData, arcs, adapter);
+    const groupedRings = groups.reduce((count, rings) => count + rings.length, 0);
+    if (groupedRings !== pathData.filter((path) => (path.area ?? 0) !== 0).length) {
+      throw new Error(
+        `Cannot convert polygon in layer "${layerId}", feature ${i}: invalid ring winding or containment; repair ring directions before exporting`,
+      );
+    }
+    if (groups.length === 0) return null;
+    const polygons = groups.map((rings) => rings.map((ring) => grow.pushPath(ring)));
+    maxParts = Math.max(maxParts, polygons.length);
+    geometryTypes.add(polygons.length > 1 ? 'MultiPolygon' : 'Polygon');
+    return polygons;
+  });
+  return { geometryType: 'polygon', features, ...finish() };
 }
 
 function webMercatorGeometryToWgs84(geometry: CollectedGeometry): CollectedGeometry {
@@ -355,10 +317,8 @@ function webMercatorGeometryToWgs84(geometry: CollectedGeometry): CollectedGeome
   let ymax = -Infinity;
 
   for (let i = 0; i < geometry.coordCount; i++) {
-    const lon = (geometry.xs[i] / WEB_MERCATOR_RADIUS) * RADIANS_TO_DEGREES;
-    const lat =
-      RADIANS_TO_DEGREES *
-      (Math.PI * 0.5 - 2 * Math.atan(Math.exp(-geometry.ys[i] / WEB_MERCATOR_RADIUS)));
+    const lon = webMercatorLongitude(geometry.xs[i]);
+    const lat = webMercatorLatitude(geometry.ys[i]);
     xs[i] = lon;
     ys[i] = lat;
     if (lon < xmin) xmin = lon;
@@ -414,10 +374,6 @@ class GrowableCoords {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Geometry column emitters
-// ---------------------------------------------------------------------------
-
 function packValidity(features: ReadonlyArray<unknown>): {
   nullBitmap: Uint8Array | undefined;
   nullCount: number;
@@ -438,27 +394,31 @@ function buildWkbColumn(geometry: CollectedGeometry): { geomData: Data; encoding
   const { xs, ys, features, geometryType } = geometry;
   const writer = new WkbWriter();
 
-  for (const feature of features) {
-    if (feature !== null) {
-      if (geometryType === 'point') {
-        const [start, end] = feature as CoordRun;
+  for (let i = 0; i < features.length; i++) {
+    if (geometryType === 'point') {
+      const run = features[i];
+      if (run) {
+        const [start, end] = run;
         if (end - start === 1) {
           writer.writePoint(xs[start], ys[start]);
         } else {
           const pts: Array<[number, number]> = [];
-          for (let i = start; i < end; i++) pts.push([xs[i], ys[i]]);
+          for (let j = start; j < end; j++) pts.push([xs[j], ys[j]]);
           writer.writeMultiPoint(pts);
         }
-      } else if (geometryType === 'polyline') {
-        const runs = feature as CoordRun[];
+      }
+    } else if (geometryType === 'polyline') {
+      const runs = features[i];
+      if (runs) {
         if (runs.length === 1) {
           writer.writeLineString(xs, ys, runs[0][0], runs[0][1]);
         } else {
           writer.writeMultiLineString(xs, ys, runs);
         }
-      } else {
-        writer.writePolygons(xs, ys, feature as CoordRun[][]);
       }
+    } else {
+      const polygons = features[i];
+      if (polygons) writer.writePolygons(xs, ys, polygons);
     }
     writer.endRow();
   }
@@ -487,7 +447,7 @@ function buildBBoxColumn(
   const ymax = new Float64Array(n);
 
   for (let i = 0; i < n; i++) {
-    const bbox = featureBBox(geometry, geometry.features[i]);
+    const bbox = featureBBox(geometry, i);
     if (!bbox) continue;
     xmin[i] = bbox[0];
     ymin[i] = bbox[1];
@@ -512,11 +472,9 @@ function buildBBoxColumn(
   return { field: new Field(columnName, type, true), data };
 }
 
-function featureBBox(
-  geometry: CollectedGeometry,
-  feature: CollectedGeometry['features'][number],
-): number[] | null {
-  if (!feature) return null;
+function featureBBox(geometry: CollectedGeometry, index: number): number[] | null {
+  const { geometryType, features } = geometry;
+  if (features[index] === null) return null;
   let xmin = Infinity;
   let ymin = Infinity;
   let xmax = -Infinity;
@@ -533,12 +491,13 @@ function featureBBox(
     }
   };
 
-  if (geometry.geometryType === 'point') {
-    visitRun(feature as CoordRun);
-  } else if (geometry.geometryType === 'polyline') {
-    for (const run of feature as CoordRun[]) visitRun(run);
+  if (geometryType === 'point') {
+    const run = features[index];
+    if (run) visitRun(run);
+  } else if (geometryType === 'polyline') {
+    for (const run of features[index] ?? []) visitRun(run);
   } else {
-    for (const polygon of feature as CoordRun[][]) {
+    for (const polygon of features[index] ?? []) {
       for (const ring of polygon) visitRun(ring);
     }
   }
@@ -546,11 +505,8 @@ function featureBBox(
   return Number.isFinite(xmin) ? [xmin, ymin, xmax, ymax] : null;
 }
 
-function buildNativeColumn(
-  geometry: CollectedGeometry,
-  geometryType: 'point' | 'polyline' | 'polygon',
-): { geomData: Data; encoding: GeoEncoding } {
-  const { xs, ys, coordCount, features, maxParts } = geometry;
+function buildNativeColumn(geometry: CollectedGeometry): { geomData: Data; encoding: GeoEncoding } {
+  const { xs, ys, coordCount, features, geometryType, maxParts } = geometry;
   const multi = maxParts > 1;
 
   // Coord leaf: separated layout — Struct<x: f64, y: f64> (GeoParquet 1.1
@@ -575,11 +531,10 @@ function buildNativeColumn(
   const n = features.length;
 
   if (geometryType === 'point' && !multi) {
-    // geoarrow.point: coords at row level; null rows hold placeholder zeros.
     const px = new Float64Array(n);
     const py = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      const f = features[i] as CoordRun | null;
+      const f = features[i];
       if (f) {
         px[i] = xs[f[0]];
         py[i] = ys[f[0]];
@@ -610,10 +565,9 @@ function buildNativeColumn(
     });
 
   if (geometryType === 'point') {
-    // geoarrow.multipoint: List<coords>
     const offsets = new Int32Array(n + 1);
     for (let i = 0; i < n; i++) {
-      const f = features[i] as CoordRun | null;
+      const f = features[i];
       offsets[i + 1] = f ? f[1] : offsets[i];
     }
     return {
@@ -623,11 +577,10 @@ function buildNativeColumn(
   }
 
   if (geometryType === 'polyline') {
-    // linestring: List<coords>; multilinestring: List<List<coords>>
     if (!multi) {
       const offsets = new Int32Array(n + 1);
       for (let i = 0; i < n; i++) {
-        const runs = features[i] as CoordRun[] | null;
+        const runs = features[i];
         offsets[i + 1] = runs ? runs[runs.length - 1][1] : offsets[i];
       }
       return { geomData: listOf('vertices', coords, offsets, true), encoding: 'linestring' };
@@ -635,7 +588,7 @@ function buildNativeColumn(
     const innerOffsets: number[] = [0];
     const outerOffsets = new Int32Array(n + 1);
     for (let i = 0; i < n; i++) {
-      const runs = (features[i] as CoordRun[] | null) ?? [];
+      const runs = features[i] ?? [];
       for (const run of runs) innerOffsets.push(run[1]);
       outerOffsets[i + 1] = outerOffsets[i] + runs.length;
     }
@@ -646,12 +599,11 @@ function buildNativeColumn(
     };
   }
 
-  // polygon: List<List<coords>>; multipolygon: List<List<List<coords>>>
   const ringOffsets: number[] = [0];
   const polyOffsets: number[] = [0];
   const outerOffsets = new Int32Array(n + 1);
   for (let i = 0; i < n; i++) {
-    const polygons = (features[i] as CoordRun[][] | null) ?? [];
+    const polygons = features[i] ?? [];
     for (const rings of polygons) {
       for (const run of rings) ringOffsets.push(run[1]);
       polyOffsets.push(ringOffsets.length - 1);
@@ -660,11 +612,9 @@ function buildNativeColumn(
   }
   const rings = listOf('vertices', coords, Int32Array.from(ringOffsets), false);
   if (!multi) {
-    // Single polygon per feature: rings list directly under the row, with
-    // row validity. polyOffsets aligns 1:1 with rows here.
     const offsets = new Int32Array(n + 1);
     for (let i = 0; i < n; i++) {
-      const polygons = features[i] as CoordRun[][] | null;
+      const polygons = features[i];
       offsets[i + 1] = polygons ? offsets[i] + polygons[0].length : offsets[i];
     }
     return { geomData: listOf('rings', rings, offsets, true), encoding: 'polygon' };
@@ -675,10 +625,6 @@ function buildNativeColumn(
     encoding: 'multipolygon',
   };
 }
-
-// ---------------------------------------------------------------------------
-// Attribute columns
-// ---------------------------------------------------------------------------
 
 function collectFieldNames(records: Array<Record<string, unknown>>, rowCount: number): string[] {
   const names: string[] = [];
@@ -697,7 +643,6 @@ function collectFieldNames(records: Array<Record<string, unknown>>, rowCount: nu
   return names;
 }
 
-/** First `name`/`name_1`/`name_2`… variant not present in `reserved`. */
 export function resolveUniqueColumnName(requested: string, existing: ReadonlySet<string>): string {
   if (!existing.has(requested)) return requested;
   let suffix = 1;
@@ -709,7 +654,6 @@ export function resolveUniqueColumnName(requested: string, existing: ReadonlySet
   return candidate;
 }
 
-/** Unique variant of `requested` against the table's existing field names. */
 export function resolveTableColumnName(table: Table, requested: string): string {
   return resolveUniqueColumnName(
     requested,
@@ -747,7 +691,6 @@ function buildAttributeColumn(
     }
   }
   if (type instanceof Float64) {
-    // Mixed-type columns degrade to strings rather than NaN-ing values.
     const mixed = values.some((v) => v !== null && typeof v !== 'number');
     if (mixed) {
       type = new Utf8();

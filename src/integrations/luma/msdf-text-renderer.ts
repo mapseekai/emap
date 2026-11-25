@@ -117,8 +117,6 @@ interface Batch {
   instances: readonly Instance[];
 }
 
-/** One instance per shaped glyph, halo and fill in separate immutable uniform passes.
- * Default nonoverlapping labels batch together. Overlapping owners retain source-over order. */
 export class MsdfTextRenderer {
   private shaders: Shader[] = [];
   private pipeline!: RenderPipeline;
@@ -343,8 +341,6 @@ export class MsdfTextRenderer {
       this.groupStarts = [];
       this.stats.glyphInstances = 0;
       try {
-        // Recheck membership/collision and atlas generations even on camera-only
-        // frames. Only GPU storage is reused; stale placements are never retained.
         const labels = candidates.filter((l) =>
           l.raster.glyphs.every((g) => (g.generation ?? 0) === (g.page.generation ?? 0)),
         );

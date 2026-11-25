@@ -1,6 +1,5 @@
 import { encodeTiffLzw } from './tiff-lzw';
 import { deflateSync } from 'node:zlib';
-/** Small, deterministic TIFF fixtures; no network or GDAL dependency. */
 export interface RasterFixtureOptions {
   compression?: 'deflate' | 'deflate-old' | 'lzw';
   width?: number;

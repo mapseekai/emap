@@ -1,4 +1,5 @@
 import type { EventListener } from '../../../engine/core/events';
+import type { UnpackedSnapshot } from '../../../engine/map/snapshot';
 import type { LayerSpecification } from '../../../engine/map/layer';
 import type {
   PreparedDatasetCommit,
@@ -21,7 +22,6 @@ interface PreparedSourceRegistration {
   readonly targetCrs: string;
   readonly expectedMapCrs?: string;
 }
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface SourceContract {
   /** @internal */
   _sourceListeners: Map<
@@ -40,6 +40,12 @@ export interface SourceContract {
   addSource(id: string, source: TopologySource, answers?: SourceLoadAnswers): Promise<void>;
   createLayer(id: string, options: CreateLayerOptions): Promise<ConcreteTopologySource>;
   confirmSource(plan: ReadySourceLoadPlan): Promise<void>;
+  /** @internal */
+  _restoreSnapshot(
+    snapshot: UnpackedSnapshot,
+    replace: boolean,
+    signal: AbortSignal,
+  ): Promise<string[]>;
   /** @internal */
   _commitPreparedSource(registration: PreparedSourceRegistration): boolean;
   /** @internal */

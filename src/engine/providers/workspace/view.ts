@@ -21,7 +21,6 @@ interface Dependencies {
   options?: Pick<MapOptions, 'geometryLod' | 'screenPathFiltering'>;
 }
 
-/** view implementation, wired through explicit service dependencies. */
 export class ViewServiceImpl {
   _viewport: Viewport = new Viewport();
 

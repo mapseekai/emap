@@ -58,7 +58,6 @@ describe('MSDF shaping and outline identity', () => {
       const nfd = await e.shape({ key: 'nfd', text: 'e\u0301', font }, signal());
       const ligature = await e.shape({ key: 'ffi', text: 'ffi', font }, signal());
       expect(nfc.missing + nfd.missing + ligature.missing).toBe(0);
-      // Compare actual ink-bearing glyph identities and advances for composed text.
       expect(nfd.glyphs.length).toBe(1);
       expect(nfc.right).toBeCloseTo(nfd.right, 3);
       expect(ligature.glyphs.length).toBeLessThan(3);

@@ -46,8 +46,8 @@ describe('Viewport camera-state primitives', () => {
     v.applyCameraState([10, 20], 2);
     const t = v.transform;
     const [px, py] = t.project(10, 20);
-    expect(px).toBeCloseTo(400, 6); // width/2
-    expect(py).toBeCloseTo(300, 6); // height/2
+    expect(px).toBeCloseTo(400, 6);
+    expect(py).toBeCloseTo(300, 6);
   });
 });
 

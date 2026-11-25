@@ -6,7 +6,6 @@ import {
 } from '@mapseekai/tasklane/host';
 import { vi } from 'vitest';
 
-/** Real tasklane host over an asynchronous, structured-cloning test endpoint. */
 export class TasklaneTestWorker extends EventTarget {
   static instances: TasklaneTestWorker[] = [];
   static handlers: TaskHandlers<any> = {};
@@ -85,6 +84,5 @@ export class TasklaneTestWorker extends EventTarget {
 }
 
 export async function flushTasks(): Promise<void> {
-  // No clock advancement: only drain the finite handshake/prepare/result microtasks.
   for (let i = 0; i < 60; i++) await Promise.resolve();
 }

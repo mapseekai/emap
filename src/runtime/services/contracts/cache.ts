@@ -1,7 +1,6 @@
 import type { FeatureQuery } from '../../../engine/map/feature-query';
 import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface CacheContract {
   /** @internal */
   _layerArcIdsCache: globalThis.Map<string, globalThis.Map<MapshaperLayer, Uint32Array>>;

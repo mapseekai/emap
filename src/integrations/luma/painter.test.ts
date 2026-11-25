@@ -550,7 +550,6 @@ describe('navigation timing samples', () => {
     const f = await fixture();
     let time = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => time);
-    // The GPU finished while JS could not run. No timer callback is needed to observe it.
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
     time = 150;
     expect(f.painter.navigationFrameMs).toBeLessThan(33.3);
@@ -577,7 +576,6 @@ describe('navigation timing samples', () => {
     expect(f.painter.navigationFrameMs).toBeGreaterThan(33.3);
     expect(dispose).toHaveBeenCalledOnce();
     time = 1500;
-    // Unknown/expired cost requires a fresh settled frame, not an assertion of zero GPU time.
     expect(f.painter.navigationFrameMs).toBe(Infinity);
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
     expect(f.painter.navigationFrameMs).toBe(Infinity);
@@ -730,7 +728,6 @@ it('retains a proven complete frame before the first partial replacement can ove
   expect(f.painter.frameRetained).toBe(true);
   expect(f.gpu.begin).not.toHaveBeenCalled();
   expect(f.gpu.resize).not.toHaveBeenCalled();
-  // Superseding the pending view with an empty scene must publish the empty scene.
   f.frame(() => {});
   expect(f.painter.frameComplete).toBe(true);
   expect(f.painter.frameRetained).toBe(false);
@@ -956,8 +953,6 @@ it.each([
   const second = Uint32Array.from(first, (i) => i + 50_000);
   const image = document.createElement('canvas');
   const bounds: [number, number, number, number] = [0, 0, 100_000, 1];
-  // renderLayers supplies stable bounds/content across viewport candidate changes;
-  // RasterRenderService marks its cached tile images immutable until replacement.
   const owner = { id: 'points', sourceId: 's', revision: 0, bounds, content: 'stable point layer' };
   const frame = (ids: Uint32Array, tile = image) =>
     f.frame(() => {
@@ -1006,7 +1001,6 @@ it.each([
       expect(f.painter.frameRetained).toBe(true);
       expect(f.gpu.drawImage).not.toHaveBeenCalled();
     } else {
-      // Unversioned selections and mutable images must replace changed pixels.
       expect(f.painter.frameRetained).toBe(false);
       expect(f.gpu.drawImage).toHaveBeenCalled();
     }

@@ -9,7 +9,6 @@ export type GeometryBatchItem =
   | { result: GeometryResult; error?: never }
   | { error: string; result?: never };
 
-/** Count transferred allocations, not only views into potentially larger buffers. */
 export function geometryBatchBytes(packets: readonly GeometryPacket[]): number {
   const buffers = new Set<ArrayBufferLike>();
   for (const p of packets)
@@ -26,9 +25,6 @@ export function validateGeometryBatch(packets: readonly GeometryPacket[]): void 
     throw new RangeError('Geometry batch exceeds its transferable byte limit');
 }
 
-/** Cheap conservative admission before allocating a second packet. Unfiltered
- * arc lengths bound retained/deduplicated output. Unknown custom iterators stay
- * single-job; no coordinates or topology are copied to estimate their cost. */
 export function geometryJobByteBound(
   input: GeometryInput,
   job: GeometryJob,

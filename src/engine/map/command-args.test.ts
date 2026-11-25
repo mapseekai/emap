@@ -11,7 +11,7 @@ describe('isValidFieldName', () => {
     ['', false],
     ['has=equal', false],
     ['has,comma', false],
-    ['has:colon', false], // stricter than layer names
+    ['has:colon', false],
     ['has"quote', false],
     ['has\\backslash', false],
     ['has\0nul', false],

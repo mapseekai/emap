@@ -51,7 +51,6 @@ const LINE_COLOR = EXAMPLE_FEATURE_COLOR,
 const linePaint: MeshPaint = { color: [0, 166 / 255, 61 / 255, 1], width: 1.2 };
 const fillPaint: MeshPaint = { color: [0, 166 / 255, 61 / 255, EXAMPLE_FILL_OPACITY] };
 const outlinePaint: MeshPaint = { color: [0, 166 / 255, 61 / 255, 1], width: 0.6 };
-// Soft budget for non-visible data. A visible full-detail working set is never simplified.
 const CACHE_BYTES = 256 * 1024 ** 2;
 interface Entry {
   display: DisplayChunk;
@@ -434,8 +433,6 @@ export class BenchmarkRenderers {
   private scene: Scene | null = null;
   private source: ChunkGeometryAccess | null = null;
   private cache = new Map<number, Entry>();
-  // Tiny immutable counts survive GPU eviction; displaying screen paths never requires
-  // reconstructing the full source-coordinate buffer just to obtain its statistics.
   private geometryMetadata = new Map<number, { points: number; segments: number }>();
   readonly refillStats = { lineBuilds: 0, fillBuilds: 0, pointBuilds: 0 };
   get cacheDiagnostics() {
@@ -670,8 +667,6 @@ export class BenchmarkRenderers {
       this.setView(initial);
       const visibleOnly = options.preload === 'visible';
       if (visibleOnly) {
-        // Interactive entry points need a drawable view, not an A/B cache of every
-        // original mesh. Keep the comparison harness's eager preparation unchanged.
         await this.pointLod?.warm(initial, this.dimensions, this.selected, signal);
         await this.warmScreenPaths(initial, signal);
       }
@@ -719,8 +714,6 @@ export class BenchmarkRenderers {
       const t = performance.now(),
         mesh = this.gpu?.createMesh(display.geometry) ?? null;
       this.uploadSubmitMs += performance.now() - t;
-      // Canvas uses the shared full-detail coordinate view; GPU owns the uploaded data.
-      // Retain counts, but not a second CPU copy of GPU-packed positions and indices.
       if (mesh) {
         display.geometry.vertices = new Float32Array(0);
         delete display.geometry.indices;
@@ -793,9 +786,6 @@ export class BenchmarkRenderers {
   private screenEnabled(): boolean {
     return !!this.screenPaths && (this.smallArcFilterEnabled || this.halfPixelFilterEnabled);
   }
-  /** Screen commands are a complete drawable, not an accessory of the raw mesh.
-   * Reserve raw builds for fill/point draws and explicitly reported screen fallbacks.
-   */
   private requiredRaw(view: AffineTransform): SpatialChunk[] {
     const request = this.screenRequest(view);
     const filtered = this.screenEnabled() && !this.screenPaths!.failed(request, this.selected);
@@ -812,8 +802,6 @@ export class BenchmarkRenderers {
     this.pendingTransform = transform.clone();
     this.setView(transform);
     if (this.interacting || this.preparing || this.editing || !this.source || this.disposed) return;
-    // Start the cheap display request first. It must not sit behind discarded raw
-    // line uploads or a whole near-to-far geometry refill on the same Worker.
     if (this.screenEnabled())
       this.screenPaths!.request(this.screenRequest(transform), this.selected);
     this.pointLod?.request(transform, this.dimensions, this.selected);
@@ -928,7 +916,6 @@ export class BenchmarkRenderers {
     const pointLayers = this.pointLod?.view(transform, this.dimensions, this.selected);
     const drawnPointLayers = new Set<number>();
     this.lodStats.geometryMode = 'full';
-    // Iterate the stable source order. Never use completion order for transparency.
     for (const c of this.selected) {
       if (!this.enabled(c)) continue;
       const aggregate = c.kind === 'point' ? pointLayers?.get(c.layer) : null;
@@ -943,7 +930,6 @@ export class BenchmarkRenderers {
       }
       const filtered = c.kind === 'line' ? screen?.get(c.id) : undefined;
       if (filtered && !filtered.packet.fallback) {
-        // Including empty filtered chunks: nothing needs drawing and no raw refill is needed.
         const counts = this.geometryMetadata.get(c.id);
         vertices += counts?.points ?? c.rawVertices;
         segments += counts?.segments ?? 0;
@@ -1048,7 +1034,6 @@ export class BenchmarkRenderers {
     this.lodStats.frameDrawCalls = (this.gpu?.stats.drawCalls ?? 0) - calls;
     return performance.now() - start;
   }
-  /** Interactive navigation only. Raw A/B draw() never substitutes a bitmap. */
   drawInteractive(
     backend: Backend,
     transform: AffineTransform,
@@ -1144,7 +1129,6 @@ export class BenchmarkRenderers {
     this.signature = '';
     this.screenPaths?.pause(true);
     try {
-      // Old meshes and the old screen revision remain drawable during all awaits.
       await Promise.allSettled(this.building.values());
       current();
       let at = performance.now();
@@ -1180,7 +1164,6 @@ export class BenchmarkRenderers {
         );
       current();
       this.editStats.screenMs = performance.now() - at;
-      // Synchronous handover: no blank frame, missing chunks or new fill/old outline mix.
       for (const [id, entry] of stage) this.install(id, entry);
       this.renderRevision = patch.revision;
       this.selected = nextSelected;
@@ -1206,9 +1189,6 @@ export class BenchmarkRenderers {
   private trim(): void {
     if (this.cacheBytes <= CACHE_BYTES) return;
     const protectedIds = this.pinned ?? new Set(this.selected.map((c) => c.id));
-    // Full polygon triangulation is much more expensive than a screen stroke.
-    // Keep it before unused raw lines, without enlarging the byte budget or pinning
-    // every fill unconditionally. Oversized fill working sets still use bounded LRU.
     const candidates = [...this.cache.entries()]
       .filter(([id]) => !protectedIds.has(id))
       .sort(

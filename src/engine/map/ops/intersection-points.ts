@@ -1,8 +1,3 @@
-// intersectionPointsLayer — materialise the self-intersection points of
-// a polygon or polyline target as a new point layer in the same source's
-// dataset. Counterpart to `checkGeometry` — that one returns a read-only
-// report; this op produces a renderable, selectable, editable layer.
-//
 // mapshaper's CLI `-points intersections` flag is registered but its
 // implementation is a debug-only timing benchmark; this op bypasses the
 // CLI and uses `findSegmentIntersections` + `getIntersectionLayer`

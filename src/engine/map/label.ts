@@ -155,7 +155,6 @@ export function validateLabelOptions(options: LabelOptions): void {
   }
 }
 
-/** Deep-copy all nested expression arrays; callers cannot change stored layer settings. */
 export function cloneLabelOptions(options: LabelOptions): LabelOptions {
   validateLabelOptions(options);
   return JSON.parse(JSON.stringify(options)) as LabelOptions;
@@ -169,6 +168,5 @@ export function labelText(value: unknown): string {
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
     .replace(/\t/g, ' ')
     .trim();
-  // Whole Unicode code points, never half of a surrogate pair. Oversized labels are skipped.
   return text.length <= 1024 && Array.from(text).length <= 256 ? text : '';
 }

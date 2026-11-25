@@ -4,7 +4,6 @@ import type { OpContext } from './_context';
 import { classifyFeatures } from './classify-features';
 import { makeStubCtx, type StubCtxResult } from '../../../../test/utils/map-ops';
 
-// makeStubCtx 的 source id 固定为 's1'，layer 无 data——按记录注入。
 function ctxWithLayer(records: Array<Record<string, unknown>>): {
   ctx: OpContext;
   calls: StubCtxResult['calls'];
@@ -13,7 +12,6 @@ function ctxWithLayer(records: Array<Record<string, unknown>>): {
   const { ctx, calls } = makeStubCtx([{ name: 'l' }]);
   const dataset = ctx.host._sources.get('s1')?.getDataset?.();
   if (!dataset) throw new Error('stub source missing dataset');
-  // stub 只需 getRecords 一个方法；DataTable 完整接口与此无关。
   dataset.layers[0].data = { getRecords: () => records } as unknown as NonNullable<
     MapshaperLayer['data']
   >;

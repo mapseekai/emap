@@ -1,5 +1,5 @@
 import type { DatasetNormalizer } from '../../domain/source/source';
-import type { Validator } from '../../domain/validation/validator';
+import type { Validator } from './validation/validator';
 import { createTestAdapter } from '../../../test/utils/fixtures';
 import {
   createTestMap,
@@ -23,23 +23,18 @@ import { Bounds } from '../../domain/geo/bounds';
 import { AffineTransform } from '../../domain/geo/transform';
 import { EditHistory } from '../../domain/edit/edit-history';
 import { CompositeCommand } from '../../domain/edit/commands/composite';
-import { ValidatorRegistry } from '../../domain/validation/registry';
+import { ValidatorRegistry } from './validation/registry';
 import { FeatureAccessor } from './feature-accessor';
 import { TopologySource } from '../../domain/source/topology-source';
 import { FeatureQuery } from './feature-query';
 import { QueryServiceImpl } from '../providers/workspace/query';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import { FilterEvaluationError, FilterResolver } from './filter-resolver';
 import { SplitFeatureHandler } from '../core/handlers/split-feature';
 import type { EditHandlerHost } from '../core/handlers/edit-handler-host';
 import type { NormalizedPointerEvent } from '../core/handler';
 import { EditStateStore } from './edit-state-store';
-// Snapshot the real mapshaper.internal entry points at module-load time,
-// BEFORE any test has had a chance to mock them. Some test blocks below
-// stomp these without restoring, so tests that need the real pipeline
-// (notably the round-trip tests against real mapshaper) restore from
-// here.
 const MAPSHAPER_REAL = {
   parseCommands: Reflect.get(mapshaper.internal as object, 'parseCommands'),
   runParsedCommands: Reflect.get(mapshaper.internal as object, 'runParsedCommands'),
@@ -64,10 +59,6 @@ function setPrivate(target: object, key: string, value: unknown): void {
  */
 function expectCli(expectedCli: string, actualCmds: any): void {
   const real = MAPSHAPER_REAL.parseCommands as (cmd: string) => any[];
-  // Strip `input` (the runner injects an inputFiles cache into every
-  // command's options before dispatch) and `_` (parseCommands' positional
-  // echo) so they don't pollute the comparison. The runtime semantic
-  // contract is "every option except runner-injected ones must match".
   const strip = (o: Record<string, unknown>) => {
     const { input: _i, _: _u, ...rest } = o as any;
     return rest;
@@ -124,13 +115,8 @@ function registerMockSource(
   const sources = getPrivate(map, '_sources') as globalThis.Map<string, unknown>;
   sources.set(id, source);
 }
-/**
- * Create a bare Emap instance with private state injected, bypassing the DOM-dependent constructor.
- */
 async function createBareMap(): Promise<Emap> {
-  // Use Object.create to get an instance without calling the constructor
   const map = await createTestMap();
-  // Initialize essential private state that the layer management methods depend on
   setPrivate(map, '_sources', new globalThis.Map());
   setPrivate(map, '_sourceListeners', new globalThis.Map());
   setPrivate(map, '_layers', []);
@@ -143,9 +129,7 @@ async function createBareMap(): Promise<Emap> {
     clearHighlightedFeatures: vi.fn(),
     removeSource: vi.fn(),
   });
-  // EventDispatcher field initializer does not run when bypassing constructor
   setPrivate(map, '_listeners', {});
-  // Initialize selection so select / deselect / clearSelection have somewhere to write
   setPrivate(map, '_selection', new Selection());
   setPrivate(map, '_featureQuery', {
     clear: vi.fn(),
@@ -155,12 +139,7 @@ async function createBareMap(): Promise<Emap> {
   setPrivate(map, '_activeTransaction', null);
   setPrivate(map, '_history', new EditHistory());
   setPrivate(map, '_filterResolver', new FilterResolver());
-  // Stub _scheduleRender so it doesn't try to use requestAnimationFrame
   setPrivate(map, '_scheduleRender', vi.fn());
-  // Tests exercise expression-evaluating ops (applyExpression, filter,
-  // joinTable, calc); opt them in to `'trusted'` since the default is
-  // `'disabled'` for apps. Individual tests of policy enforcement flip
-  // back to `'disabled'` explicitly.
   setPrivate(map, '_expressionPolicy', 'trusted');
   return map as Emap;
 }
@@ -464,7 +443,6 @@ describe('Emap layer management', () => {
   describe('addSource', () => {
     it('rejects sources that do not implement the internal mutable contract', async () => {
       const source = { ...createMockSource(), setDataset: undefined };
-      // Deliberately cross the public registration boundary with an invalid source.
       const invalidSource = source as unknown as Parameters<Emap['addSource']>[1];
       await expect(map.addSource('invalid', invalidSource)).rejects.toThrow(
         'Source "invalid" does not implement the mutable topology contract',
@@ -1095,6 +1073,48 @@ describe('Emap layer management', () => {
     });
   });
   describe('setPaintProperty', () => {
+    it('keeps deriving layers from later sources after unchanged default styles', async () => {
+      const addPoints = async (name: string) => {
+        const source = new TopologySource(name);
+        source.setDataset(
+          {
+            info: { crs_string: 'EPSG:4326' },
+            layers: [{ name: 'points', geometry_type: 'point', shapes: [[[1, 2]]] }],
+          },
+          false,
+        );
+        await map.addSource(name, source);
+      };
+      await addPoints('A');
+      map.setPaintProperty('A:points', 'circle-radius', 4);
+      map.setFilter('A:points', null);
+      map.removeLayerSymbol('A:points');
+      map.setLayerLabel('A:points', null);
+      map.setLayerIcon('A:points', null);
+      map.setSymbolPaintProperty('A:points', 'text-color', null);
+      map.setSymbolLayoutProperty('A:points', 'text-size', null);
+      expect(map.getLayers()).toEqual([]);
+      await addPoints('B');
+      expect(map.getRenderedLayers().map((layer) => layer.id)).toEqual(['A:points', 'B:points']);
+    });
+    it('styles a generated layer on its first write and preserves the other defaults', () => {
+      registerMockSource(
+        map,
+        'src1',
+        createMockSource([
+          { name: 'roads', geometry_type: 'polyline', shapes: [] },
+          { name: 'cities', geometry_type: 'point', shapes: [] },
+        ]),
+      );
+      map.setPaintProperty('missing', 'line-width', 2);
+      expect(() => map.setPaintProperty('src1:roads', 'line-width', ['bogus', 1])).toThrow();
+      expect(map.getLayers()).toEqual([]);
+      map.setPaintProperty('src1:roads', 'line-width', 2);
+      expect(map.getRenderedLayers()).toMatchObject([
+        { id: 'src1:roads', paint: { 'line-width': 2 } },
+        { id: 'src1:cities' },
+      ]);
+    });
     it('updates a paint property', () => {
       const source = createMockSource();
       registerMockSource(map, 'src1', source);
@@ -1118,6 +1138,29 @@ describe('Emap layer management', () => {
     });
   });
   describe('moveLayer', () => {
+    it('reorders generated layers on the first move without materializing a no-op', () => {
+      registerMockSource(
+        map,
+        'src1',
+        createMockSource([
+          { name: 'roads', geometry_type: 'polyline', shapes: [] },
+          { name: 'cities', geometry_type: 'point', shapes: [] },
+        ]),
+      );
+      const changed = vi.fn();
+      map.on('layerchange', changed);
+      map.moveLayer('missing');
+      map.moveLayer('src1:roads', 'src1:roads');
+      map.moveLayer('src1:cities');
+      expect(map.getLayers()).toEqual([]);
+      expect(changed).not.toHaveBeenCalled();
+      map.moveLayer('src1:cities', 'src1:roads');
+      expect(map.getRenderedLayers().map((layer) => layer.id)).toEqual([
+        'src1:cities',
+        'src1:roads',
+      ]);
+      expect(changed).toHaveBeenCalledTimes(1);
+    });
     it('moves a layer to the end', () => {
       const source = createMockSource();
       registerMockSource(map, 'src1', source);
@@ -1601,7 +1644,6 @@ describe('Emap selection', () => {
     map.select([A]);
     const listener = vi.fn();
     map.on('selectionchange', listener);
-    // re-selecting the same feature in 'add' mode is a no-op
     map.select([A], { mode: 'add' });
     expect(listener).not.toHaveBeenCalled();
   });
@@ -1609,7 +1651,7 @@ describe('Emap selection', () => {
     map.select([A]);
     const listener = vi.fn();
     map.on('selectionchange', listener);
-    map.select([B]); // mode defaults to 'replace'
+    map.select([B]);
     expect(listener).toHaveBeenCalledTimes(1);
     const ev = listener.mock.calls[0][0];
     expect(ev.added).toHaveLength(1);
@@ -1661,7 +1703,6 @@ describe('Emap edit history', () => {
   let map: Emap;
   beforeEach(async () => {
     map = await createBareMap();
-    // createBareMap bypasses the constructor, so initialize the history field
     setPrivate(map, '_history', new EditHistory());
   });
   function makeCmd(label?: string) {
@@ -1783,7 +1824,6 @@ describe('Emap deleteSelected', () => {
   it('descending-id deletion preserves intra-layer integrity', () => {
     selectIds([1, 2]);
     map.deleteSelected();
-    // Initially [s0,s1,s2,s3]; delete ids 2 then 1 → [s0,s3]
     expect(layer.shapes).toEqual([['s0'], ['s3']]);
     expect(records).toEqual([{ name: 'a' }, { name: 'd' }]);
   });
@@ -1804,7 +1844,6 @@ describe('Emap clipLayer / eraseLayer', () => {
   let copyDatasetSpy: ReturnType<typeof vi.fn>;
   let runParsedCommandsSpy: ReturnType<typeof vi.fn>;
   let parseCommandsSpy: ReturnType<typeof vi.fn>;
-  // Capture mapshaper internals so we can drive the runner deterministically
   const originalCopyDataset = Reflect.get(mapshaper.internal as object, 'copyDataset');
   const originalRunParsedCommands = Reflect.get(mapshaper.internal as object, 'runParsedCommands');
   const originalParseCommands = Reflect.get(mapshaper.internal as object, 'parseCommands');
@@ -1838,8 +1877,6 @@ describe('Emap clipLayer / eraseLayer', () => {
       { name: 'parsed', options: { _cmd: cmd } },
     ]) as ReturnType<typeof vi.fn>;
     runParsedCommandsSpy = vi.fn((_cmds: any, _job: any, cb: any) => {
-      // Simulate mapshaper mutating the input dataset by returning the
-      // afterDataset reference from the catalog.
       cb(null, {
         catalog: {
           getDefaultTargets: () => [{ dataset: afterDataset }],
@@ -1932,21 +1969,17 @@ describe('Emap clipLayer / eraseLayer', () => {
     expect(reported).toHaveBeenCalledWith({ type: 'error', error: failure });
   });
   it('clipLayer flags prior history as stale (history barrier)', async () => {
-    // Push a fake earlier command so the history is non-empty
     const priorCmd: any = { do: () => {}, undo: vi.fn() };
     map.pushCommand(priorCmd);
     expect(map.canUndo()).toBe(true);
     await map.ops.clipLayer({ source: 'src1', target: 'roads', mask: 'park' });
-    // Prior commands are released and replaced by one lightweight stale boundary.
     expect(priorCmd.stale).toBeUndefined();
     map.undo();
     expect(source.setDataset).toHaveBeenCalledTimes(2);
-    // First call applies afterDataset; undo restores the retained source dataset.
     const restoredArg = source.setDataset.mock.calls[1][0];
     expect(restoredArg).toBe(beforeDataset);
-    // The compact stale boundary remains as the next undo target.
     expect(map.canUndo()).toBe(true);
-    map.undo(); // skips the boundary without invoking the released command
+    map.undo();
     expect(priorCmd.undo).not.toHaveBeenCalled();
     expect(map.canUndo()).toBe(false);
   });
@@ -1968,7 +2001,6 @@ describe('Emap clipLayer / eraseLayer', () => {
     expect(ok.ok).toBe(false);
     expect(errorListener).toHaveBeenCalledTimes(1);
     expect(errorListener.mock.calls[0][0].error.message).toBe('mapshaper boom');
-    // No history change on failure
     expect(map.canUndo()).toBe(false);
   });
   it('quotes layer names containing embedded quotes', async () => {
@@ -2079,8 +2111,8 @@ describe('Emap dissolveLayer', () => {
     expect(map.canUndo()).toBe(true);
     await map.ops.dissolveLayer({ source: 'src1', target: 'states' });
     expect(prior.stale).toBeUndefined();
-    map.undo(); // undoes the dataset-replace
-    map.undo(); // skips the stale prior cmd
+    map.undo();
+    map.undo();
     expect(prior.undo).not.toHaveBeenCalled();
     expect(map.canUndo()).toBe(false);
   });
@@ -2175,10 +2207,9 @@ describe('Emap attribute editing', () => {
   });
   describe('addField / removeField / renameField', () => {
     it('addField sets default on records that did not have the key', () => {
-      records.push({ name: 'D' }); // no pop
+      records.push({ name: 'D' });
       map.attributes.addField({ source: 'src1', target: 'cities', field: 'pop', defaultValue: 0 });
       expect(records[3]).toEqual({ name: 'D', pop: 0 });
-      // Pre-existing records keep their original pop
       expect(records[0]).toEqual({ name: 'A', pop: 100 });
       map.undo();
       expect('pop' in records[3]).toBe(false);
@@ -2191,7 +2222,7 @@ describe('Emap attribute editing', () => {
       expect(records).toEqual(before);
     });
     it('renameField refuses on collision', () => {
-      records[0]['pop_v2'] = 'x'; // record 0 now has both pop and pop_v2
+      records[0]['pop_v2'] = 'x';
       const ok = map.attributes.renameField({
         source: 'src1',
         target: 'cities',
@@ -2199,7 +2230,6 @@ describe('Emap attribute editing', () => {
         to: 'pop_v2',
       });
       expect(ok.ok).toBe(false);
-      // Records were not mutated
       expect(records[0]).toEqual({ name: 'A', pop: 100, pop_v2: 'x' });
       expect(map.canUndo()).toBe(false);
     });
@@ -2224,12 +2254,9 @@ describe('Emap attribute editing', () => {
   });
   describe('history composition', () => {
     it('attribute and dataset commands interleave in one timeline', () => {
-      // Attribute write
       map.attributes.setFeatureProperty({ source: 'src1', layer: 'cities', id: 0 }, 'name', 'A2');
-      // Manual fake "geometry" command
       const geomUndo = vi.fn();
       map.pushCommand({ do: () => {}, undo: geomUndo, label: 'fake geom' });
-      // Two undos should reverse in reverse order: geom first, then attribute.
       map.undo();
       expect(geomUndo).toHaveBeenCalledTimes(1);
       map.undo();
@@ -2403,8 +2430,8 @@ describe('Emap mergeSelected', () => {
     ]);
     await map.ops.mergeSelected();
     expect(prior.stale).toBeUndefined();
-    map.undo(); // dataset-replace
-    map.undo(); // stale prior — skipped
+    map.undo();
+    map.undo();
     expect(prior.undo).not.toHaveBeenCalled();
     expect(map.canUndo()).toBe(false);
   });
@@ -2438,7 +2465,6 @@ describe('Emap mergeSelected', () => {
 // bug where bare assignment vs this-assignment matters: mapshaper's
 // -each writes through bare names but silently drops `this.foo = ...`.
 describe('Emap mergeSelected end-to-end', () => {
-  // Lightweight fixture: 4 polygons in a row, single source / single layer.
   const FAKE_GEOJSON = JSON.stringify({
     type: 'FeatureCollection',
     features: [
@@ -2536,7 +2562,6 @@ describe('Emap mergeSelected end-to-end', () => {
       refreshDisplayArcs: vi.fn(),
     } as any;
     (map as any)._sources.set('src1', source);
-    // Select features 0 (A) and 2 (C); merge should yield 3 records: AC + B + D
     const layerName = initialDataset.layers[0].name;
     map.select(
       [
@@ -2549,7 +2574,6 @@ describe('Emap mergeSelected end-to-end', () => {
     expect(ok.ok).toBe(true);
     const records = currentDataset.layers[0].data?.getRecords?.() ?? [];
     expect(records).toHaveLength(3);
-    // Discriminator field must be removed from the schema after cleanup
     expect(currentDataset.layers[0].data!.getFields()).not.toContain('__emap_merge');
     expect(currentDataset.layers[0].data!.getFields().sort()).toEqual(['area', 'name']);
     // Selected (A + C) merged into one feature; mapshaper's copy-fields
@@ -2599,7 +2623,6 @@ describe('Emap translateSelected', () => {
   beforeEach(async () => {
     map = await createBareMap();
     setPrivate(map, '_history', new EditHistory());
-    // Two arcs of 2 vertices each at distinct locations
     xx = new Float64Array([0, 1, 10, 11]);
     yy = new Float64Array([0, 1, 10, 11]);
     updateArcBoundsSpy = vi.fn();
@@ -2616,7 +2639,6 @@ describe('Emap translateSelected', () => {
     polyLayer = {
       name: 'parcels',
       geometry_type: 'polygon',
-      // shape 0 references arc 0; shape 1 references arc 1
       shapes: [[[0]], [[1]]],
     };
     pointLayer = {
@@ -2645,7 +2667,6 @@ describe('Emap translateSelected', () => {
     map.select([{ source: 'src1', layer: 'parcels', id: 0 }]);
     const ok = map.editSession.translateSelected(100, 200);
     expect(ok.ok).toBe(true);
-    // Arc 0's verts shifted by (100, 200); arc 1 untouched
     expect(xx[0]).toBe(100);
     expect(xx[1]).toBe(101);
     expect(xx[2]).toBe(10);
@@ -2656,14 +2677,13 @@ describe('Emap translateSelected', () => {
     expect(updateArcBoundsSpy).not.toHaveBeenCalledWith(1);
   });
   it('handles negative arc-ids in shapes (~ encoding)', () => {
-    polyLayer.shapes[0] = [[~0]]; // negative form of arc 0
+    polyLayer.shapes[0] = [[~0]];
     map.select([{ source: 'src1', layer: 'parcels', id: 0 }]);
     map.editSession.translateSelected(1, 1);
     expect(xx[0]).toBe(1);
     expect(xx[1]).toBe(2);
   });
   it('deduplicates arc ids across multiple selected features', () => {
-    // Both shapes reference arc 0 (artificial setup)
     polyLayer.shapes = [[[0]], [[0]]];
     map.select(
       [
@@ -2673,7 +2693,6 @@ describe('Emap translateSelected', () => {
       { mode: 'add' },
     );
     map.editSession.translateSelected(1, 0);
-    // Arc 0 should be moved exactly once (xx[0] = 1, not 2)
     expect(xx[0]).toBe(1);
     expect(updateArcBoundsSpy).toHaveBeenCalledTimes(1);
   });
@@ -2715,7 +2734,6 @@ describe('Emap translateSelected', () => {
     expect(pointLayer.shapes[0]).toEqual(pointBefore);
   });
   it('multi-source selection wraps per-source commands in a CompositeCommand', () => {
-    // Add a second source with its own arcs
     const xx2 = new Float64Array([50, 51]);
     const yy2 = new Float64Array([60, 61]);
     const arcs2 = {
@@ -2745,10 +2763,8 @@ describe('Emap translateSelected', () => {
       { mode: 'add' },
     );
     map.editSession.translateSelected(1, 0);
-    // Both sources got translated
     expect(xx[0]).toBe(1);
     expect(xx2[0]).toBe(51);
-    // One undo restores both
     map.undo();
     expect(xx[0]).toBe(0);
     expect(xx2[0]).toBe(50);
@@ -2758,9 +2774,8 @@ describe('Emap translateSelected', () => {
     const fakeUndo = vi.fn();
     map.pushCommand({ do: () => {}, undo: fakeUndo, label: 'fake' });
     map.editSession.translateSelected(1, 1);
-    // Two undos, in reverse order: translate first, then fake
     map.undo();
-    expect(xx[0]).toBe(0); // translate reversed
+    expect(xx[0]).toBe(0);
     map.undo();
     expect(fakeUndo).toHaveBeenCalledTimes(1);
   });
@@ -3315,7 +3330,6 @@ describe('Emap rotateSelected / scaleSelected', () => {
   beforeEach(async () => {
     map = await createBareMap();
     setPrivate(map, '_history', new EditHistory());
-    // arc 0: (0,0)-(2,0)-(2,2)-(0,2) bounding (0,0)-(2,2), centroid (1,1)
     xx = new Float64Array([0, 2, 2, 0]);
     yy = new Float64Array([0, 0, 2, 2]);
     arcs = {
@@ -3358,8 +3372,6 @@ describe('Emap rotateSelected / scaleSelected', () => {
     });
     it('default origin is the bbox centroid (so rotating by 90 keeps the centre fixed)', () => {
       map.select([{ source: 'src1', layer: 'parcels', id: 0 }]);
-      // Centroid of (0,0)-(2,2) is (1,1). Rotate by 90 around (1,1):
-      // (0,0) -> (2,0); (2,0) -> (2,2); (2,2) -> (0,2); (0,2) -> (0,0)
       map.editSession.rotateSelected(90);
       expect(close(xx[0], 2)).toBe(true);
       expect(close(yy[0], 0)).toBe(true);
@@ -3372,7 +3384,6 @@ describe('Emap rotateSelected / scaleSelected', () => {
     });
     it('custom origin is honoured', () => {
       map.select([{ source: 'src1', layer: 'parcels', id: 0 }]);
-      // Rotate by 90 around (0,0): (2,0) -> (0,2)
       map.editSession.rotateSelected(90, [0, 0]);
       expect(close(xx[1], 0)).toBe(true);
       expect(close(yy[1], 2)).toBe(true);
@@ -3412,7 +3423,6 @@ describe('Emap rotateSelected / scaleSelected', () => {
     });
     it('uniform scale by 2 around bbox centroid', () => {
       map.select([{ source: 'src1', layer: 'parcels', id: 0 }]);
-      // Centroid (1,1). Scale 2x: (0,0) -> (-1,-1); (2,2) -> (3,3)
       map.editSession.scaleSelected(2);
       expect(close(xx[0], -1)).toBe(true);
       expect(close(yy[0], -1)).toBe(true);
@@ -3421,7 +3431,6 @@ describe('Emap rotateSelected / scaleSelected', () => {
     });
     it('non-uniform scale', () => {
       map.select([{ source: 'src1', layer: 'parcels', id: 0 }]);
-      // Centroid (1,1). Scale (2, 0.5): (0,0) -> (-1, 0.5); (2,2) -> (3, 1.5)
       map.editSession.scaleSelected(2, 0.5);
       expect(close(xx[0], -1)).toBe(true);
       expect(close(yy[0], 0.5)).toBe(true);
@@ -3440,7 +3449,6 @@ describe('Emap rotateSelected / scaleSelected', () => {
   });
   describe('multi-source affine', () => {
     it('wraps per-source commands in a CompositeCommand', () => {
-      // Add a second source with its own arcs
       const xx2 = new Float64Array([10, 11]);
       const yy2 = new Float64Array([20, 21]);
       const arcs2 = {
@@ -4360,7 +4368,10 @@ describe('Emap projectLayer', () => {
     expect(historyChange).not.toHaveBeenCalled();
     expect(getPrivate(map, '_scheduleRender')).not.toHaveBeenCalled();
     expect(exportFileContentSpy).toHaveBeenCalledTimes(1);
-    expect(exportFileContentSpy.mock.calls[0][0]).toBe(afterDs);
+    const exported = exportFileContentSpy.mock.calls[0][0];
+    expect(exported).toEqual(afterDs);
+    expect(exported).not.toBe(afterDs);
+    expect(exported.layers).not.toBe(afterDs.layers);
     expect(afterDs.info.crs_string).toBe('EPSG:3857');
   });
   it('keeps live source CRS metadata isolated when mapshaper shares info during detached export', async () => {
@@ -4880,12 +4891,6 @@ describe('Emap splitLayer', () => {
     expect(listener.mock.calls[0][0].label).toBe('Split states');
   });
 });
-// =============================================================================
-// Data-engineering wrappers (shared scaffolding)
-// =============================================================================
-// Covers dropLayer / sortFeatures / uniqueFeatures / filterFields /
-// renameFields. All five have the same dataset-replace contract and beforeEach
-// shape, so a single helper builds the standard fixture.
 async function setupDataEngineeringMap(): Promise<{
   map: Emap;
   runParsedCommandsSpy: ReturnType<typeof vi.fn>;
@@ -4916,10 +4921,6 @@ async function setupDataEngineeringMap(): Promise<{
   const runParsedCommandsSpy = vi.fn((_c: any, _j: any, cb: any) => {
     cb(null, { catalog: { getDefaultTargets: () => [{ dataset: afterDs }] } });
   }) as ReturnType<typeof vi.fn>;
-  // PR-4b: ops bypass parseCommands. Tests that asserted
-  // `parseCommandsSpy.not.toHaveBeenCalled()` now alias parseCommandsSpy
-  // to the same runParsedCommands spy so the early-exit semantics still
-  // hold (no command dispatched ↔ no spy call).
   const parseCommandsSpy = runParsedCommandsSpy;
   Reflect.set(
     mapshaper.internal as object,
@@ -5144,83 +5145,6 @@ describe('Emap filterFields', () => {
     expect(listener.mock.calls[0][0].label).toBe('Filter fields states');
   });
 });
-describe('Emap renameFields', () => {
-  let ctx: Awaited<ReturnType<typeof setupDataEngineeringMap>>;
-  beforeEach(async () => {
-    ctx = await setupDataEngineeringMap();
-  });
-  afterEach(() => {
-    ctx.restore();
-  });
-  it('serializes a single rename', async () => {
-    const ok = await ctx.map.ops.renameFields({
-      source: 'src1',
-      target: 'states',
-      mapping: { OLD: 'NEW' },
-    });
-    expect(ok.ok).toBe(true);
-    expectCli(
-      '-target "states" -rename-fields "OLD=NEW"',
-      ctx.runParsedCommandsSpy.mock.calls[0][0],
-    );
-  });
-  it('serializes a multi-field rename in iteration order', async () => {
-    await ctx.map.ops.renameFields({
-      source: 'src1',
-      target: 'states',
-      mapping: { fips: 'STATE_FIPS', st: 'state' },
-    });
-    expectCli(
-      '-target "states" -rename-fields "fips=STATE_FIPS,st=state"',
-      ctx.runParsedCommandsSpy.mock.calls[0][0],
-    );
-  });
-  it('returns false on empty mapping or invalid keys/values', async () => {
-    expect(
-      (await ctx.map.ops.renameFields({ source: 'src1', target: 'states', mapping: {} })).ok,
-    ).toBe(false);
-    expect(
-      (await ctx.map.ops.renameFields({ source: 'src1', target: 'states', mapping: { '': 'b' } }))
-        .ok,
-    ).toBe(false);
-    expect(
-      (await ctx.map.ops.renameFields({ source: 'src1', target: 'states', mapping: { a: '' } })).ok,
-    ).toBe(false);
-    expect(
-      (
-        await ctx.map.ops.renameFields({
-          source: 'src1',
-          target: 'states',
-          mapping: { 'a,b': 'c' },
-        })
-      ).ok,
-    ).toBe(false);
-    expect(
-      (
-        await ctx.map.ops.renameFields({
-          source: 'src1',
-          target: 'states',
-          mapping: { 'a=b': 'c' },
-        })
-      ).ok,
-    ).toBe(false);
-    expect(
-      (await ctx.map.ops.renameFields({ source: 'src1', target: 'states', mapping: { a: 'b,c' } }))
-        .ok,
-    ).toBe(false);
-    expect(
-      (await ctx.map.ops.renameFields({ source: 'src1', target: 'states', mapping: { a: 'b=c' } }))
-        .ok,
-    ).toBe(false);
-    expect(ctx.parseCommandsSpy).not.toHaveBeenCalled();
-  });
-  it('history label is "Rename fields <target>"', async () => {
-    const listener = vi.fn();
-    ctx.map.on('historychange', listener);
-    await ctx.map.ops.renameFields({ source: 'src1', target: 'states', mapping: { a: 'b' } });
-    expect(listener.mock.calls[0][0].label).toBe('Rename fields states');
-  });
-});
 describe('Emap joinTable', () => {
   let map: Emap;
   let runParsedCommandsSpy: ReturnType<typeof vi.fn>;
@@ -5250,11 +5174,6 @@ describe('Emap joinTable', () => {
       'copyDataset',
       vi.fn(() => beforeDs),
     );
-    // PR-4b: ops now hand pre-parsed commands directly to runParsedCommands.
-    // The spy is renamed `runParsedCommandsSpy` for legacy callsites but actually
-    // intercepts the parsed-command path; it captures the array so
-    // `injectedInput()` can inspect the `options.input` field that the
-    // runner mutates between dispatch and our callback.
     runParsedCommandsSpy = vi.fn((cmds: any, _j: any, cb: any) => {
       lastCommands = cmds;
       cb(null, { catalog: { getDefaultTargets: () => [{ dataset: afterDs }] } });
@@ -5499,7 +5418,6 @@ describe('Emap joinTable round-trip (real mapshaper)', () => {
     const ds = map.getSource('rt')!.getDataset()!;
     const recs = ds.layers[0].data?.getRecords?.() ?? [];
     expect(recs.length).toBe(2);
-    // Each polygon should now carry a 'pop' field from the joined CSV.
     const popById: Record<string, unknown> = {};
     for (const r of recs) popById[(r as any).fips] = (r as any).pop;
     // mapshaper coerces numeric-looking CSV columns to numbers by default
@@ -5672,10 +5590,6 @@ describe('Emap checkGeometry round-trip (real mapshaper)', () => {
     expect(result.value.intersectionCount).toBe(0);
   });
   it('reports a positive count for a pair of crossing polylines', async () => {
-    // Two LineStrings that visibly cross at (1,1). polylines aren't auto-
-    // normalized on import the way polygons sometimes are, so the arc
-    // collection still has the crossing segments when findSegmentIntersections
-    // runs.
     const crossing = JSON.stringify({
       type: 'FeatureCollection',
       features: [
@@ -5731,9 +5645,7 @@ describe('Emap rebuildTopology (mocked mapshaper)', () => {
     setDatasetSpy = vi.fn() as ReturnType<typeof vi.fn>;
     const ds = {
       layers: [{ name: 'shapes', shapes: [], geometry_type: 'polygon' }],
-      arcs: {
-        /* sentinel — presence is what matters */
-      },
+      arcs: {},
     };
     const source = {
       id: 'src1',
@@ -5746,8 +5658,6 @@ describe('Emap rebuildTopology (mocked mapshaper)', () => {
       on: vi.fn(),
     } as any;
     (map as any)._sources.set('src1', source);
-    // copyDataset returns a fresh object each call so the test can inspect
-    // which copy was passed to addIntersectionCuts vs which to DatasetReplace.
     let copyId = 0;
     copyDatasetSpy = vi.fn((dataset: Record<string, unknown>) => ({
       ...dataset,
@@ -5842,8 +5752,6 @@ describe('Emap rebuildTopology (mocked mapshaper)', () => {
     const fake = { label: 'fake', do: vi.fn(), undo: fakeUndo } as any;
     history.push(fake);
     expect(map.canUndo()).toBe(true);
-    // After rebuild, the fake prior command is released and represented by
-    // one lightweight boundary whose traversal skips the old undo().
     await map.ops.rebuildTopology({ source: 'src1' });
     expect(fake.stale).toBeUndefined();
     const command = history.undo();
@@ -5874,10 +5782,6 @@ describe('Emap rebuildTopology (mocked mapshaper)', () => {
   });
 });
 describe('Emap rebuildTopology round-trip (real mapshaper)', () => {
-  // Build a tiny in-memory dataset, run rebuildTopology, assert that the
-  // arc collection is intact and the call didn't crash. A full
-  // intersection-insertion check would require a more elaborate fixture
-  // with overlapping polygons; this guards the basic plumbing.
   function buildSource(id: string, geojson: string): Promise<any> {
     return new Promise((resolve, reject) => {
       void import('../../domain/source/topology-source')
@@ -5957,9 +5861,6 @@ describe('Emap.exportSnapshot / loadSnapshot (mocked mapshaper)', () => {
   beforeEach(async () => {
     map = await createBareMap();
     setPrivate(map, '_history', new EditHistory());
-    // addSource consults _projection / _viewport when registering the first
-    // source (CRS auto-detect). createBareMap doesn't initialize these, so
-    // stub them here.
     setPrivate(map, '_projection', { crs: 'EPSG:4326', setCRS: vi.fn() });
     setPrivate(map, '_viewport', { setCRS: vi.fn() });
     exportDatasetsToPackSpy = vi.fn(async (datasets: any[], opts: any) => ({
@@ -6005,7 +5906,6 @@ describe('Emap.exportSnapshot / loadSnapshot (mocked mapshaper)', () => {
       refreshDisplayArcs: vi.fn(),
       setDatasetNormalizer: vi.fn(),
       setManagedCRS: vi.fn(),
-      // EventDispatcher surface used by Emap.removeSource
       off: vi.fn(),
       on: vi.fn(),
     } as any;
@@ -6099,10 +5999,9 @@ describe('Emap.exportSnapshot / loadSnapshot (mocked mapshaper)', () => {
     const existing = makeSource('a', { layers: [] });
     (map as any)._sources.set('a', existing);
     const sourceListenersBeforeAdd = (map as any)._sourceListeners as Map<string, unknown>;
-    sourceListenersBeforeAdd.set('a', () => {}); // satisfy removeSource cleanup
+    sourceListenersBeforeAdd.set('a', () => {});
     const ids = await map.loadSnapshot(new Uint8Array([0x80]));
     expect(ids).toEqual(['a', 'b']);
-    // The source registered at 'a' is the new one, not the original
     expect(map.getSource('a')).not.toBe(existing);
   });
   it('loadSnapshot rejects with replace=false on ID collision', async () => {
@@ -6111,7 +6010,6 @@ describe('Emap.exportSnapshot / loadSnapshot (mocked mapshaper)', () => {
     await expect(map.loadSnapshot(new Uint8Array([0x80]), { replace: false })).rejects.toThrow(
       /already exists/,
     );
-    // Map state untouched: 'a' is the original, 'b' was not added
     expect(map.getSource('a')).toBe(existing);
     expect(map.getSource('b')).toBeUndefined();
   });
@@ -6148,29 +6046,25 @@ describe('Emap.exportSnapshot / loadSnapshot (mocked mapshaper)', () => {
     expect(unpackSessionDataSpy).not.toHaveBeenCalled();
   });
   it('loadSnapshot rejects ZIP-shaped bytes (starts with `PK` = 0x50)', async () => {
-    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14]); // PK\x03\x04 — local file header
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14]);
     await expect(map.loadSnapshot(zip)).rejects.toThrow(/does not look like a mapshaper \.msx/);
   });
   it('loadSnapshot accepts every msgpack map marker as the first byte (fixmap / map16 / map32)', async () => {
-    const first = await map.loadSnapshot(new Uint8Array([0x80])); // fixmap
+    const first = await map.loadSnapshot(new Uint8Array([0x80]));
     expect(first).toEqual(['a', 'b']);
     map.removeSource('a');
     map.removeSource('b');
-    const second = await map.loadSnapshot(new Uint8Array([0xde, 0x00, 0x02])); // map16
+    const second = await map.loadSnapshot(new Uint8Array([0xde, 0x00, 0x02]));
     expect(second).toEqual(['a', 'b']);
     map.removeSource('a');
     map.removeSource('b');
-    const third = await map.loadSnapshot(new Uint8Array([0xdf, 0, 0, 0, 2])); // map32
+    const third = await map.loadSnapshot(new Uint8Array([0xdf, 0, 0, 0, 2]));
     expect(third).toEqual(['a', 'b']);
   });
 });
 describe('Emap.exportSnapshot / loadSnapshot round-trip (real mapshaper)', () => {
-  // A two-source round trip: pack two real datasets via Emap.exportSnapshot,
-  // then re-load into a fresh map via loadSnapshot, and assert that source
-  // IDs and per-layer summaries survive.
   function buildSourceFromGeoJSON(id: string, geojson: string): Promise<any> {
     return new Promise((resolve, reject) => {
-      // Lazy-import the concrete TopologySource via the same path used in production code
       void import('../../domain/source/topology-source')
         .then(({ TopologySource }) => {
           const source = new TopologySource(id);
@@ -6256,14 +6150,6 @@ describe('Emap.exportSnapshot / loadSnapshot round-trip (real mapshaper)', () =>
   });
 });
 describe('Emap useWorker routing', () => {
-  // Verifies that when a worker pool is wired in, _runDatasetCommand:
-  //   - packs the original dataset via mapshaper.internal.exportDatasetsToPack
-  //   - calls workerPool.run with the packed payload + cmd + inputFiles
-  //   - unpacks the response via mapshaper.internal.restoreSessionData
-  //   - applies via setDataset and pushes a DatasetReplaceCommand
-  //
-  // We don't spawn a real worker — `workerPool` is a stub that records
-  // the call and returns a packed payload of our choosing.
   let map: Emap;
   let runSpy: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
   let exportSpy: ReturnType<typeof vi.fn>;
@@ -6301,9 +6187,6 @@ describe('Emap useWorker routing', () => {
       on: vi.fn(),
     } as any;
     (map as any)._sources.set('src1', source);
-    // Mock pool needs both run() and runWithId(); _runViaWorker uses
-    // runWithId. The runSpy is shared so the test can introspect calls
-    // and override behaviour via mockImplementationOnce.
     let nextWorkerId = 1;
     runSpy = vi.fn(async () => ({ datasets: [{ kind: 'packed-result' }] }));
     setPrivate(map, '_workerPool', {
@@ -6322,8 +6205,6 @@ describe('Emap useWorker routing', () => {
       cancelAll: vi.fn(),
       destroy: vi.fn(),
     });
-    // Routing decision needs `_workerMode === true` (or 'auto' over
-    // threshold). Existing tests pre-date this and were implicit.
     setPrivate(map, '_workerMode', true);
     exportSpy = vi.fn(async () => ({ datasets: [{ kind: 'packed-original' }] })) as ReturnType<
       typeof vi.fn
@@ -6349,13 +6230,11 @@ describe('Emap useWorker routing', () => {
     expect(exportSpy.mock.calls[0][1]).toEqual({ compact: false });
     expect(runSpy).toHaveBeenCalledTimes(1);
     const [cmd, packed] = runSpy.mock.calls[0] as unknown[];
-    // PR-4b: ops dispatch ParsedCommand[] instead of CLI strings.
     expect(Array.isArray(cmd)).toBe(true);
     expect((cmd as any[]).some((c: any) => c.name === 'explode')).toBe(true);
     expect(packed).toEqual({ datasets: [{ kind: 'packed-original' }] });
     expect(restoreSpy).toHaveBeenCalledTimes(1);
     expect(restoreSpy.mock.calls[0][0]).toEqual({ datasets: [{ kind: 'packed-result' }] });
-    // The setDataset call gets the unpacked result, not the packed payload.
     expect(setDatasetSpy).toHaveBeenCalledTimes(1);
     expect(setDatasetSpy.mock.calls[0][0]).toEqual({
       layers: [{ name: 'states-out', shapes: [] }],
@@ -6449,7 +6328,6 @@ describe('Emap useWorker routing', () => {
     const destroySpy = vi.fn();
     const cancelAllSpy = vi.fn();
     setPrivate(map, '_workerPool', { run: runSpy, destroy: destroySpy, cancelAll: cancelAllSpy });
-    // remove() also tries to manipulate _container/_canvasContainer; stub.
     setPrivate(map, '_container', { removeChild: vi.fn() });
     setPrivate(map, '_canvasContainer', {});
     setPrivate(map, '_dragPan', { destroy: vi.fn() });
@@ -6459,13 +6337,7 @@ describe('Emap useWorker routing', () => {
     expect(destroySpy).toHaveBeenCalledTimes(1);
   });
 });
-// ---------------------------------------------------------------------------
-// Emap useWorker auto-thresholding
-// ---------------------------------------------------------------------------
 describe("Emap useWorker: 'auto' thresholding", () => {
-  // Builds an Emap configured with `useWorker: 'auto'` and an injected pool
-  // mock; flips the source dataset's vertex count to control which branch
-  // _runDatasetCommand chooses.
   let map: Emap;
   let runSpy: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
   let beforeDs: any;
@@ -6533,7 +6405,6 @@ describe("Emap useWorker: 'auto' thresholding", () => {
       'restoreSessionData',
       vi.fn(async () => ({ datasets: [afterDs] })),
     );
-    // Main-thread path also stubbed in case the auto branch routes there.
     Reflect.set(
       mapshaper.internal as object,
       'parseCommands',
@@ -6557,7 +6428,7 @@ describe("Emap useWorker: 'auto' thresholding", () => {
     Reflect.set(mapshaper.internal as object, 'runParsedCommands', originalRunParsedCommands);
   });
   it('routes to main thread when vertex count is below threshold', async () => {
-    setVertexCount(500); // threshold is 1000
+    setVertexCount(500);
     const ok = await map.ops.explodeLayer({ source: 'src1', target: 'states' });
     expect(ok.ok).toBe(true);
     expect(runSpy).not.toHaveBeenCalled();
@@ -6588,9 +6459,6 @@ describe("Emap useWorker: 'auto' thresholding", () => {
     expect(runSpy).toHaveBeenCalledTimes(1);
   });
 });
-// ---------------------------------------------------------------------------
-// Emap workerjobstart / workerjobend events
-// ---------------------------------------------------------------------------
 describe('Emap workerjobstart / workerjobend events', () => {
   let map: Emap;
   let runSpy: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
@@ -6732,9 +6600,6 @@ describe('Emap workerjobstart / workerjobend events', () => {
     expect(new Set(endIds)).toEqual(new Set(startIds));
   });
 });
-// ---------------------------------------------------------------------------
-// Emap.cancelWorkerJobs
-// ---------------------------------------------------------------------------
 describe('Emap.cancelWorkerJobs', () => {
   it("delegates to the worker pool's cancelAll", async () => {
     const map = await createBareMap();
@@ -6749,19 +6614,7 @@ describe('Emap.cancelWorkerJobs', () => {
     expect(() => map.cancelWorkerJobs()).not.toThrow();
   });
 });
-// ===========================================================================
-// Audit-fix regressions
-// ===========================================================================
-// Concentrated regression tests for the comma-injection / numeric-validation /
-// option-interaction issues surfaced in the mapshaper-grammar audit. Each
-// block exercises ONE specific guard so a future relaxation triggers a
-// pinpoint failure.
 describe('audit-fix: reject comma-bearing names that would silently split', () => {
-  // Shared lightweight fixture — every wrapper short-circuits to `false`
-  // BEFORE touching mapshaper, so we don't need a real catalog. We DO need
-  // a source whose dataset.layers contains the comma-bearing name (because
-  // findLayerByName runs before our validator). For the same reason we
-  // include a normal sibling layer.
   async function makeMapWithLayers(layerNames: string[]): Promise<{
     map: Emap;
     parseSpy: ReturnType<typeof vi.fn>;
@@ -7051,12 +6904,6 @@ describe('audit-fix: linesLayer fields token has a single canonical form', () =>
     expect(parseSpy).not.toHaveBeenCalled();
   });
 });
-// ===========================================================================
-// Wrapper option completion (add-wrapper-options-completion)
-// ===========================================================================
-// Tests every newly-exposed option on cleanLayer / dissolveLayer /
-// mosaicLayer / snapLayer. Each test asserts the produced command string
-// shape so that any future divergence shows up as a pinpoint failure.
 async function makeMapWithLayer(
   layerName: string,
   geometry_type: MapshaperLayer['geometry_type'] = 'polygon',
@@ -7304,9 +7151,6 @@ describe('cleanLayer: expanded options', () => {
       onlyArcs: true,
       noArcDissolve: true,
     });
-    // Documents the canonical ordering produced by the wrapper. Future
-    // reordering would require updating this string and would be visible
-    // in review.
     expectCli(
       '-target "parks" -clean' +
         ' gap-fill-area=100 sliver-control=0.5 snap-interval=0.001' +
@@ -7586,9 +7430,6 @@ describe('Emap.reproject', () => {
     expect(source.getDataset()).toBe(after);
   });
 });
-// ===========================================================================
-// Emap.intersectionPointsLayer
-// ===========================================================================
 describe('Emap.intersectionPointsLayer (mocked mapshaper)', () => {
   let map: Emap;
   let setDatasetSpy: ReturnType<typeof vi.fn>;
@@ -7758,10 +7599,6 @@ describe('Emap.intersectionPointsLayer (mocked mapshaper)', () => {
   });
 });
 describe('Emap.intersectionPointsLayer round-trip (real mapshaper)', () => {
-  // Earlier test blocks in this file stomp mapshaper.internal mocks
-  // without restoring. By the time we get here, setData()'s `-i FILE`
-  // pipeline would hit those stale mocks instead of real mapshaper.
-  // Restore from the module-load-time snapshot.
   beforeEach(() => {
     restoreRealMapshaper();
   });
@@ -7819,14 +7656,7 @@ describe('Emap.intersectionPointsLayer round-trip (real mapshaper)', () => {
     expect(ptLayer?.shapes?.[0]?.length).toBeGreaterThan(0);
   });
 });
-// ---------------------------------------------------------------------------
-// Emap.remove() teardown
-// ---------------------------------------------------------------------------
 describe('Emap.remove() teardown', () => {
-  // Build a stub map that has just the surface `remove()` interacts with,
-  // so we can assert each cleanup step in isolation without spinning up a
-  // real DOM. Mirrors the pattern used by the worker-pool teardown test
-  // above.
   async function buildStubMap(): Promise<{
     map: Emap;
     dragDestroy: ReturnType<typeof vi.fn>;
@@ -7940,7 +7770,6 @@ describe('Emap.remove() teardown', () => {
     await map.dispose();
     expect(poolCancel).toHaveBeenCalled();
     expect(poolDestroy).toHaveBeenCalled();
-    // cancelAll must run before destroy so in-flight ops fail cleanly.
     expect(poolCancel.mock.invocationCallOrder[0]).toBeLessThan(
       poolDestroy.mock.invocationCallOrder[0],
     );
@@ -7985,7 +7814,6 @@ describe('Emap.remove() teardown', () => {
     setPrivate(map, '_rafId', 0);
     setPrivate(map, '_pendingRender', 0);
     callPrivate(map, '_scheduleRender');
-    // _rafId should still be 0 — schedule was short-circuited.
     expect(getPrivate(map, '_rafId')).toBe(0);
     expect(getPrivate(map, '_pendingRender')).toBe(0);
   });
@@ -8013,12 +7841,6 @@ describe('Emap.remove() teardown', () => {
     expect((getPrivate(map, '_controls') as unknown[]).length).toBe(0);
   });
 });
-// ===========================================================================
-// Integration: Transaction + ops + Validator + FeatureAccessor on a real
-// Emap (not a stub host). Verifies the new abstractions actually wire
-// up end-to-end through the runner / history / event flow — the unit
-// tests cover each piece in isolation.
-// ===========================================================================
 describe('Phase-6 integration', () => {
   let map: Emap;
   let beforeDs: any;
@@ -8030,12 +7852,9 @@ describe('Phase-6 integration', () => {
   beforeEach(async () => {
     map = await createBareMap();
     setPrivate(map, '_history', new EditHistory());
-    // Phase-6 specifics: createBareMap() bypasses the constructor, so the
-    // fields the new code introduced have to be wired up by hand.
     setPrivate(map, '_activeTransaction', null);
     setPrivate(map, '_validators', new ValidatorRegistry());
     setPrivate(map, 'features', new FeatureAccessor(map as any));
-    // The actual validation provider owns the history hook; do not install a second one.
     beforeDs = {
       layers: [
         {
@@ -8081,9 +7900,6 @@ describe('Phase-6 integration', () => {
       source._currentDs = ds;
     });
     (map as any)._sources.set('src1', source);
-    // Stub mapshaper internals: copyDataset returns a structurally-distinct
-    // pre-op snapshot so transaction rollback can restore it; runParsedCommands
-    // returns afterDs.
     Reflect.set(
       mapshaper.internal as object,
       'copyDataset',
@@ -8106,11 +7922,7 @@ describe('Phase-6 integration', () => {
       const tx = map.beginTransaction();
       const r = await map.ops.dropLayer({ source: 'src1', target: 'parks' });
       expect(r.ok).toBe(true);
-      // History capture buffer absorbed the DatasetReplaceCommand the runner
-      // pushed; visible undo stack stays empty until commit.
       expect(map.canUndo()).toBe(false);
-      // The dataset has still been swapped though — the source's dataset is
-      // the post-op state, not the pre-transaction state.
       expect(source._currentDs).toBe(afterDs);
       tx.rollback();
     });
@@ -8129,10 +7941,8 @@ describe('Phase-6 integration', () => {
       const originalDs = source._currentDs;
       const tx = map.beginTransaction();
       await map.ops.dropLayer({ source: 'src1', target: 'parks' });
-      // Source dataset is now afterDs.
       expect(source._currentDs).toBe(afterDs);
       tx.rollback();
-      // Rollback restores the first-touch dataset without retaining a clone.
       expect(source._currentDs).toBe(originalDs);
       expect(map.canUndo()).toBe(false);
     });
@@ -8151,7 +7961,6 @@ describe('Phase-6 integration', () => {
       await tx.commit('Do thing');
       expect(map.canUndo()).toBe(true);
       map.undo();
-      // Undo restores the pre-op dataset retained by the replacement command.
       expect(source._currentDs).toBe(originalDs);
     });
     it('publishes transaction data after undo and redo history transitions', async () => {
@@ -8208,8 +8017,6 @@ describe('Phase-6 integration', () => {
       };
       map.validators.register(validator);
       await map.ops.dropLayer({ source: 'src1', target: 'parks' });
-      // historychange fires synchronously inside the op; validator
-      // registry's run is async but resolves on next tick.
       await flushPromises();
       expect(validator.run).toHaveBeenCalledTimes(1);
       expect(validator.run.mock.calls[0][1].label).toBe('Drop parks');
@@ -8225,12 +8032,9 @@ describe('Phase-6 integration', () => {
       await map.ops.dropLayer({ source: 'src1', target: 'parks' });
       await map.ops.dropLayer({ source: 'src1', target: 'parks' });
       await flushPromises();
-      // Inside the transaction, the inner ops' DatasetReplaceCommands are
-      // captured (no historychange fired, no validator invocation).
       expect(validator.run).not.toHaveBeenCalled();
       await tx.commit('Outer');
       await flushPromises();
-      // Now historychange fires once for the CompositeCommand push.
       expect(validator.run).toHaveBeenCalledTimes(1);
       expect(validator.run.mock.calls[0][1].label).toBe('Outer');
     });
@@ -8245,13 +8049,6 @@ describe('Phase-6 integration', () => {
       await map.ops.dropLayer({ source: 'src1', target: 'parks' });
       tx.rollback();
       await flushPromises();
-      // rollback fires historychange so listeners can refresh, but the
-      // resulting history.snapshot has no top entry — validator is still
-      // called (the registry has one validator), but its `change.label`
-      // is empty.
-      // We accept either "called with empty label" OR "not called" as
-      // valid; the strict invariant is that no SUCCESSFUL commit
-      // surfaced. Document the current behaviour:
       const callCount = validator.run.mock.calls.length;
       expect(callCount).toBeLessThanOrEqual(1);
       if (callCount === 1) {
@@ -8303,8 +8100,6 @@ describe('Phase-6 integration', () => {
   });
   describe('FeatureAccessor on a real Emap', () => {
     it('engine.features.get returns frozen properties for a real source', () => {
-      // The bare-map setup wires features via setPrivate above. Confirm
-      // the public access path works.
       const f = (map as any).features.get({ source: 'src1', layer: 'parks', id: 1 });
       expect(f).not.toBeNull();
       expect(f.properties.name).toBe('B');
@@ -8411,7 +8206,6 @@ describe('attribute-driven fill render (e2e)', () => {
       }),
     });
     const map = await createBareMap();
-    // copy+replace 契约：引用可变 stub，断言一律读 current。
     let current = dataset;
     const sources = new Map<string, unknown>();
     sources.set('src1', {
@@ -8429,7 +8223,6 @@ describe('attribute-driven fill render (e2e)', () => {
       fire: () => undefined,
     });
     setPrivate(map, '_sources', sources);
-    // Object.create 绕过构造器：字段初始化器不运行，显式注入（createBareMap 模式）。
     setPrivate(map, '_styleResolver', new StyleResolver());
     setPrivate(map, '_viewport', new Viewport());
     await map.ops.classifyFeatures({
@@ -8459,7 +8252,6 @@ describe('attribute-driven fill render (e2e)', () => {
         colors: string[];
       };
     };
-    // 第三桶 = 显式 nullValue '#eeeeee'（烘焙为真实颜色，非主题 null 桶）
     expect(opts.styleBuckets.colors.slice(0, 2)).toEqual(['#111111', '#999999']);
     expect(opts.styleBuckets.colors).toHaveLength(3);
     expect([...opts.styleBuckets.buckets[0]]).toEqual([0]);
@@ -8526,8 +8318,6 @@ describe('Emap classifyFeatures (real baking + undo)', () => {
       }),
     });
     const map = await createBareMap();
-    // runner 的 dataset 命令是 copy+replace 契约（setDataset(after)）：
-    // stub 必须让引用可变，断言一律读 current。
     let current = dataset;
     const sources = new Map<string, unknown>();
     sources.set('src1', {
@@ -8555,7 +8345,7 @@ describe('Emap classifyFeatures (real baking + undo)', () => {
     let records = current.layers[0].data?.getRecords?.() ?? [];
     expect(records.map((r) => r.fill)).toEqual(['#111111', '#999999', '#eeeeee']);
     expect(current.attributeVersion ?? 0).toBeGreaterThanOrEqual(1);
-    expect(map.undo()).toBe(true); // replace 撤销 → current 指回 before
+    expect(map.undo()).toBe(true);
     records = current.layers[0].data?.getRecords?.() ?? [];
     expect(records.map((r) => r.fill)).toEqual([undefined, undefined, undefined]);
   });
@@ -8714,7 +8504,6 @@ describe('Emap point LOD integration', () => {
     callPrivate(map, '_renderLayers', 1, 1);
     expect(map.queryFeatures([7, 1])[0].id).toBe(0);
     transform.scale(2, 0, 0);
-    // Fast navigation transforms the previous bitmap; no new level was painted.
     expect(map.queryFeatures([14, 2])[0].id).toBe(0);
     callPrivate(map, '_renderLayers', 0.5, 1);
     expect(map.queryFeatures([14, 2])[0].id).toBe(1);

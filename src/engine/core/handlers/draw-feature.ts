@@ -1,3 +1,5 @@
+import { projectPointOnSegment } from '../../../domain/geo/segment-projection';
+import { bindEditorKeydown } from '../edit-keyboard';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import type { DrawOverlaySnapKind } from '../../rendering/painter';
 import { getLayerId } from '../../../domain/source/layer-utils';
@@ -11,7 +13,7 @@ import type {
 } from '../../../shared/types/mapshaper-types';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { EditHandlerHost } from './edit-handler-host';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { markShapeCountChanged } from '../../../domain/edit/commands/_shared';
 import { Err } from '../../map/op-result';
 import { validatePolygon } from '../../map/ops/geometry-2d';
@@ -46,10 +48,8 @@ export interface DrawFeatureOptions {
   drawColor?: string;
 }
 
-/** Pixel threshold for vertex snapping */
 const DEFAULT_SNAP_THRESHOLD = 10;
 
-/** Pixel threshold for closing a polygon by clicking first vertex */
 const CLOSE_THRESHOLD = 12;
 
 export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
@@ -57,10 +57,10 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   private readonly _map: EditHandlerHost;
   private _enabled = false;
   private _opts: DrawFeatureOptions;
-  /** Injected by HandlerManager.register (cursor recompute on mode flips). */
   _manager?: { refreshCursor(): void };
 
-  // Drawing state
+  private _releaseEditScope?: () => void;
+  private _unbindKeys?: () => void;
   private _vertices: [number, number][] = [];
   private _cursorCoord: [number, number] | null = null;
   private _snapCoord: [number, number] | null = null;
@@ -70,14 +70,16 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   private _onMapMoveBound = () => this._onMapMove();
   private _onKeyDownBound = (e: KeyboardEvent) => this._onKeyDown(e);
 
+  private readonly _onEditModeChange = (event: { mode: string }): void => {
+    if (this._enabled && (this._map.getEditMode?.() ?? event.mode) !== 'draw') {
+      this._quietDisable();
+    }
+  };
+
   constructor(map: EditHandlerHost, opts?: Partial<DrawFeatureOptions>) {
     this._map = map;
     this._opts = { ...(opts ?? {}) } as DrawFeatureOptions;
     this._snapThreshold = this._opts.snapThreshold ?? DEFAULT_SNAP_THRESHOLD;
-
-    this._map.on('editmodechange', (e: { mode: string }) => {
-      if (e.mode !== 'draw' && this._enabled) this._quietDisable();
-    });
   }
 
   isEnabled(): boolean {
@@ -103,28 +105,30 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       throw new Error('drawFeature: source+type required; call setOptions({source,type}) first');
     }
     this._enabled = true;
-    this._map.setEditMode('draw');
-    window.addEventListener('keydown', this._onKeyDownBound);
+    this._map.on('editmodechange', this._onEditModeChange);
+    this._unbindKeys = bindEditorKeydown(this._map, this._onKeyDownBound);
     this._map.on('move', this._onMapMoveBound);
+    this._map.setEditMode('draw');
     this._manager?.refreshCursor();
   }
 
   disable(): void {
-    if (!this._enabled) return;
-    this._enabled = false;
-    this._clearDrawState();
-    window.removeEventListener('keydown', this._onKeyDownBound);
-    this._map.off('move', this._onMapMoveBound);
-    this._map.setEditMode('none');
-    this._map.clearEditDrawState();
-    this._manager?.refreshCursor();
-    this._map.render();
+    this._disable(true);
   }
 
   private _quietDisable(): void {
+    this._disable(false);
+  }
+
+  private _disable(clearMode: boolean): void {
+    if (!this._enabled) return;
     this._enabled = false;
-    window.removeEventListener('keydown', this._onKeyDownBound);
+    this._map.off('editmodechange', this._onEditModeChange);
+    this._clearDrawState();
+    this._unbindKeys?.();
+    this._unbindKeys = undefined;
     this._map.off('move', this._onMapMoveBound);
+    if (clearMode) this._map.setEditMode('none');
     this._map.clearEditDrawState();
     this._manager?.refreshCursor();
     this._map.render();
@@ -160,7 +164,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     const dataCoord = this._map.unproject(px, py);
     this._cursorCoord = [dataCoord[0], dataCoord[1]];
 
-    // Snap detection — yields a coordinate AND its kind ('vertex' | 'edge')
     const hadSnap = this._snapCoord !== null;
     const snap = this._findSnapTarget(px, py);
     this._snapCoord = snap?.coord ?? null;
@@ -172,6 +175,13 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   }
 
   private _onClick(px: number, py: number): void {
+    const scope = this._map._editScope?.();
+    if (scope?.isOpen === false) return;
+    this._releaseEditScope ??= scope?.onClose(() => {
+      this._clearDrawState();
+      this._map.clearEditDrawState();
+      this._map.render();
+    });
     const coord: [number, number] = this._snapCoord
       ? [this._snapCoord[0], this._snapCoord[1]]
       : this._map.unproject(px, py);
@@ -182,7 +192,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       return;
     }
 
-    // For polygon: check if clicking near first vertex to close
     if (this._opts.type === 'polygon' && this._vertices.length >= 3) {
       const firstVtx = this._vertices[0];
       const firstPx = this._map.project(firstVtx[0], firstVtx[1]);
@@ -218,30 +227,19 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Snap detection
-  // ---------------------------------------------------------------------------
-
   private _findSnapTarget(
     px: number,
     py: number,
   ): { coord: [number, number]; kind: DrawOverlaySnapKind } | null {
     const map = this._map;
     const sources = this._opts.snapSources ?? [this._opts.source];
-    const snapToVertex = this._opts.snapToVertex !== false; // default true
-    const snapToEdge = this._opts.snapToEdge !== false; // default true
+    const snapToVertex = this._opts.snapToVertex !== false;
+    const snapToEdge = this._opts.snapToEdge !== false;
 
-    // Tracked best across every candidate kind. Vertex wins ties because
-    // strict-`<` keeps the earlier match — vertex loop runs before edge.
     let bestDist = this._snapThreshold;
     let bestCoord: [number, number] | null = null;
     let bestKind: DrawOverlaySnapKind = null;
 
-    // Build a world-space bbox of size +/-snapThreshold around the cursor so the
-    // inner loops can reject the 99% of vertices/segments that can't possibly
-    // win, without paying for project()/hypot() on each. Unproject two
-    // opposite corners and take min/max; this handles Y-flip and non-uniform
-    // scaling safely.
     const T = this._snapThreshold;
     const c0 = map.unproject(px - T, py - T);
     const c1 = map.unproject(px + T, py + T);
@@ -259,8 +257,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       if (!vd) continue;
       const xx = vd.xx;
       const yy = vd.yy;
-      // Reject whole arcs before touching their vertices. The bounds are
-      // maintained with the live topology, so edits need no extra snap cache.
       const arcIds: number[] = [];
       const bounds = vd.bb;
       for (let arcId = 0; arcId < vd.nn.length; arcId++) {
@@ -300,7 +296,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
             ay = arcYy[i];
           const bx = arcXx[j],
             by = arcYy[j];
-          // Segment AABB vs cursor bbox; reject if disjoint.
           const sMinX = ax < bx ? ax : bx;
           const sMaxX = ax < bx ? bx : ax;
           const sMinY = ay < by ? ay : by;
@@ -311,7 +306,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
           const r = projectPointOnSegment([px, py], a, b);
           if (r.dist < bestDist) {
             bestDist = r.dist;
-            // Convert pixel-space closest point back to map coords.
             bestCoord = map.unproject(r.point[0], r.point[1]);
             bestKind = 'edge';
           }
@@ -324,8 +318,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       }
     }
 
-    // Snap to already-placed vertices in the in-progress drawing. Always
-    // treated as 'vertex' regardless of the snapToEdge setting.
     if (snapToVertex) {
       for (const v of this._vertices) {
         const projected = map.project(v[0], v[1]);
@@ -342,12 +334,8 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     return { coord: bestCoord, kind: bestKind };
   }
 
-  // ---------------------------------------------------------------------------
-  // Commit feature to source
-  // ---------------------------------------------------------------------------
-
   private _commitFeature(): void {
-    if (this._vertices.length === 0) return;
+    if (this._vertices.length === 0 || this._map._editScope?.().isOpen === false) return;
 
     const source = this._map.getSource(this._opts.source);
     if (!source) return;
@@ -366,7 +354,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     if (this._opts.type === 'point') {
       appendedShape = [this._vertices[0]];
     } else {
-      // Polyline or polygon: create new arc
       arcVertices =
         this._opts.type === 'polygon'
           ? [...this._vertices, this._vertices[0]]
@@ -374,7 +361,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
 
       arcs = dataset.arcs;
       if (!arcs) {
-        // Should not happen for topology sources with data, but guard
         return;
       }
 
@@ -386,7 +372,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
               'geometry',
               'polygon coordinates must be finite',
             );
-          // Normalize a detached shell so shared arcs and the redo snapshot stay consistent.
           const importer = adapter.createPathImporter({ type: 'polygon' });
           importer.startShape();
           importer.importRing(arcVertices, false);
@@ -417,7 +402,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
 
     (layer.shapes ??= []).push(appendedShape);
 
-    // Add empty record to data table
     let appendedRecord: Record<string, unknown> | null = null;
     if (layer.data) {
       const records = layer.data.getRecords?.();
@@ -428,10 +412,8 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     }
 
     markShapeCountChanged(source);
-    // Re-initialize display arcs for LOD so the filtered copy includes the new arc
     source.refreshDisplayArcs();
 
-    // Record the creation as an undoable step.
     this._map.pushCommand(
       new FeatureCreateCommand({
         geometryType: this._opts.type,
@@ -455,7 +437,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       properties: { ...appendedRecord },
     });
 
-    // Clear drawing state and trigger re-render via source data event
     this._clearDrawState();
     this._map.clearEditDrawState();
     source.fire('data', { reason: 'edit' });
@@ -471,7 +452,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       }
     }
 
-    // Find first layer matching the geometry type
     const mapshaperType =
       this._opts.type === 'polygon'
         ? 'polygon'
@@ -482,17 +462,12 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
       if (layer.geometry_type === mapshaperType) return layer;
     }
 
-    // Fallback to first layer
     return layers[0];
   }
 
   private _appendArc(arcs: ArcCollection, vertices: [number, number][]): number {
     return getDefaultMapshaperAdapter().appendArc(arcs, vertices);
   }
-
-  // ---------------------------------------------------------------------------
-  // Draw state for rendering
-  // ---------------------------------------------------------------------------
 
   private _updateDrawState(): void {
     this._map.setEditDrawState({
@@ -506,6 +481,8 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   }
 
   private _clearDrawState(): void {
+    this._releaseEditScope?.();
+    this._releaseEditScope = undefined;
     this._vertices = [];
     this._cursorCoord = null;
     this._snapCoord = null;
@@ -513,42 +490,4 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Module-private geometry helper, exported for unit tests.
-// ---------------------------------------------------------------------------
-
-/**
- * Closest point on segment `[a, b]` to point `p`, all in 2-D pixel space.
- * Parameter `t = ((p-a)·(b-a)) / |b-a|²` is clamped to `[0, 1]` so the
- * returned point is always on the segment (not its infinite line). For a
- * zero-length segment, returns endpoint `a` and `dist(p, a)`.
- */
-export function projectPointOnSegment(
-  p: [number, number],
-  a: [number, number],
-  b: [number, number],
-): { point: [number, number]; dist: number } {
-  const ax = a[0],
-    ay = a[1];
-  const bx = b[0],
-    by = b[1];
-  const px = p[0],
-    py = p[1];
-  const abx = bx - ax;
-  const aby = by - ay;
-  const ab2 = abx * abx + aby * aby;
-  if (ab2 === 0) {
-    // Degenerate segment — both endpoints collapse to a single point.
-    const dx = px - ax;
-    const dy = py - ay;
-    return { point: [ax, ay], dist: Math.hypot(dx, dy) };
-  }
-  const apx = px - ax;
-  const apy = py - ay;
-  let t = (apx * abx + apy * aby) / ab2;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const cx = ax + t * abx;
-  const cy = ay + t * aby;
-  return { point: [cx, cy], dist: Math.hypot(px - cx, py - cy) };
-}
+export { projectPointOnSegment };

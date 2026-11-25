@@ -1,4 +1,3 @@
-import type { EditCommand } from '../edit-command';
 import {
   absArcId,
   isPathLayer,
@@ -33,20 +32,11 @@ export interface SplitSharedNodePlan extends SplitSharedArcsCommandOptions {
  * Executing the command duplicates topology shared with other features;
  * undo restores the original arc collection and feature shapes.
  */
-export class SplitSharedNodeCommand implements EditCommand {
-  readonly label = 'Split shared node';
-  private readonly _delegate: SplitSharedArcsCommand;
+export class SplitSharedNodeCommand extends SplitSharedArcsCommand {
+  override readonly label = 'Split shared node';
 
   constructor(readonly plan: SplitSharedNodePlan) {
-    this._delegate = new SplitSharedArcsCommand(plan);
-  }
-
-  do(): void {
-    this._delegate.do();
-  }
-
-  undo(): void {
-    this._delegate.undo();
+    super(plan);
   }
 }
 
@@ -160,14 +150,15 @@ function analyzeSharedNode(
   const mutableSource = asMutableTopologySource(source);
   const arcs = mutableSource.getArcs();
   const data = arcs?.getVertexData?.();
+  if (!arcs || !data || !isPathLayer(layer)) return null;
   const shape = layer.shapes?.[featureId];
-  if (!arcs || !data || !shape || !isPathLayer(layer)) return null;
+  if (!shape) return null;
   if (vertexId < 0 || vertexId >= data.xx.length) return null;
 
   const targetX = data.xx[vertexId];
   const targetY = data.yy[vertexId];
   const incidentArcIds = collectAnchoredIncidentArcIds(
-    shape as PathShape,
+    shape,
     vertexId,
     targetX,
     targetY,
@@ -182,7 +173,7 @@ function analyzeSharedNode(
     if (!candidateLayer.shapes || !isPathLayer(candidateLayer)) continue;
     for (let candidateId = 0; candidateId < candidateLayer.shapes.length; candidateId++) {
       if (candidateLayer === layer && candidateId === featureId) continue;
-      const candidateShape = candidateLayer.shapes[candidateId] as PathShape | null;
+      const candidateShape = candidateLayer.shapes[candidateId];
       if (!candidateShape) continue;
       for (const part of candidateShape) {
         for (const rawArcId of part) {
@@ -204,7 +195,7 @@ function analyzeSharedNode(
   return {
     arcs,
     data,
-    shape: shape as PathShape,
+    shape,
     targetX,
     targetY,
     incidentArcIds,

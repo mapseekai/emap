@@ -4,11 +4,6 @@ import { LayerRegistry, resolveLayerInList } from './layer-registry';
 import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
 import type { TopologySource } from '../../domain/source/source';
 
-// Layer resolution is the single most-called helper in the engine —
-// every op, hover, and selection write goes through it. These tests
-// pin the matching rules (canonical id → name alias → id alias)
-// and the null-on-miss contract.
-
 function makeLayer(props: Partial<MapshaperLayer>): MapshaperLayer {
   return {
     geometry_type: 'polygon',
@@ -41,15 +36,13 @@ describe('resolveLayerInList', () => {
   it('matches by positional getLayerId fallback for unnamed layers', () => {
     const a = makeLayer({});
     const b = makeLayer({});
-    // Unnamed layers fall back to 'layer-0', 'layer-1' etc.
     expect(resolveLayerInList([a, b], 'layer-0')).toBe(a);
     expect(resolveLayerInList([a, b], 'layer-1')).toBe(b);
   });
 
   it('prefers an explicit name over a positional fallback', () => {
-    const a = makeLayer({ name: 'layer-1' }); // ambiguous: name === 'layer-1'
-    const b = makeLayer({}); // anonymous, getLayerId(b, 1) === 'layer-1'
-    // The explicit name is also this layer's canonical id.
+    const a = makeLayer({ name: 'layer-1' });
+    const b = makeLayer({});
     expect(resolveLayerInList([a, b], 'layer-1')).toBe(a);
   });
 

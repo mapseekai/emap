@@ -10,8 +10,6 @@ import { pathGeometry } from '../../../src/engine/rendering/luma/path-geometry';
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import type { MeshPaint } from '../../../src/integrations/luma/types';
 
-// Every coordinate comes from a fully imported, authorized real file. Small selections
-// isolate numerical correctness; they are not a throughput benchmark.
 (window as any).verifyZoomPrecision = async (backend: 'webgl' | 'webgpu') => {
   const dataset = (window as any).lumaBenchmark.scene.dataset;
   const canvas = document.createElement('canvas');
@@ -72,8 +70,6 @@ import type { MeshPaint } from '../../../src/integrations/luma/types';
               173.75 + anchor[1] * scale * 0.93,
             );
             const expected = view.project(...anchor);
-            // Keep fill connectivity identical: re-running tessellation after reflection
-            // would test triangulation/winding rather than coordinate projection.
             let referenceGeometry = geometry(path.map((p) => view.project(...p)));
             if (kind === 'fill') {
               const positions: Point[] = [],

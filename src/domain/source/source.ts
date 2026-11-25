@@ -1,7 +1,8 @@
-import type { FormatRegistryContract } from '../../runtime/services/formats';
-import { EventDispatcher } from '../../engine/core/events';
+import type { FormatRegistryContract } from './format-registry';
+import type { EventDispatcher } from '../../shared/events';
 import type {
   ArcCollection,
+  DataTableRow,
   MapshaperDataset,
   MapshaperLayer,
   ReadonlyArcCollection,
@@ -55,12 +56,15 @@ export interface ExportOptions {
   layer?: number | string;
 }
 
-export interface TopologySource extends Source {
+/**
+ * Use `ITopologySource<DataTableRow>` to include null and undefined in the types of attribute rows.
+ */
+export interface TopologySource<Row extends DataTableRow = Record<string, unknown>> extends Source {
   type: 'topology';
   /** Query-only view of the source's live arc collection. */
   getArcs(): ReadonlyArcCollection | undefined;
   /** Deep read-only view of the source's live layers. */
-  getLayers(): readonly ReadonlyMapshaperLayer[];
+  getLayers(): readonly ReadonlyMapshaperLayer<Row>[];
   /**
    * Returns a zero-copy, deep read-only TypeScript view of the live dataset.
    *
@@ -72,12 +76,13 @@ export interface TopologySource extends Source {
    * This is a compile-time boundary, not a runtime clone: JavaScript, `any`
    * and explicit type assertions can still bypass it.
    */
-  getDataset(): ReadonlyMapshaperDataset | undefined;
+  getDataset(): ReadonlyMapshaperDataset<Row> | undefined;
   /**
    * Serialize the current in-memory dataset to a browser `Blob`.
    *
-   * Always emits full-detail geometry; the source's render-time LOD interval
-   * is restored before the promise resolves.
+   * Captures full-detail geometry when export starts and preserves the live render interval.
+   * Data attributes must be snapshot-compatible. Opaque application handles and callbacks
+   * cause export to reject before a formatter receives the dataset.
    *
    * Supported `format` values:
    *
@@ -107,18 +112,14 @@ export interface TopologySource extends Source {
  *   await source.replaceDataset(dataset);
  * }
  */
-export interface ReplaceableTopologySource extends TopologySource {
-  replaceDataset(dataset: MapshaperDataset): Promise<void>;
+export interface ReplaceableTopologySource<Row extends DataTableRow = Record<string, unknown>>
+  extends TopologySource<Row> {
+  replaceDataset(dataset: MapshaperDataset<Row>): Promise<void>;
 }
 
 /** @internal Normalized dataset plus the last-moment assertion run before it commits. */
 export interface NormalizedDatasetCommit {
   dataset: MapshaperDataset;
-  /**
-   * Executed by the source immediately before the normalized dataset becomes
-   * observable. Throws when the owner state that authorized the
-   * normalization (registration, active map CRS) no longer holds.
-   */
   assertCommittable(): void;
 }
 
@@ -161,8 +162,6 @@ export interface MutableTopologySource extends ReplaceableTopologySource {
 }
 
 export function isMutableTopologySource(source: TopologySource): source is MutableTopologySource {
-  // Public query views intentionally omit engine mutation hooks, so validate
-  // the registration boundary before retaining the source as engine-owned.
   const candidate = source as unknown as Partial<MutableTopologySource>;
   return (
     typeof candidate.getDisplayArcs === 'function' &&

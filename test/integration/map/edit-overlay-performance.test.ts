@@ -325,7 +325,6 @@ describe('temporary overlays with expensive map layers', () => {
       canvasHeight: map.getCanvasContainer().querySelector('canvas')!.height,
       pixelRatio: window.devicePixelRatio || 1,
     });
-    // Exercise the actual wheel listener, including the tool's move subscription.
     const zoom = map.scrollZoom;
     if (!(zoom instanceof EventDispatcher)) throw new Error('Expected native scroll-zoom events');
     zoom.fire('mousewheel', { direction: 1, multiplier: 1, x: 400, y: 300 });

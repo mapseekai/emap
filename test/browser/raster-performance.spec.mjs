@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 import { installTasklaneProbe } from './fixtures/tasklane-probe.mjs';
 import { writeFile } from 'node:fs/promises';
 
-// Opt-in same-file benchmark. Source files stay on disk, never copied to fixtures.
 test('measure raster source-cold and warm navigation throughput', async ({ page }) => {
   const file = process.env.EMAP_GEOTIFF_LOCAL_FILE;
   test.skip(!file, 'Set EMAP_GEOTIFF_LOCAL_FILE to benchmark a local TIFF/.ovr pair.');

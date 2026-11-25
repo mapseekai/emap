@@ -7,12 +7,12 @@ import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { browserRuntimeImports } from '../../scripts/browser-runtime-imports.mjs';
 
 const REPO = resolve(__dirname, '../..');
 const DIST = resolve(REPO, 'dist');
 const STRICT = ['emap.mjs', 'emap.js', 'emap-worker.js'];
 const VENDOR = ['mapshaper-vendor.js', 'mapshaper-vendor.mjs'];
-const REQUIRE_RE = /(?<![\w.$])require\$?1?\(\s*['"][^'"]+['"]\s*\)/g;
 const bin = (name: string) =>
   resolve(REPO, 'node_modules/.bin', process.platform === 'win32' ? `${name}.cmd` : name);
 const runBin = (name: string, args: string[]) => {
@@ -22,40 +22,46 @@ const runBin = (name: string, args: string[]) => {
   return execFileSync(bin(name), args, { stdio: 'pipe' });
 };
 
-// This suite validates the *published* bundles, which only exist as the
-// production build output. A prior `npm run dev-build` leaves unminified
-// artifacts in dist/ that legitimately contain require(...) and would
-// false-fail these assertions — the source of an implicit, order-dependent
-// dist/ coupling.
-//
-// Fix: make the suite self-validating. `distIsSelfContained()` applies the
-// exact same require(...) rules the `it`s assert. The build is triggered
-// ONLY when the current dist/ already violates the invariant (dev build,
-// dirty, or missing) — so a clean prod dist (CI / right after
-// `npm run build`) costs nothing, while a dev/dirty dist self-heals
-// deterministically. No build-mode sniffing; the gate IS the invariant.
 function fileRequires(file: string): string[] {
   const p = resolve(DIST, file);
   if (!existsSync(p)) return ['<missing>'];
-  return [...new Set(readFileSync(p, 'utf8').match(REQUIRE_RE) ?? [])];
+  return [
+    ...new Set(
+      browserRuntimeImports(readFileSync(p, 'utf8'), p)
+        .filter(({ kind }) => kind === 'require')
+        .map(({ specifier }) => specifier),
+    ),
+  ];
 }
 
 function distIsSelfContained(): boolean {
   const strictClean = STRICT.every((f) => fileRequires(f).length === 0);
   const vendorClean = VENDOR.every(
-    (f) => fileRequires(f).filter((r) => r !== 'require("adm-zip")').length === 0,
+    (f) => fileRequires(f).filter((r) => r !== 'adm-zip').length === 0,
   );
   return strictClean && vendorClean;
 }
 
 const d = describe;
 
+it('reads runtime imports from code while skipping diagnostic strings', () => {
+  const source = `
+    import fs from 'node:fs';
+    import('node:path');
+    require$1('assert');
+    throw new Error("Use require('stream') to enable streaming.");
+  `;
+  expect(browserRuntimeImports(source, 'fixture.js')).toEqual([
+    { kind: 'import', specifier: 'node:fs' },
+    { kind: 'import', specifier: 'node:path' },
+    { kind: 'require', specifier: 'assert' },
+  ]);
+});
+
 async function loadEmap() {
   return import(/* @vite-ignore */ pathToFileURL(resolve(DIST, 'emap.mjs')).href);
 }
 
-// setData is synchronous; success/failure surface via 'data'/'error' events
-// (see src/domain/source/topology-source.ts — mirrors the fromBytes static).
 function waitForLoad(src: any, input: any): Promise<void> {
   return new Promise((res, rej) => {
     const ok = () => {
@@ -78,21 +84,17 @@ function waitForLoad(src: any, input: any): Promise<void> {
 
 d('shipped bundles are self-contained', () => {
   beforeAll(() => {
-    if (distIsSelfContained()) return; // clean prod dist — no rebuild needed
-    // Production rollup bundles only — skip the `tsc -p tsconfig.build.json`
-    // .d.ts emit from `npm run build`; declarations are irrelevant to a
-    // require(...) scan.
+    if (distIsSelfContained()) return;
     runBin('rollup', ['-c', '--environment', 'BUILD:production']);
   }, 180_000);
 
   it.each(STRICT)('%s has zero require(...) calls', (f) => {
-    const m = readFileSync(resolve(DIST, f), 'utf8').match(REQUIRE_RE) ?? [];
+    const m = fileRequires(f);
     expect(m, `unexpected requires in dist/${f}: ${m.join(', ')}`).toEqual([]);
   });
 
   it.each(VENDOR)('%s has only the documented-dead require("adm-zip")', (f) => {
-    const m = readFileSync(resolve(DIST, f), 'utf8').match(REQUIRE_RE) ?? [];
-    const others = [...new Set(m)].filter((r) => r !== 'require("adm-zip")');
+    const others = fileRequires(f).filter((r) => r !== 'adm-zip');
     expect(others, `unexpected non-adm-zip requires in dist/${f}: ${others.join(', ')}`).toEqual(
       [],
     );
@@ -120,6 +122,49 @@ d('shipped bundles are self-contained', () => {
       expect(browserWindow.emap?.Emap).toEqual(expect.any(Function));
       expect(browserWindow.Buffer).toBeUndefined();
       expect(browserWindow.process).toBeUndefined();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each([
+    { encoding: 'utf8', record: { name: 'Málaga 北京', count: 7 } },
+    { encoding: 'gbk', record: { 名称: '北京', count: 7 } },
+  ])('round-trips released Mapshaper DBF attributes with $encoding', ({ encoding, record }) => {
+    const dom = new JSDOM('', { runScripts: 'outside-only', url: 'http://localhost/' });
+    const browserWindow = dom.window as typeof dom.window & {
+      mapshaper?: typeof import('mapshaper').default;
+    };
+    try {
+      browserWindow.eval(readFileSync(resolve(DIST, 'mapshaper-vendor.js'), 'utf8'));
+      const runtime = browserWindow.mapshaper!.internal;
+      const options = { format: 'dbf', encoding };
+      const files = runtime.exportFileContent(
+        { layers: [{ name: 'places', shapes: null, data: new runtime.DataTable([record]) }] },
+        options,
+      );
+      expect(files.map((file) => file.filename)).toEqual(['places.dbf']);
+      const imported = Reflect.construct(runtime.ShapefileTable, [
+        files[0].content,
+        encoding,
+      ]) as InstanceType<typeof runtime.ShapefileTable>;
+      expect(imported.getFields?.()).toEqual(Object.keys(record));
+      expect(imported.getRecords?.()).toEqual([record]);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('preserves a preregistered browser Mapshaper codec', () => {
+    const dom = new JSDOM('', { runScripts: 'outside-only', url: 'http://localhost/' });
+    const codec = {};
+    const browserWindow = dom.window as typeof dom.window & {
+      modules: Record<string, unknown>;
+    };
+    try {
+      browserWindow.modules = { 'iconv-lite': codec };
+      browserWindow.eval(readFileSync(resolve(DIST, 'mapshaper-vendor.js'), 'utf8'));
+      expect(browserWindow.modules['iconv-lite']).toBe(codec);
     } finally {
       dom.window.close();
     }
@@ -208,13 +253,6 @@ d('shipped bundles are self-contained', () => {
     const geojson =
       '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"id":1},' +
       '"geometry":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}}]}';
-    // Realm note: under the jsdom environment `new TextEncoder().encode()`
-    // returns a jsdom-realm Uint8Array, which fails the bundle's
-    // `content instanceof Uint8Array` check (Node-realm constructor) inside
-    // mapshaper's importJSON — the byte→string branch is skipped and it
-    // reports "Unknown JSON format". Constructing the bytes from a Node-realm
-    // Buffer yields a Uint8Array the bundle genuinely decodes and parses, so
-    // this exercises the real load path (fires 'data'), not a tolerated error.
     const content = Uint8Array.from(Buffer.from(geojson, 'utf8'));
     const src = new TopologySource('t');
     await expect(waitForLoad(src, { filename: 't.geojson', content })).resolves.toBeUndefined();

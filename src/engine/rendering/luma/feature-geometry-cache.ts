@@ -19,10 +19,6 @@ function equal(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
-/** Worker-owned exact tessellations. Numeric feature lookup and intrusive LRU
- * avoid per-feature JSON keys and repeatedly scanning deleted Map slots to evict.
- * Cached buffers are never transferred; coordinate/ring checks remain exact.
- */
 export class FeatureGeometryCache {
   private sources = new Map<string, Map<string, Bucket>>();
   private oldest: Entry | null = null;
@@ -50,7 +46,6 @@ export class FeatureGeometryCache {
     this.stats.misses++;
     const geometry = build();
     if (!geometry.count) return geometry;
-    // Conservative metadata charge, including shared bucket keys; limits are not raised.
     const bytes =
       coordinates.byteLength +
       offsets.byteLength +

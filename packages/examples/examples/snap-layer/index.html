@@ -99,7 +99,6 @@ document.getElementById('file-input').addEventListener('change', (e) => {
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
         activeSource = source;
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);
@@ -127,8 +126,6 @@ btn.addEventListener('click', async () => {
         opts.precision = Number(precisionVal);
     if (endpointsChk.checked)
         opts.endpoints = true;
-    // Snap 通常视觉上几乎无感(顶点合并是亚像素级),所以打印
-    // 顶点数差作为"是否真的发生了变化"的信号。
     const before = map.getSource(SOURCE_ID)?.getArcs?.()?.getPointCount?.() ?? 0;
     status.textContent = `正在吸附 ${target}...(顶点 ${before})`;
     btn.disabled = true;
@@ -149,7 +146,6 @@ btn.addEventListener('click', async () => {
         btn.disabled = false;
     }
 });
-// 导出当前 source 的快照(包含 snap 后的几何),Ctrl+Z 撤销不影响已下载的文件。
 exportBtn.addEventListener('click', async () => {
     if (!activeSource)
         return;

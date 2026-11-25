@@ -34,7 +34,6 @@ test.describe('original coordinates from the five authorized real files',()=>{
       return {handle,pixel:e.project(...handle.position),export:s.exportSelected(),revision:s.dataset.editVersion??0};
     });
     const box=await page.locator('#stage').boundingBox();const x=box.x+before.pixel[0],y=box.y+before.pixel[1];
-    // A real cancelled pointer drag never writes the source dataset or history.
     await page.mouse.move(x,y);await page.mouse.down();expect((await page.locator('#stage').boundingBox()).y).toBe(box.y);await page.mouse.move(x+14,y+8,{steps:4});await page.keyboard.press('Escape');await page.mouse.up();
     expect(await page.evaluate(()=>window.lumaEditor.session.exportSelected())).toBe(before.export);
     expect(await page.evaluate(()=>window.lumaEditor.session.history.size())).toBe(0);
@@ -64,7 +63,6 @@ test.describe('original coordinates from the five authorized real files',()=>{
     });
     expect(gpuCheck.workerHasEditedCoordinate).toBe(true);expect(gpuCheck.painted).toBeGreaterThan(0);expect(gpuCheck.backend).toBe(gpu);expect(gpuCheck.revision).toBe(3);
     await page.screenshot({path:info.outputPath(filename+'-editing.png')});
-    // Original features can also be picked by a real canvas click, not only by row number.
     {
       const pixel=await page.evaluate(()=>window.lumaEditor.project(...window.lumaEditor.session.vertexHandles[0].position));
       await page.locator('#clear').click();await page.selectOption('#mode','select');

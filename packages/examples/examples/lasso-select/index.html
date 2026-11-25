@@ -70,13 +70,7 @@ await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
 map.bindHistoryShortcuts();
-// Box + lasso are named handlers on the map (P2c). Switching is one
-// disable-then-enable pair; the handlers are mutually exclusive
-// (boxSelect.enable() throws if lassoSelect is enabled, and vice
-// versa) — we always disable the other first.
-// Alternative for toolbar-button surfaces:
-//   map.addControl(new BoxSelectControl()) / new LassoSelectControl()
-map.boxSelect.enable(); // Start with rect active.
+map.boxSelect.enable();
 const SOURCE_ID = 'lasso-demo-source';
 const status = document.getElementById('status');
 const selectedList = document.getElementById('selected-list');
@@ -102,8 +96,6 @@ map.on('selectionchange', refreshSelected);
 function pickTool(name) {
     try {
         if (name === 'box') {
-            // Disable the OTHER first so boxSelect.enable() doesn't trip
-            // the mutual-exclusivity throw.
             map.lassoSelect.disable();
             map.boxSelect.enable();
             toolBoxBtn.classList.add('active');
@@ -135,7 +127,6 @@ document.getElementById('file-input').addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);

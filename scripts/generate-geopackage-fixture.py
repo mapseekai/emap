@@ -1,4 +1,3 @@
-"""Generate a small vector-only GeoPackage fixture without a GeoJSON intermediate."""
 from pathlib import Path
 import sqlite3
 import struct

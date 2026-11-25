@@ -10,7 +10,6 @@ import type {
   PointerMoveEvent,
 } from '../../../engine/core/pointer-event-dispatcher';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface RoutingContract {
   /** @internal */
   _featureEvents: FeatureEventDispatcher;

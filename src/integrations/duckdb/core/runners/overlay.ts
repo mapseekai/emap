@@ -1,3 +1,4 @@
+import { resolveLayerInList } from '../../../../engine/map/layer-registry';
 import type { Table } from 'apache-arrow';
 import type { MapshaperDataset, MapshaperLayer } from '../../../../shared/types/mapshaper-types';
 import { alignSecondaryDatasetCrs } from '../dataset-crs';
@@ -30,11 +31,7 @@ function getSelectedLayer(
   dataset: MapshaperDataset,
   selector: string | number | undefined,
 ): MapshaperLayer | undefined {
-  const layers = dataset.layers ?? [];
-  if (typeof selector === 'string') {
-    return layers.find((layer) => layer.name === selector || layer.id === selector);
-  }
-  return layers[selector ?? 0];
+  return resolveLayerInList(dataset.layers ?? [], selector ?? 0) ?? undefined;
 }
 
 function datasetWithEmptyMaskGeometry(
@@ -58,7 +55,6 @@ function datasetWithEmptyMaskGeometry(
   };
 }
 
-/** Shared input+mask runner for clip/intersect/difference overlay tools. */
 export async function runOverlayTool(
   inputDataset: MapshaperDataset,
   maskDataset: MapshaperDataset,

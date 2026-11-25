@@ -1,5 +1,3 @@
-// Whole-layer dissolve via mapshaper's `-dissolve` pipeline.
-
 import { Err } from '../op-result';
 import type { DissolveOptions } from '../types';
 import { defineLayerOp } from './_define';
@@ -10,16 +8,11 @@ export const dissolveLayer = defineLayerOp<DissolveOptions>({
   command: 'dissolve',
   label: (o) => `Dissolve ${o.target}`,
   preGate: (o) => {
-    // `field` (single) and `fields` (multi) are mutually exclusive — both
-    // set is a configuration error.
     const hasFields = Array.isArray(o.fields) && o.fields.length > 0;
     if (o.field !== undefined && hasFields) {
       return Err.validation('field', '`field` and `fields` are mutually exclusive');
     }
 
-    // mapshaper's -dissolve DEFAULT option is `fields` (comma-list, type
-    // strings). A field name containing `,` would silently group by N
-    // imaginary fields; reject up-front instead.
     if (o.field !== undefined) {
       const field = validateFieldName('field', o.field);
       if (!field.ok) return field;

@@ -14,7 +14,6 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_viewport'>;
 }
 
-/** cache implementation, wired through explicit service dependencies. */
 export class WorkspaceCache {
   _layerArcIdsCache: globalThis.Map<string, globalThis.Map<MapshaperLayer, Uint32Array>> =
     new globalThis.Map<string, Map<MapshaperLayer, Uint32Array<ArrayBufferLike>>>();

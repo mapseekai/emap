@@ -76,7 +76,6 @@ const saveBtn = document.getElementById('save-btn');
 const clearBtn = document.getElementById('clear-btn');
 const status = document.getElementById('status');
 const sourceList = document.getElementById('source-list');
-/** Tracks every source ID we've registered so the UI can list them. */
 const sourceIds = new Set();
 function refreshSourceList() {
     sourceList.innerHTML = '';
@@ -133,7 +132,6 @@ fileInput.addEventListener('change', async (e) => {
             const id = uniqueSourceId(baseId);
             status.textContent = `加载 ${file.name} 为源 "${id}"...`;
             const source = new TopologySource(id);
-            // Load initial data before registration: await setData, then addSource.
             await source.setData({ filename: file.name, content });
             await map.addSource(id, source);
             sourceIds.add(id);
@@ -154,7 +152,6 @@ snapshotInput.addEventListener('change', async (e) => {
         return;
     status.textContent = `正在恢复快照 ${file.name}...`;
     try {
-        // Replace existing sources with snapshot contents
         for (const id of Array.from(sourceIds)) {
             map.removeSource(id);
             sourceIds.delete(id);

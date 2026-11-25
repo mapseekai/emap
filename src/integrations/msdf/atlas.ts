@@ -1,3 +1,4 @@
+import { sampleCanvasColor } from '../../shared/canvas-color';
 import type { WorkerRuntime } from '@mapseekai/tasklane';
 import type { LabelOptions } from '../../engine/map/label';
 import { LabelAtlas } from '../../engine/rendering/labels/atlas';
@@ -73,8 +74,6 @@ function glyphRequest(font: string, id: number, options: LabelOptions): GlyphReq
   return { key: JSON.stringify([font, id, r]), font, id, range: r };
 }
 
-/** Real RGB MSDF, shared by shaped glyph ID. Font size, paint and DPR are not atlas keys.
- * A larger distance-range tier is allocated only when an unusually wide halo needs it. */
 export class MsdfLabelAtlas implements LabelAtlasProvider {
   readonly mode = 'msdf' as const;
   private client: MsdfClient;
@@ -168,7 +167,6 @@ export class MsdfLabelAtlas implements LabelAtlasProvider {
         this.shapes.set(shape.key, shape);
       }
     }
-    // Accepted labels stay pinned while later candidate batches are shaped.
     const current = new Set(requests.map((r) => this.key(r.text, r.options)));
     for (const [k, shape] of this.shapes) {
       if (this.shapes.size <= 4096 && this.shapedGlyphs <= 131072) break;
@@ -293,8 +291,6 @@ export class MsdfLabelAtlas implements LabelAtlasProvider {
       p = this.pages.filter((p) => !this.pinned.has(p)).sort((a, b) => a.used - b.used)[0];
       if (!p) return false;
       for (const k of p.keys) this.glyphs.delete(k);
-      // The displayed frame may still reference this page while its replacement
-      // is prepared. Recycle the atlas slot, not the pixels owned by that frame.
       const replacement = this.createPage((p.generation ?? 0) + 1);
       this.pages[this.pages.indexOf(p)] = replacement;
       p = replacement;
@@ -327,21 +323,13 @@ export class MsdfLabelAtlas implements LabelAtlasProvider {
   private color(value: string): [number, number, number, number] {
     const old = this.colors.get(value);
     if (old) return old;
-    const c = this.sample;
-    c.clearRect(0, 0, 1, 1);
-    c.fillStyle = '#243447';
-    c.fillStyle = value;
-    c.fillRect(0, 0, 1, 1);
-    const d = c.getImageData(0, 0, 1, 1).data,
-      result: [number, number, number, number] = [d[0] / 255, d[1] / 255, d[2] / 255, d[3] / 255];
+    const result = sampleCanvasColor(this.sample, value, '#243447');
     if (this.colors.size > 256) this.colors.clear();
     this.colors.set(value, result);
     return result;
   }
   get(text: string, options: LabelOptions, dpr: number): TextRaster | null {
     if (this.shapes.get(this.key(text, options))?.missing) {
-      // Keep whole runs together: browser shaping retains ligatures, bidi and
-      // color emoji. Only missing runs pay the bitmap/DPR rasterization cost.
       const raster = (this.fallback ??= new LabelAtlas(this.document)).get(text, options, dpr);
       if (raster) this.fallbackLabels++;
       return raster;

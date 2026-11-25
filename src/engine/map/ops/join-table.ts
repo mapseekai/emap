@@ -1,18 +1,3 @@
-// joinTable — join attribute records from a CSV / JSON / another-layer
-// source onto a target layer via mapshaper's `-join`. The canonical
-// "thematic shapefile + CSV of measures → choropleth" workflow.
-//
-// `data` is one of:
-//   - `{ csv: string | Uint8Array }`  — CSV bytes, injected into the
-//                                       runner's input cache as
-//                                       `.emap-join.csv`.
-//   - `{ json: string | Uint8Array | unknown[] | object }` — JSON
-//                                       bytes injected as `.emap-join.json`.
-//                                       Arrays/objects are stringified.
-//   - `{ layer: string }`             — by-name reference to another
-//                                       layer in the same source. No
-//                                       cache injection.
-
 import { resolveLayerInList } from '../layer-registry';
 import { Err, type OpResult } from '../op-result';
 import type { JoinTableOptions } from '../types';
@@ -32,8 +17,6 @@ export async function joinTable(ctx: OpContext, opts: JoinTableOptions): Promise
   if (targetKey.length === 0 || sourceKey.length === 0) {
     return Err.validation('keys', 'both keys must be non-empty strings');
   }
-  // mapshaper serializes `keys=` as `target,source`; a key containing `,`
-  // would split into 3+ keys and trip mapshaper's length validator.
   if (targetKey.includes(',') || sourceKey.includes(',')) {
     return Err.validation('keys', 'keys must not contain `,`');
   }

@@ -1,4 +1,5 @@
 import type { Table } from 'apache-arrow';
+import { resolveLayerInList } from '../../../engine/map/layer-registry';
 import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
 import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
 import { toArrowTable } from '../../arrow/dataset-to-table';
@@ -35,27 +36,13 @@ function resolveInputLayer(dataset: MapshaperDataset, selector?: string | number
   const layers = dataset.layers ?? [];
   if (layers.length === 0)
     throw new DuckDbOperationError('validation', 'DuckDB query input dataset has no layers');
-  if (typeof selector === 'string') {
-    const layer = layers.find(
-      (candidate) => candidate.name === selector || candidate.id === selector,
-    );
-    if (!layer)
-      throw new DuckDbOperationError(
-        'validation',
-        `DuckDB query input layer '${selector}' not found`,
-        { field: 'inputLayer' },
-      );
-    return layer;
-  }
-  const index = selector ?? 0;
-  const layer = layers[index];
-  if (!layer)
-    throw new DuckDbOperationError(
-      'validation',
-      `DuckDB query input layer index ${index} out of range (${layers.length} layers)`,
-      { field: 'inputLayer' },
-    );
-  return layer;
+  const layer = resolveLayerInList(layers, selector ?? 0);
+  if (layer) return layer;
+  const message =
+    typeof selector === 'string'
+      ? `DuckDB query input layer '${selector}' not found`
+      : `DuckDB query input layer index ${selector ?? 0} out of range (${layers.length} layers)`;
+  throw new DuckDbOperationError('validation', message, { field: 'inputLayer' });
 }
 
 function collectExistingColumnNames(layer: MapshaperLayer, geometryColumn: string): Set<string> {

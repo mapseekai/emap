@@ -37,7 +37,6 @@ for(const backend of ['webgl','webgpu'])for(const [key,name] of files)test(`${ba
  await page.evaluate(()=>window.lumaRaster.setStyle({opacity:.5,resampling:'bilinear'}));await page.evaluate(()=>window.lumaRaster.settle());
  const styled=await page.evaluate(()=>window.lumaRaster.stats());
  expect(styled.native.reads).toBe(warm.native.reads);expect(styled.gpu.textureUploads).toBe(warm.gpu.textureUploads);
- // Real gestures first settle their camera tween; separately interrupt raster loads with API jumps.
  const rect=await page.locator('#map').boundingBox();await page.mouse.move(rect.x+rect.width*.5,rect.y+rect.height*.5);
  await page.mouse.wheel(0,-240);await page.mouse.wheel(0,420);await page.mouse.down();await page.mouse.move(rect.x+rect.width*.5+100,rect.y+rect.height*.5-40,{steps:5});await page.mouse.up();
  await page.evaluate(()=>window.lumaRaster.settle());

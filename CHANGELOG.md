@@ -605,7 +605,7 @@ Changes since [v0.12.0](https://github.com/mapseekai/emap/compare/v0.12.0...v0.1
 
 Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.12.0).
 
-### Changed — breaking
+### Breaking changes
 
 - Move map capabilities, providers, interactions and controls to native
   `cordis@4.0.0-rc.10` plugins. Initialize with `await Emap.create(options)`
@@ -788,7 +788,7 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
   DuckDB overlay example now also offers clip, union, and symmetric-difference,
   and a shared coverage test maps all 43 toolbox tools to example
   actions/pages.
-- Added a unified browser-side DuckDB Processing Toolbox covering Overlay, Proximity, Aggregate, Join, Geometry, Transform, Selection, Data Management, and Attribute tools. `duckDbToolbox` is the canonical Agent/UI/workflow registry and all tools reuse the shared Arrow → DuckDB-Wasm → dataset pipeline.
+- Added a unified browser-side DuckDB Processing Toolbox covering Overlay, Proximity, Aggregate, Join, Geometry, Transform, Selection, Data Management, and Attribute tools. `duckDbToolbox` is the canonical Agent/UI/workflow registry, and all tools reuse the shared Arrow, DuckDB-Wasm, and dataset pipeline.
 - Added the canonical short processing APIs, including `spatialRelation`, `spatialJoin`, and `spatialSummaryJoin`, with Agent-oriented metadata, semantic aliases, parameter schemas, and a unified `duckDbToolbox.execute()` entry point.
 - Added `map.ops.fillRing()` and the `fill` mode of `map.ringEdit` to turn an
   existing polygon hole into a new feature that reuses the hole's boundary
@@ -814,7 +814,7 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
   prebuild a Flatbush index during source loading, shared with feature queries;
   point, line, and fill rendering visit only the indexed viewport candidates
   when the view covers less than a quarter of the layer extent, and keep the
-  direct scan otherwise. Classified line buckets additionally cache each style
+  direct scan otherwise. Classified line buckets also cache each style
   bucket's ordered arc list, keyed by geometry revision.
 
 ### Changed
@@ -823,12 +823,12 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
   30fps budget (about 33 ms, previously 100 ms), and redraw at full quality
   after the interaction ends. A full frame rendered partway through a gesture
   rebases the fast-navigation transform instead of compounding stale deltas.
-- **Breaking:** the DuckDB tool metadata types drop the `Spec` suffix:
-  `DuckDbToolInputSpec` → `DuckDbToolInput`, `DuckDbToolParameterSpec` →
-  `DuckDbToolParameter`, `DuckDbToolObjectPropertySpec` → `DuckDbToolObjectProperty`,
-  and `DuckDbToolOutputSpec` → `DuckDbToolOutput`.
+- **Breaking.** The DuckDB tool metadata types drop the `Spec` suffix:
+  `DuckDbToolInputSpec` becomes `DuckDbToolInput`, `DuckDbToolParameterSpec` becomes
+  `DuckDbToolParameter`, `DuckDbToolObjectPropertySpec` becomes `DuckDbToolObjectProperty`,
+  and `DuckDbToolOutputSpec` becomes `DuckDbToolOutput`.
 
-- **Breaking:** all four DuckDB map-adapter options now require `output.sourceId`.
+- **Breaking.** All four DuckDB map-adapter options now require `output.sourceId`.
   `DuckDbMapOpContext.setSourceDataset` must commit synchronously and return `undefined`;
   reuse a stable context/source collection so source versions and request generations can
   be validated atomically before writeback. Stale results return `stale-operation`.
@@ -875,7 +875,7 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
 ### Removed
 
 - Removed the unshipped, unused DuckDB IIFE build; the published DuckDB entry remains ESM-only.
-- **Breaking:** removed all legacy DuckDB executor/registry APIs and `xxxDatasetWithDuckDb` helper names from `@mapseekai/emap/duckdb`. Migrate directly to the final short APIs such as `attributeFilter`, `intersect`, `clip`, `repairGeometry`, `spatialJoin`, `spatialSummaryJoin`, and `spatialRelation`. Toolbox discovery/execution is now exposed only through `duckDbToolbox.*`; the duplicate `DUCKDB_TOOLBOX`, `listDuckDbTools`, `getDuckDbTool`, `requireDuckDbTool`, `searchDuckDbTools`, and `executeDuckDbTool` exports were removed. Unused map adapters `duckDbBufferLayer`, `duckDbGeometryLayer`, `duckDbRelationLayer`, and `duckDbAttributeLayer` were also removed; the actively used source/map adapters remain `duckDbAttributeFilterLayer`, `duckDbGeoParquetQueryLayer`, `duckDbOverlayLayer`, and `duckDbSpatialSummaryJoinLayer`. The old registry/executor implementation paths are no longer part of the runtime architecture.
+- **Breaking.** Removed all legacy DuckDB executor/registry APIs and `xxxDatasetWithDuckDb` helper names from `@mapseekai/emap/duckdb`. Migrate directly to the final short APIs such as `attributeFilter`, `intersect`, `clip`, `repairGeometry`, `spatialJoin`, `spatialSummaryJoin`, and `spatialRelation`. Toolbox discovery/execution is now exposed only through `duckDbToolbox.*`; the duplicate `DUCKDB_TOOLBOX`, `listDuckDbTools`, `getDuckDbTool`, `requireDuckDbTool`, `searchDuckDbTools`, and `executeDuckDbTool` exports were removed. Unused map adapters `duckDbBufferLayer`, `duckDbGeometryLayer`, `duckDbRelationLayer`, and `duckDbAttributeLayer` were also removed; the actively used source/map adapters remain `duckDbAttributeFilterLayer`, `duckDbGeoParquetQueryLayer`, `duckDbOverlayLayer`, and `duckDbSpatialSummaryJoinLayer`. The old registry/executor implementation paths are no longer part of the runtime architecture.
 - Removed the obsolete public exports `quoteCliArg`, `isValidLayerName`,
   `HighlightFeatureRef`, and `LassoStyle`. Internal compatibility aliases,
   string-command runner paths, duplicated control contracts, and superseded arc
@@ -1029,7 +1029,7 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
 - Ring editing no longer analyzes the whole dataset's ring topology per click:
   `addRing`/`deleteRing` prefilter features with a point-in-ring containment
   test and only run exterior grouping / segment extraction for candidates
-  (feature scan 6.7s → 0.16s on a 3.6M-vertex land-use dataset).
+  (feature scan dropped from 6.7s to 0.16s on a 3.6M-vertex land-use dataset).
 - Shapefile-only imports (including ZIP bundles), TopoJSON and GeoParquet
   imports now restore tangent holes encoded inside one pinched polygon part
   before CRS normalization. Nested opposite-winding pieces remain holes;
@@ -1341,8 +1341,8 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
   `any[]`, tightening the renderer contract without changing rendering
   behaviour.
 - `map.reproject()` now normalizes common EPSG aliases before calling mapshaper
-  (`EPSG:3857` / `EPSG:900913` / `EPSG:102100` -> `webmercator`,
-  `EPSG:4326` -> `wgs84`), avoiding browser `+init=epsg:*` lookup failures.
+  (`EPSG:3857` / `EPSG:900913` / `EPSG:102100` to `webmercator`,
+  `EPSG:4326` to `wgs84`), avoiding browser `+init=epsg:*` lookup failures.
 - `map.reproject()` now clears spatial indexes after reprojection so
   click/box/lasso hit-testing rebuilds against the new coordinate space.
 - `map.reproject()` continues to reset the viewport initial line-scale state
@@ -1366,13 +1366,13 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
 
 ### Examples
 
-- Added `test/examples/crs-switch.html` — one-click switching between WGS84,
+- Added `test/examples/crs-switch.html` for one-click switching between WGS84,
   CGCS2000, Beijing 1954, Xi'an 1980, Lambert / Albers / Gauss-Krüger
   projections for China, and world projections (Robinson, Natural Earth,
   Winkel Tripel) on a built-in China dataset. Demonstrates `map.ops.projectLayer`
   and CRS-only history sync.
-- Fixed `test/examples/project.html` preset list: `natural-earth` →
-  `natearth`, `winkel3` → `wintri` (mapshaper's actual alias names).
+- Fixed `test/examples/project.html` preset list: `natural-earth` to
+  `natearth`, `winkel3` to `wintri` (mapshaper's actual alias names).
 
 ## [0.3.3] - 2026-05-24
 
@@ -1438,162 +1438,145 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
 
 ### Added
 
-- DX Phase 1 (toward 0.3.0): `Handler` interface + `HandlerManager`; the pan
-  and wheel interactions are now named handlers `map.dragPan` /
-  `map.scrollZoom` with `enable()/disable()/isEnabled()/setOptions()`.
-  Enables selective interaction toggling (e.g. disable wheel, keep pan)
-  without reaching into private internals. No behavior change for the
-  default path (`interactive` unset/true): the underlying pan/wheel
-  primitives are unchanged and all existing tests pass byte-identically.
-  One intentional fix: `MapOptions.interactive: false` was previously a
-  declared-but-unwired no-op — it is now functional and disables pan+zoom
-  as the option always implied. See
+- DX Phase 1 (toward 0.3.0): added the `Handler` interface and `HandlerManager`. Pan
+  and wheel interactions are now named handlers (`map.dragPan` and
+  `map.scrollZoom`) with `enable()`, `disable()`, `isEnabled()`, and
+  `setOptions()`, so callers can toggle individual interactions without
+  reaching into private internals. Default behavior (`interactive` unset or
+  `true`) is unchanged and all existing tests pass identically. One intentional
+  fix makes `MapOptions.interactive: false` functional by disabling pan and
+  zoom, instead of leaving it as an unwired no-op. See
   `docs/superpowers/specs/2026-05-17-emap-maplibre-dx-design.md`.
-- DX Phase 2a (toward 0.3.0): `HandlerManager` is now the single
-  pointer-event arbiter (`attach`/`detach`, normalized `NormalizedPointerEvent`,
-  priority-ordered dispatch with exclusive-gesture locking). `dragPan` pans
-  via `handlePointer` and owns no DOM listeners; the old internal pan
-  primitive (`src/engine/core/drag-pan-handler.ts`) is removed. No pan behavior
-  change; this is the seam P2b's selection handlers slot into.
-- DX Phase 2b (toward 0.3.0): three opt-in named selection handlers —
-  `map.clickSelect`, `map.boxSelect`, `map.lassoSelect` (each a `Handler`
-  with `enable/disable/isEnabled/setOptions/getOptions`). Driven by the
-  Phase-2a pointer arbiter; `box`/`lasso` sit above `dragPan` so
-  `shift`+drag selects (when enabled) instead of panning, with no
-  `addControl` needed. Shared pure `resolveMode` (configurable
-  modifier→`SelectMode` table) and a shared `select-geometry` module
-  replace the duplicated private `_modeFromEvent`. `boxSelect` and
-  `lassoSelect` are mutually exclusive (`enable()` throws if the other is
-  on). Disabled by default → `new Emap()` behavior is unchanged; the
-  legacy `BoxSelectControl`/`LassoSelectControl` keep working unchanged
-  (thin-shell rewrite is Phase 2c).
-- DX Phase 2c (toward 0.3.0): `BoxSelectControl` / `LassoSelectControl`
-  are now button-only thin shells over the P2b `map.boxSelect` /
-  `map.lassoSelect` handlers (the ~490 lines of duplicated
-  listener/overlay/hit-test/select logic deleted) — public class,
-  constructor options, 0×0 anchor DOM, selection behaviour, and the
-  dashed-lasso visual are byte-identical (the handler now honours
-  `strokeDasharray`, default `'4 3'`). Adding both controls now surfaces
-  the handlers' mutual-exclusivity error instead of silently conflicting.
-  Duplicated types consolidated to one declaration each with re-export
-  shims (every public import path unchanged): `SelectMode` →
-  `core/handlers/select-mode`, `BoxSelectStyle` →
-  `core/handlers/box-select`, `LassoSelectStyle`/`LassoStyle` →
-  `core/handlers/lasso-select` (`LassoStyle` widened additively to include
-  the optional `strokeDasharray`). No arbiter/dispatch change.
-- DX Phase 3 (toward 0.3.0): delegated feature events —
-  `map.on('feature:click'|'feature:hover'|'feature:enter'|'feature:leave',
-  { source?, layers? }?, cb)`. Fed by the Phase-2a pointer arbiter, hit-test
-  reuses the existing `FeatureQuery` (no new path), decoupled from
-  selection. Zero cost when no `feature:*` listener is registered (the
-  pointer sink is installed lazily). Canonical highlight recipe:
-  `map.on('feature:enter', {}, e => map.setHighlightedFeatures([e.ref]));
-  map.on('feature:leave', {}, () => map.clearHighlightedFeatures());` —
-  replaces the manual mousemove-poll + highlight-sync boilerplate.
-- DX Phase 4 (toward 0.3.0): opened the emap design-token namespace —
-  `controls.css` now declares 9 `--emap-*` custom properties on `:root`
-  (`accent`, `accent-soft`, `surface-bg`, `surface-border`,
-  `surface-shadow`, `radius`, `hover-bg`, `danger`, `font`) with the
-  current literal values as defaults. The vertex-edit right-click menu
-  ("删除节点") migrated off inline styles + JS `mouseenter`/`mouseleave`
-  hover toggle onto class-based rules (`.emap-ctx-menu` /
-  `.emap-ctx-menu-item` with `:hover`) consuming the tokens. Default
-  rendering is byte-identical; themers override `--emap-*` on `:root` (or
-  a parent) to restyle. Existing controls' literal values are unchanged
-  — namespace opened but not retro-applied (follow-up phases may opt in).
+- DX Phase 2a (toward 0.3.0): `HandlerManager` is now the single pointer-event
+  arbiter (`attach`/`detach`, `NormalizedPointerEvent`, and priority-ordered
+  dispatch with exclusive-gesture locking). `dragPan` pans via `handlePointer`
+  and owns no DOM listeners; the old `src/engine/core/drag-pan-handler.ts`
+  module is removed. Pan behavior is unchanged, and this establishes the seam
+  for Phase 2b selection handlers.
+- DX Phase 2b (toward 0.3.0): added three opt-in selection handlers:
+  `map.clickSelect`, `map.boxSelect`, and `map.lassoSelect`, each implementing
+  `Handler` (`enable`, `disable`, `isEnabled`, `setOptions`, `getOptions`).
+  Driven by the Phase 2a pointer arbiter, `boxSelect` and `lassoSelect` sit
+  above `dragPan` so `Shift`+drag selects instead of panning when enabled, with
+  no `addControl` call needed. A shared `resolveMode` helper (with a
+  configurable modifier-to-`SelectMode` table) and a shared `select-geometry`
+  module replace the duplicated `_modeFromEvent` helpers. `boxSelect` and
+  `lassoSelect` are mutually exclusive, so `enable()` throws if the other is
+  already on. All three handlers are disabled by default, so `new Emap()`
+  behavior and legacy `BoxSelectControl`/`LassoSelectControl` remain unchanged.
+- DX Phase 2c (toward 0.3.0): `BoxSelectControl` and `LassoSelectControl` are
+  now button-only thin wrappers over `map.boxSelect` and `map.lassoSelect`,
+  deleting roughly 490 lines of duplicated listener, overlay, hit-test, and
+  selection code. Their public class, constructor options, 0×0 anchor DOM,
+  selection behavior, and dashed lasso style (`strokeDasharray`, default
+  `'4 3'`) are unchanged. Adding both controls now surfaces the handlers'
+  mutual-exclusivity error instead of silently conflicting. Duplicated types now
+  have a single declaration each with re-export shims: `SelectMode` in
+  `core/handlers/select-mode`, `BoxSelectStyle` in `core/handlers/box-select`,
+  and `LassoSelectStyle`/`LassoStyle` in `core/handlers/lasso-select`
+  (`LassoStyle` now accepts optional `strokeDasharray`). Every public import
+  path and arbiter dispatch rule stays unchanged.
+- DX Phase 3 (toward 0.3.0): added delegated feature events via
+  `map.on('feature:click'|'feature:hover'|'feature:enter'|'feature:leave', { source?, layers? }?, cb)`.
+  Fed by the Phase 2a pointer arbiter, hit-testing reuses `FeatureQuery` and
+  stays decoupled from selection. The pointer sink installs lazily, so there is
+  no runtime cost when no `feature:*` listener is registered. This replaces
+  manual `mousemove` polling and highlight syncing with `map.on('feature:enter',
+  {}, e => map.setHighlightedFeatures([e.ref]))` and `map.on('feature:leave',
+  {}, () => map.clearHighlightedFeatures())`.
+- DX Phase 4 (toward 0.3.0): added the emap design-token namespace in
+  `controls.css`, declaring 9 `--emap-*` custom properties on `:root` (`accent`,
+  `accent-soft`, `surface-bg`, `surface-border`, `surface-shadow`, `radius`,
+  `hover-bg`, `danger`, and `font`) defaulted to the existing literal values.
+  The vertex-edit right-click menu ("删除节点") migrated from inline styles
+  and JS `mouseenter`/`mouseleave` hover toggles to `.emap-ctx-menu` and
+  `.emap-ctx-menu-item` rules using these tokens. Default rendering is
+  identical, while themers can override `--emap-*` on `:root` or a parent
+  element. Existing controls keep their current literal styles for now.
 - DX Phase 5 (toward 0.3.0): vertex editing is now the arbiter-driven
-  `map.vertexEdit` handler (`enable/disable/isEnabled/setOptions/
-  getOptions`), consistent with the other handlers — usable without
-  `addControl`. The arbiter gained a `contextmenu` event kind (right-click
-  vertex delete). `VertexEditControl` is now a button-only thin shell over
-  `map.vertexEdit`; its public class, constructor options, button DOM,
-  `editmodechange`/edit-mode behavior, undo commands, and the
-  `vertex_moved` event are byte-identical. Disabled by default →
-  `new Emap()` behavior unchanged. (P4 will migrate the context-menu
-  inline styles to CSS tokens.)
+  `map.vertexEdit` handler (`enable`, `disable`, `isEnabled`, `setOptions`,
+  `getOptions`), usable without `addControl`. The arbiter gained a `contextmenu`
+  event kind for right-click vertex deletion. `VertexEditControl` is now a
+  button-only wrapper over `map.vertexEdit`, keeping its public class,
+  constructor options, button DOM, `editmodechange` and edit-mode behavior, undo
+  commands, and `vertex_moved` event identical. It is disabled by default, so
+  `new Emap()` behavior is unchanged.
 - DX Phase 6 (toward 0.3.0): feature drawing is now the arbiter-driven
-  `map.drawFeature` handler (`enable/disable/isEnabled/setOptions/
-  getOptions`) — usable without `addControl`. The arbiter gained a
-  `dblclick` event kind (finish polyline/polygon); `Escape`-to-cancel is a
-  handler-owned key listener. `enable()` throws if `source`/`type` are
-  unset. `DrawFeatureControl` is now a button-only thin shell over
-  `map.drawFeature`; its public class, constructor options (incl. `icon`),
-  button DOM, `feature_created` event, `FeatureCreateCommand`, and the
-  cross-mode auto-deactivate are byte-identical. Disabled (and
-  unconfigured) by default → `new Emap()` behavior unchanged.
-- DX Phase 7 (toward 0.3.0): feature transform is now the arbiter-driven
-  modal `map.transformFeature` handler (`setOptions({ mode:
-  'translate'|'rotate'|'scale' })`, `enable/disable/isEnabled/getOptions`).
-  Selection is delegated to `clickSelect` (click = replace, shift+click =
-  add, click on empty space = clear); `transformFeature` owns no
-  selection logic — it press-drags an already-selected feature:
-  pointerdown over a selected feature opens the matching `editSession`,
-  drag streams the delta, pointerup commits one undo entry, `Escape`
-  cancels. `EditMode` gained `'transform'` (enters the modal pan-disable +
-  `editmodechange` like vertex/draw; cross-deactivates with
-  vertexEdit/drawFeature). The headless `map.editSession` API is unchanged
-  — this only absorbs the pointer→session boilerplate. Disabled by default
-  → `new Emap()` behavior unchanged. The `feature-translate` /
-  `feature-rotate-scale` examples are rewritten to the one-line recipe.
-- DX Phase 8 (toward 0.3.0): delegated `map.on('mousemove', cb)` event
-  (payload `{ point, mapCoord, originalEvent }`), fed by the Phase-2a
-  pointer arbiter via the same sink mechanism as the Phase-3 `feature:*`
-  events — exported `PointerMoveEvent` type. `StatusControl` no longer
-  hand-wires a raw canvas `mousemove`; it subscribes the delegated event
-  (public class/options/DOM/coordinate-string unchanged). Zero cost when
-  no `mousemove`/`feature:*` listener is registered (the pointer sink is
-  installed lazily and shared). One intentional, documented behavior
-  change: the coordinate readout pauses during an exclusive pan/drag
-  gesture (consistent with `feature:hover`) and resumes on release.
-  Disabled-by-default cost model unchanged → `new Emap()` behavior
-  identical.
-- DX Phase 9 (toward 0.3.0): MapLibre-parity camera API — `map.jumpTo`,
-  `setCenter`, `setZoom`, `easeTo`, `panTo`, `panBy`, `zoomTo`, `flyTo`
-  (van-Wijk parabolic), `fitBounds`, `stop` (all chainable, return
-  `this`), built on the existing `Tween`/`Viewport`. Fires a
-  `movestart`/`move`/`moveend` + `zoomstart`/`zoom`/`zoomend` lifecycle.
-  Camera state is `{ center (projected/data coords, = the Phase-8
-  `mapCoord` space), scale }`; `zoom` is an optional Web-Mercator
-  convenience (`Projection.getScale` inverse) — non-Web-Mercator CRSs
-  pass `{ scale }`. The camera uses a 2D view with fixed bearing/pitch. A new
-  camera call (or a user pan/wheel) interrupts a running animation; the interrupted move
-  still fires its `moveend`. `getCenter`/`getZoom`/`setExtent`/`reset`/
-  `zoomIn`/`zoomOut` are byte-identical; default `new Emap()` behaviour
-  unchanged (no animation runs until a camera method is called).
-- DX Phase 10 (toward 0.3.0): typed `EmapEventMap` — `map.on` / `off` /
-  `once` now give
-  event-name autocomplete and payload inference for the camera lifecycle
-  (`movestart`/`move`/`moveend`/`zoomstart`/`zoom`/`zoomend`) and the
-  `data`/`error`/`selectionchange`/`historychange`/`editmodechange`/
-  `crschange`/`resize`/`validationfailed` events. `EmapEventMap` is an
-  augmentable `interface` (`declare module` to register custom events);
-  unknown event names still compile (escape hatch preserved). Compile-time
-  only — zero runtime change. Exported: `EmapEventMap`, `CameraEvent`.
-- DX Phase 11 (toward 0.3.0): per-handler cursor — each `Handler` may
-  implement `getCursor(): string | null`; `HandlerManager` arbitrates one
-  effective cursor (active gesture > priority order > default) and writes
-  it to the map element via `refreshCursor()` / on every dispatch. Adds
-  the previously-absent `grab`/`grabbing` pan cursors and the draw
-  crosshair (the old `.emap-draw-active` CSS rule was dead); the ad-hoc
-  `.emap-edit-active`/`.emap-draw-active` CSS-class mechanism is removed
-  (single source of truth). No dispatch/priority behaviour change.
+  `map.drawFeature` handler (`enable`, `disable`, `isEnabled`, `setOptions`,
+  `getOptions`), usable without `addControl`. The arbiter gained a `dblclick`
+  event kind to finish polylines and polygons, and `Escape`-to-cancel runs in a
+  handler-owned key listener. `enable()` throws if `source` or `type` are
+  unset. `DrawFeatureControl` is now a button-only wrapper over `map.drawFeature`,
+  keeping its public class, constructor options (including `icon`), button DOM,
+  `feature_created` event, `FeatureCreateCommand`, and cross-mode
+  auto-deactivation identical. It is disabled and unconfigured by default, so
+  `new Emap()` behavior is unchanged.
+- DX Phase 7 (toward 0.3.0): feature transform is now the arbiter-driven modal
+  `map.transformFeature` handler (`setOptions({ mode: 'translate'|'rotate'|'scale' })`,
+  `enable`, `disable`, `isEnabled`, `getOptions`). Selection delegates to
+  `clickSelect` (click replaces, Shift+click adds, clicking empty space
+  clears). `transformFeature` owns no selection logic and press-drags
+  already-selected features: `pointerdown` over a selected feature opens the
+  matching `editSession`, drag streams the delta, `pointerup` commits one undo
+  entry, and `Escape` cancels. `EditMode` gained `'transform'`, sharing the
+  modal pan-disable, `editmodechange`, and cross-deactivation rules with
+  `vertexEdit` and `drawFeature`. The headless `map.editSession` API is
+  unchanged. Disabled by default, so `new Emap()` behavior is unchanged;
+  `feature-translate` and `feature-rotate-scale` examples now use the single-line
+  configuration.
+- DX Phase 8 (toward 0.3.0): added delegated `map.on('mousemove', cb)` events
+  with `{ point, mapCoord, originalEvent }` payloads (exported as
+  `PointerMoveEvent`), fed by the Phase 2a pointer arbiter through the shared
+  lazy sink. `StatusControl` now subscribes to this delegated event instead of
+  binding a raw canvas `mousemove` listener, keeping its public class, options,
+  DOM, and coordinate formatting identical. There is zero cost when no
+  `mousemove` or `feature:*` listener is registered. As an intentional change,
+  coordinate readouts pause during an exclusive pan or drag gesture (matching
+  `feature:hover`) and resume on release. Disabled-by-default `new Emap()`
+  behavior is unchanged.
+- DX Phase 9 (toward 0.3.0): added a MapLibre-parity camera API with
+  `map.jumpTo`, `setCenter`, `setZoom`, `easeTo`, `panTo`, `panBy`, `zoomTo`,
+  van-Wijk parabolic `flyTo`, `fitBounds`, and `stop` (all chainable, returning
+  `this`), built on `Tween` and `Viewport`. Camera transitions fire
+  `movestart`/`move`/`moveend` and `zoomstart`/`zoom`/`zoomend` events. Camera
+  state is `{ center, scale }`, where `center` uses projected/data coordinates
+  matching Phase 8 `mapCoord`; `zoom` is an optional Web-Mercator convenience
+  using the inverse of `Projection.getScale` (non-Web-Mercator CRSs pass
+  `{ scale }`). The camera keeps a 2D view with fixed bearing and pitch. A new
+  camera call or user pan/wheel interrupts any running animation and still fires
+  `moveend`. `getCenter`, `getZoom`, `setExtent`, `reset`, `zoomIn`, and
+  `zoomOut` are unchanged, and no animations run until a camera method is
+  called.
+- DX Phase 10 (toward 0.3.0): added typed `EmapEventMap` so `map.on`, `off`,
+  and `once` provide event-name autocomplete and payload inference for the
+  camera lifecycle (`movestart`/`move`/`moveend`/`zoomstart`/`zoom`/`zoomend`)
+  plus `data`, `error`, `selectionchange`, `historychange`, `editmodechange`,
+  `crschange`, `resize`, and `validationfailed`. `EmapEventMap` is an
+  augmentable `interface` supporting `declare module` for custom events, and
+  unknown event names still compile. Exported `EmapEventMap` and `CameraEvent`
+  with no runtime changes.
+- DX Phase 11 (toward 0.3.0): added per-handler cursor arbitration. Each
+  `Handler` can implement `getCursor(): string | null`, and `HandlerManager`
+  resolves one effective cursor (active gesture, then priority order, then
+  default) and writes it to the map element via `refreshCursor()` and on each
+  dispatch. This adds `grab`/`grabbing` pan cursors and the draw crosshair, and
+  removes the old `.emap-edit-active` and `.emap-draw-active` CSS-class
+  mechanisms without changing dispatch or priority rules.
 
 ### Changed
 
-- **`LassoStyle` widened (additive, back-compat):** the public
-  `LassoStyle` type (`@mapseekai/emap` index, from
-  `core/handlers/lasso-select`) gained an optional `strokeDasharray?:
-  string` field (default `'4 3'`). Every existing 3-field value remains
-  assignable; consumers passing an extra `strokeDasharray` to a lasso
-  handler/control now see the dashed visual previously only possible via
-  the `LassoSelectControl` surface.
-- **Adding `BoxSelectControl` + `LassoSelectControl` together now
-  throws:** the P2b handlers are mutually exclusive (one of `enable()`
-  throws `cannot enable boxSelect: lassoSelect is enabled`). The legacy
-  controls silently coexisted with undefined behavior; the P2c thin
-  shells surface the conflict honestly. Install one, OR call
-  `map.boxSelect.disable()` before enabling the other (see the updated
-  `test/examples/lasso-select.html` for the canonical toggle recipe).
+- **Widened `LassoStyle` (additive, backward-compatible).** The public
+  `LassoStyle` type (`@mapseekai/emap` index, from `core/handlers/lasso-select`)
+  gained an optional `strokeDasharray?: string` field (default `'4 3'`).
+  Existing 3-field values remain assignable, and callers passing
+  `strokeDasharray` to a lasso handler or control get the dashed visual
+  previously restricted to `LassoSelectControl`.
+- **Adding `BoxSelectControl` and `LassoSelectControl` together now throws.**
+  The Phase 2b handlers are mutually exclusive (`enable()` throws `cannot enable
+  boxSelect: lassoSelect is enabled`). The legacy controls silently coexisted
+  with undefined behavior; the Phase 2c wrappers surface the conflict. Install
+  only one, or call `map.boxSelect.disable()` before enabling the other (see
+  `test/examples/lasso-select.html`).
 - Release metadata now targets `0.3.0`, matching the handler-centric public API
   documented in the README and project documentation.
 
@@ -1622,62 +1605,54 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
 - Documented the explicit 0.2.0 loading contract: `setData()` resolves only
   after the dataset is populated and `data{reason:'load'}` has fired, and
   `map.addSource()` is order-independent (back-fills an already-loaded
-  source). Added a troubleshooting note — a blank map with no error after
-  "upgrading to 0.2.0" is the *pre-0.2.0* fire-and-forget symptom and
-  indicates a stale install, not an emap defect (a reopened Friction #9
-  report was root-caused to this; the published 0.2.0 runtime was verified
-  to settle the promise after the data event).
-- Modernized all 41 `test/examples/*.html` to the canonical awaitable
-  recipe (`await source.setData(...)` → `map.addSource(...)` →
-  `map.setExtent(...)` in a `try/catch`), replacing the older event-driven
-  `source.on('data'/'error')` load pattern. Examples now match the README
-  "Loading contract" verbatim, removing the example/doc divergence that
-  contributed to the reopened #9 misdiagnosis. Per-file status text,
-  post-load logic, and multi-file/Promise-wrapper variants preserved.
+  source). Added a troubleshooting note explaining that a blank map with no
+  error after upgrading to 0.2.0 indicates a stale pre-0.2.0 install, not an
+  emap defect (verified on a reopened Friction #9 report, where the published
+  0.2.0 runtime settles the promise after the data event).
+- Updated all 41 `test/examples/*.html` files to `await source.setData(...)`,
+  then `map.addSource(...)`, then `map.setExtent(...)` in a `try/catch`,
+  replacing the older event-driven `source.on('data'/'error')` load pattern.
+  Examples now match the README loading contract verbatim, keeping per-file
+  status text, post-load logic, and multi-file or Promise-wrapper variants.
 
 ### Tested
 
-- Added `src/engine/map/setdata-addsource-ordering.test.ts`: end-to-end regression
-  proving both `addSource`→`await setData` and `await setData`→`addSource`
-  populate the dataset before the promise resolves and schedule a render
-  (guards the loading contract against regression).
+- Added `src/engine/map/setdata-addsource-ordering.test.ts`, proving that both
+  `addSource` before `await setData` and `await setData` before `addSource`
+  populate the dataset before the promise resolves and schedule a render.
 
 ## [0.2.0] - 2026-05-17
 
 ### Changed
 
-- **BREAKING:** `TopologySource.setData()` now returns
+- **Breaking.** `TopologySource.setData()` now returns
   `Promise<TopologySource>` instead of `this`. It resolves once the import
-  completes and rejects if it fails, so `await source.setData(...)` is now the
-  canonical way to wait for the dataset (previously `await` resolved on the
-  next microtask, before the data existed — a silent footgun that left the
-  map blank). The `data` / `error` events still fire unchanged for
-  event-driven consumers, and last-write-wins semantics are preserved (a
-  superseded call's promise resolves early so awaiting it never hangs).
-  Fluent chaining off the return value (`source.setData(x).getLayers()`) no
-  longer works — `await` first. `fromUrl` / `fromBytes` now delegate to the
+  completes and rejects if it fails, so `await source.setData(...)` waits for
+  the dataset. Previously `await` resolved on the next microtask before the
+  data existed, leaving the map blank. The `data` and `error` events still fire
+  for event-driven consumers, and last-write-wins semantics remain (a
+  superseded call's promise resolves early so awaiting it never hangs). Fluent
+  chaining off the return value (`source.setData(x).getLayers()`) no longer
+  works; `await` first. `fromUrl` and `fromBytes` now delegate to the
   awaitable `setData` internally.
 - `TopologySource.getLayers()` is now typed `MapshaperLayer[]` instead of
-  `any[]`, so `name` / `geometry_type` are reachable without an `any` cast at
-  every consumer. Runtime behavior is unchanged (additive type only).
+  `any[]`, so `name` and `geometry_type` are reachable without an `any` cast.
+  Runtime behavior is unchanged.
 
 ### Fixed
 
-- Corrected `test/examples/*.html` (`box-select`, `draw-snap-edge`,
-  `lasso-select`, `polygon-fill`) that passed the camelCase `sourceLayer` key
-  to `addLayer` specs. The `LayerSpecification` only reads the canonical
-  MapLibre-style `'source-layer'`, so the camelCase key was silently ignored
-  and resolution fell back to the first layer — a real bug in `polygon-fill`,
-  which targets a specific layer. Examples now use `'source-layer'`.
-- `npm run dev-build` was broken: the `prefer-browser-mapshaper-modules`
+- Fixed `test/examples/*.html` (`box-select`, `draw-snap-edge`,
+  `lasso-select`, `polygon-fill`) passing camelCase `sourceLayer` to
+  `addLayer` specs. `LayerSpecification` reads only `'source-layer'`, so the
+  camelCase key was ignored and resolution fell back to the first layer, which
+  broke `polygon-fill` layer targeting.
+- Fixed `npm run dev-build`, where the `prefer-browser-mapshaper-modules`
   Rollup plugin only matched the terser-minified ternary form of mapshaper's
-  module loader, so it patched the production vendor but threw `Unable to
-  patch mapshaper module loader` on the unminified dev vendor (terser does
-  not run in dev). `dist/emap-dev.js` — referenced by every
-  `test/examples/*.html` — could not be built at all. Added a second pattern
-  matching the unminified `if / else-if / else` loader block and reordering
-  it to prefer `window.modules` over `require` (same intent as the minified
-  path). Dev and prod builds now both patch the vendor correctly.
+  module loader. Because terser does not run in dev builds, it threw `Unable to
+  patch mapshaper module loader` and broke `dist/emap-dev.js` across
+  `test/examples/*.html`. Added a second pattern matching the unminified
+  `if / else-if / else` loader block so dev and prod builds both prefer
+  `window.modules` over `require`.
 
 ## [0.1.3] - 2026-05-17
 
@@ -1698,9 +1673,9 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
   mapshaper is no longer routed through CommonJS in the ESM build (which could
   emit a dead `require("adm-zip")` and a runtime-throwing `iconv-lite` helper);
   it ships as a sibling ES module `dist/mapshaper-vendor.mjs` that `dist/emap.mjs`
-  imports by relative path. This **supersedes the 0.1.1 inlining approach** —
-  consumers can remove any `mapshaper`->browser alias, `Buffer` polyfill, or
-  band-aid tests.
+  imports by relative path. This supersedes the 0.1.1 inlining approach, so
+  consumers can remove any `mapshaper` browser alias, `Buffer` polyfill, or
+  workaround tests.
 
 ## [0.1.1] - 2026-05-16
 
@@ -1714,8 +1689,8 @@ Changes since [v0.11.2](https://github.com/mapseekai/emap/compare/v0.11.2...v0.1
 ### Fixed
 
 - Bundled mapshaper into the browser ESM entry so Vite/esbuild consumers no
-  longer need an app-level `Buffer` polyfill for local file parsing. _(Interim
-  approach — superseded in 0.1.2 by an externalized sibling ESM vendor.)_
+  longer need an app-level `Buffer` polyfill for local file parsing. (Interim
+  approach, superseded in 0.1.2 by an externalized sibling ESM vendor.)
 - Changed `BasemapControl` to load MapLibre on demand instead of pulling it
   into the root entry at import time.
 - Corrected README package names and worker option examples.

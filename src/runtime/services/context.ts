@@ -35,7 +35,6 @@ import type { SourceFactoryContract } from './source-factory';
 import type { ControlContext } from './controls';
 import type { EmapOptions } from './options';
 
-/** Native Cordis service contracts; no emap-specific service container. */
 declare module 'cordis' {
   interface Context {
     document: DocumentContract;

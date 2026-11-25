@@ -22,7 +22,6 @@ vi.mock('../../../src/integrations/luma/colors', () => ({
     dispose() {}
   },
 }));
-// Keep real source-block dispatch; normal layer style/data preparation is unrelated to pass isolation.
 vi.mock('../../../src/engine/map/layer-renderer', () => ({
   renderLayers: (context: { painter: LumaPainter }) =>
     context.painter.drawPoints([[[2, 2]]], { radius: 4 }),

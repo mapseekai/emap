@@ -3,7 +3,6 @@ import { GpuRenderer, type GpuMesh } from '../../../../src/integrations/luma/gpu
 import { LumaEditSession } from '../../../../src/engine/rendering/luma/edit-session';
 import type { AffineTransform } from '../../../../src/domain/geo/transform';
 
-/** Original-geometry highlight and edit handles share the base luma RenderPass. */
 export class EditorOverlay {
   private outline: GpuMesh | null = null;
   private handles: GpuMesh | null = null;

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { dedupeRefs, featureMatchesLasso, pointInPolygon } from './select-geometry';
+import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { SelectionHandlerHost } from './selection-handler-host';
 
 function makePathSource(
   layer: { name: string; geometry_type: 'polyline' | 'polygon'; shapes: any[] },
@@ -42,7 +44,6 @@ describe('dedupeRefs', () => {
 });
 
 describe('pointInPolygon', () => {
-  // Unit square 0..10 in both dims.
   const square: Array<[number, number]> = [
     [0, 0],
     [10, 0],
@@ -88,6 +89,35 @@ describe('pointInPolygon', () => {
 });
 
 describe('featureMatchesLasso', () => {
+  it('follows reversed arcs and resolves the positional layer ID without a registry', () => {
+    const arcs = getDefaultMapshaperAdapter().createArcCollection([
+      { xx: new Float64Array([0, 0]), yy: new Float64Array([0, 10]) },
+      { xx: new Float64Array([10, 10, 0]), yy: new Float64Array([0, 10, 10]) },
+    ]);
+    const layer = { geometry_type: 'polyline', shapes: [[[0, ~1]]] };
+    const ref = { source: 'roads', layer: 'layer-0', id: 0 };
+    const center: Array<[number, number]> = [
+      [4, 4],
+      [6, 4],
+      [6, 6],
+      [4, 6],
+    ];
+    const edge: Array<[number, number]> = [
+      [4, 9],
+      [6, 9],
+      [6, 11],
+      [4, 11],
+    ];
+    for (const iterators of [arcs, { getArcIter: arcs.getArcIter.bind(arcs) }]) {
+      const host = {
+        getSource: () => ({ getDataset: () => ({ layers: [layer] }), getArcs: () => iterators }),
+        project: (x: number, y: number) => [x, y],
+      } as unknown as SelectionHandlerHost;
+      expect(featureMatchesLasso(host, ref, center, true)).toBe(false);
+      expect(featureMatchesLasso(host, ref, edge, true)).toBe(true);
+    }
+  });
+
   const lasso: Array<[number, number]> = [
     [100, 100],
     [200, 100],

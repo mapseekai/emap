@@ -1,9 +1,3 @@
-// Shared test scaffolding for op-level unit tests. Each op gets a stubbed
-// `OpContext` whose `runDatasetCommandParsed` records the call instead
-// of running mapshaper — keeps tests fast and free of mapshaper-state
-// coupling. Extracted so multiple op test files can stay in sync when
-// the host contract grows new fields.
-
 import { OK } from '../../src/engine/map/op-result';
 import { TopologySource } from '../../src/domain/source/topology-source';
 import { asMutableTopologySource } from '../../src/domain/source/source';

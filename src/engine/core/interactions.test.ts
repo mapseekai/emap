@@ -55,8 +55,6 @@ describe('wheel zoom frame pacing', () => {
     input(delta);
     now += 16;
     frame();
-    // A large geometry redraw blocks the main thread; another wheel event is
-    // delivered before the queued animation callback finally gets to run.
     now += 120;
     input(delta);
     frame();

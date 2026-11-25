@@ -11,7 +11,7 @@ describe('Projection.getScale (inverse of getZoom)', () => {
     }
   });
   it('returns NaN when zoom is not meaningful (non-WebMercator)', () => {
-    const p = new Projection(); // default EPSG:4326
+    const p = new Projection();
     expect(Number.isNaN(p.getScale(5))).toBe(true);
   });
   it.each([

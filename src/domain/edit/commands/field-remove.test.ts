@@ -25,7 +25,6 @@ describe('FieldRemoveCommand', () => {
     const cmd = new FieldRemoveCommand({ layer, field: 'pop', dataset });
     cmd.do();
     cmd.undo();
-    // Record 1 never had `pop`; undo must not add it back.
     expect('pop' in records[1]).toBe(false);
   });
 

@@ -14,7 +14,6 @@ function clearChannel(style: SymbolStyle, channel: 'text' | 'icon'): SymbolStyle
   else next.icon = {};
   return next;
 }
-/** Compatibility writes update the canonical symbol text channel, retaining the icon channel. */
 export function withSymbolLabel(style: SymbolStyle, input: LabelOptions | null): SymbolStyle {
   const next = clearChannel(style, 'text');
   if (input === null) return next;
@@ -46,7 +45,6 @@ export function withSymbolLabel(style: SymbolStyle, input: LabelOptions | null):
   });
   return cloneSymbolStyle(next);
 }
-/** Convert absolute native icon settings to factor/anchor/rotated-offset settings without decoding images. */
 export function withSymbolIcon(style: SymbolStyle, input: IconOptions | null): SymbolStyle {
   const id = style.layout?.['icon-image'] || 'icon',
     next = clearChannel(style, 'icon');
@@ -79,7 +77,6 @@ export function withSymbolIcon(style: SymbolStyle, input: IconOptions | null): S
   });
   return cloneSymbolStyle(next);
 }
-/** Used only when explicitly migrating legacy settings or entering the new settings panel. */
 export function symbolStyleFromLegacy(label?: LabelOptions, icon?: IconOptions): SymbolStyle {
   return withSymbolIcon(withSymbolLabel({}, label ?? null), icon ?? null);
 }

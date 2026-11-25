@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MeshCommandCache } from './mesh-command-cache';
+import { MeshCommandCache, type CompiledMeshDraw } from './mesh-command-cache';
 import type { GpuMesh } from './gpu-renderer';
 const mesh = () => ({ kind: 'fill', count: 6, firstIndex: 0, buffer: {}, indices: {} }) as GpuMesh;
 describe('bounded ordered mesh command plans', () => {
@@ -91,7 +91,6 @@ it('retires only dependent scopes, including every member of a compiled page spa
     a = mesh(),
     b = mesh(),
     c = mesh();
-  // Other slices can share a physical page without sharing lifetime.
   b.buffer = a.buffer;
   c.buffer = a.buffer;
   cache.begin();
@@ -139,9 +138,8 @@ it('groups by physical buffer only for an explicitly opaque order-independent sc
   cache.end();
   expect(grouped).not.toBe(ordered);
   expect(grouped.compiled.length).toBe(1);
-  expect(grouped.compiled[0].mesh.count).toBe(3);
-  expect(grouped.compiled[0].original).toBe(draws[1].mesh);
-  // Validation and retirement still track ALL original members, not just a span leader.
+  expect(grouped.compiled[0].span?.count).toBe(3);
+  expect(grouped.compiled[0].mesh).toBe(draws[1].mesh);
   expect(grouped.draws.map((d) => d.mesh)).toEqual(draws.map((d) => d.mesh));
   cache.retire(draws[2].mesh);
   expect(cache.stats.entries).toBe(0);
@@ -172,7 +170,7 @@ it('groups only explicitly uniform fills and never traverses excluded triangle r
   cache.begin();
   const grouped = cache.select('paint', draws, false, true);
   expect(grouped.compiled).toHaveLength(2);
-  expect(grouped.compiled[0].mesh.count).toBe(12);
+  expect(grouped.compiled[0].span?.count).toBe(12);
   cache.end();
   cache.begin();
   const excluded = cache.select(
@@ -225,8 +223,8 @@ it('coalesces adjacent selected stroke spans without traversing invisible instan
     { firstInstance: 5, count: 9 },
     { firstInstance: 17, count: 5 },
   ]);
-  expect(plan.compiled[0].mesh.count).toBe(30);
-  expect(plan.compiled[0].original).toBe(a);
+  expect(plan.compiled[0].span?.count).toBe(30);
+  expect(plan.compiled[0].mesh).toBe(a);
   cache.retire(b);
   expect(cache.stats.entries).toBe(0);
 });
@@ -258,8 +256,7 @@ it('coalesces fill ranges while keeping padding and unselected triangles out', (
     { firstIndex: 0, indexCount: 9 },
     { firstIndex: 18, indexCount: 12 },
   ]);
-  expect(plan.compiled[0].mesh.logicalCount).toBe(27);
-  expect(plan.compiled[0].mesh.count).toBe(30);
+  expect(plan.compiled[0].span).toEqual({ count: 30, logicalCount: 27 });
   cache.end();
   cache.begin();
   const gap = cache.select('fill', [{ mesh: a }, { mesh: c }], false, true);
@@ -303,15 +300,10 @@ it('retains selected instance multiplicity over varied page gaps and fragmented 
           })
         : undefined,
     })).filter(() => random(4) !== 0);
-    const expand = (
-      items: readonly {
-        mesh: GpuMesh;
-        ranges?: readonly { firstInstance: number; count: number }[] | null;
-      }[],
-    ) =>
+    const expand = (items: readonly CompiledMeshDraw[]) =>
       items
         .flatMap((d) =>
-          (d.ranges ?? [{ firstInstance: 0, count: d.mesh.count }]).flatMap((r) =>
+          (d.ranges ?? [{ firstInstance: 0, count: d.span?.count ?? d.mesh.count }]).flatMap((r) =>
             Array.from(
               { length: r.count },
               (_, i) => (d.mesh.firstInstance ?? 0) + r.firstInstance + i,
@@ -352,7 +344,6 @@ it('keeps a cheaper padded full-span plan when partial coalescing would add draw
   );
   expect(plan.compiled).toHaveLength(2);
   expect(plan.compiled[0].indexRanges).toBeUndefined();
-  expect(plan.compiled[0].mesh.count).toBe(21);
-  expect(plan.compiled[0].mesh.logicalCount).toBe(18);
+  expect(plan.compiled[0].span).toEqual({ count: 21, logicalCount: 18 });
   expect(plan.compiled[1].indexRanges).toEqual([{ firstIndex: 0, indexCount: 3 }]);
 });

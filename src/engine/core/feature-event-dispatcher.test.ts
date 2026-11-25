@@ -178,26 +178,23 @@ describe('FeatureEventDispatcher', () => {
         changes++;
       });
 
-      // on() triggers onChange
       d.on('feature:click', undefined, () => {});
       expect(changes).toBe(1);
 
-      // off() triggers onChange
       const cb2 = () => {};
       d.on('feature:click', undefined, cb2);
       changes = 0;
       d.off('feature:click', cb2);
       expect(changes).toBe(1);
 
-      // once auto-fire triggers onChange (via off inside wrap)
       changes = 0;
       const onceCb = vi.fn();
       d.once('feature:click', undefined, onceCb);
-      expect(changes).toBe(1); // once registration
+      expect(changes).toBe(1);
       changes = 0;
       d.dispatch(ev('click', 0, 0));
       expect(onceCb).toHaveBeenCalledTimes(1);
-      expect(changes).toBe(1); // auto-off after firing
+      expect(changes).toBe(1);
     });
   });
 });

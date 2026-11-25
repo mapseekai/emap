@@ -58,10 +58,8 @@ for(const renderer of ['webgl2','webgpu']){
   const pending=await page.evaluate(()=>{const p=chunkMap.ctx.render._painter,worker=p.chunks.worker,build=worker.build.bind(worker);
     const batch=worker.buildBatch.bind(worker);
     for(const [method,run] of [['build',build],['buildBatch',batch]])worker[method]=(packet,signal)=>new Promise((resolve,reject)=>{window.releaseGeometry=()=>{worker.build=build;worker.buildBatch=batch;run(packet,signal).then(resolve,reject);};});
-    // A pan is now a cache hit. Cross a detail boundary to hold a genuinely new Worker task.
     chunkMap.ctx.view._viewport.transform.scale(1.15,400,300);chunkMap.ctx.view._viewport.transform.translate(20,0);chunkMap.render();return {ready:p.frameComplete,presented:p.framePresented};});
   expect(pending).toEqual({ready:false,presented:true});
-  // Read the compositor while new geometry is deliberately held, without calling render().
   const retained=await composedPixel(page,2,-2);expect(retained[0]).toBeGreaterThan(180);expect(retained[1]).toBeLessThan(150);
   await expect.poll(()=>page.evaluate(()=>typeof window.releaseGeometry==='function')).toBe(true);
   await page.evaluate(()=>releaseGeometry());await settle(page);

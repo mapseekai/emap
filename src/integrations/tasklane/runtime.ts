@@ -84,7 +84,6 @@ export function createEmapWorkerRuntime(options: EmapWorkerRuntimeOptions = {}):
   );
 }
 
-// Reservation ceilings, not eagerly allocated memory or a browser RSS guarantee.
 const runtimeLimits: Omit<RuntimeOptions, 'pools'> = {
   maxWorkers: 19,
   maxActiveTasks: 4,
@@ -105,7 +104,6 @@ function executionBudgets(mapshaperSize: number, shared = false) {
   };
 }
 
-/** Standalone clients own only their pool, and never create a hidden global runtime. */
 export function standaloneRuntime(
   pool: string,
   factory: () => WorkerEndpoint,
@@ -128,7 +126,6 @@ export function standaloneRuntime(
   });
 }
 
-/** Class identity differs between independently bundled public entry points. */
 export function isWorkerRuntimeError(error: unknown): error is RuntimeError {
   return (
     error instanceof Error &&
@@ -137,7 +134,6 @@ export function isWorkerRuntimeError(error: unknown): error is RuntimeError {
   );
 }
 
-/** Preserve public AbortError and domain error contracts across the tasklane boundary. */
 export function workerError(error: unknown): unknown {
   if (!isWorkerRuntimeError(error)) return error;
   const failure = error;
@@ -152,19 +148,24 @@ export function workerError(error: unknown): unknown {
   return error;
 }
 
-/** Consume the lease before returning ownership to the caller. */
-export async function taskValue<T>(
-  handle: TaskHandle<unknown>,
-  consume: (value: any) => T | Promise<T> = (value) => value,
-): Promise<T> {
+export function taskValue<T>(handle: TaskHandle<T>): Promise<T>;
+export function taskValue<T, R>(
+  handle: TaskHandle<T>,
+  consume: (value: T) => R | Promise<R>,
+): Promise<R>;
+export async function taskValue<T, R>(
+  handle: TaskHandle<T>,
+  consume?: (value: T) => R | Promise<R>,
+): Promise<T | R> {
   try {
-    return await consumeResult(handle, consume);
+    return await (consume
+      ? consumeResult(handle, consume)
+      : consumeResult(handle, (value) => value));
   } catch (error) {
     throw workerError(error);
   }
 }
 
-/** Test seam for the public Mapshaper WorkerCtor option. */
 export function workerFactory(
   url: string | URL,
   Ctor: typeof Worker = globalThis.Worker,
@@ -197,7 +198,6 @@ export function reportWorkerCleanupFailure(error: unknown): void {
   console.error('emap Worker cleanup failed; disposal can be retried.', error);
 }
 
-/** Lazy Session owner. Reset is also used for reusable font/geometry clients. */
 export class SessionOwner {
   private runtime?: WorkerRuntime;
   private scope?: RuntimeScope;
@@ -276,7 +276,6 @@ export class SessionOwner {
   }
 }
 
-// Shared by separately bundled entry points; never inspect tasklane private state.
 const runtimeConfigKey = Symbol.for('@mapseekai/emap/worker-runtime/pools/v2');
 interface RuntimeDescriptor {
   urls: Partial<Record<EmapWorkerPool, string | URL>>;

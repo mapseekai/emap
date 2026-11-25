@@ -237,6 +237,26 @@ describe('Canvas provider cooperative publication and deletion', () => {
     expect(base.clearRect).toHaveBeenLastCalledWith(0, 0, 800, 600);
   });
 
+  it('queries the full view after a failed regional clear', async () => {
+    await addPolygons(300);
+    map.setExtent(new Bounds(-8, -4, 19, 14));
+    flushAll();
+    map.select([{ source: 'data', layer: 'polygons', id: 0 }]);
+    flushAll();
+
+    const failure = new Error('Canvas could not clear the region');
+    vi.spyOn(render._painter, 'clearRegion').mockImplementationOnce(() => {
+      throw failure;
+    });
+    map.deleteSelected();
+    expect(() => flushFrame()).toThrow(failure);
+
+    const candidates = vi.spyOn(map.ctx.cache._featureQuery, 'getRenderCandidates');
+    render._scheduleRender();
+    flushAll();
+    expect(candidates.mock.calls.at(-1)?.[2]).toEqual(map.ctx.view._viewport.getViewBounds());
+  });
+
   it.each([
     'outline',
     'pass',

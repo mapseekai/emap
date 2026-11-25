@@ -9,11 +9,6 @@ import type { OpContext } from './_context';
 
 const TEMPORARY_LAYER_BASENAME = '__emap_merge_selected';
 
-/**
- * Merge at least two selected features from one source layer into one feature.
- * Polygon selections are geometrically unioned; point and polyline selections
- * retain mapshaper's ordinary dissolve behavior.
- */
 export async function mergeSelected(
   ctx: OpContext,
   options: MergeSelectedOptions = {},

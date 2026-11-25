@@ -54,9 +54,6 @@ function partitionShape(
     if (current.length) {
       const piece: PathShape = [[...current]];
       if (adapter.getShapePerimeter(piece, arcs) !== 0) {
-        // A closed part's trailing fragment joins its first fragment across
-        // the storage seam when the seam itself is not a cut: a ring cut at
-        // N points yields N pieces, not N + 1.
         const closed =
           coordinateKey(arcEndpoints(arcs, part[0]!)[0]) ===
           coordinateKey(arcEndpoints(arcs, part[part.length - 1]!)[1]);

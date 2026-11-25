@@ -1,9 +1,9 @@
 import type { Plugin } from 'cordis';
-import type { Validator } from '../../../domain/validation/validator';
+import type { Validator } from '../../../engine/map/validation/validator';
 import {
   topologyValidator,
   type TopologyValidatorOptions,
-} from '../../../domain/validation/builtin/topology';
+} from '../../../engine/map/validation/builtin/topology';
 /** Validators are opt-in so a viewer never pays for topology validation on every commit. */
 export function validatorPlugin(validator: Validator, id = validator.name): Plugin.Object {
   return {

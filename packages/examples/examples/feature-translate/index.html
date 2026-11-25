@@ -63,18 +63,14 @@ fileInput.addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);
             map.setExtent(source.getExtent());
-            // Enable the transform handler only AFTER the map/data is ready
-            // (mirrors how the vertexEdit/drawFeature examples enable theirs).
             map.clickSelect.enable();
             map.transformFeature.setOptions({ mode: 'translate' });
             map.transformFeature.enable();
             status.textContent = `已加载 ${file.name}。单击选中,在已选要素上按住拖动平移,方向键步进。`;
-            // 聚焦 map 容器,让方向键事件被它接收
             document.getElementById('map').focus();
         }
         catch (err) {
@@ -84,28 +80,6 @@ fileInput.addEventListener('change', (e) => {
     };
     reader.readAsArrayBuffer(file);
 });
-// ── Migration note ────────────────────────────────────────────────
-// The old hand-wired recipe (pixelToMap + window capture-phase
-// mousedown/move/up + beginTranslateSession + manual selection /
-// Esc/right-click cancel) is now TWO modal-coexisting handlers
-// (spec §15.11 "Option A"):
-//
-//   map.clickSelect.enable();                                // selection
-//   map.transformFeature.setOptions({ mode: 'translate' });  // drag
-//   map.transformFeature.enable();
-//
-// clickSelect owns selection: click = replace, shift+click = add,
-// click on empty space = clear. transformFeature owns NO selection
-// logic — it press-drags an ALREADY-selected feature: pointerdown
-// over a selected feature opens the translate session, drag streams
-// the delta, pointerup commits one undo entry, Escape cancels. So the
-// flow is: click to select, then press-drag a selected feature to
-// move the whole selection. No manual mousedown/move/up or
-// empty-space-clear listener — the handlers + pointer arbiter own
-// pan-suppression and the session lifecycle.
-// ──────────────────────────────────────────────────────────────────
-// Arrow-key step nudge still works (headless editSession API,
-// unchanged by the handler).
 document.getElementById('map').addEventListener('keydown', (e) => {
     const stride = e.shiftKey ? 10 : 1;
     let dx = 0, dy = 0;
@@ -114,7 +88,7 @@ document.getElementById('map').addEventListener('keydown', (e) => {
     else if (e.key === 'ArrowRight')
         dx = stride;
     else if (e.key === 'ArrowUp')
-        dy = stride; // 源数据坐标系向上为 +y
+        dy = stride;
     else if (e.key === 'ArrowDown')
         dy = -stride;
     else

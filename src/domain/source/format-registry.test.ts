@@ -90,6 +90,22 @@ describe('scoped format registry', () => {
     await expect(exportFile(dataset)).rejects.toMatchObject({ name: 'AbortError' });
     finish([]);
   });
+  it('rejects a codec that unloads itself before throwing with the unload error', async () => {
+    const formats = new FormatRegistry();
+    const release = formats.register({
+      ...codec(),
+      importBinary() {
+        release();
+        throw new Error('codec failed');
+      },
+    });
+    const registered = formats.getFormatForExtension('custom')!;
+
+    await expect(registered.importBinary(new Uint8Array(), 'test.custom')).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'Format registration has been unloaded',
+    });
+  });
   it('participates in the normal plugin lifecycle', async () => {
     const runtime = new Context();
     runtime.plugin(formatsPlugin);

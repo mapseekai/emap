@@ -2,7 +2,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { BoxSelectControl } from './box-select-control';
 
-/** Minimal stub of the Emap boxSelect handler + getter. */
 function makeMap() {
   const handler = {
     enable: vi.fn(),
@@ -66,7 +65,7 @@ describe('BoxSelectControl (thin shell, DX P2c)', () => {
     c.disable();
     expect(handler.disable).toHaveBeenCalledTimes(1);
     c.enable();
-    expect(handler.enable).toHaveBeenCalledTimes(2); // once in onAdd, once here
+    expect(handler.enable).toHaveBeenCalledTimes(2);
     handler.isEnabled.mockReturnValue(true);
     expect(c.isEnabled()).toBe(true);
   });

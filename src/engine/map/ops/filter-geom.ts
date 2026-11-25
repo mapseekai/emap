@@ -1,6 +1,3 @@
-// filterGeom — keep only features whose geometry intersects a bbox
-// (mapshaper's `-filter-geom`).
-//
 // For attribute-predicate filtering, use `filterFeatures` (`-filter`)
 // instead. mapshaper's filter-geom currently only ships the bbox
 // predicate; that's what this op exposes.

@@ -110,8 +110,6 @@ function outputSourceId(output: { sourceId: string } | undefined): string | OpRe
   return sourceId;
 }
 
-// Weak ownership keeps completed contexts collectible; target-local tokens allow
-// independent outputs to execute concurrently while making the latest request win.
 const pendingOutputs = new WeakMap<DuckDbMapOpContext, Map<string, object>>();
 
 function captureSource(ctx: DuckDbMapOpContext, id: string) {
@@ -159,7 +157,6 @@ async function runSourceOp(
     for (const snapshot of snapshots) {
       if (!snapshot.isCurrent()) return Err.staleOperation(snapshot.id, operation);
     }
-    // No await between validation and mutation: the setter is synchronous by contract.
     ctx.setSourceDataset(sourceId, dataset);
     return okValue({ sourceId, dataset });
   } catch (err) {

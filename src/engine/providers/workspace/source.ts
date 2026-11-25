@@ -7,13 +7,17 @@ import {
   resolveProjectCrsDefinition,
   setDatasetCrsMetadata,
 } from '../../../domain/geo/crs-resolver';
+import type { UnpackedSnapshot } from '../../map/snapshot';
 import { type LayerSpecification } from '../../map/layer';
 import {
   consumeReadySourceLoadPlan,
   createReadySourceLoadPlan,
   createSourceLoadDraft,
+  datasetRevision,
   getSourceLoadDraftState,
+  matchesDatasetRevision,
   SourceLoadError,
+  type DatasetRevision,
   type PreparedDatasetCommit,
   type ReadySourceLoadPlan,
   type ReadySourceLoadState,
@@ -48,6 +52,47 @@ interface PreparedSourceRegistration {
   readonly expectedMapCrs?: string;
 }
 
+type SourceListener = EventListener<{ reason?: 'edit' | 'load' | 'replace' | 'reproject' }>;
+
+// Optional source implementations share the same single-owner lifecycle as TopologySource.
+const sourceOwners = new WeakMap<MutableTopologySource, symbol>();
+
+function acquireSource(source: MutableTopologySource, formats: FormatRegistryContract): () => void {
+  if (sourceOwners.has(source))
+    throw new Error(`TopologySource "${source.id}" already belongs to a workspace`);
+  const owner = Symbol(source.id);
+  sourceOwners.set(source, owner);
+  try {
+    const release = source.bindFormatRegistry?.(formats);
+    return () => {
+      if (sourceOwners.get(source) !== owner) return;
+      try {
+        release?.();
+      } finally {
+        sourceOwners.delete(source);
+      }
+    };
+  } catch (error) {
+    sourceOwners.delete(source);
+    throw error;
+  }
+}
+
+interface SourceBinding {
+  source: MutableTopologySource;
+  listener?: SourceListener;
+  releaseFormat?: () => void;
+}
+
+function assertRevision(
+  id: string,
+  source: MutableTopologySource | undefined,
+  revision: DatasetRevision,
+): void {
+  if (!matchesDatasetRevision(revision, source?.getDataset()))
+    throw sourceLoadError('source-plan-stale', `Source "${id}" changed during snapshot restore`);
+}
+
 function sourceLoadError(code: SourceLoadDiagnostic['code'], message: string): SourceLoadError {
   return new SourceLoadError(code, [{ code, severity: 'error', message }]);
 }
@@ -77,13 +122,14 @@ interface Dependencies {
     WorkspaceDocument,
     | '_activeTransaction'
     | '_crsEstablished'
+    | '_history'
     | '_highlightManager'
     | '_removed'
     | '_selection'
     | '_sources'
   >;
   events: EventDispatcher;
-  history: Pick<HistoryServiceImpl, '_clearHistory'>;
+  history: Pick<HistoryServiceImpl, '_clearHistory' | '_fireHistoryChange'>;
   layers: Pick<
     LayerServiceImpl,
     '_defaultLayersDirty' | '_filterResolver' | '_fireLayerChange' | '_layers' | 'getRenderedLayers'
@@ -95,7 +141,6 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_projection' | '_viewport'>;
 }
 
-/** source implementation, wired through explicit service dependencies. */
 export class SourceServiceImpl {
   private readonly formatReleases = new Map<string, () => void>();
   _sourceListeners = new globalThis.Map<
@@ -210,15 +255,7 @@ export class SourceServiceImpl {
           ],
         };
       }
-      state = {
-        owner: this,
-        id,
-        source,
-        dataset,
-        editVersion: dataset.editVersion ?? 0,
-        metadataCrs: resolveDatasetCRSMetadata(dataset),
-        mapCrs: this.deps.document._crsEstablished ? this.deps.view._projection.crs : undefined,
-      };
+      state = this.sourceLoadState(id, source, dataset);
       draft = createSourceLoadDraft(state);
       suppliedCrs = requestOrDraft.sourceCrs;
     }
@@ -313,17 +350,32 @@ export class SourceServiceImpl {
     };
   }
 
+  private sourceLoadState(
+    id: string,
+    source: MutableTopologySource,
+    dataset: MapshaperDataset,
+  ): SourceLoadState {
+    return {
+      owner: this,
+      id,
+      source,
+      ...datasetRevision(dataset),
+      metadataCrs: resolveDatasetCRSMetadata(dataset),
+      mapCrs: this.deps.document._crsEstablished ? this.deps.view._projection.crs : undefined,
+    };
+  }
+
   public async addSource(
     id: string,
     source: TopologySource,
     answers: SourceLoadAnswers = {},
   ): Promise<void> {
     const result = await this.preflightSource({ id, source, sourceCrs: answers.sourceCrs });
-    if (result.status === 'ready') {
-      await this.confirmSource(result.plan);
-      return;
-    }
+    await this.confirmSource(this.requireReadyPlan(id, result));
+  }
 
+  private requireReadyPlan(id: string, result: SourcePreflightResult): ReadySourceLoadPlan {
+    if (result.status === 'ready') return result.plan;
     const diagnostics =
       result.diagnostics.length > 0
         ? result.diagnostics
@@ -373,58 +425,77 @@ export class SourceServiceImpl {
 
     const token = Symbol(state.id);
     pending.set(state.id, token);
+    const prepareAndCommit = async (expectedMapCrs: string | undefined) => {
+      this._assertSourceLoadState(state, token);
+      const targetCrs = expectedMapCrs ?? state.sourceCrs;
+      const prepared = await this.prepareDataset(state, targetCrs, () =>
+        this._assertSourceLoadState(state, token),
+      );
+      if (!matchesDatasetRevision(prepared, prepared.dataset))
+        throw sourceLoadError(
+          'source-plan-stale',
+          `Prepared dataset for source "${state.id}" changed before it could be committed`,
+        );
+      return this._commitPreparedSource({
+        token,
+        state,
+        dataset: prepared.dataset,
+        targetCrs,
+        expectedMapCrs,
+      });
+    };
     try {
-      for (;;) {
-        this._assertSourceLoadState(state, token);
-        const expectedMapCrs = this.deps.document._crsEstablished
-          ? this.deps.view._projection.crs
-          : undefined;
-        const targetCrs = expectedMapCrs ?? state.sourceCrs;
-        let prepared: MapshaperDataset = {
-          ...state.dataset,
-          info: { ...state.dataset.info },
-        };
-        setDatasetCrsMetadata(prepared, state.sourceCrs);
-
-        const [resolvedSource, resolvedTarget] = await Promise.all([
-          resolveProjectCrsDefinition(state.sourceCrs),
-          resolveProjectCrsDefinition(targetCrs),
-        ]);
-        if (resolvedSource.signature !== resolvedTarget.signature) {
-          const targetMetadata = normalizeProjectCrsMetadata(targetCrs) ?? targetCrs;
-          prepared = await state.source.prepareReprojectDataset(
-            prepared,
-            targetCrs,
-            targetMetadata,
-          );
-        }
-
-        this._assertSourceLoadState(state, token);
-        const preparedCrs = resolveDatasetCRSMetadata(prepared);
-        if (
-          !preparedCrs ||
-          (await resolveProjectCrsDefinition(preparedCrs)).signature !== resolvedTarget.signature
-        ) {
-          throw sourceLoadError(
-            'source-load-rejected',
-            `Prepared dataset for source "${state.id}" does not match map CRS`,
-          );
-        }
-        if (
-          this._commitPreparedSource({
-            token,
-            state,
-            dataset: prepared,
-            targetCrs,
-            expectedMapCrs,
-          })
-        ) {
-          return;
-        }
-      }
+      const initialCrs = this.deps.document._crsEstablished
+        ? this.deps.view._projection.crs
+        : undefined;
+      if (await prepareAndCommit(initialCrs)) return;
+      // A competing first source can establish the CRS while this one is preparing.
+      if (
+        initialCrs === undefined &&
+        this.deps.document._crsEstablished &&
+        (await prepareAndCommit(this.deps.view._projection.crs))
+      )
+        return;
+      throw sourceLoadError(
+        'source-plan-stale',
+        `Map CRS changed while source "${state.id}" was being prepared`,
+      );
     } finally {
       if (pending.get(state.id) === token) pending.delete(state.id);
     }
+  }
+
+  private async prepareDataset(
+    state: ReadySourceLoadState,
+    targetCrs: string,
+    assertCurrent: () => void,
+  ): Promise<DatasetRevision<MapshaperDataset>> {
+    let prepared: MapshaperDataset = { ...state.dataset, info: { ...state.dataset.info } };
+    setDatasetCrsMetadata(prepared, state.sourceCrs);
+    const [sourceCrs, target] = await Promise.all([
+      resolveProjectCrsDefinition(state.sourceCrs),
+      resolveProjectCrsDefinition(targetCrs),
+    ]);
+    if (sourceCrs.signature !== target.signature) {
+      prepared = await state.source.prepareReprojectDataset(
+        prepared,
+        targetCrs,
+        normalizeProjectCrsMetadata(targetCrs) ?? targetCrs,
+      );
+    }
+    assertCurrent();
+    const revision = datasetRevision(prepared);
+    const resultCrs = resolveDatasetCRSMetadata(prepared);
+    if (
+      !resultCrs ||
+      (await resolveProjectCrsDefinition(resultCrs)).signature !== target.signature
+    ) {
+      throw sourceLoadError(
+        'source-load-rejected',
+        `Prepared dataset for source "${state.id}" does not match map CRS`,
+      );
+    }
+    return revision;
   }
 
   _commitPreparedSource(registration: PreparedSourceRegistration): boolean {
@@ -453,47 +524,21 @@ export class SourceServiceImpl {
     const previousDefaultLayersDirty = this.deps.layers._defaultLayersDirty;
     const renderedLayersBefore = this.deps.layers.getRenderedLayers();
     const adoptedMapCrs = expectedMapCrs === undefined;
-    const onData: EventListener<{ reason?: 'edit' | 'load' | 'replace' | 'reproject' }> = (
-      event,
-    ) => {
-      if (event.type === 'display') {
-        if (this.deps.document._sources.get(id) === source) this.deps.signals.requestRender();
-        return;
-      }
-      this._handleSourceData(id, source, event);
-    };
-
-    const releaseFormat = source.bindFormatRegistry?.(this.deps.formats);
+    const binding = this.bindSource(id, source, dataset, state.dataset);
     try {
-      source.setDatasetNormalizer((nextDataset) =>
-        this._normalizeSourceDataset(id, source, nextDataset),
-      );
-      source.setManagedCRS(() => this.deps.view._projection.crs);
-      source.setDataset(dataset, false);
       if (adoptedMapCrs) {
         this.deps.view._projection.setCRS(targetCrs);
         this.deps.view._viewport.setCRS(targetCrs);
         this.deps.document._crsEstablished = true;
       }
       this.deps.document._sources.set(id, source);
-      this._sourceListeners.set(id, onData);
-      source.on('data', onData);
-      source.on('display', onData);
-      if (releaseFormat) this.formatReleases.set(id, releaseFormat);
-
+      this.installBinding(id, binding);
       this._pendingSourceCommits.delete(id);
-      this._handleSourceData(id, source, { reason: 'load' }, renderedLayersBefore, adoptedMapCrs);
-      return true;
     } catch (error: unknown) {
-      releaseFormat?.();
+      this.detach(binding, state.dataset);
       this.formatReleases.delete(id);
-      source.off('data', onData);
-      source.off('display', onData);
       this._sourceListeners.delete(id);
       if (this.deps.document._sources.get(id) === source) this.deps.document._sources.delete(id);
-      source.setDatasetNormalizer(null);
-      source.setManagedCRS(null);
-      source.setDataset(state.dataset, false);
       if (adoptedMapCrs) {
         this.deps.view._projection.setCRS(previousMapCrs);
         this.deps.view._viewport.setCRS(previousMapCrs);
@@ -501,6 +546,265 @@ export class SourceServiceImpl {
       this.deps.document._crsEstablished = previousCrsEstablished;
       this.deps.layers._defaultLayersDirty = previousDefaultLayersDirty;
       throw error;
+    }
+    this.reportFailure(() =>
+      this._handleSourceData(id, source, { reason: 'load' }, renderedLayersBefore, adoptedMapCrs),
+    );
+    return true;
+  }
+
+  private bindSource(
+    id: string,
+    source: MutableTopologySource,
+    dataset: MapshaperDataset,
+    original: MapshaperDataset,
+  ) {
+    const listener: SourceListener = (event) => {
+      if (this.deps.document._sources.get(id) !== source) return;
+      if (event.type === 'display') this.deps.signals.requestRender();
+      else this._handleSourceData(id, source, event);
+    };
+    // Acquiring ownership can reject an already-bound source. Leave its existing hooks intact.
+    const binding = {
+      source,
+      listener,
+      releaseFormat: acquireSource(source, this.deps.formats),
+    };
+    try {
+      source.setDatasetNormalizer((next) => this._normalizeSourceDataset(id, source, next));
+      source.setManagedCRS(() => this.deps.view._projection.crs);
+      source.setDataset(dataset, false);
+      source.on('data', listener);
+      source.on('display', listener);
+      return binding;
+    } catch (error) {
+      this.detach(binding, original);
+      throw error;
+    }
+  }
+
+  private installBinding(id: string, binding: ReturnType<SourceServiceImpl['bindSource']>): void {
+    this._sourceListeners.set(id, binding.listener);
+    this.formatReleases.set(id, binding.releaseFormat);
+  }
+
+  private reportFailure(action: () => void): void {
+    try {
+      action();
+    } catch (error) {
+      this.deps.events.fire('error', {
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+    }
+  }
+
+  private detach(
+    { source, listener, releaseFormat }: SourceBinding,
+    original?: MapshaperDataset,
+  ): void {
+    if (listener) {
+      this.reportFailure(() => source.off('data', listener));
+      this.reportFailure(() => source.off('display', listener));
+    }
+    if (isMutableTopologySource(source)) {
+      this.reportFailure(() => source.setDatasetNormalizer(null));
+      this.reportFailure(() => source.setManagedCRS(null));
+    }
+    if (original)
+      this.reportFailure(() => {
+        if (source.getDataset() !== original) source.setDataset(original, false);
+      });
+    if (releaseFormat) this.reportFailure(releaseFormat);
+  }
+
+  private async prepareSnapshotSources(
+    { datasets, resolvedIds }: UnpackedSnapshot,
+    targetCrs: string | undefined,
+    assertActive: () => void,
+    signal: AbortSignal,
+  ) {
+    const occupied = new Set(this.deps.document._sources.values());
+    const prepare = async () => {
+      const prepared = [];
+      for (const [index, packed] of datasets.entries()) {
+        assertActive();
+        const id = resolvedIds[index];
+        const source: TopologySource = this.deps.sourceFactory.fromDataset(id, packed);
+        if (!isMutableTopologySource(source) || occupied.has(source))
+          throw sourceLoadError(
+            'source-load-rejected',
+            `Snapshot source "${id}" must be a detached mutable topology source`,
+          );
+        occupied.add(source);
+        const original = source.getDataset();
+        if (!original)
+          throw sourceLoadError('source-load-rejected', `Source "${id}" has no parsed dataset`);
+        const revision = datasetRevision(original);
+        // IDs are already reserved. A detached draft uses the normal CRS admission without a live-ID collision.
+        const draft = createSourceLoadDraft(this.sourceLoadState(id, source, original));
+        const result = await this.preflightSource(draft, {});
+        const state = consumeReadySourceLoadPlan(this, this.requireReadyPlan(id, result));
+        targetCrs ??= state.sourceCrs;
+        assertActive();
+        const preparedRevision = await this.prepareDataset(state, targetCrs, assertActive);
+        prepared.push({
+          id,
+          source,
+          original,
+          revision,
+          dataset: preparedRevision.dataset,
+          preparedRevision,
+        });
+      }
+      return { prepared, targetCrs };
+    };
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () =>
+        reject(sourceLoadError('source-load-cancelled', 'Snapshot loading was cancelled'));
+    });
+    signal.addEventListener('abort', cancel, { once: true });
+    this.deps.signal.addEventListener('abort', cancel, { once: true });
+    try {
+      return await Promise.race([prepare(), cancelled]);
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      this.deps.signal.removeEventListener('abort', cancel);
+    }
+  }
+
+  async _restoreSnapshot(
+    snapshot: UnpackedSnapshot,
+    replace: boolean,
+    signal: AbortSignal,
+  ): Promise<string[]> {
+    const { resolvedIds } = snapshot;
+    const { document, layers, view } = this.deps;
+    const live = () => !signal.aborted && !this.deps.signal.aborted && !document._removed;
+    const assertActive = () => {
+      if (!live()) throw sourceLoadError('source-load-cancelled', 'Snapshot loading was cancelled');
+      if (document._activeTransaction || document._history.isCapturing())
+        throw new Error('Cannot load a snapshot during an active transaction');
+    };
+    assertActive();
+    const token = Symbol('snapshot');
+    const ids = new Set(resolvedIds);
+    if (ids.size !== resolvedIds.length)
+      throw sourceLoadError('source-id-conflict', 'loadSnapshot: duplicate source ID');
+    for (const id of ids) {
+      if (!replace && document._sources.has(id))
+        throw sourceLoadError(
+          'source-id-conflict',
+          `loadSnapshot: source "${id}" already exists (pass { replace: true } to overwrite)`,
+        );
+      if (this._pendingSourceCommits.has(id))
+        throw sourceLoadError('source-id-conflict', `Source "${id}" is already loading`);
+    }
+
+    const established = document._crsEstablished;
+    const initialCrs = view._projection.crs;
+    const bindings = new Map<
+      string,
+      ReturnType<SourceServiceImpl['bindSource']> & { original: MapshaperDataset }
+    >();
+    let committed = false;
+    for (const id of ids) this._pendingSourceCommits.set(id, token);
+    try {
+      const incumbents = resolvedIds.map((id) => {
+        const source = document._sources.get(id);
+        const binding = source && {
+          source,
+          listener: this._sourceListeners.get(id),
+          releaseFormat: this.formatReleases.get(id),
+        };
+        return { id, source, revision: datasetRevision(source?.getDataset()), binding };
+      });
+      const { prepared, targetCrs } = await this.prepareSnapshotSources(
+        snapshot,
+        established ? initialCrs : undefined,
+        assertActive,
+        signal,
+      );
+      const assertCurrent = () => {
+        for (const { id, source, revision } of incumbents) {
+          assertRevision(id, source, revision);
+          if (document._sources.get(id) !== source)
+            throw sourceLoadError(
+              'source-plan-stale',
+              `Source "${id}" changed during snapshot restore`,
+            );
+        }
+        for (const id of ids) {
+          if (this._pendingSourceCommits.get(id) !== token)
+            throw sourceLoadError('source-load-cancelled', `Source load for "${id}" was cancelled`);
+        }
+        if (document._crsEstablished !== established || view._projection.crs !== initialCrs)
+          throw sourceLoadError('source-plan-stale', 'Map CRS changed during snapshot restore');
+        assertActive();
+      };
+      assertCurrent();
+      for (const { id, source, original, revision, dataset } of prepared) {
+        assertRevision(id, source, revision);
+        bindings.set(id, { ...this.bindSource(id, source, dataset, original), original });
+      }
+      const renderedBefore = layers.getRenderedLayers();
+      const replaced = new Set(incumbents.filter(({ source }) => source).map(({ id }) => id));
+      const remainingLayers = layers._layers.filter((layer) => !replaced.has(layer.source));
+      for (const entry of prepared) assertRevision(entry.id, entry.source, entry.preparedRevision);
+      assertCurrent();
+
+      // No callbacks or awaits between the last freshness check and the complete install.
+      document._history.clear();
+      const selectionDiff = document._selection.clear();
+      for (const [id, binding] of bindings) {
+        document._sources.delete(id);
+        document._sources.set(id, binding.source);
+        this.installBinding(id, binding);
+        this._pendingSourceCommits.delete(id);
+        document._highlightManager.removeSource(id);
+      }
+      layers._layers = remainingLayers;
+      layers._defaultLayersDirty = true;
+      const adoptedCrs = established ? undefined : targetCrs;
+      if (adoptedCrs !== undefined) {
+        view._projection.setCRS(adoptedCrs);
+        view._viewport.setCRS(adoptedCrs);
+        document._crsEstablished = true;
+      }
+      committed = true;
+
+      for (const { binding } of incumbents) if (binding) this.detach(binding);
+      if (replaced.size) this.reportFailure(() => layers._filterResolver.clear());
+      for (const [id, { source }] of bindings) {
+        if (!live() || document._sources.get(id) !== source) continue;
+        this.reportFailure(() => this.deps.cache._invalidateShapeCachesForSources([id]));
+        this.reportFailure(() => this.deps.cache._featureQuery?.prebuildForRendering(id));
+      }
+      if (live()) this.reportFailure(() => this.deps.selection._fireSelectionChange(selectionDiff));
+      if (live()) this.reportFailure(() => this.deps.history._fireHistoryChange());
+      for (const id of replaced) {
+        if (live() && document._sources.get(id) === bindings.get(id)?.source)
+          this.deps.events.fire('rendercacheclear', { sourceId: id });
+      }
+      if (live())
+        this.reportFailure(() => {
+          const after = layers.getRenderedLayers();
+          if (!renderedLayersEqual(renderedBefore, after))
+            layers._fireLayerChange('effective', undefined, after);
+        });
+      if (live() && adoptedCrs !== undefined && view._projection.crs === adoptedCrs)
+        this.deps.events.fire('crschange');
+      for (const [id, { source }] of bindings) {
+        if (live() && document._sources.get(id) === source)
+          this.deps.events.fire('data', { sourceId: id, reason: 'load' });
+      }
+      if (live()) this.reportFailure(() => this.deps.signals.requestRender());
+      return resolvedIds;
+    } finally {
+      if (!committed)
+        for (const binding of bindings.values()) this.detach(binding, binding.original);
+      for (const id of ids)
+        if (this._pendingSourceCommits.get(id) === token) this._pendingSourceCommits.delete(id);
     }
   }
 
@@ -514,8 +818,7 @@ export class SourceServiceImpl {
     if (this._pendingSourceCommits.get(state.id) !== token) {
       throw sourceLoadError('source-load-cancelled', `Source load for "${state.id}" was cancelled`);
     }
-    const dataset = state.source.getDataset();
-    if (dataset !== state.dataset || (dataset.editVersion ?? 0) !== state.editVersion) {
+    if (!matchesDatasetRevision(state, state.source.getDataset())) {
       throw sourceLoadError(
         'source-plan-stale',
         `Source "${state.id}" changed after it was preflighted`,
@@ -535,8 +838,9 @@ export class SourceServiceImpl {
   ): void {
     if (this.deps.document._sources.get(id) !== source) return;
     this.deps.layers._defaultLayersDirty = true;
-    this.deps.cache._invalidateShapeCachesForSources([id]);
-    if (event.reason !== 'edit') this.deps.cache._featureQuery?.prebuildForRendering(id);
+    this.reportFailure(() => this.deps.cache._invalidateShapeCachesForSources([id]));
+    if (event.reason !== 'edit')
+      this.reportFailure(() => this.deps.cache._featureQuery?.prebuildForRendering(id));
     const renderedLayersAfter = this.deps.layers.getRenderedLayers();
     if (!renderedLayersEqual(renderedLayersBefore, renderedLayersAfter)) {
       this.deps.layers._fireLayerChange('effective', undefined, renderedLayersAfter);
@@ -562,37 +866,45 @@ export class SourceServiceImpl {
     source: MutableTopologySource,
     dataset: MapshaperDataset,
   ): Promise<MapshaperDataset | PreparedDatasetCommit> {
-    this._assertNormalizationCommit(id, source, this.deps.view._projection.crs);
-    if (this.deps.document._sources.get(id) !== source) {
-      throw new Error(`Source "${id}" is no longer registered`);
-    }
+    const targetCrs = this.deps.view._projection.crs;
+    this._assertNormalizationCommit(id, source, targetCrs);
+    const installed = datasetRevision(source.getDataset());
+    const incoming = datasetRevision(dataset);
+    const assertCurrent = () => {
+      this._assertNormalizationCommit(id, source, targetCrs);
+      if (
+        !matchesDatasetRevision(installed, source.getDataset()) ||
+        !matchesDatasetRevision(incoming, dataset)
+      )
+        throw new Error(`Source "${id}" changed during source normalization`);
+    };
     const sourceCrs = resolveDatasetCRSMetadata(dataset);
     if (!sourceCrs) {
       throw new Error(`Dataset for source "${id}" has no explicit CRS metadata`);
     }
 
-    const targetCrs = this.deps.view._projection.crs;
     const [resolvedSource, resolvedTarget] = await Promise.all([
       resolveProjectCrsDefinition(sourceCrs),
       resolveProjectCrsDefinition(targetCrs),
     ]);
-    this._assertNormalizationCommit(id, source, targetCrs);
-    if (resolvedSource.signature === resolvedTarget.signature) {
-      return {
-        dataset,
-        intendedMapCrs: targetCrs,
-        assertCommittable: () => this._assertNormalizationCommit(id, source, targetCrs),
-      };
+    assertCurrent();
+    let prepared = dataset;
+    if (resolvedSource.signature !== resolvedTarget.signature) {
+      const targetMetadata = normalizeProjectCrsMetadata(targetCrs) ?? targetCrs;
+      prepared = await source.prepareReprojectDataset(dataset, targetCrs, targetMetadata);
+      assertCurrent();
     }
-
-    const targetMetadata = normalizeProjectCrsMetadata(targetCrs) ?? targetCrs;
-    const projected = await source.prepareReprojectDataset(dataset, targetCrs, targetMetadata);
-    this._assertNormalizationCommit(id, source, targetCrs);
-    return {
-      dataset: projected,
+    const candidate = datasetRevision(prepared);
+    const commit: PreparedDatasetCommit = {
+      dataset: prepared,
       intendedMapCrs: targetCrs,
-      assertCommittable: () => this._assertNormalizationCommit(id, source, targetCrs),
+      assertCommittable: () => {
+        assertCurrent();
+        if (!matchesDatasetRevision(candidate, commit.dataset))
+          throw new Error(`Prepared dataset for source "${id}" changed before replacement`);
+      },
     };
+    return commit;
   }
 
   _assertNormalizationCommit(id: string, source: MutableTopologySource, crs: string): void {
@@ -618,17 +930,8 @@ export class SourceServiceImpl {
     if (!source) return;
     const renderedLayersBefore = this.deps.layers.getRenderedLayers();
 
-    const listener = this._sourceListeners.get(id);
-    if (listener) {
-      source.off('data', listener);
-      source.off('display', listener);
-    }
-    source.setDatasetNormalizer(null);
-    source.setManagedCRS(null);
-    this._sourceListeners.delete(id);
-    this.formatReleases.get(id)?.();
-    this.formatReleases.delete(id);
     this.deps.document._sources.delete(id);
+    this.releaseBinding(id, source);
 
     this.deps.layers._layers = this.deps.layers._layers.filter((layer) => layer.source !== id);
     this.deps.layers._filterResolver.clear();
@@ -655,19 +958,17 @@ export class SourceServiceImpl {
     return this.deps.document._sources.get(id);
   }
 
+  private releaseBinding(id: string, source: MutableTopologySource): void {
+    const listener = this._sourceListeners.get(id);
+    const releaseFormat = this.formatReleases.get(id);
+    this._sourceListeners.delete(id);
+    this.formatReleases.delete(id);
+    this.detach({ source, listener, releaseFormat });
+  }
+
   dispose(): void {
-    for (const [id, source] of this.deps.document._sources) {
-      const listener = this._sourceListeners.get(id);
-      if (listener) {
-        source.off('data', listener);
-        source.off('display', listener);
-      }
-      if (isMutableTopologySource(source)) {
-        source.setDatasetNormalizer(null);
-        source.setManagedCRS(null);
-      }
-    }
-    for (const release of this.formatReleases.values()) release();
+    for (const [id, source] of this.deps.document._sources) this.releaseBinding(id, source);
+    for (const release of this.formatReleases.values()) this.reportFailure(release);
     this.formatReleases.clear();
     this._sourceListeners.clear();
     this._pendingSourceCommits.clear();

@@ -52,7 +52,6 @@ function close(a: number, b: number, eps = 1e-9): boolean {
 describe('rotateMatrix', () => {
   it('rotates by 90 degrees around origin', () => {
     const m = rotateMatrix(Math.PI / 2, 0, 0);
-    // (1, 0) -> (0, 1)
     const x = 1,
       y = 0;
     expect(close(m.a * x + m.c * y + m.tx, 0)).toBe(true);
@@ -60,8 +59,7 @@ describe('rotateMatrix', () => {
   });
 
   it('rotates around a non-zero pivot', () => {
-    const m = rotateMatrix(Math.PI, 5, 5); // 180 deg around (5,5)
-    // (7, 5) -> (3, 5)
+    const m = rotateMatrix(Math.PI, 5, 5);
     const x = 7,
       y = 5;
     expect(close(m.a * x + m.c * y + m.tx, 3)).toBe(true);
@@ -72,7 +70,6 @@ describe('rotateMatrix', () => {
 describe('scaleMatrix', () => {
   it('scales by 2 around origin (5,5)', () => {
     const m = scaleMatrix(2, 2, 5, 5);
-    // (7, 7) -> (9, 9); origin (5,5) -> (5,5)
     const x = 7,
       y = 7;
     expect(m.a * x + m.c * y + m.tx).toBe(9);
@@ -88,7 +85,6 @@ describe('scaleMatrix', () => {
     const m = scaleMatrix(2, 0.5, 0, 0);
     expect(m.a).toBe(2);
     expect(m.d).toBe(0.5);
-    // (10, 10) -> (20, 5)
     expect(m.a * 10 + m.c * 10 + m.tx).toBe(20);
     expect(m.b * 10 + m.d * 10 + m.ty).toBe(5);
   });
@@ -98,7 +94,6 @@ describe('invertMatrix', () => {
   it('round-trips a translate', () => {
     const m: AffineMatrix = { a: 1, b: 0, c: 0, d: 1, tx: 10, ty: -3 };
     const inv = invertMatrix(m);
-    // m then inv should be identity
     const x = 4,
       y = 7;
     const mx = m.a * x + m.c * y + m.tx;
@@ -156,7 +151,6 @@ describe('FeatureAffineCommand', () => {
       pointFeatures: [],
     });
     cmd.do();
-    // (1, 0) -> (0, 1); (0, 1) -> (-1, 0)
     expect(close(xx[0], 0)).toBe(true);
     expect(close(yy[0], 1)).toBe(true);
     expect(close(xx[1], -1)).toBe(true);

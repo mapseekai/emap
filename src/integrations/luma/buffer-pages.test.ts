@@ -48,8 +48,6 @@ describe('direct first-upload geometry pages', () => {
     const slices = Array.from({ length: 60 }, (_, i) => pool.allocate(g, 'owner' + i));
     expect(pool.slackBytes).toBeLessThanOrEqual(PAGE_SLACK_RESERVE);
     expect(g.indices).toEqual(source);
-    // At the reserve cap exact-size allocations are intentional. Release other
-    // owners before asserting that this next pair has room to share a page.
     for (const slice of slices.slice(1)) pool.release(slice);
     const stroke: GeometryBuffer = {
       kind: 'path',

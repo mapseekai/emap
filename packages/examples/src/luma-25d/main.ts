@@ -353,7 +353,6 @@ async function loadVector(file: File): Promise<void> {
   await runLoad(async (signal) => {
     const started = performance.now(),
       keep = el<HTMLInputElement>('keep').checked;
-    // Match the benchmark's replacement ownership: do not retain two large datasets.
     if (!keep) clearSources();
     else {
       clearVector();
@@ -621,7 +620,6 @@ function dispose(): void {
   bitmap.width = bitmap.height = 0;
 }
 window.addEventListener('pagehide', dispose, { once: true });
-// Diagnostics for browser regression tests and interactive inspection, not the production Emap API.
 Object.assign(window, {
   luma25d: {
     get labelStats() {

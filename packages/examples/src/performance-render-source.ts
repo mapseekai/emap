@@ -3,7 +3,6 @@ import type { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
 import type { LumaPainter } from '../../../src/integrations/luma/painter';
 import { registerPerformanceSource, type ExampleRenderMetrics } from './performance-monitor';
 
-/** Read existing counters at UI sampling frequency, without timing or wrapping GPU calls. */
 export function gpuMetrics(gpu: GpuRenderer): ExampleRenderMetrics {
   const stats = gpu.stats,
     text = gpu.textStats;
@@ -24,7 +23,6 @@ export function gpuMetrics(gpu: GpuRenderer): ExampleRenderMetrics {
   };
 }
 
-/** Internal diagnostics stay in examples; no published renderer contract is widened. */
 export function monitorExampleMap(map: Emap, root: Document): void {
   const unregister = registerPerformanceSource(() => {
     const backend = map.getRenderer();

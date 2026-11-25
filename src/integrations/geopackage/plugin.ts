@@ -1,5 +1,6 @@
 import type { Plugin } from 'cordis';
 import type { DatasetFormatPlugin } from '../../runtime/services/formats';
+import { createAbortScope } from '../../shared/abort-scope';
 import { importGeoPackage } from './import';
 import { importGeoPackageInWorker } from './worker';
 import type { GeoPackagePluginOptions } from './types';
@@ -12,22 +13,22 @@ export function geoPackagePlugin(options: GeoPackagePluginOptions = {}): Plugin.
     apply(ctx) {
       const controller = new AbortController();
       ctx.effect(function* () {
-        yield () => controller.abort(new DOMException('GeoPackage plugin unloaded', 'AbortError'));
-        const externalAbort = () => controller.abort(options.signal?.reason);
-        if (options.signal?.aborted) externalAbort();
-        else if (options.signal) {
-          options.signal.addEventListener('abort', externalAbort, { once: true });
-          yield () => options.signal!.removeEventListener('abort', externalAbort);
-        }
+        const scope = createAbortScope([controller.signal, options.signal]);
+        yield () => {
+          controller.abort(new DOMException('GeoPackage plugin unloaded', 'AbortError'));
+          scope.dispose();
+        };
         const codec: DatasetFormatPlugin = {
           name: 'geopackage',
           extensions: ['gpkg'],
           exportFormats: {},
           async importBinary(content, filename) {
-            const config = { ...options, signal: controller.signal };
+            scope.signal.throwIfAborted();
+            const config = { ...options, signal: scope.signal };
             const dataset = options.workerUrl
               ? await importGeoPackageInWorker(content, { ...config, workerUrl: options.workerUrl })
               : await importGeoPackage(content, config);
+            scope.signal.throwIfAborted();
             dataset.info.input_files = [filename];
             return dataset;
           },

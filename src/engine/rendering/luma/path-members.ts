@@ -1,7 +1,6 @@
 import { absArcId } from '../../../shared/types/mapshaper-types';
 import type { PathDrawRange } from '../../../integrations/luma/types';
 
-/** Slice ownership metadata with the same instance offsets as a GPU mesh split. */
 export function slicePathMembers(ranges: Uint32Array, first: number, count: number): Uint32Array {
   const result: number[] = [],
     end = first + count;
@@ -14,8 +13,6 @@ export function slicePathMembers(ranges: Uint32Array, first: number, count: numb
   return Uint32Array.from(result);
 }
 
-/** Select only boundaries owned by a presented polygon. Never return null (all)
- * when a selection is empty; viewport clipping intersects, rather than widens it. */
 export function selectPathMembers(
   ranges: Uint32Array,
   members: Int32Array,
@@ -32,9 +29,6 @@ export function selectPathMembers(
     const first = ranges[i + 1],
       count = ranges[i + 2],
       previous = owned.at(-1);
-    // Every valid instance has an owner. Gaps between consecutive ownership rows
-    // are only the raw ABI's degenerate neighbor padding, safe in the same draw.
-    // Without this merge, a full outline would issue one draw for every source arc.
     if (consecutive && previous) previous.count = first + count - previous.firstInstance;
     else owned.push({ firstInstance: first, count });
     consecutive = true;

@@ -42,9 +42,6 @@ export function pagePayloadBytes(g: GeometryBuffer): number {
     (g.kind === 'fill' ? Math.ceil((g.indices?.byteLength ?? 0) / 12) * 12 : 0)
   );
 }
-/** Direct first-upload pages, never a second copy of already resident geometry.
- * Slices preserve draw order and retired slots are reused; empty pages are destroyed immediately.
- * Fragmented slack is accounted separately, not hidden as live source geometry. */
 export class GeometryBufferPages {
   private open = new Map<string, GeometryPage>();
   private pages = new Set<GeometryPage>();
@@ -67,7 +64,6 @@ export class GeometryBufferPages {
     const key = group + ':' + g.kind + ':' + !!g.compactStroke + ':' + !!g.compactStrokeXY;
     let page = this.open.get(key),
       slot: PageSlot | undefined;
-    // Reuse retired storage without copying any still-resident slice.
     for (const candidate of this.groups.get(key) ?? []) {
       const at = candidate.free.findIndex(
         (s) => s.vertexCapacity >= vertexBytes && s.indexCapacity >= indexBytes,
@@ -100,8 +96,6 @@ export class GeometryBufferPages {
         page.vertexEnd + vertexBytes > page.vertexCapacity ||
         page.indexEnd + indexBytes > page.indexCapacity)
     ) {
-      // Scale the two capacities together: a fixed 2:1 vertex/index ratio leaves
-      // permanently stranded index tails for simple buildings and defeats pooling.
       const available = bytes + Math.max(0, PAGE_SLACK_RESERVE - this.slackBytes);
       let copies = Math.max(1, Math.floor(Math.min(512 * 1024, available) / bytes));
       if (g.indices) copies = Math.max(1, Math.min(copies, Math.floor((65535 * 16) / vertexBytes)));
@@ -171,8 +165,6 @@ export class GeometryBufferPages {
       else if (recycled) this.returnSlot(page, slot);
       throw error;
     }
-    // Commit a split only after both writes succeed. A failed upload restores
-    // the entire free interval, never an overlapping partial tail.
     if (recycled && (slot.vertexCapacity > vertexBytes || slot.indexCapacity > indexBytes)) {
       this.returnSlot(page, {
         vertexStart: slot.vertexStart + vertexBytes,
@@ -209,8 +201,6 @@ export class GeometryBufferPages {
     if (!page.refs) this.destroyPage(page);
   }
   private returnSlot(page: GeometryPage, slot: PageSlot): void {
-    // Both streams must be adjacent: a live vertex/index interval must never
-    // be crossed when independently sized fill slices share a page.
     const free = page.free;
     let low = 0,
       high = free.length;

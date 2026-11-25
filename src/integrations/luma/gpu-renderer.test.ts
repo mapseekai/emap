@@ -1,3 +1,4 @@
+import { Buffer } from '@luma.gl/core';
 import type { GeometryBuffer } from './types';
 import { describe, expect, it, vi } from 'vitest';
 import { GpuRenderer } from './gpu-renderer';
@@ -126,7 +127,6 @@ describe('GPU allocation failure cleanup', () => {
       .mockImplementationOnce(() => {
         throw new Error('out of memory');
       });
-    // Exercise resource bookkeeping without constructing a DOM/WebGL device.
     const renderer: GpuRenderer = Object.assign(Object.create(GpuRenderer.prototype), {
       device: { createBuffer },
       meshes: new Set(),
@@ -685,7 +685,6 @@ function indexFixture(backend: 'webgl' | 'webgpu') {
     setBindings: vi.fn(),
     setVertexArray: vi.fn(),
   };
-  // Only the allocation/draw ABI is mocked. Browser tests cover actual luma adapters.
   const gpu = Object.create(GpuRenderer.prototype) as GpuRenderer;
   Object.assign(gpu, {
     device,
@@ -878,6 +877,98 @@ it('a retired mesh never suppresses other resident commands in the same ordered 
   expect(pass.draw).toHaveBeenCalledOnce();
   gpu.destroyMesh(live);
   expect(gpu.stats.liveBufferBytes).toBe(0);
+});
+
+it('counts only submitted draws when a WebGPU bundle recording fails and is retried', async () => {
+  const { StatsManager } = await import(
+    new URL('./utils/stats-manager.js', import.meta.resolve('@luma.gl/core')).href
+  );
+  const { gpu, pass } = indexFixture('webgpu');
+  const bundle = {};
+  const encoder = {
+    setPipeline: vi.fn(),
+    setBindGroup: vi.fn(),
+    drawIndexed: vi.fn(),
+    finish: vi
+      .fn(() => bundle)
+      .mockImplementationOnce(() => {
+        throw new Error('bundle recording failed');
+      }),
+  };
+  const createRenderBundleEncoder = vi.fn(() => encoder);
+  const popErrorScope = vi.fn(async () => null);
+  const executeBundles = vi.fn();
+  Object.assign(pass, { executeBundles });
+  Object.assign(Reflect.get(gpu, 'device'), {
+    preferredColorFormat: 'bgra8unorm',
+    userData: {},
+    statsManager: new StatsManager(),
+    handle: {
+      pushErrorScope: vi.fn(),
+      popErrorScope,
+      createRenderBundleEncoder,
+      createBindGroup: vi.fn(() => ({})),
+    },
+  });
+  const uniform = Object.assign(Object.create(Buffer.prototype), { handle: {} });
+  const vao = {
+    bindBeforeRender: vi.fn(),
+    unbindAfterRender: vi.fn(),
+    destroy: vi.fn(),
+  };
+  Object.assign(gpu, {
+    renderBundlesEnabled: true,
+    commandPlansEnabled: true,
+    bundleCounters: { recordings: 0, replays: 0, drawsReplayed: 0, recordingMs: 0 },
+    report: vi.fn(),
+    pipelines: new Map([
+      [
+        'fill',
+        {
+          pipeline: {
+            shaderLayout: { bindings: [{ name: 'emapUniforms', type: 'uniform' }] },
+            handle: { getBindGroupLayout: vi.fn(() => ({})) },
+          },
+        },
+      ],
+    ]),
+    style: () => ({ bindings: { emapUniforms: uniform } }),
+    vertexArray: () => vao,
+  });
+  const g: GeometryBuffer = {
+    kind: 'fill',
+    vertices: new Float32Array(12),
+    indices: Uint16Array.of(0, 1, 2),
+    count: 3,
+  };
+  const draws = Array.from({ length: 8 }, () => ({ mesh: gpu.createMesh(g)! }));
+  const paint = { color: [1, 0, 0, 1] as [number, number, number, number] };
+  gpu.drawMeshSequence(draws, paint);
+  expect(pass.draw).toHaveBeenCalledTimes(8);
+  const cache = Reflect.get(gpu, 'commandCache');
+  const nextFrame = () => {
+    cache.end();
+    cache.begin();
+  };
+  nextFrame();
+  expect(() => gpu.drawMeshSequence(draws, paint)).toThrow('bundle recording failed');
+  expect(executeBundles).not.toHaveBeenCalled();
+  expect(gpu.stats.drawCalls).toBe(8);
+  expect(gpu.stats.fillFrameSubmitted).toBe(8);
+  gpu.drawMesh(draws[0].mesh, paint);
+  expect(pass.draw).toHaveBeenCalledTimes(9);
+  nextFrame();
+  gpu.drawMeshSequence(draws, paint);
+  nextFrame();
+  gpu.drawMeshSequence(draws, paint);
+  expect(createRenderBundleEncoder).toHaveBeenCalledTimes(2);
+  expect(popErrorScope).toHaveBeenCalledTimes(2);
+  expect(encoder.drawIndexed).toHaveBeenCalledTimes(16);
+  expect(executeBundles).toHaveBeenCalledTimes(2);
+  expect(gpu.stats.drawCalls).toBe(25);
+  expect(gpu.stats.fillFrameSubmitted).toBe(25);
+  expect(gpu.commandStats).toMatchObject({ recordings: 1, replays: 1, drawsReplayed: 8 });
+  for (const { mesh } of draws) gpu.destroyMesh(mesh);
 });
 
 it('physical page ordering is restricted to opaque solid MSAA path scopes', () => {

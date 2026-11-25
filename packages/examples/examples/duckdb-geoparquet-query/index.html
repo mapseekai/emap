@@ -165,7 +165,6 @@ async function getGeoParquetQuerySource(runtime) {
         return geoParquetQuerySource;
     if (!geoParquetBytes)
         throw new Error("请先上传 GeoParquet 文件。");
-    // 保留 bytes：direct 入口 queryGeoParquetWithDuckDb 每次都要原始数据
     geoParquetQuerySource = await createDuckDbGeoParquetQuerySource(geoParquetBytes, runtime);
     return geoParquetQuerySource;
 }

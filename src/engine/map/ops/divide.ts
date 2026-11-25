@@ -1,8 +1,3 @@
-// divideLayer — cut a polyline `target` layer at the boundaries of a
-// polygon `divider` layer in the same source via mapshaper's `-divide`.
-// Each resulting line segment inherits the underlying polygon's
-// attributes (subset by `fields` when supplied).
-
 import { resolveLayerInList } from '../layer-registry';
 import { Err } from '../op-result';
 import type { DivideOptions } from '../types';

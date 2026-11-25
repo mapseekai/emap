@@ -10,17 +10,12 @@ import {
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../errors';
 
-/** Distance operations must not infer a display CRS for unreferenced coordinates. */
 export function assertProjectedCrs(datasets: readonly MapshaperDataset[], message: string): void {
   if (datasets.some((dataset) => !resolveDatasetCRSMetadata(dataset) || isGeographicCrs(dataset))) {
     throw new DuckDbOperationError('validation', message, { field: 'crs' });
   }
 }
 
-/**
- * Return `secondary` in the primary input's CRS without mutating either caller-owned dataset.
- * Equal CRS inputs keep the original reference; mismatched inputs project a working copy.
- */
 export async function alignSecondaryDatasetCrs(
   primary: MapshaperDataset,
   secondary: MapshaperDataset,
@@ -47,7 +42,6 @@ export async function alignSecondaryDatasetCrs(
   return projectedDataset;
 }
 
-/** Write the primary input's explicit CRS onto a DuckDB result without changing coordinates. */
 export function inheritPrimaryDatasetCrs(
   result: MapshaperDataset,
   primary: MapshaperDataset,

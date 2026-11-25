@@ -137,7 +137,6 @@ describe('PointLod', () => {
     layer.shapes![0] = [[99, 99]];
     cache.clear(spec.id);
     expect(query()!.featureIds).toContain(1);
-    // The unrelated cache remains unchanged until that source is removed.
     expect(cache.query(other, layer, dataset, null, new AffineTransform(), bounds)).toEqual(second);
     cache.clearSource('other-source');
     expect(
@@ -294,8 +293,6 @@ describe('bounded LOD fallback and painted crops', () => {
         bounds,
         { width: 128, height: 128, getCandidates: () => ids, painting: true },
       );
-      // Still dense at these scales: only show original representatives, at the
-      // requested screen spacing, even once the local feature count is small.
       expect(selection).not.toBeNull();
       const row = [...selection!.featureIds].filter((id) => id < 400);
       expect((row[1] - row[0]) * scale).toBeLessThanOrEqual(8);
@@ -346,7 +343,6 @@ describe('bounded LOD fallback and painted crops', () => {
     const result = cache.query(spec, layer, dataset, null, transform, bounds, view)!;
     expect(result.featureIds.length).toBeGreaterThan(4);
     expect(result.featureIds.length).toBeLessThanOrEqual(32);
-    // A pointer rectangle must use the same full-view representatives.
     const tiny = [0, 0, 0.1, 0.1];
     const picked = cache.query(spec, layer, dataset, null, transform, tiny, view)!;
     expect([...picked.featureIds]).toEqual(
@@ -362,7 +358,6 @@ describe('bounded LOD fallback and painted crops', () => {
         },
       });
     expect(cache.query(spec, layer, dataset, null, transform, bounds, view)).toEqual(result);
-    // Small pans inside the cached overscan must not scan hidden coordinates.
     expect(() =>
       cache.query(spec, layer, dataset, null, transform, [0.01, 0, 0.51, 0.5], {
         ...view,
@@ -399,7 +394,6 @@ describe('bounded LOD fallback and painted crops', () => {
     expect(query()).toBe(result);
     mask[1] = 0;
     dataset.attributeVersion!++;
-    // Both surviving components occupy separate cells, so full detail is safe.
     expect(query()).toBeNull();
   });
 

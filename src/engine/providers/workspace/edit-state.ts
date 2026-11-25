@@ -9,18 +9,9 @@ interface Dependencies {
   signals: RenderSignals;
 }
 
-/** editState implementation, wired through explicit service dependencies. */
 export class EditStateServiceImpl {
   _editState: EditStateStore = new EditStateStore((change) => {
     if (change.modeChanged) {
-      // Wholesale-disable pan only for modal editors that need full pointer
-      // ownership (`vertex`, `draw`, `split`) — their handlers don't claim `'exclusive'`
-      // on `'down'`, so they rely on this gate to keep `dragPan` from
-      // intercepting. `'transform'` is different: `transformFeature` returns
-      // `'exclusive'` on `'down'` when (and only when) the hit is an already-
-      // selected feature; for every other point the arbiter falls through to
-      // `dragPan` and pan should still work.
-
       this.deps.events.fire('editmodechange', { mode: change.current.mode });
     }
     if (change.modeChanged) this.deps.signals.requestRender();

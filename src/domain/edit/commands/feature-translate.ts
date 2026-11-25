@@ -68,12 +68,10 @@ export class FeatureTranslateCommand implements EditCommand {
     if (!(prev instanceof FeatureTranslateCommand)) return false;
     if (prev.opts.source !== this.opts.source) return false;
     if (Date.now() - prev._mergeAt > MERGE_WINDOW_MS) return false;
-    // Same set of arc ids (path features)?
     const a = prev.opts.arcIds;
     const b = this.opts.arcIds;
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    // Same set of point features (compared by layer reference + featureId)?
     const pa = prev.opts.pointFeatures;
     const pb = this.opts.pointFeatures;
     if (pa.length !== pb.length) return false;
@@ -86,7 +84,6 @@ export class FeatureTranslateCommand implements EditCommand {
 
   merge(next: EditCommand): void {
     if (!(next instanceof FeatureTranslateCommand)) return;
-    // Accumulate offsets — undo subtracts the cumulative; redo re-adds it.
     this.opts.dx += next.opts.dx;
     this.opts.dy += next.opts.dy;
     this._mergeAt = Date.now();

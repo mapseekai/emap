@@ -4,7 +4,6 @@ import type { TopologySource } from '../../source/source';
 import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 
 function makeArcs(xx: number[], yy: number[], nn: number[]) {
-  // Build the ii (start index) array from nn
   const ii: number[] = [];
   let acc = 0;
   for (const n of nn) {
@@ -51,7 +50,6 @@ function makeSource(): TopologySource & {
 
 describe('FeatureTranslateCommand', () => {
   it('do() offsets every vertex of the listed arcs', () => {
-    // Two arcs: arc 0 has 2 verts at (0,0)-(1,1); arc 1 has 3 verts at (10,10)-(11,11)-(12,12)
     const { arcs, xx, yy } = makeArcs([0, 1, 10, 11, 12], [0, 1, 10, 11, 12], [2, 3]);
     const source = makeSource();
     const cmd = new FeatureTranslateCommand({
@@ -63,10 +61,8 @@ describe('FeatureTranslateCommand', () => {
       pointFeatures: [],
     });
     cmd.do();
-    // Arc 0 untouched
     expect(xx[0]).toBe(0);
     expect(xx[1]).toBe(1);
-    // Arc 1 offset by (100, 200)
     expect(xx[2]).toBe(110);
     expect(xx[3]).toBe(111);
     expect(xx[4]).toBe(112);
@@ -107,7 +103,6 @@ describe('FeatureTranslateCommand', () => {
     expect(source.markDisplayArcsDirty).toHaveBeenCalledTimes(1);
     cmd.undo();
     expect(source.markDisplayArcsDirty).toHaveBeenCalledTimes(2);
-    // Eager refresh path is no longer used by per-step edits.
     expect(source.refreshDisplayArcs).not.toHaveBeenCalled();
   });
 
@@ -233,11 +228,10 @@ describe('FeatureTranslateCommand', () => {
       });
       a.do();
       b.do();
-      expect(xx[0]).toBe(7); // 0 + 2 + 5
-      expect(yy[0]).toBe(10); // 0 + 3 + 7
+      expect(xx[0]).toBe(7);
+      expect(yy[0]).toBe(10);
       expect(b.mergeable(a)).toBe(true);
       a.merge(b);
-      // After merge, undoing `a` reverses BOTH: xx[0] = 7 - 7 = 0
       a.undo();
       expect(xx[0]).toBe(0);
       expect(yy[0]).toBe(0);

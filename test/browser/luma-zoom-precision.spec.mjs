@@ -34,8 +34,6 @@ for (const backend of ['webgl', 'webgpu']) {
   });
 }
 
-// The real editor must use the same projection as its CPU hit-testing and its
-// filtered background, including when the backdrop bitmap is reused.
 for (const backend of ['webgl', 'webgpu']) for (const dpr of [1.25, 2]) {
   test(`${backend} DPR ${dpr}: LUCC handles, filtered background and cached editing align at deep zoom`, async ({ browser }, info) => {
     test.skip(!directory, 'Requires the authorized complete LUCC file.'); test.setTimeout(240000);
@@ -76,8 +74,6 @@ for (const backend of ['webgl', 'webgpu']) for (const dpr of [1.25, 2]) {
           const captures = await page.evaluate(() => window.lumaEditor.presentation.backdrop.captures);
           await page.evaluate(async ({ target, scale }) => {
             const e = window.lumaEditor, s = e.session, original = s.selectionBounds, b = original.call(s), r = document.querySelector('#stage').getBoundingClientRect();
-            // Invoke the actual fit/view path with a tiny extent around a real vertex;
-            // no source coordinate is synthesized or altered to build this view.
             const cx = target.position[0] - 63.25 / scale, cy = target.position[1] - 47.75 / scale;
             b.xmin = cx - r.width / (2 * scale); b.xmax = cx + r.width / (2 * scale);
             b.ymin = cy - r.height / (2 * scale); b.ymax = cy + r.height / (2 * scale);
@@ -93,7 +89,6 @@ for (const backend of ['webgl', 'webgpu']) for (const dpr of [1.25, 2]) {
           }
         }
       }
-      // Use the CPU hit position, not the observed GPU centroid, for a real drag.
       const before = await page.evaluate(() => ({ version: window.lumaEditor.session.dataset.editVersion ?? 0, data: window.lumaEditor.session.exportSelected() }));
       const hit = await measure(true), box = await page.locator('#stage').boundingBox();
       await page.mouse.move(box.x + hit.expected[0], box.y + hit.expected[1]); await page.mouse.down();

@@ -14,7 +14,6 @@ function orientation(ax: number, ay: number, bx: number, by: number, x: number, 
   const p = (bx - ax) * (y - ay),
     q = (by - ay) * (x - ax);
   const d = p - q;
-  // Ambiguous near-collinearity takes the general tessellator, never an unsafe fast path.
   return Math.abs(d) <= (Math.abs(p) + Math.abs(q)) * Number.EPSILON * 16 ? 0 : Math.sign(d);
 }
 function intersects(a: Edge, b: Edge): boolean {
@@ -82,8 +81,6 @@ export function intersectingContours(contours: readonly Contour[]): boolean {
   return false;
 }
 
-/** Display-only even-odd triangulation. Intersection vertices belong to the mesh,
- * never to the source topology. Translate before GLU to retain small local details. */
 export function tessellateEvenOdd(contours: readonly Contour[]): {
   positions: [number, number][];
   indices: number[];
@@ -98,7 +95,7 @@ export function tessellateEvenOdd(contours: readonly Contour[]): {
   let error: Error | undefined;
   tess.gluTessNormal(0, 0, 1);
   tess.gluTessProperty(gluEnum.GLU_TESS_WINDING_RULE, windingRule.GLU_TESS_WINDING_ODD);
-  tess.gluTessCallback(gluEnum.GLU_TESS_EDGE_FLAG, () => {}); // Emit triangles, not fans/strips.
+  tess.gluTessCallback(gluEnum.GLU_TESS_EDGE_FLAG, () => {});
   tess.gluTessCallback(gluEnum.GLU_TESS_BEGIN, (type: number) => {
     if (type !== primitiveType.GL_TRIANGLES)
       error = new Error('Unexpected polygon tessellation primitive');

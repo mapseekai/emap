@@ -41,7 +41,6 @@ const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map'
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-// 在地图容器上绑定快捷键,无需先点击按钮就能 Ctrl+Z
 map.bindHistoryShortcuts();
 document.getElementById('map').focus();
 map.on('historychange', (e) => {
@@ -63,7 +62,6 @@ fileInput.addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);

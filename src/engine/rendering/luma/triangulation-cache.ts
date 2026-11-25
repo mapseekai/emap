@@ -36,7 +36,6 @@ function inside(x: number, y: number, t: Triangle): boolean {
     c = orientation(t[4], t[5], t[0], t[1], x, y);
   return a !== 0 && a === b && a === c;
 }
-/** Positive-area overlap, not shared edges/vertices of adjacent triangles. */
 function overlaps(a: Triangle, b: Triangle): boolean {
   for (let i = 0; i < 3; i++) {
     if (inside(a[i * 2], a[i * 2 + 1], b) || inside(b[i * 2], b[i * 2 + 1], a)) return true;
@@ -50,18 +49,12 @@ function overlaps(a: Triangle, b: Triangle): boolean {
       if (p * q < 0 && r * s < 0) return true;
     }
   }
-  // Also detect coincident or contained triangles with vertices on shared boundaries.
   return (
     inside((a[0] + a[2] + a[4]) / 3, (a[1] + a[3] + a[5]) / 3, b) ||
     inside((b[0] + b[2] + b[4]) / 3, (b[1] + b[3] + b[5]) / 3, a)
   );
 }
 
-/** Reuse connectivity only when the moved triangles still form a valid mesh.
- * Orientation alone is insufficient around holes: test their new footprint against
- * every potentially overlapping unchanged triangle and against other moved triangles.
- * Ignored collinear vertices, topology/size changes and ambiguous degeneracy retriangulate.
- */
 function canReuse(entry: Entry, next: Coordinates, changed: Set<number>): boolean {
   if (!changed.size) return true;
   if (changed.size > 64 || !entry.indices.length) return false;
@@ -97,7 +90,6 @@ function canReuse(entry: Entry, next: Coordinates, changed: Set<number>): boolea
       after = orientation(...now);
     if (!before || before !== after) return false;
   }
-  // Temporary index: bounded by the cached index count, not retained after editing.
   const spatial = new Flatbush(indices.length / 3);
   for (let id = 0; id < indices.length / 3; id++) {
     const t = triangle(entry.coordinates, indices, id);
@@ -130,10 +122,6 @@ function canReuse(entry: Entry, next: Coordinates, changed: Set<number>): boolea
   return true;
 }
 
-/** Worker-owned bounded cache. The caller copies indices into its transfer packet,
- * so transferring a display mesh never detaches the cached triangulation.
- * This changes no source coordinates and never approximates polygon boundaries.
- */
 export class TriangulationCache {
   private entries = new Map<string, Entry>();
   readonly stats = {

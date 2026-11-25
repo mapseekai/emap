@@ -77,7 +77,7 @@ describe('Emap handler registry (Phase 1)', () => {
     );
     window.dispatchEvent(new PointerEvent('pointerup', { clientX: 160, clientY: 100, button: 0 }));
     const after = map.getCenter();
-    expect(after[0]).not.toBe(before[0]); // longitude changed → pan happened
+    expect(after[0]).not.toBe(before[0]);
   });
   it('exposes disabled-by-default selection handlers', async () => {
     const map = await createBrowserTestMap({ container: container() });
@@ -130,8 +130,6 @@ describe('Emap handler registry (Phase 1)', () => {
     const hit = { source: 's', layer: 'l', id: 1 };
     (map as any).queryFeatures = vi.fn(() => [hit]);
     (map as any).isSelected = vi.fn(() => true);
-    // The hover hit test short-circuits when nothing is selected, so the
-    // selection must be non-empty for the cursor to flip to 'move'.
     map.select([hit]);
     window.dispatchEvent(new PointerEvent('pointermove', { clientX: 50, clientY: 50, button: 0 }));
     expect(canvas.style.cursor).toBe('move');
@@ -184,12 +182,10 @@ describe('Emap handler registry (Phase 1)', () => {
     };
     const cb = vi.fn();
     map.once('feature:click', cb);
-    // First click fires cb
     canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: 10, clientY: 10, button: 0 }));
     canvas.dispatchEvent(new PointerEvent('pointerup', { clientX: 10, clientY: 10, button: 0 }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 10, clientY: 10 }));
     expect(cb).toHaveBeenCalledTimes(1);
-    // Second click — cb must NOT fire again
     canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: 10, clientY: 10, button: 0 }));
     canvas.dispatchEvent(new PointerEvent('pointerup', { clientX: 10, clientY: 10, button: 0 }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 10, clientY: 10 }));
@@ -217,9 +213,7 @@ describe('Emap handler registry (Phase 1)', () => {
     const cb = vi.fn();
     map.once('feature:click', cb);
     map.off('feature:click', cb);
-    // Sink should be re-synced to null (no listeners remain)
     expect((map as any)._handlers._pointerSink).toBeNull();
-    // Click should not invoke cb
     canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: 10, clientY: 10, button: 0 }));
     canvas.dispatchEvent(new PointerEvent('pointerup', { clientX: 10, clientY: 10, button: 0 }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 10, clientY: 10 }));
@@ -227,20 +221,14 @@ describe('Emap handler registry (Phase 1)', () => {
   });
   it('typed 2-arg feature on/off compile smoke (Bug 2 fix)', async () => {
     const map = await createBrowserTestMap({ container: container() });
-    // This must compile: proves the typed 2-arg overload exists for feature events.
     const cb = (e: import('../../../src/engine/core/feature-event-dispatcher').FeatureEvent) => {
       void e.ref;
     };
     map.on('feature:hover', cb);
     map.off('feature:hover', cb);
-    // No runtime assertion needed — the test passing without tsc errors proves the fix.
   });
   it('typed mousemove inline-arrow inference compile smoke (overload precedence)', async () => {
     const map = await createBrowserTestMap({ container: container() });
-    // Inline arrow with NO annotation must infer PointerMoveEvent — proves
-    // the 'mousemove' literal overload precedes the generic on<T>. If the
-    // generic shadowed it, `e` would be Record<string,unknown> and the
-    // tuple assignment below would not type-check.
     map.on('mousemove', (e) => {
       const c: [number, number] = e.mapCoord;
       const p: {
@@ -259,7 +247,6 @@ describe('Emap handler registry (Phase 1)', () => {
     map.off('mousemove', cb);
     map.once('mousemove', cb);
     map.off('mousemove', cb);
-    // Passing without tsc errors proves the typed overload wins for 'mousemove'.
   });
   it('non-feature map.on still works (super delegation unaffected)', async () => {
     const map = await createBrowserTestMap({ container: container() });
@@ -454,20 +441,18 @@ describe('Emap handler registry (Phase 1)', () => {
   it('enabling vertexEdit cross-deactivates an active transformFeature', async () => {
     const map = await createBrowserTestMap({ container: container() });
     map.transformFeature.enable();
-    map.vertexEdit.enable(); // setEditMode('vertex') → editmodechange
+    map.vertexEdit.enable();
     expect(map.transformFeature.isEnabled()).toBe(false);
     expect(map.getEditMode()).toBe('vertex');
   });
   it('transformFeature ↔ drawFeature cross-deactivate each other', async () => {
     const map = await createBrowserTestMap({ container: container() });
     map.drawFeature.setOptions({ source: 's', type: 'polygon' });
-    // drawFeature active → enabling transformFeature deactivates it.
     map.drawFeature.enable();
-    map.transformFeature.enable(); // setEditMode('transform') → editmodechange
+    map.transformFeature.enable();
     expect(map.drawFeature.isEnabled()).toBe(false);
     expect(map.getEditMode()).toBe('transform');
-    // transformFeature active → enabling drawFeature deactivates it.
-    map.drawFeature.enable(); // setEditMode('draw') → editmodechange
+    map.drawFeature.enable();
     expect(map.transformFeature.isEnabled()).toBe(false);
     expect(map.getEditMode()).toBe('draw');
   });
@@ -478,7 +463,6 @@ describe('Emap handler registry (Phase 1)', () => {
     const cb = vi.fn();
     map.on('mousemove', cb);
     expect(typeof mgr._pointerSink).toBe('function');
-    // Drive a normalized move through the sink:
     mgr._pointerSink({
       kind: 'move',
       point: { x: 20, y: 30 },
@@ -499,15 +483,15 @@ describe('Emap handler registry (Phase 1)', () => {
     const mgr = (map as any)._handlers;
     const fcb = vi.fn();
     const pcb = vi.fn();
-    expect(mgr._pointerSink).toBeNull(); // neither
+    expect(mgr._pointerSink).toBeNull();
     map.on('feature:hover', {}, fcb);
-    expect(typeof mgr._pointerSink).toBe('function'); // feature-only
+    expect(typeof mgr._pointerSink).toBe('function');
     map.on('mousemove', pcb);
-    expect(typeof mgr._pointerSink).toBe('function'); // both
+    expect(typeof mgr._pointerSink).toBe('function');
     map.off('feature:hover', fcb);
-    expect(typeof mgr._pointerSink).toBe('function'); // pointer-only
+    expect(typeof mgr._pointerSink).toBe('function');
     map.off('mousemove', pcb);
-    expect(mgr._pointerSink).toBeNull(); // neither
+    expect(mgr._pointerSink).toBeNull();
   });
   it('combined sink fans out: one move reaches BOTH feature hover and mousemove', async () => {
     const map = await createBrowserTestMap({ container: container() });

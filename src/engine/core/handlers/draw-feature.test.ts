@@ -1,7 +1,7 @@
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { DrawFeatureHandler, projectPointOnSegment } from './draw-feature';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import { TopologySource } from '../../../domain/source/topology-source';
 
@@ -213,7 +213,6 @@ describe('DrawFeatureHandler', () => {
       setPrivate(handler, '_map', map);
       setPrivate(handler, '_enabled', true);
 
-      // Simulate click with element-local coords (clientX=100, clientY=200 with rect {left:0,top:0})
       callPrivate(handler, '_onClick', 100, 200);
 
       const vertices = getPrivate(handler, '_vertices') as [number, number][];
@@ -235,10 +234,8 @@ describe('DrawFeatureHandler', () => {
       setPrivate(handler, '_map', map);
       setPrivate(handler, '_enabled', true);
 
-      // element-local coords from clientX=50, clientY=60 with rect {left:0,top:0}
       callPrivate(handler, '_onClick', 50, 60);
 
-      // Should have fired feature_created
       expect(map.fire).toHaveBeenCalledWith(
         'feature_created',
         expect.objectContaining({
@@ -262,7 +259,6 @@ describe('DrawFeatureHandler', () => {
         },
       });
       const map = createMockMap({ src1: source });
-      // project returns identity
       map.project.mockImplementation((x: number, y: number) => [x, y]);
 
       const handler = new DrawFeatureHandler(map as any, {
@@ -272,7 +268,6 @@ describe('DrawFeatureHandler', () => {
       });
       setPrivate(handler, '_map', map);
 
-      // Cursor at (105, 105) — within 15px of (100, 100)
       const snap = callPrivate(handler, '_findSnapTarget', 105, 105) as {
         coord: [number, number];
         kind: 'vertex' | 'edge' | null;
@@ -354,10 +349,6 @@ describe('DrawFeatureHandler', () => {
       expect(map.render).not.toHaveBeenCalled();
     });
 
-    // -----------------------------------------------------------------------
-    // Edge snap — perpendicular projection onto segments
-    // -----------------------------------------------------------------------
-
     function makeSourceWithSegment(from: [number, number], to: [number, number]): any {
       const xx = new Float64Array([from[0], to[0]]);
       const yy = new Float64Array([from[1], to[1]]);
@@ -376,7 +367,6 @@ describe('DrawFeatureHandler', () => {
             zz: null,
             bb: new Float64Array([from[0], from[1], to[0], to[1]]),
           }),
-          // One segment — call the callback once with vertex indices 0,1.
           forEachSegment: (
             cb: (i: number, j: number, xx2: Float64Array, yy2: Float64Array) => void,
           ) => {
@@ -390,8 +380,6 @@ describe('DrawFeatureHandler', () => {
     }
 
     it('edge snap: cursor near segment midpoint snaps to segment with kind="edge"', () => {
-      // Segment from (0,0) to (100, 0). Cursor at (50, 3) — perpendicular
-      // distance 3, projection at (50, 0) which is on the segment.
       const map = createMockMap({ src1: makeSourceWithSegment([0, 0], [100, 0]) });
       map.project.mockImplementation((x: number, y: number) => [x, y]);
       const handler = new DrawFeatureHandler(map as any, {
@@ -411,8 +399,6 @@ describe('DrawFeatureHandler', () => {
     });
 
     it('edge snap: cursor past segment endpoint does NOT snap to segment', () => {
-      // Segment (0,0)-(100,0). Cursor at (150, 3) — projection past t=1.
-      // Threshold 5 means even endpoint at (100,0) isn't reachable.
       const map = createMockMap({ src1: makeSourceWithSegment([0, 0], [100, 0]) });
       map.project.mockImplementation((x: number, y: number) => [x, y]);
       const handler = new DrawFeatureHandler(map as any, {
@@ -426,10 +412,6 @@ describe('DrawFeatureHandler', () => {
     });
 
     it('vertex preferred over edge at equal distance', () => {
-      // Same segment (0,0)-(100,0); cursor exactly on vertex (0,0).
-      // Vertex distance is 0; edge distance is also 0 at t=0. Vertex
-      // should win the tie because the vertex loop runs first and uses
-      // strict `<` for replacement.
       const map = createMockMap({ src1: makeSourceWithSegment([0, 0], [100, 0]) });
       map.project.mockImplementation((x: number, y: number) => [x, y]);
       const handler = new DrawFeatureHandler(map as any, {
@@ -448,8 +430,6 @@ describe('DrawFeatureHandler', () => {
     });
 
     it('snapToEdge: false disables edge snap (vertex still works)', () => {
-      // Cursor near midpoint with edge disabled — should fall through to
-      // null because vertices at (0,0) and (100,0) are both far from (50,3).
       const map = createMockMap({ src1: makeSourceWithSegment([0, 0], [100, 0]) });
       map.project.mockImplementation((x: number, y: number) => [x, y]);
       const handler = new DrawFeatureHandler(map as any, {
@@ -464,8 +444,6 @@ describe('DrawFeatureHandler', () => {
     });
 
     it('snapToVertex: false disables vertex snap (edge still works)', () => {
-      // Cursor near vertex (0,0) but with vertex disabled. Edge snap should
-      // still find t=0 on the segment (degenerate case but valid).
       const map = createMockMap({ src1: makeSourceWithSegment([0, 0], [100, 0]) });
       map.project.mockImplementation((x: number, y: number) => [x, y]);
       const handler = new DrawFeatureHandler(map as any, {
@@ -484,7 +462,6 @@ describe('DrawFeatureHandler', () => {
     });
 
     it('snapSources iterates multiple sources', () => {
-      // src1 has a segment far away; src2 has a segment near the cursor.
       const map = createMockMap({
         src1: makeSourceWithSegment([1000, 1000], [1100, 1000]),
         src2: makeSourceWithSegment([0, 0], [100, 0]),
@@ -502,7 +479,7 @@ describe('DrawFeatureHandler', () => {
         kind: 'vertex' | 'edge' | null;
       } | null;
       expect(snap).not.toBeNull();
-      expect(snap!.coord).toEqual([50, 0]); // src2's segment
+      expect(snap!.coord).toEqual([50, 0]);
     });
 
     it('snapSources with unknown source IDs is a silent skip', () => {
@@ -517,7 +494,6 @@ describe('DrawFeatureHandler', () => {
         snapSources: ['src1', 'nonexistent', 'also-missing'],
       });
       setPrivate(handler, '_map', map);
-      // Should still find src1's segment without throwing.
       const snap = callPrivate(handler, '_findSnapTarget', 50, 3) as any;
       expect(snap).not.toBeNull();
       expect(snap.kind).toBe('edge');
@@ -550,8 +526,6 @@ describe('DrawFeatureHandler', () => {
     });
 
     it('diagonal segment: perpendicular projection works', () => {
-      // Segment from (0,0) to (10,10). Cursor at (5, 0) — projection lies
-      // on segment at (2.5, 2.5) with perpendicular distance √(2.5² + 2.5²).
       const r = projectPointOnSegment([5, 0], [0, 0], [10, 10]);
       expect(r.point[0]).toBeCloseTo(2.5);
       expect(r.point[1]).toBeCloseTo(2.5);
@@ -687,18 +661,18 @@ describe('DrawFeatureHandler', () => {
         [30, 30] as [number, number],
       ]) as number;
 
-      expect(newArcId).toBe(1); // old arc count = 1, new arc ID = 1
+      expect(newArcId).toBe(1);
       expect(updateVertexData).toHaveBeenCalledTimes(1);
 
       const [nn, xx, yy, zz] = updateVertexData.mock.calls[0];
-      expect(nn.length).toBe(2); // 1 old arc + 1 new
-      expect(xx.length).toBe(4); // 2 old + 2 new points
+      expect(nn.length).toBe(2);
+      expect(xx.length).toBe(4);
       expect(xx[2]).toBe(20);
       expect(xx[3]).toBe(30);
       expect(yy[2]).toBe(20);
       expect(yy[3]).toBe(30);
-      expect(nn[1]).toBe(2); // new arc has 2 vertices
-      expect(zz).toBeNull(); // no zz in original
+      expect(nn[1]).toBe(2);
+      expect(zz).toBeNull();
     });
 
     it('preserves zz array with Infinity for new vertices', () => {
@@ -752,16 +726,11 @@ describe('DrawFeatureHandler', () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // Handler-only tests
-  // ---------------------------------------------------------------------------
-
   describe('enable/disable lifecycle', () => {
     let windowAddEventListener: typeof window.addEventListener;
     let windowRemoveEventListener: typeof window.removeEventListener;
 
     beforeEach(() => {
-      // Stub window.addEventListener/removeEventListener for node test env
       windowAddEventListener = vi.fn() as any;
       windowRemoveEventListener = vi.fn() as any;
       vi.stubGlobal('window', {
@@ -813,20 +782,29 @@ describe('DrawFeatureHandler', () => {
       handler.enable();
       map.setEditMode.mockClear();
 
-      // Simulate the editmodechange event that was registered in the constructor
-      // Find the 'editmodechange' listener registered via map.on
       const onCalls = map.on.mock.calls;
       const editmodechangeCall = onCalls.find((c: any[]) => c[0] === 'editmodechange');
       expect(editmodechangeCall).toBeTruthy();
       if (!editmodechangeCall) throw new Error('Expected the editmodechange listener');
       const listener = editmodechangeCall[1] as (e: { mode: string }) => void;
 
-      // Fire it with a non-draw mode
+      const click = (x: number) =>
+        handler.handlePointer({
+          kind: 'click',
+          point: { x, y: 1 },
+          button: 0,
+          modifiers: { shift: false, ctrl: false, meta: false, alt: false },
+          originalEvent: new Event('click'),
+        });
+      click(10);
       listener({ mode: 'vertex' });
 
       expect(handler.isEnabled()).toBe(false);
-      // setEditMode should NOT have been called again (quietDisable doesn't call it)
       expect(map.setEditMode).not.toHaveBeenCalled();
+      handler.enable();
+      click(20);
+      expect(map.setEditDrawState.mock.lastCall?.[0].vertices).toEqual([[20, 1]]);
+      handler.disable();
     });
   });
 });

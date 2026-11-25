@@ -1,4 +1,4 @@
-import type { ChunkDescriptor } from '@mapseekai/tasklane';
+import type { ChunkDescriptor, WorkerSession } from '@mapseekai/tasklane';
 import type { SizedResultSource, TaskHandlers } from '@mapseekai/tasklane/host';
 import { decodeWorkerData, type WorkerDataPacket } from '../mapshaper/binary';
 import { SessionOwner, taskValue } from '../tasklane/runtime';
@@ -126,8 +126,6 @@ it('retains one planned native chunk until the real worker take acknowledges it'
   });
 
   try {
-    // Capture only registration. Keep output/createSizedResultSource completely real.
-    // The statically imported TasklaneTestWorker still uses the original serve().
     vi.resetModules();
     vi.doMock('@mapseekai/tasklane/host', () => ({ ...host, serve: captureServe }));
     vi.doMock('./import', () => ({
@@ -143,9 +141,9 @@ it('retains one planned native chunk until the real worker take acknowledges it'
       'geopackage',
       new URL('https://example.test/emap-geopackage-worker.js'),
     );
-    const session = owner.session;
+    const session = owner.session as WorkerSession<GeoPackageTasks>;
     const next = () =>
-      taskValue<ChunkDescriptor>(
+      taskValue(
         session.enqueue('next', {
           budget: { inputBytes: 1024, scratchBytes: 1024, outputBytes: 1024 },
           prepare: () => ({ payload: null }),
@@ -153,12 +151,12 @@ it('retains one planned native chunk until the real worker take acknowledges it'
       );
     const take = (descriptor: ChunkDescriptor) => {
       if (descriptor.done) throw new Error('Expected a chunk descriptor');
-      return taskValue<GeoPackageStreamMessage>(
+      return taskValue(
         session.enqueue('take', {
           budget: { inputBytes: 1024, scratchBytes: 1024, outputBytes: descriptor.outputBytes },
           prepare: () => ({ payload: descriptor.token }),
         }),
-        (value: WorkerDataPacket) => decodeWorkerData<GeoPackageStreamMessage>(value),
+        decodeWorkerData<GeoPackageStreamMessage>,
       );
     };
     const receiver = new GeoPackageStreamReceiver(DEFAULT_GEOPACKAGE_LIMITS);

@@ -1,9 +1,6 @@
 import type { FeatureRef } from './types';
 import type { SelectMode } from '../core/handlers/select-mode';
 
-/** Mutation modes for {@link Selection.apply}. Canonical declaration lives
- *  in `core/handlers/select-mode.ts`; re-exported here for back-compat
- *  (the public `@/map/selection` path is unchanged). */
 export type { SelectMode } from '../core/handlers/select-mode';
 
 /** Diff produced by every selection mutation. */
@@ -107,7 +104,6 @@ export class Selection {
         if (this._addOne(ref)) added.push(ref);
       }
     } else {
-      // toggle
       for (const ref of dedup) {
         if (this.has(ref)) {
           if (this._removeOne(ref)) removed.push(ref);
@@ -155,8 +151,6 @@ export class Selection {
     return diffSnapshots(before, this._refSetSnapshot());
   }
 
-  // --- internals --------------------------------------------------------
-
   private _addOne(ref: FeatureRef): boolean {
     let byLayer = this._byKey.get(ref.source);
     if (!byLayer) {
@@ -200,8 +194,6 @@ export class Selection {
 
 function refKey(source: string, layer: string, id: number): string {
   assertFeatureId(id);
-  // JSON-encode the parts so any character (including separators a user might
-  // pick for source/layer ids) is safely escaped — no collision risk.
   return JSON.stringify([source, layer, id]);
 }
 

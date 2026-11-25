@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EditOverlayRenderer } from './edit-overlay-renderer';
 import type { EditPainter, MeasurementOverlayState } from './painter';
 import type { EditVertexState } from '../map/types';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 
 function makePainter(): EditPainter {
   return {

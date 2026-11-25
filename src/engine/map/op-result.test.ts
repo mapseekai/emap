@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OK, okValue, Err, type OpResult } from './op-result';
 
-// `op-result` is a 60-line factory module, but every op in the engine
-// depends on its outputs having a stable shape. These tests pin the
-// discriminator + payload contract so a future refactor can't silently
-// reshape an `Err.*` factory and break consumer's `switch (e.kind)` paths.
-
 describe('OK / okValue', () => {
   it('OK is a frozen successful result with undefined value', () => {
     expect(OK.ok).toBe(true);

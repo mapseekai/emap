@@ -1,5 +1,10 @@
-import { MeshCommandCache, type MeshDraw, type MeshCommandPlan } from './mesh-command-cache';
-import { WebgpuMeshRecorder } from './webgpu-mesh-bundle';
+import {
+  MeshCommandCache,
+  type CompiledMeshDraw,
+  type MeshDraw,
+  type MeshCommandPlan,
+} from './mesh-command-cache';
+import { WebgpuMeshRecorder, type MeshDrawSink } from './webgpu-mesh-bundle';
 import {
   GeometryBufferPages,
   pageEligible,
@@ -65,6 +70,21 @@ interface GpuStyle {
   bindings: Bindings;
   images: Map<Texture, Bindings>;
 }
+const EMPTY_MESH_DRAW_COUNTS = {
+  drawCalls: 0,
+  pathMsaaDraws: 0,
+  pathFrameCandidates: 0,
+  pathFrameSubmitted: 0,
+  fillFrameCandidates: 0,
+  fillFrameSubmitted: 0,
+  fillFramePaddingTriangles: 0,
+};
+export type MeshDrawCounts = typeof EMPTY_MESH_DRAW_COUNTS;
+const MESH_DRAW_COUNTERS = Object.keys(EMPTY_MESH_DRAW_COUNTS) as (keyof MeshDrawCounts)[];
+type MeshSubmission = {
+  counts: MeshDrawCounts;
+  styles?: Map<PipelineKind, GpuStyle>;
+} & ({ pass: RenderPass | null; recorder?: never } | { pass?: never; recorder: MeshDrawSink });
 const IMMUTABLE_IMAGE_CACHE_BYTES = 32 * 1024 ** 2;
 interface ImageEntry {
   texture: Texture;
@@ -82,7 +102,6 @@ const parameters: RenderPipelineParameters = {
   blendAlphaSrcFactor: 'one',
   blendAlphaDstFactor: 'one-minus-src-alpha',
 };
-/** Attempt every independent release before propagating cleanup failures. */
 function cleanupGpu(actions: Iterable<() => void>): void {
   const errors: unknown[] = [];
   for (const action of actions) {
@@ -94,19 +113,13 @@ function cleanupGpu(actions: Iterable<() => void>): void {
   }
   if (errors.length) throw new AggregateError(errors, 'GPU resource cleanup failed');
 }
-/** Device.destroy() does not release its canvas observers/attachments in luma v10. */
 function destroyDevice(device: Device): void {
   cleanupGpu([() => device.canvasContext?.destroy(), () => device.destroy()]);
 }
-/**
- * Portable luma v10 renderer shared by formal WebGL2/WebGPU maps and A/B examples.
- * Owns the selected device and all GPU resources, including shared geometry pages.
- */
 export class GpuRenderer {
   private device!: Device;
   private pipelines = new Map<PipelineKind, { pipeline: RenderPipeline; shaders: Shader[] }>();
   private styles = new Map<string, GpuStyle>();
-  private meshScopeStyles?: Map<PipelineKind, GpuStyle>;
   private textRenderer: GpuTextRenderer | null = null;
   private msdfTextRenderer: MsdfTextRenderer | null = null;
   private labelRunsKey?: string;
@@ -140,7 +153,7 @@ export class GpuRenderer {
   }
   drawLabels(frame: LabelFrame): void {
     if (!this.pass) return;
-    if (!frame.labels.length) return; // A pending layout hides text without re-uploading its atlas on pan.
+    if (!frame.labels.length) return;
     this.flushCircles();
     this.pointGroup = null;
     this.pass.setParameters({ scissorRect: [0, 0, this.canvas.width, this.canvas.height] });
@@ -155,8 +168,6 @@ export class GpuRenderer {
       }
       this.labelRunsKey = frame.key;
     }
-    // Prepare each renderer from the whole frame once, then draw contiguous
-    // runs in source order. Mixed text never uploads the same frame per run.
     for (const { start, end, msdf } of this.labelRuns) {
       if (msdf) {
         this.msdfTextRenderer ??= new MsdfTextRenderer(this.device, this.backend);
@@ -196,20 +207,15 @@ export class GpuRenderer {
   private pointDepthDirty = false;
   private circleQueue: { mesh: GpuMesh; vao: VertexArray; bindings: Bindings }[] = [];
   private queuedCircleGroup: string | null = null;
-  /** Debug/reference switch; both modes retain every source point. */
   circleOptimizationEnabled = true;
-  /** Diagnostic comparison seam; formal affine geometry requests include this mode. */
   compactStrokesEnabled = true;
   meshPagesEnabled = true;
   private pages?: GeometryBufferPages;
-  /** Internal comparison seams; no backend or quality fallback is involved. */
   commandPlansEnabled = true;
   renderBundlesEnabled = true;
-  /** Reorder only a uniform opaque MSAA stroke scope, never source-over paints. */
   strokeBatchingEnabled = true;
   fillBatchingEnabled = true;
   private commandCache?: MeshCommandCache;
-  private recordingKinds?: Set<PipelineKind>;
   private bundleCounters = { recordings: 0, replays: 0, drawsReplayed: 0, recordingMs: 0 };
   get commandStats() {
     return {
@@ -249,9 +255,6 @@ export class GpuRenderer {
   get label(): string {
     return `luma.gl 10.0.0-alpha.4 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
   }
-  /** Known payloads only: excludes swapchain/driver allocations and CPU caches.
-   * Shared geometry pages are counted once, including slack. Attachment bytes
-   * use four bytes per depth24plus sample as a nominal estimate, not measured VRAM. */
   get memoryStats() {
     const geometryBufferBytes = this.stats.liveBufferBytes ?? 0;
     const styleUniformBytes = (this.styles?.size ?? 0) * 240;
@@ -434,9 +437,9 @@ export class GpuRenderer {
   private disposed = false;
   private lost = false;
   readonly stats = {
+    ...EMPTY_MESH_DRAW_COUNTS,
     uploads: 0,
     uploadedBytes: 0,
-    drawCalls: 0,
     liveBufferBytes: 0,
     textureUploads: 0,
     pixelTextureUploads: 0,
@@ -445,17 +448,11 @@ export class GpuRenderer {
     liveTextures: 0,
     uniformWrites: 0,
     frames: 0,
-    pathMsaaDraws: 0,
-    pathFrameCandidates: 0,
-    pathFrameSubmitted: 0,
     circleCoreDraws: 0,
     circleEdgeDraws: 0,
     pointDepthResets: 0,
     iconDrawCalls: 0,
     iconFrameInstances: 0,
-    fillFrameCandidates: 0,
-    fillFrameSubmitted: 0,
-    fillFramePaddingTriangles: 0,
   };
   constructor(
     private canvas: HTMLCanvasElement,
@@ -512,7 +509,6 @@ export class GpuRenderer {
     this.device =
       device ??
       new WebGLDevice({
-        // Reattach the restored handle without accumulating native context listeners.
         _handle: (this.device as WebGLDevice | undefined)?.gl,
         createCanvasContext: { canvas: this.canvas, autoResize: false, useDevicePixels: false },
         webgl: {
@@ -580,14 +576,11 @@ export class GpuRenderer {
       this.pipelineEntry(kind);
     }
   }
-  /** Production variants are warmed during initialization; diagnostic variants
-   * are compiled only when requested, keeping their exact reference shaders. */
   private pipelineEntry(kind: PipelineKind): { pipeline: RenderPipeline; shaders: Shader[] } {
     const existing = this.pipelines.get(kind);
     if (existing) return existing;
     const layout = shaderLayouts(kind, this.backend === 'webgpu');
     const source = shaderSource(kind);
-    // Explicit locations keep GLSL and WGSL layouts identical.
     const located = (code: string) =>
       layout.shaderLayout.attributes.reduce(
         (text, a) =>
@@ -735,8 +728,6 @@ export class GpuRenderer {
       this.stats.liveBufferBytes += this.pages.allocatedBytes - before;
       return mesh;
     }
-    // luma Resource.props retains initialization data. Allocate by size then write
-    // so cached GPU buffers do not retain a duplicate CPU vertex/index payload.
     const buffer = this.device.createBuffer({
       byteLength: geometry.vertices.byteLength,
       usage: Buffer.VERTEX | Buffer.COPY_DST,
@@ -886,8 +877,6 @@ export class GpuRenderer {
     const canvasFramebuffer = this.device.canvasContext!.getCurrentFramebuffer();
     if (this.backend === 'webgpu' && !this.msaaFramebuffer)
       this.resize(this.width, this.height, this.pixelRatio);
-    // These words occupy the existing padding before camera uniforms. Recomputing
-    // backing dimensions in f32 can disagree with resize() at fractional DPRs.
     this.frameData.set([this.canvas.width, this.canvas.height], 50);
     this.timedFrame = this.timing && !this.queryBusy && Boolean(this.query);
     this.pass = this.device.beginRenderPass({
@@ -915,11 +904,6 @@ export class GpuRenderer {
     identity = '',
     uv?: number[],
   ) {
-    // Only ordered mesh scopes share one immutable paint. Immediate external
-    // draws can mutate/reuse their paint object and must still revalidate it.
-    const scoped = !rect && !uv && !identity ? this.meshScopeStyles : undefined;
-    const ready = scoped?.get(kind);
-    if (ready) return ready;
     const key = kind + ':' + JSON.stringify(paint) + ':' + identity;
     let entry = this.styles.get(key);
     if (!entry) {
@@ -995,10 +979,8 @@ export class GpuRenderer {
       entry.frame = this.frame;
       this.stats.uniformWrites++;
     }
-    scoped?.set(kind, entry);
     return entry;
   }
-  /** Image symbols reuse the original point/LOD buffer, with no per-view point upload. */
   drawPointIcons(mesh: GpuMesh, icon: PointIcon): void {
     if (!this.pass || !this.meshes.has(mesh) || mesh.kind !== 'point' || icon.color[3] <= 0) return;
     this.flushCircles();
@@ -1049,10 +1031,9 @@ export class GpuRenderer {
       this.stats.iconFrameInstances += mesh.count;
     }
   }
-  /** Reusable ordered mesh plans. A viewport range is part of the plan, camera
-   * uniforms are not. Bundles only record uniform-only fills/opaque MSAA strokes. */
   drawMeshSequence(draws: readonly MeshDraw[], paint: MeshPaint): void {
-    if (!draws.length || !this.pass || paint.color[3] <= 0) return;
+    const pass = this.pass;
+    if (!draws.length || !pass || paint.color[3] <= 0) return;
     if (!draws.every((d) => this.meshes.has(d.mesh)))
       draws = draws.filter((d) => this.meshes.has(d.mesh));
     if (!draws.length) return;
@@ -1076,14 +1057,14 @@ export class GpuRenderer {
           this.pathMode !== 'legacy' &&
           useMsaaPath(paint, this.pathMode, this.pathSamples)));
     if (!eligible || plan.repeats < 1 || plan.compiled.length < 8) {
-      this.runMeshPlan(plan, paint);
+      this.runMeshPlan(plan, paint, { pass, counts: this.stats, styles: new Map() });
       return;
     }
     // Coverage resets and dynamic scissor state belong to the parent pass, not
     // the recorded bundle. Preserve source-over ordering with circles/text/raster.
     this.flushCircles();
     if (!this.fullScissor) {
-      this.pass.setParameters({ scissorRect: [0, 0, this.canvas.width, this.canvas.height] });
+      pass.setParameters({ scissorRect: [0, 0, this.canvas.width, this.canvas.height] });
       this.fullScissor = true;
     }
     if (kind === 'fill') this.pointGroup = null;
@@ -1093,39 +1074,25 @@ export class GpuRenderer {
       this.pointGroup = group;
       this.pointDepthDirty = true;
     } else this.pointGroup = null;
-    const counters = [
-      'drawCalls',
-      'pathMsaaDraws',
-      'pathFrameCandidates',
-      'pathFrameSubmitted',
-      'fillFrameCandidates',
-      'fillFrameSubmitted',
-      'fillFramePaddingTriangles',
-    ] as const;
     if (plan.native) {
       for (const pipelineKind of plan.native.kinds) this.style(pipelineKind, paint);
-      this.pass.executeBundles([plan.native.bundle]);
-      for (const name of counters) this.stats[name] += plan.native.counts[name] ?? 0;
+      pass.executeBundles([plan.native.bundle]);
+      this.countMeshDraws(plan.native.counts);
       this.bundleCounters.replays++;
-      this.bundleCounters.drawsReplayed += plan.native.counts.drawCalls ?? 0;
+      this.bundleCounters.drawsReplayed += plan.native.counts.drawCalls;
       return;
     }
-    const pass = this.pass,
-      started = performance.now();
+    const started = performance.now();
     const recorder = new WebgpuMeshRecorder(this.device, 4, this.report);
-    const before = counters.map((name) => this.stats[name]);
-    this.recordingKinds = new Set();
-    this.pass = recorder;
+    const counts = { ...EMPTY_MESH_DRAW_COUNTS };
+    const styles = new Map<PipelineKind, GpuStyle>();
     try {
-      this.runMeshPlan(plan, paint);
+      this.runMeshPlan(plan, paint, { recorder, counts, styles });
       const bundle = recorder.finish();
-      plan.native = {
-        bundle,
-        kinds: [...this.recordingKinds],
-        counts: Object.fromEntries(counters.map((name, i) => [name, this.stats[name] - before[i]])),
-      };
+      plan.native = { bundle, kinds: [...styles.keys()], counts };
       plan.dispose = () => bundle.destroy();
       pass.executeBundles([bundle]);
+      this.countMeshDraws(counts);
       this.bundleCounters.recordings++;
       this.bundleCounters.recordingMs += performance.now() - started;
     } catch (error) {
@@ -1135,33 +1102,14 @@ export class GpuRenderer {
       throw error;
     } finally {
       recorder.destroy();
-      this.pass = pass;
-      this.recordingKinds = undefined;
     }
   }
-  private runMeshPlan(plan: MeshCommandPlan, paint: MeshPaint): void {
-    const previous = this.meshScopeStyles;
-    this.meshScopeStyles = new Map<PipelineKind, GpuStyle>();
-    try {
-      for (const command of plan.compiled) {
-        const { mesh, original, ranges, indexRanges } = command;
-        if (original) this.meshes.add(mesh);
-        try {
-          this.drawMesh(mesh, paint, ranges, indexRanges);
-        } finally {
-          if (original) {
-            original.vertexArray = mesh.vertexArray;
-            original.pathMsaaVertexArray = mesh.pathMsaaVertexArray;
-            // Range VAOs use offsets relative to the original slice. Share their
-            // bounded owner cache so compiled spans cannot leak orphan VAOs.
-            original.rangeVertexArrays = mesh.rangeVertexArrays;
-            this.meshes.delete(mesh);
-          }
-        }
-      }
-    } finally {
-      this.meshScopeStyles = previous;
-    }
+  private countMeshDraws(counts: MeshDrawCounts): void {
+    for (const name of MESH_DRAW_COUNTERS)
+      this.stats[name] = (this.stats[name] ?? 0) + counts[name];
+  }
+  private runMeshPlan(plan: MeshCommandPlan, paint: MeshPaint, target: MeshSubmission): void {
+    for (const command of plan.compiled) this.emitMeshDraw(command, paint, target);
   }
   drawMesh(
     mesh: GpuMesh,
@@ -1169,16 +1117,28 @@ export class GpuRenderer {
     ranges?: readonly PathDrawRange[] | null,
     indexRanges?: readonly FillDrawRange[] | null,
   ): void {
+    this.emitMeshDraw({ mesh, ranges, indexRanges }, paint, {
+      pass: this.pass,
+      counts: this.stats,
+    });
+  }
+  private emitMeshDraw(
+    { mesh, ranges, indexRanges, span }: CompiledMeshDraw,
+    paint: MeshPaint,
+    { pass, recorder, counts, styles }: MeshSubmission,
+  ): void {
     if (ranges && mesh.kind !== 'path') throw new Error('Instance ranges require a path mesh.');
     if (indexRanges && mesh.kind !== 'fill')
       throw new Error('Triangle ranges require a fill mesh.');
-    if (mesh.kind === 'path' && this.meshes.has(mesh))
-      this.stats.pathFrameCandidates = (this.stats.pathFrameCandidates ?? 0) + mesh.count;
-    if (ranges?.length === 0) return;
-    if (!this.pass || !this.meshes.has(mesh) || paint.color[3] <= 0) return;
+    const resident = this.meshes.has(mesh);
+    const count = span?.count ?? mesh.count;
+    if (mesh.kind === 'path' && resident)
+      counts.pathFrameCandidates = (counts.pathFrameCandidates ?? 0) + count;
+    const sink = recorder ?? pass;
+    if (ranges?.length === 0 || !sink || !resident || paint.color[3] <= 0) return;
     const circle = mesh.kind === 'point' && isFilledCircle(paint);
-    if (!this.fullScissor) {
-      this.pass.setParameters({ scissorRect: [0, 0, this.canvas.width, this.canvas.height] });
+    if (pass && !this.fullScissor) {
+      pass.setParameters({ scissorRect: [0, 0, this.canvas.width, this.canvas.height] });
       this.fullScissor = true;
     }
     if ((mesh.kind === 'path' || mesh.kind === 'line') && (paint.width ?? 1) <= 0) return;
@@ -1211,17 +1171,23 @@ export class GpuRenderer {
       : circle
         ? (mesh.circleVertexArray ??= this.vertexArray('circle', mesh.buffer))
         : (mesh.vertexArray ??= this.vertexArray(kind, mesh.buffer, mesh.indices));
-    this.recordingKinds?.add(kind);
-    const style = this.style(kind, paint);
+    let style = styles?.get(kind);
+    if (!style) {
+      style = this.style(kind, paint);
+      styles?.set(kind, style);
+    }
     if (mesh.kind === 'fill') {
-      this.flushCircles();
-      this.pointGroup = null;
-      this.stats.fillFrameCandidates += (mesh.logicalCount ?? mesh.count) / 3;
+      if (pass) {
+        this.flushCircles();
+        this.pointGroup = null;
+      }
+      const logicalCount = span?.logicalCount ?? mesh.logicalCount;
+      counts.fillFrameCandidates += (logicalCount ?? count) / 3;
       if (indexRanges?.length === 0) return;
-      this.pass.setPipeline(this.pipelines.get('fill')!.pipeline);
-      this.pass.setBindings(style.bindings, { _bindGroupCacheKeys: { 0: style.bindings } });
-      this.pass.setVertexArray(vao);
-      for (const range of indexRanges ?? [{ firstIndex: 0, indexCount: mesh.count }]) {
+      sink.setPipeline(this.pipelines.get('fill')!.pipeline);
+      sink.setBindings(style.bindings, { _bindGroupCacheKeys: { 0: style.bindings } });
+      sink.setVertexArray(vao);
+      for (const range of indexRanges ?? [{ firstIndex: 0, indexCount: count }]) {
         if (
           !Number.isSafeInteger(range.firstIndex) ||
           !Number.isSafeInteger(range.indexCount) ||
@@ -1229,22 +1195,20 @@ export class GpuRenderer {
           range.indexCount < 0 ||
           range.firstIndex % 3 ||
           range.indexCount % 3 ||
-          range.firstIndex + range.indexCount > mesh.count
+          range.firstIndex + range.indexCount > count
         )
           throw new Error('Invalid fill index range');
         if (
-          this.pass.draw({
+          sink.draw({
             indexCount: range.indexCount,
             firstIndex: (mesh.firstIndex ?? 0) + range.firstIndex,
           })
         ) {
-          this.stats.drawCalls++;
-          const effective = indexRanges
-            ? range.indexCount
-            : (mesh.logicalCount ?? range.indexCount);
-          this.stats.fillFrameSubmitted += effective / 3;
-          this.stats.fillFramePaddingTriangles =
-            (this.stats.fillFramePaddingTriangles ?? 0) + (range.indexCount - effective) / 3;
+          counts.drawCalls++;
+          const effective = indexRanges ? range.indexCount : (logicalCount ?? range.indexCount);
+          counts.fillFrameSubmitted += effective / 3;
+          counts.fillFramePaddingTriangles =
+            (counts.fillFramePaddingTriangles ?? 0) + (range.indexCount - effective) / 3;
         }
       }
       return;
@@ -1252,14 +1216,11 @@ export class GpuRenderer {
     const options = fastPath
       ? {
           indexCount: 12,
-          instanceCount: mesh.count,
+          instanceCount: count,
           isInstanced: true,
           ...(this.backend === 'webgpu' && baseInstance ? { firstInstance: baseInstance } : {}),
         }
-      : { vertexCount: circle ? 4 : 6, instanceCount: mesh.count, isInstanced: true };
-    // A whole consecutive color run is classified before drawing its fringes,
-    // including overlap across spatial chunks. Source-over order across different
-    // colors, partial opacities, symbols and non-point layers is never changed.
+      : { vertexCount: circle ? 4 : 6, instanceCount: count, isInstanced: true };
     const group = circle
       ? opaqueCircleGroup(paint, this.circleOptimizationEnabled, this.pixelRatio)
       : null;
@@ -1268,23 +1229,25 @@ export class GpuRenderer {
       this.queuedCircleGroup = group;
       this.circleQueue.push({ mesh, vao, bindings: style.bindings });
     } else {
-      this.flushCircles();
-      if (kind.startsWith('path-msaa') && !kind.endsWith('-reference')) {
-        const group = opaquePathGroup(paint);
-        if (this.pointDepthDirty && this.pointGroup !== group) this.resetPointDepth();
-        this.pointGroup = group;
-        this.pointDepthDirty = true;
-      } else this.pointGroup = null;
-      this.pass.setPipeline(this.pipelineEntry(kind).pipeline);
-      this.pass.setBindings(style.bindings, { _bindGroupCacheKeys: { 0: style.bindings } });
-      const draws = ranges ?? [{ firstInstance: 0, count: mesh.count }];
+      if (pass) {
+        this.flushCircles();
+        if (kind.startsWith('path-msaa') && !kind.endsWith('-reference')) {
+          const group = opaquePathGroup(paint);
+          if (this.pointDepthDirty && this.pointGroup !== group) this.resetPointDepth();
+          this.pointGroup = group;
+          this.pointDepthDirty = true;
+        } else this.pointGroup = null;
+      }
+      sink.setPipeline(this.pipelineEntry(kind).pipeline);
+      sink.setBindings(style.bindings, { _bindGroupCacheKeys: { 0: style.bindings } });
+      const draws = ranges ?? [{ firstInstance: 0, count }];
       for (const range of draws) {
         if (
           !Number.isSafeInteger(range.firstInstance) ||
           !Number.isSafeInteger(range.count) ||
           range.firstInstance < 0 ||
           range.count < 0 ||
-          range.firstInstance + range.count > mesh.count
+          range.firstInstance + range.count > count
         )
           throw new Error('Invalid path instance range');
         let rangeVao = vao;
@@ -1309,7 +1272,7 @@ export class GpuRenderer {
             mesh.rangeVertexArrays.delete(oldest);
           }
         }
-        this.pass.setVertexArray(rangeVao);
+        sink.setVertexArray(rangeVao);
         const rangeOptions = ranges
           ? {
               ...options,
@@ -1317,11 +1280,11 @@ export class GpuRenderer {
               firstInstance: this.backend === 'webgpu' ? baseInstance + range.firstInstance : 0,
             }
           : options;
-        if (this.pass.draw(rangeOptions)) {
-          this.stats.drawCalls++;
+        if (sink.draw(rangeOptions)) {
+          counts.drawCalls++;
           if (mesh.kind === 'path')
-            this.stats.pathFrameSubmitted = (this.stats.pathFrameSubmitted ?? 0) + range.count;
-          if (fastPath) this.stats.pathMsaaDraws++;
+            counts.pathFrameSubmitted = (counts.pathFrameSubmitted ?? 0) + range.count;
+          if (fastPath) counts.pathMsaaDraws++;
         }
       }
     }
@@ -1331,7 +1294,6 @@ export class GpuRenderer {
     if (!pass || !this.circleQueue.length) return;
     if (this.pointGroup !== this.queuedCircleGroup && this.pointDepthDirty) this.resetPointDepth();
     for (const kind of ['circle-core', 'circle-edge'] as const) {
-      // Each circle instance is retained in BOTH passes, not deduplicated.
       for (const { mesh, vao, bindings } of this.circleQueue) {
         pass.setPipeline(this.pipelineEntry(kind).pipeline);
         pass.setBindings(bindings, { _bindGroupCacheKeys: { 0: bindings } });
@@ -1357,7 +1319,6 @@ export class GpuRenderer {
     const pass = this.pass!;
     this.pointDepthVertexArray ??= this.vertexArray('point-depth-reset', this.quad);
     pass.setPipeline(this.pipelines.get('point-depth-reset')!.pipeline);
-    // The binding is inert in this shader but explicit layouts remain portable.
     const style = this.style('point-depth-reset', { color: [0, 0, 0, 0] });
     pass.setBindings(style.bindings);
     pass.setVertexArray(this.pointDepthVertexArray);
@@ -1381,10 +1342,6 @@ export class GpuRenderer {
     if (enabled && this.timestampSupported && !this.query)
       this.query = this.device.createQuerySet({ type: 'timestamp', count: 2 });
   }
-  /** A navigation probe is polled by animation frames, with no timeout or blocking
-   * GPU wait. In particular, a late JS timer must not make an already-signaled
-   * WebGL fence look like expensive GPU execution. Timestamp diagnostics remain
-   * separate; readiness measures queue pressure, not the duration of one draw. */
   probeCompletion(): { poll(): 'pending' | 'complete' | 'unavailable'; dispose(): void } {
     const device = this.device;
     let active = !this.disposed && !this.lost;
@@ -1432,9 +1389,6 @@ export class GpuRenderer {
       },
     };
   }
-  /** Completion barrier for snapshot publication/diagnostics, never called per pointermove.
-   * WebGL polls a fence asynchronously; gl.finish/readPixels must not stall input handling.
-   */
   async waitForIdle(): Promise<void> {
     if (this.disposed || this.lost) return;
     const device = this.device;
@@ -1492,14 +1446,9 @@ export class GpuRenderer {
   ): void {
     if (!this.pass || !Number.isFinite(opacity) || opacity <= 0) return;
     const flat = perspectiveActive(this.transform) ? this.transform.flat : this.transform;
-    // Backing dimensions are integer-rounded independently. CSS size * DPR can
-    // be fractional; using the nominal DPR for a snapped rectangle but the real
-    // backing dimensions for the GL viewport leaves partially covered seam pixels.
     const deviceScale = [this.canvas.width / this.width, this.canvas.height / this.height];
     let rect: number[], scissor: number[], uv: number[] | undefined;
     if (perspectiveActive(this.transform)) {
-      // Crop in source Float64 before upload. Homogeneous clipping preserves
-      // the projected quadrilateral and perspective-correct texture coordinates.
       const footprint = groundBounds(this.transform, this.width, this.height);
       const crop = [
         Math.max(bounds[0], footprint[0], clip?.[0] ?? -Infinity),
@@ -1649,7 +1598,6 @@ export class GpuRenderer {
       }
       this.stats.textureUploads++;
     }
-    // Refresh insertion order so over-budget eviction is oldest-used first.
     this.images.delete(image);
     this.images.set(image, entry);
     entry.frame = this.frame;
@@ -1667,8 +1615,6 @@ export class GpuRenderer {
     }
     this.commandCache?.end();
     this.device.submit();
-    // Native replay marks every referenced style in style(). Unused command
-    // plans retire above; destroy uniforms only after the current pass submits.
     for (const [key, entry] of this.styles)
       if (entry.frame !== this.frame) {
         this.styles.delete(key);
@@ -1690,9 +1636,7 @@ export class GpuRenderer {
           if (!this.disposed && epoch === this.timingEpoch && Number.isFinite(ms) && ms >= 0)
             this.gpuTimings.push(ms);
         })
-        .catch(() => {
-          /* Unavailable/disjoint queries are not reported as zero GPU time. */
-        })
+        .catch(() => {})
         .finally(() => {
           if (epoch === this.timingEpoch) this.queryBusy = false;
         });
@@ -1707,7 +1651,6 @@ export class GpuRenderer {
       }
   }
 
-  /** Release a completed editor backdrop without retaining its bitmap or texture. */
   forgetImage(image: CanvasImageSource | ImageData): void {
     const entry = this.images.get(image);
     if (!entry) return;
@@ -1715,7 +1658,6 @@ export class GpuRenderer {
     this.destroyImage(entry);
   }
 
-  /** All retirement paths share texture-to-binding cleanup. */
   clearImages(): void {
     const entries = [...this.images.values()];
     this.images.clear();
@@ -1763,7 +1705,6 @@ export class GpuRenderer {
           () => entry.pipeline.destroy(),
           ...entry.shaders.map((shader) => () => shader.destroy()),
         ]),
-        // clearImages may already retire image uniforms; enumerate afterwards.
         () => cleanupGpu([...this.styles.values()].map((style) => () => style.buffer.destroy())),
         ...[
           this.imageVertexArray,

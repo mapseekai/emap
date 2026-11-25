@@ -7,6 +7,7 @@ import {
 import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
 import { normalizePointShape } from '../../source/layer-utils';
+import type { EditCommand } from '../edit-command';
 import type { FeatureRef } from '../../../engine/map/types';
 import type { Selection, SelectionDiff, SelectionSnapshot } from '../../../engine/map/selection';
 
@@ -30,32 +31,24 @@ export function markSourceChanged(source: TopologySource): void {
   bumpEditVersion(mutableSource.getDataset?.());
 }
 
-/** Records-only change: invalidates style resolution, not spatial indexes. */
 export function markAttributesChanged(source: TopologySource): void {
   bumpAttributeVersion(asMutableTopologySource(source).getDataset?.());
 }
 
-/** Feature count/membership change: geometry AND attribute invalidation. */
 export function markShapeCountChanged(source: TopologySource): void {
   markSourceChanged(source);
   markAttributesChanged(source);
 }
 
-/** Time window (ms) during which two consecutive merges still coalesce. */
 export const MERGE_WINDOW_MS = 500;
 
-/** Fixed target set shared by the in-place geometry-mutation commands. */
 export interface AffineFeatureTarget {
   source: TopologySource;
-  /** Shared ArcCollection for path features. Omit for point-only commands. */
   arcs?: ArcCollection;
-  /** Unique abs-arc-ids referenced by selected path features. */
   arcIds: number[];
-  /** Selected point features whose shapes are offset directly. */
   pointFeatures: { layer: MapshaperLayer; featureId: number }[];
 }
 
-/** 2x3 affine matrix in SVG/Canvas convention. */
 export interface AffineMatrixLike {
   a: number;
   b: number;
@@ -65,14 +58,6 @@ export interface AffineMatrixLike {
   ty: number;
 }
 
-/**
- * Apply an affine transform to a fixed set of arcs and point shapes in
- * place: O(touched-vertices), no dataset replacement, no copy.
- *
- * `normalizePointShape` wraps a legacy bare `[x, y]` in a one-element
- * array, but the inner array is the SAME reference, so the in-place
- * mutation still writes through to the layer's shape storage.
- */
 export function applyAffineToFeatures(target: AffineFeatureTarget, m: AffineMatrixLike): void {
   const { arcs, arcIds, pointFeatures, source } = target;
   if (arcs && arcIds.length > 0) {
@@ -107,53 +92,54 @@ export function applyAffineToFeatures(target: AffineFeatureTarget, m: AffineMatr
   markSourceChanged(source);
 }
 
-/**
- * The pending-selection-diff contract shared by the selection-aware
- * commands: do() applies the after-selection, undo() restores the
- * before-selection, publish() fires `data` and forwards a changed diff.
- * Both snapshots are cloned — caller arrays may be reused or mutated
- * after construction.
- */
-export class SelectionDiffTracker {
-  private _pending: SelectionDiff | null = null;
-  private readonly _opts: {
-    source: TopologySource;
-    selection: Selection;
-    beforeSelection: SelectionSnapshot;
-    afterSelection: FeatureRef[];
-    publishSelection: (diff: SelectionDiff) => void;
-  };
+export interface SelectionEditOptions {
+  selection: Selection;
+  beforeSelection: SelectionSnapshot;
+  afterSelection: FeatureRef[];
+  publishSelection: (diff: SelectionDiff) => void;
+}
 
-  constructor(opts: {
-    source: TopologySource;
-    selection: Selection;
-    beforeSelection: SelectionSnapshot;
-    afterSelection: FeatureRef[];
-    publishSelection: (diff: SelectionDiff) => void;
-  }) {
-    this._opts = {
-      ...opts,
+export class WithSelectionCommand implements EditCommand {
+  private pending: SelectionDiff | null = null;
+  private readonly opts: SelectionEditOptions;
+
+  constructor(
+    private readonly inner: EditCommand,
+    readonly label: string,
+    opts: SelectionEditOptions,
+    private readonly publishData?: () => void,
+  ) {
+    this.opts = {
+      selection: opts.selection,
+      publishSelection: opts.publishSelection,
       beforeSelection: new Set(opts.beforeSelection),
       afterSelection: opts.afterSelection.map((ref) => ({ ...ref })),
     };
   }
 
-  applyAfter(): void {
-    this._pending = this._opts.selection.apply(this._opts.afterSelection, 'replace');
+  get invalidatesPriorCommands(): boolean | undefined {
+    return this.inner.invalidatesPriorCommands;
   }
 
-  restoreBefore(): void {
-    this._pending = this._opts.selection.restore(this._opts.beforeSelection);
+  do(): void {
+    this.inner.do();
+    this.pending = this.opts.selection.apply(this.opts.afterSelection, 'replace');
   }
 
-  publish(reason: 'replace' | 'edit'): void {
-    this._opts.source.fire?.('data', { reason });
-    if (this._pending?.changed) this._opts.publishSelection(this._pending);
-    this._pending = null;
+  undo(): void {
+    this.inner.undo();
+    this.pending = this.opts.selection.restore(this.opts.beforeSelection);
+  }
+
+  publish(): void {
+    const diff = this.pending;
+    this.pending = null;
+    this.inner.publish?.();
+    this.publishData?.();
+    if (diff?.changed) this.opts.publishSelection(diff);
   }
 }
 
-/** Fail loudly when a bypassing append/truncate broke the command's arc-count invariant. */
 export function assertArcCount(
   label: string,
   arcs: ArcCollection,

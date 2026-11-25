@@ -37,7 +37,6 @@ for (const html of exampleHtmls.values()) {
     mountedOperations.add(match[1]!);
 }
 
-// Runner operations dispatched through the spatialRelation() branch instead of a `case`.
 const relationBranchOperations: Record<string, true> = {
   intersects: true,
   contains: true,
@@ -54,7 +53,6 @@ const relationBranchOperations: Record<string, true> = {
   distanceWithin: true,
 };
 
-// toolId → runner operation id demonstrated by a workbench page.
 const runnerOperations: Record<string, string> = {
   centroid: 'centroid',
   envelope: 'envelope',
@@ -93,7 +91,6 @@ const runnerOperations: Record<string, string> = {
   reproject: 'reproject',
 };
 
-// toolId → [example id, call expression needle] for standalone pages.
 const pageCalls: Record<string, readonly [string, string]> = {
   buffer: ['duckdb-buffer', 'buffer('],
   attributeFilter: ['duckdb-query', 'attributeFilter('],

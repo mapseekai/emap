@@ -16,11 +16,9 @@ test.describe('existing PointLod in luma using complete authorized point files',
   expect(first.lod.cellSize).toBe(3);expect(first.stats.geometryMode).toBe('point-lod');expect(first.stats.displayVertices).toBeLessThan(first.count/100);
   const report=await page.evaluate(()=>window.lumaBenchmark.run(8));expect(report.pointLod.enabled).toBe(true);
   expect(report.geometryMode).toBe('point-lod');expect(report.warmNavigation.geometryUploads).toBe(0);
-  // Pan through already-known world cells and change DPR: no geometry rebuild.
   const before=await page.evaluate(()=>window.lumaBenchmark.pointLodStats.uploads);
   await page.evaluate(()=>window.lumaBenchmark.setView(Math.exp(-3.2),[5,2]));
   expect(await page.evaluate(()=>window.lumaBenchmark.pointLodStats.uploads)).toBe(before);
-  // Public configuration rejects invalid input without clearing the valid cache.
   expect(await page.evaluate(async()=>{try{await window.lumaBenchmark.setPointLod(true,0);return false;}catch{return true;}})).toBe(true);
   await page.evaluate(()=>window.lumaBenchmark.setPointLod(true,6));
   expect(await page.evaluate(()=>window.lumaBenchmark.lodStats.displayVertices)).toBeLessThanOrEqual(first.stats.displayVertices);
@@ -35,7 +33,6 @@ test.describe('existing PointLod in luma using complete authorized point files',
   for(let i=0;i<12;i++){await page.mouse.wheel(0,500);await page.waitForTimeout(16);}
   await page.evaluate(()=>window.lumaBenchmark.settle());
   await expect.poll(()=>page.evaluate(()=>window.lumaBenchmark.pointLodStats.pending)).toBe(0);
-  // Disposal while a new grid is being prepared must not re-upload stale buffers.
   await page.evaluate(async()=>{const pending=window.lumaBenchmark.setPointLod(true,4);window.lumaBenchmark.dispose();await pending;});
   await expect.poll(()=>page.workers().length).toBe(0);
   expect(await page.evaluate(()=>window.lumaBenchmark.gpuStats.liveBufferBytes)).toBe(0);expect(errors).toEqual([]);

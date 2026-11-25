@@ -2,7 +2,6 @@ import { getDefaultMapshaperAdapter } from '../../../../src/integrations/mapshap
 import type { RasterSource, RasterMetadata } from '../../../../src/domain/raster/types';
 import { generateScene, vectorScene } from '../luma-benchmark/scene';
 
-/** Explicit calibration data, not a substitute for real-file performance tests. */
 export async function calibrationScene(signal: AbortSignal) {
   const generated = await generateScene('polygon', 144, signal);
   generated.dataset.layers.push({

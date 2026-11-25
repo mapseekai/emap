@@ -95,7 +95,6 @@ test('main-thread import matches worker output and repeated imports do not accum
 test('cancelling a worker import does not overwrite the previous dataset', async ({ page }) => {
   await page.goto(route);
   await expect(page.locator('#layers')).toHaveText('4');
-  // Cancel a genuinely running worker, not a task that has not started yet.
   let pauseReached, releaseResponse, routeFinished;
   const paused = new Promise(resolve => { pauseReached = resolve; });
   const resume = new Promise(resolve => { releaseResponse = resolve; });
@@ -103,7 +102,7 @@ test('cancelling a worker import does not overwrite the previous dataset', async
   await page.route('**/sql-wasm.wasm', async route => {
     pauseReached();
     try { await resume; await route.continue(); }
-    catch { /* cancellation closed the worker request */ }
+    catch {   }
     finally { routeFinished(); }
   });
   const previous = await page.evaluate(() => window.geopackageDemo.source.getLayers().map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data.getRecords() })));

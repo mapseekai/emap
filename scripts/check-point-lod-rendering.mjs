@@ -1,5 +1,3 @@
-// Native Canvas verification for the point LOD rendering pipeline.
-// Run: node scripts/check-point-lod-rendering.mjs (requires installed Chrome).
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

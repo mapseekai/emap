@@ -5,7 +5,6 @@ import { dedupeRefs } from './select-geometry';
 import type { SelectHandlerOptions } from './click-select';
 import type { SelectionHandlerHost } from './selection-handler-host';
 
-/** Visual style for the rubber-band rectangle. */
 export interface BoxSelectStyle {
   /** Stroke color. Default current theme primary. */
   stroke?: string;
@@ -38,7 +37,6 @@ export class BoxSelectHandler extends EventDispatcher implements Handler<BoxSele
   private _opts: BoxSelectHandlerOptions = {};
   private _start: { x: number; y: number } | null = null;
   private _overlay: HTMLDivElement | null = null;
-  /** Set by HandlerManager.register. */
   _manager?: { isEnabledByName(name: string): boolean };
 
   constructor(private _map: SelectionHandlerHost) {

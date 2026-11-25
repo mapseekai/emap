@@ -31,7 +31,7 @@ and page contents. A detail page dedicates one viewport to the running map.
   Copy the formatted current file and link to its original file on GitHub.
 - Remove the guide tab, parameter tables and repeated explanatory text.
 - Keep native controls in a modeless panel on the map, expanded by default.
-  Offer “收起” in its header and “展开操作” on the map; never resize the map when toggling.
+  Offer "收起" in its header and "展开操作" on the map; never resize the map when toggling.
   Preserve a collapsed panel with `parameters=closed`; accept existing `parameters=open` links.
 - Place operations at the top right on desktop. On phones use the bottom right and
   at most half of the map height, leaving navigation controls available above.

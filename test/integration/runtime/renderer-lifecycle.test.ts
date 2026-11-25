@@ -72,6 +72,44 @@ describe('asynchronous formal renderer lifecycle', () => {
     for (const p of painters) expect(p.dispose).toHaveBeenCalledOnce();
     host.remove();
   });
+  it('renders a painter invalidation only after both canvases are initialized', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const callbacks: FrameRequestCallback[] = [];
+    const requestFrame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    });
+    const main = fakePainter();
+    let finishOverlay!: (p: EditPainter) => void;
+    const create = vi
+      .fn<PainterFactoryContract['create']>()
+      .mockImplementationOnce((_canvas, options) => {
+        options?.invalidate('geometry');
+        return main;
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOverlay = resolve;
+          }),
+      );
+    const map = new Emap({ container: host, plugins: [provider(create)] });
+    try {
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+      expect(callbacks).toHaveLength(0);
+      finishOverlay(fakePainter());
+      await map.ready;
+      expect(callbacks).toHaveLength(1);
+      callbacks.shift()?.(0);
+      expect(main.clear).toHaveBeenCalledOnce();
+    } finally {
+      finishOverlay?.(fakePainter());
+      await map.dispose();
+      requestFrame.mockRestore();
+      host.remove();
+    }
+  });
   it('cancels map initialization promptly and disposes a device that resolves late', async () => {
     const host = document.createElement('div');
     document.body.append(host);

@@ -1,13 +1,3 @@
-// pointsLayer — extract a point layer from a polygon or polyline target
-// via mapshaper's `-points`. The `type` enum collapses mapshaper's
-// mutually-exclusive `-points` flags into a single option:
-//
-//   - `centroid` / `inner`     — one point per polygon (target must be polygon)
-//   - `midpoints` / `interpolated` — sample along polylines (target must be
-//                                    polyline; `interpolated` also requires
-//                                    a positive `interval`)
-//   - `vertices` / `endpoints` — extract path vertices (polygon or polyline)
-
 import { Err } from '../op-result';
 import type { PointsOptions } from '../types';
 import { defineLayerOp } from './_define';

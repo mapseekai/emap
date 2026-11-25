@@ -18,6 +18,8 @@
       "packages/**/*.ts",
       "packages/**/*.tsx",
       "docs-meta/**/*.ts",
+      "!!.delta/worktrees",
+      "!!.worktrees",
       "!package-lock.json",
       "!pnpm-lock.yaml",
       "!dist/**",

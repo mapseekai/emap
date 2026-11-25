@@ -1,4 +1,5 @@
-import { normalizePointShape, getLayerId } from '../../../domain/source/layer-utils';
+import { normalizePointShape } from '../../../domain/source/layer-utils';
+import { resolveLayerInList } from '../../map/layer-registry';
 import type {
   ArcCollection,
   MapshaperLayer,
@@ -7,10 +8,6 @@ import type {
 import type { FeatureRef } from '../../map/types';
 import type { SelectionHandlerHost } from './selection-handler-host';
 import { addFeatureIdentity, type FeatureIdentityIndex } from '../../map/structured-keys';
-
-// ---------------------------------------------------------------------------
-// Module-private helpers — exported only for the test file.
-// ---------------------------------------------------------------------------
 
 /**
  * Even-odd ray-cast point-in-polygon test. The `polygon` may be open or
@@ -26,15 +23,12 @@ export function pointInPolygon(point: [number, number], polygon: Array<[number, 
   for (let i = 0, j = n - 1; i < n; j = i++) {
     const [xi, yi] = polygon[i];
     const [xj, yj] = polygon[j];
-    // Standard half-open edge test — counts crossings strictly above the
-    // ray (y < yi vs y < yj inequality direction differs by edge slope).
     const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
     if (intersect) inside = !inside;
   }
   return inside;
 }
 
-/** [xmin, ymin, xmax, ymax] of a 2-D point sequence. */
 export function pathBBox(path: Array<[number, number]>): [number, number, number, number] {
   let xmin = Infinity,
     ymin = Infinity,
@@ -83,14 +77,9 @@ function resolveFeatureShape(
   const source = map.getSource(ref.source);
   if (!source) return null;
 
-  let layer = map.layers?.resolve(ref.source, ref.layer) as MapshaperLayer | null | undefined;
-  if (!layer) {
-    const dataset = source.getDataset?.();
-    layer = dataset?.layers.find(
-      (l: MapshaperLayer, i: number) =>
-        getLayerId(l, i) === ref.layer || l?.name === ref.layer || l?.id === ref.layer,
-    );
-  }
+  const layer =
+    map.layers?.resolve(ref.source, ref.layer) ??
+    resolveLayerInList(source.getDataset?.()?.layers ?? [], ref.layer);
   if (!layer?.shapes) return null;
   const shape = layer.shapes?.[ref.id];
   if (!shape) return null;
@@ -109,8 +98,7 @@ function pathShapeToPixelParts(
     if (iter) {
       while (iter.hasNext()) points.push(map.project(iter.x, iter.y) as [number, number]);
     } else {
-      for (const rawArcId of part) {
-        const arcId = rawArcId >= 0 ? rawArcId : ~rawArcId;
+      for (const arcId of part) {
         const arcIter = arcs.getArcIter(arcId);
         while (arcIter.hasNext())
           points.push(map.project(arcIter.x, arcIter.y) as [number, number]);
@@ -246,8 +234,6 @@ function isZero(n: number): boolean {
 
 const EPSILON = 1e-9;
 
-/** Dedupe `(source, layer, id)` triples — same feature can show up under
- *  multiple visible layers when a source has e.g. fill + line styling. */
 export function dedupeRefs(
   features: ReadonlyArray<{ source: string; layer: string; id: number }>,
 ): FeatureRef[] {

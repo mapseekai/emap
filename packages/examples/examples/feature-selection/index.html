@@ -17,7 +17,6 @@
       border: 1px solid var(--emap-example-border);
       padding: 10px;
       font-size: 12px;
-      /* 高于 emap 控件容器的 z-index (10),否则会被画布覆盖无法操作 */
       z-index: 20;
     }
 
@@ -75,7 +74,6 @@ const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
 const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
-// 通过 Ctrl+Z 恢复被删除的要素
 await map.addControl(new HistoryControl(), 'top-left');
 map.bindHistoryShortcuts();
 const fileInput = document.getElementById('file-input');
@@ -98,7 +96,6 @@ fileInput.addEventListener('change', (e) => {
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
         activeSource = source;
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);
@@ -112,7 +109,6 @@ fileInput.addEventListener('change', (e) => {
     };
     reader.readAsArrayBuffer(file);
 });
-// 选择变化时同步面板和高亮图层
 map.on('selectionchange', (ev) => {
     const refs = ev.selected;
     info.textContent = refs.length
@@ -126,7 +122,6 @@ map.on('selectionchange', (ev) => {
     }
     clearBtn.disabled = refs.length === 0;
     deleteBtn.disabled = refs.length === 0;
-    // 控制台显示 added / removed 增量
     console.log('selectionchange', { added: ev.added, removed: ev.removed });
 });
 mapContainer.addEventListener('click', (e) => {

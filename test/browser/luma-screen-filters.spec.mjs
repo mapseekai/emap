@@ -51,7 +51,6 @@ for(const backend of ['webgl','webgpu'])for(const file of ['big.geojson','lucc.g
     const p=await page.evaluate(()=>window.lumaBenchmark.captureScreenPixels());expect(p.painted).toBeGreaterThan(0);combos.push(p.filters);
    }
    record.switches=combos;expect(combos[1].duplicateVertices).toBe(0);expect(combos[2].tinyArcs).toBe(0);
-   // A new pan/DPR must not reuse absolute screen coordinates from the previous view.
    await page.setViewportSize({width:1320,height:940});await page.evaluate(()=>window.lumaBenchmark.settle());
    const p=await page.evaluate(()=>window.lumaBenchmark.captureScreenPixels());expect(p.painted).toBeGreaterThan(0);
    await page.locator('#fast-nav').check();await page.evaluate(()=>window.lumaBenchmark.settle());

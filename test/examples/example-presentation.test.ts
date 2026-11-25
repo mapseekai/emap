@@ -123,7 +123,6 @@ describe('example presentation', () => {
     status.dataset.state = 'ready';
     await Promise.resolve();
     expect(status.dataset.exampleFeedback).toBe('');
-    // Legacy examples can retain "ready" when reporting a later file error.
     status.textContent = 'Error: invalid GeoJSON';
     await Promise.resolve();
     expect(status.dataset.exampleFeedback).toBe('error');

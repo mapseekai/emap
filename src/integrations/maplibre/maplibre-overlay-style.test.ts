@@ -3,6 +3,7 @@ import type * as maplibregl from 'maplibre-gl';
 import type { MapLibreOverlayStyleService } from './maplibre-service';
 import {
   composeMapLibreStyle,
+  loadMapLibreStyle,
   loadMapLibreOverlayStyle,
   normalizeMapLibreStyleUrls,
   prepareMapLibreOverlayStyle,
@@ -460,6 +461,15 @@ describe('loadMapLibreOverlayStyle', () => {
         fetch: vi.fn().mockResolvedValue(createResponse({ version: 7, sources: {}, layers: [] })),
       }),
     ).rejects.toThrow('MapLibre overlay styles must use version 8');
+  });
+
+  it('identifies a basemap style validation failure without attributing it to an overlay', async () => {
+    await expect(
+      loadMapLibreStyle(STYLE_URL, {
+        signal: new AbortController().signal,
+        fetch: vi.fn().mockResolvedValue(createResponse({ version: 7, sources: {}, layers: [] })),
+      }),
+    ).rejects.toThrow('MapLibre styles must use version 8');
   });
 
   it('aborts overlay style loading with the caller AbortError', async () => {

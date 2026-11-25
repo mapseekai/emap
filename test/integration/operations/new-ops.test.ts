@@ -1,16 +1,3 @@
-// Unit tests for the ops added in the mapshaper-capability gap-fill
-// pass: clip/erase bbox extension, filterIslands, filterSlivers,
-// filterGeom, affineLayer, dataFill.
-//
-// Tests focus on:
-//   1. Validation: bad inputs return structured `Err.*`, no dispatch.
-//   2. Happy path: dispatch produces the expected ParsedCommand[]
-//      shape and label.
-//
-// Each op gets a stubbed `OpContext` whose `runDatasetCommandParsed`
-// records the call instead of running mapshaper. That keeps these
-// tests fast and free of mapshaper-state coupling.
-
 import { describe, expect, it } from 'vitest';
 import { clipLayer, eraseLayer } from '../../../src/engine/map/ops/clip-erase';
 import { filterIslands } from '../../../src/engine/map/ops/filter-islands';
@@ -19,10 +6,6 @@ import { filterGeom } from '../../../src/engine/map/ops/filter-geom';
 import { affineLayer } from '../../../src/engine/map/ops/affine';
 import { dataFill } from '../../../src/engine/map/ops/data-fill';
 import { makeStubCtx } from '../../utils/map-ops';
-
-// =========================================================================
-// clip / erase — bbox path
-// =========================================================================
 
 describe('clipLayer / eraseLayer — bbox extension', () => {
   it('clips against a bbox without a mask layer', async () => {
@@ -90,10 +73,6 @@ describe('clipLayer / eraseLayer — bbox extension', () => {
   });
 });
 
-// =========================================================================
-// filterIslands
-// =========================================================================
-
 describe('filterIslands', () => {
   it('forwards minArea + minVertices + removeEmpty', async () => {
     const { ctx, calls } = makeStubCtx();
@@ -126,10 +105,6 @@ describe('filterIslands', () => {
   });
 });
 
-// =========================================================================
-// filterSlivers
-// =========================================================================
-
 describe('filterSlivers', () => {
   it('happy path with minArea', async () => {
     const { ctx, calls } = makeStubCtx();
@@ -155,10 +130,6 @@ describe('filterSlivers', () => {
     expect(r2.ok).toBe(false);
   });
 });
-
-// =========================================================================
-// filterGeom
-// =========================================================================
 
 describe('filterGeom', () => {
   it('happy path', async () => {
@@ -187,10 +158,6 @@ describe('filterGeom', () => {
     expect(r2.ok).toBe(false);
   });
 });
-
-// =========================================================================
-// affineLayer
-// =========================================================================
 
 describe('affineLayer', () => {
   it('forwards shift / rotate / scale / anchor', async () => {
@@ -239,10 +206,6 @@ describe('affineLayer', () => {
     expect(r.ok).toBe(false);
   });
 });
-
-// =========================================================================
-// dataFill
-// =========================================================================
 
 describe('dataFill', () => {
   it('forwards field + weightField + contiguous', async () => {

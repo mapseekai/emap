@@ -7,7 +7,7 @@ import type {
   PointStyle,
   StrokeStyle,
 } from '../../shared/types/mapshaper-types';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 import type { StyleExpression } from './style-expression';
 
 /**

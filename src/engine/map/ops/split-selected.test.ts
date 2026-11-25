@@ -30,7 +30,6 @@ describe('splitSelected', () => {
   it('rejects an empty selection without dispatching a prepared edit', async () => {
     const { ctx } = makeStubCtx();
     let dispatched = false;
-    // This stub only reaches the selection read boundary.
     vi.spyOn(ctx.host._selection, 'getAll').mockReturnValue([]);
     ctx.runPreparedEditCommand = async () => {
       dispatched = true;
@@ -49,7 +48,6 @@ describe('splitSelected', () => {
   it('rejects non-finite cutter coordinates without dispatching a prepared edit', async () => {
     const { ctx } = makeStubCtx();
     let dispatched = false;
-    // These stubs only reach pre-dispatch validation boundaries.
     vi.spyOn(ctx.host._selection, 'getAll').mockReturnValue([
       { source: 's1', layer: 'parks', id: 0 },
     ]);
@@ -284,7 +282,7 @@ function harness(
     _fireSelectionChange: events.selection,
     fire: vi.fn(),
   };
-  const typedHost = host as unknown as EmapHostInternal; // complete runner host surface is intentionally limited to exercised paths
+  const typedHost = host as unknown as EmapHostInternal;
   return { ops: new MapshaperOps(typedHost), host: typedHost, source, selection, history, events };
 }
 

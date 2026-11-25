@@ -47,7 +47,6 @@ async function eachLabelPainted(page,name,minimumPixels=30) {
     let evidence;
     if(rows.length<4||rows.some(row=>row.colored<=minimumPixels)) {
       try {
-        // Keep the exact counted bitmap; a later GPU read may show another frame.
         const gl=app.snapshot?.backend==='webgl'?source.getContext('webgl2'):null;
         const glInfo=gl?{attributes:gl.getContextAttributes(),samples:gl.getParameter(gl.SAMPLES),sampleBuffers:gl.getParameter(gl.SAMPLE_BUFFERS),alphaToCoverage:gl.isEnabled(gl.SAMPLE_ALPHA_TO_COVERAGE),sampleCoverage:gl.isEnabled(gl.SAMPLE_COVERAGE),framebufferIsDefault:gl.getParameter(gl.FRAMEBUFFER_BINDING)===null,renderer:gl.getParameter(gl.RENDERER),version:gl.getParameter(gl.VERSION)}:null;
         evidence={glInfo,dpr:devicePixelRatio,inner:[innerWidth,innerHeight],stage:[stage.clientWidth,stage.clientHeight],canvas:[canvas.width,canvas.height],placementsBefore,placements,stats:app.labelStats,snapshot:app.snapshot,png:canvas.toDataURL()};
@@ -72,7 +71,6 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
     await page.locator('#file-input').setInputFiles({name:'labels.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(collection))});
     if(route==='luma-benchmark')await page.evaluate(()=>window.lumaBenchmark.loadFile(document.querySelector('#file-input').files[0]));
     await ready(page,name);
-    // Geometry-only fit leaves no room for fixed above-point labels and halos.
     await page.evaluate(async name=>{const a=window[name];if(name==='lumaBenchmark')await a.setView(.75);else a.zoom(.75);},name);
     const before=await page.evaluate(name=>window[name].layers.map(l=>[l.id,l.type]),name);
     expect(new Set(before.map(l=>l[1]))).toEqual(new Set(['circle','line','fill']));

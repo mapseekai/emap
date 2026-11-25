@@ -3,8 +3,6 @@ interface Settlement<T> {
   reject?: (reason: unknown) => void;
 }
 
-// These reactions capture only the detachable cell. They must not capture the
-// consumer, AbortSignal, or its resolve/reject closures after cancellation.
 function observe<T>(pending: Promise<T>, cell: Settlement<T>): void {
   void pending.then(
     (value) => cell.resolve?.(value),
@@ -12,7 +10,6 @@ function observe<T>(pending: Promise<T>, cell: Settlement<T>): void {
   );
 }
 
-/** Stop awaiting an external operation without retaining its cancelled consumer. */
 export function awaitWithSignal<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const cell: Settlement<T> = {};

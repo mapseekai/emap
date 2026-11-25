@@ -10,7 +10,6 @@ import { pathGeometry } from './path-geometry';
 import type { Point } from './geometry';
 
 export interface ScreenPathRequest {
-  /** Optional ground camera, serialized explicitly for the geometry Worker. */
   perspective?: PerspectiveOptions;
   view: [number, number, number, number];
   width: number;
@@ -46,17 +45,13 @@ export const emptyScreenPathStats = (): ScreenPathStats => ({
   rawFallbackChunks: 0,
 });
 export interface ScreenPathPacket {
-  /** GPU coordinates are CSS pixels, never source coordinates. */
   geometry: GeometryBuffer;
-  /** Canvas command coordinates retain source precision in physical device pixels. */
   coordinates: Float64Array;
   offsets: Uint32Array;
-  /** Stable original arc identity per retained path, including collapsed arcs. */
   arcIds: Uint32Array;
   stats: ScreenPathStats;
   fallback: boolean;
 }
-/** Exactly Viewport.getArcFilter's zoom-relative 0.35 CSS-pixel threshold. */
 export function canvasMinArcLength(scale: number, initialScale: number): number {
   const mapScale = initialScale > 0 ? Math.abs(scale) / initialScale : 1;
   const min = 0.35 / Math.abs(scale);
@@ -81,10 +76,6 @@ export function validateScreenPathRequest(r: ScreenPathRequest): void {
   if (r.perspective !== undefined && (!r.perspective || typeof r.perspective !== 'object'))
     throw new Error('Invalid perspective screen-filter request');
 }
-/** Match CanvasPainter._traceSnapped/drawPathSnapping without touching source arcs.
- * Half-device-pixel cells drop consecutive interior duplicates, retaining exact endpoints.
- * Overflow falls back to the original GPU chunk, rather than wrapping distant coordinates.
- */
 export function buildScreenPaths(
   data: ArcVertexData,
   ids: Uint32Array,
@@ -161,7 +152,6 @@ export function buildScreenPaths(
       stats.tinyArcs++;
       continue;
     }
-    // Keep symbol padding, unlike Canvas's unexpanded bbox, so thick boundary strokes survive.
     if (r.cull && (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3])) {
       stats.outsideArcs++;
       continue;
@@ -181,7 +171,6 @@ export function buildScreenPaths(
       }
       if (!Number.isFinite(x) || !Number.isFinite(y)) return fallback();
       if (r.halfPixel) {
-        // Canvas uses ToInt32, not Math.round/floor; preserve negative-coordinate truncation.
         if (x * 2 < -2147483648 || x * 2 > 2147483647 || y * 2 < -2147483648 || y * 2 > 2147483647)
           return fallback();
         const cellX = (x * 2) | 0,
@@ -202,7 +191,6 @@ export function buildScreenPaths(
       stats.duplicateVertices--;
     }
     if (r.halfPixel && path.length === 1) {
-      // Canvas emits a 0.1-device-pixel line when every command collapses; retain its round-cap dot.
       path.push([(x + 0.1) / r.pixelRatio, y / r.pixelRatio]);
       coordinates.push(x + 0.1, y);
       stats.collapsedArcs++;

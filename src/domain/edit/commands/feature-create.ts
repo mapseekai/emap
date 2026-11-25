@@ -63,8 +63,6 @@ export class FeatureCreateCommand implements EditCommand {
       if (!o.arcs || !o.arcVertices) {
         throw new Error('FeatureCreateCommand: path features require arcs and arcVertices');
       }
-      // Re-create the arc using mapshaper's canonical helpers, matching what
-      // DrawFeatureControl produced originally.
       adapter.appendEmptyArc(o.arcs);
       for (const v of o.arcVertices) {
         adapter.appendVertex(o.arcs, v);

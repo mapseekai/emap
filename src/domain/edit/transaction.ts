@@ -1,53 +1,42 @@
-// Transaction — atomic multi-step editing.
-//
-// A `Transaction` lets a caller stage several ops / edit commands and
-// either commit them as a single undo step or roll the dataset back to
-// the state that existed at `beginTransaction()`.
-//
-// Mechanism:
-//
-// 1. `Emap.beginTransaction()` constructs a Transaction, which:
-//    - calls `host._history.beginCapture()` so subsequent
-//      `host._history.push(cmd)` calls divert into the capture buffer
-//      instead of mutating the undo stack;
-//    - takes a `Selection.snapshot()` so the user's selection can be
-//      restored on rollback;
-//    - registers itself on `host._activeTransaction` so the runner's
-//      `_applyDatasetReplace` can record per-source first-touch dataset
-//      snapshots before each op overwrites the live dataset.
-//
-// 2. While the transaction is active, ops run normally — they push their
-//    `DatasetReplaceCommand` (or other EditCommand) to history, but the
-//    capture buffer absorbs them silently. Each op also leaves the
-//    dataset in its post-op state on the source, so subsequent ops in
-//    the transaction see the cumulative effect.
-//
-// 3. On `commit(label)`:
-//    - the buffer is drained;
-//    - if non-empty, a single `CompositeCommand` wrapping every captured
-//      child is pushed to the real undo stack (the children's effects
-//      are NOT replayed — they already happened);
-//    - `historychange` fires, and the transaction is closed.
-//
-// 4. On `rollback()`:
-//    - the buffer is drained and captured commands are reverse-undone;
-//    - every source touched during the transaction has its dataset
-//      restored to the pre-transaction snapshot;
-//    - the selection is restored;
-//    - `historychange` + `selectionchange` fire and a render is
-//      scheduled.
-//
-// Nesting is not supported. Calling `beginTransaction()` while another
-// is open throws via `EditHistory.beginCapture`.
-
 import { CompositeCommand } from './commands/composite';
 import { Err, OK, type OpResult } from '../../engine/map/op-result';
 import type { EmapHostInternal } from '../../engine/map/emap-host';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import type { SelectionSnapshot } from '../../engine/map/selection';
+
+type EditHost = Pick<EmapHostInternal, '_activeTransaction' | '_history'>;
+const previews = new WeakMap<EditHost['_history'], Set<() => void>>();
+
+export function canStartEdit(host: Pick<EditHost, '_activeTransaction'>): boolean {
+  return host._activeTransaction?.isOpen !== false;
+}
+
+/** A gesture may preview and publish only between the same two transaction boundaries. */
+export function getEditScope(host: EditHost) {
+  const history = host._history;
+  const transaction = host._activeTransaction;
+  const callbacks = previews.get(history) ?? new Set<() => void>();
+  previews.set(history, callbacks);
+  return {
+    get isOpen(): boolean {
+      return (
+        transaction?.isOpen !== false &&
+        host._activeTransaction === transaction &&
+        previews.get(history) === callbacks
+      );
+    },
+    onClose(cancel: () => void): () => void {
+      callbacks.add(cancel);
+      return () => callbacks.delete(cancel);
+    },
+  };
+}
+
 /** Internal surface of a Transaction consumed by the host and op runner. */
 export interface TransactionInternal {
   readonly isOpen: boolean;
+  /** @internal */
+  readonly _rollbackSignal?: AbortSignal;
   _captureFirstTouch(sourceId: string, before: MapshaperDataset): void;
   _trackOperation(operation: Promise<unknown>): void;
 }
@@ -66,7 +55,14 @@ export class Transaction implements TransactionInternal {
   private readonly _datasetSnapshots = new globalThis.Map<string, MapshaperDataset>();
   private readonly _selectionSnapshot: SelectionSnapshot;
   private _closed = false;
+  private readonly _rollbackController = new AbortController();
+
   private readonly _pendingOperations = new Set<Promise<unknown>>();
+
+  /** @internal */
+  get _rollbackSignal(): AbortSignal {
+    return this._rollbackController.signal;
+  }
 
   constructor(host: EmapHostInternal) {
     if (host._activeTransaction) {
@@ -76,6 +72,7 @@ export class Transaction implements TransactionInternal {
     this._selectionSnapshot = host._selection.snapshot();
     host._history.beginCapture();
     host._activeTransaction = this;
+    this._cancelEditPreviews();
   }
 
   /**
@@ -93,7 +90,7 @@ export class Transaction implements TransactionInternal {
   }
 
   _trackOperation(operation: Promise<unknown>): void {
-    if (this._closed) return;
+    if (this._closed) throw new Error('Transaction: already committed or rolled back');
     this._pendingOperations.add(operation);
     const settle = () => this._pendingOperations.delete(operation);
     void operation.then(settle, settle);
@@ -114,14 +111,14 @@ export class Transaction implements TransactionInternal {
    * applied as each child was originally captured.
    */
   async commit(label: string): Promise<OpResult> {
-    while (this._pendingOperations.size > 0) {
+    this._close();
+    if (this._pendingOperations.size > 0) {
       await Promise.allSettled(this._pendingOperations);
     }
-    this._end();
+    this._host._activeTransaction = null;
     const cmds = this._host._history.endCapture();
     this._datasetSnapshots.clear();
     if (cmds.length === 0) {
-      // Restore controls disabled at beginTransaction(), even without edits.
       if (this._host._history.canUndo() || this._host._history.canRedo()) {
         this._host._fireHistoryChange();
       }
@@ -143,53 +140,61 @@ export class Transaction implements TransactionInternal {
    * the transaction is closed it cannot be re-used.
    */
   rollback(): void {
-    this._end();
-    // Drain the capture buffer and reverse every captured command in
-    // reverse order. This is the only correct rollback path for in-place
-    // (direct) commands: they mutate the very dataset object the snapshots
-    // below reference, so `setDataset(snapshot)` alone cannot revert them.
-    // For replacement commands, undo() re-attaches the pre-op dataset —
-    // equivalent to the snapshot restore that follows — so existing
-    // behavior is preserved.
+    this._close();
+    this._rollback();
+  }
+
+  private _rollback(): void {
+    this._host._activeTransaction = null;
     const cmds = this._host._history.endCapture();
+    this._rollbackController.abort();
     for (let i = cmds.length - 1; i >= 0; i--) {
       try {
         cmds[i]!.undo();
       } catch (error) {
-        // Best effort — failures are logged via console.error; replacement-touched
-        // sources are still recovered by the snapshot restore below.
         console.error(
           `emap: rollback could not undo "${cmds[i]!.label}"; in-place state may be partially reverted`,
           error,
         );
       }
     }
-    // Restore every touched source's dataset to its first-touch snapshot.
-    // For sources touched only by direct commands the snapshot IS the live
-    // object; re-attaching it is a no-op mutation-wise and doubles as the
-    // 'data' notification + DisplayArcs rebuild for the in-place rollback.
     for (const [sourceId, before] of this._datasetSnapshots) {
       const source = this._host._sources.get(sourceId);
       if (source) source.setDataset(before);
     }
     this._datasetSnapshots.clear();
-    // Restore selection. `restore` returns the diff between the
-    // current (transaction-modified) state and the snapshot so we can
-    // fire one `selectionchange` event with the right `added`/`removed`.
     const diff = this._host._selection.restore(this._selectionSnapshot);
     if (diff.changed) this._host._fireSelectionChange(diff);
-    // History stack itself didn't grow (capture diverted everything),
-    // but listeners that surface "is rollback in progress" UI may want
-    // to refresh — fire historychange anyway.
     this._host._fireHistoryChange();
     this._host._scheduleRender();
   }
 
-  private _end(): void {
+  private _cancelEditPreviews(): void {
+    const history = this._host._history;
+    const callbacks = previews.get(history);
+    if (!callbacks) return;
+    previews.delete(history);
+    const failures: unknown[] = [];
+    // Release nested previews in reverse registration order.
+    for (const cancel of [...callbacks].reverse()) {
+      try {
+        cancel();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) {
+      this._closed = true;
+      this._rollback();
+      throw new AggregateError(failures, 'Failed to release transaction edit previews');
+    }
+  }
+
+  private _close(): void {
     if (this._closed) {
       throw new Error('Transaction: already committed or rolled back');
     }
     this._closed = true;
-    this._host._activeTransaction = null;
+    this._cancelEditPreviews();
   }
 }

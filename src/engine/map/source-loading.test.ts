@@ -264,6 +264,45 @@ describe('source loading preflight', () => {
   });
 });
 describe('source loading confirmation', () => {
+  it('rejects a second CRS change after a first-source plan targets the winning CRS', async () => {
+    const { map } = await createBareMap();
+    const dataset = { layers: [], info: { crs_string: 'EPSG:3857' } };
+    const source = sourceWithDataset('candidate', dataset);
+    const result = await map.preflightSource({ id: 'candidate', source });
+    if (result.status !== 'ready') throw new Error('expected a ready source plan');
+    map.setCRS('EPSG:4326');
+    const prepare = vi.spyOn(source, 'prepareReprojectDataset').mockImplementation(async () => {
+      map.setCRS('EPSG:3857');
+      return { layers: [], info: { crs_string: 'EPSG:4326' } };
+    });
+    await expect(map.confirmSource(result.plan)).rejects.toMatchObject({
+      code: 'source-plan-stale',
+    });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(map.getSource('candidate')).toBeUndefined();
+    expect(source.getDataset()).toBe(dataset);
+  });
+  it('keeps a committed source and publishes its load when cache preparation fails', async () => {
+    const { map } = await createBareMap();
+    const source = sourceWithDataset('road', { layers: [], info: { crs_string: 'EPSG:4326' } });
+    const error = new Error('index preparation failed');
+    setPrivate(map, '_featureQuery', {
+      clear: vi.fn(),
+      prebuildForRendering: () => {
+        throw error;
+      },
+    });
+    const reported = vi.fn();
+    const loaded = vi.fn();
+    map.on('error', reported);
+    map.on('data', loaded);
+    await map.addSource('road', source);
+    expect(map.getSource('road')).toBe(source);
+    expect(reported).toHaveBeenCalledWith(expect.objectContaining({ error }));
+    expect(loaded).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceId: 'road', reason: 'load' }),
+    );
+  });
   it('publishes first-source events only after source and map CRS state commit together', async () => {
     const { map, scheduleRender } = await createBareMap();
     const source = sourceWithDataset('first', {

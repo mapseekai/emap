@@ -1,3 +1,4 @@
+import { canStartEdit } from '../../../domain/edit/transaction';
 import { deleteSelectedFeatures } from '../../map/delete-selected';
 import type { CacheContract as WorkspaceCache } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
@@ -7,15 +8,15 @@ import type { RenderSignalsContract as RenderSignals } from '../../../runtime/se
 
 interface Dependencies {
   cache: Pick<WorkspaceCache, '_invalidateShapeCachesForSources'>;
-  document: Pick<WorkspaceDocument, '_history' | '_selection' | '_sources'>;
+  document: Pick<WorkspaceDocument, '_activeTransaction' | '_history' | '_selection' | '_sources'>;
   history: Pick<HistoryServiceImpl, '_fireHistoryChange'>;
   selection: Pick<SelectionServiceImpl, '_fireSelectionChange'>;
   signals: RenderSignals;
 }
 
-/** mutation implementation, wired through explicit service dependencies. */
 export class FeatureMutationService {
   public deleteSelected(): boolean {
+    if (!canStartEdit(this.deps.document)) return false;
     const refs = this.deps.document._selection.getAll();
     const deletion = deleteSelectedFeatures(refs, this.deps.document._sources);
     if (!deletion) return false;
@@ -23,10 +24,8 @@ export class FeatureMutationService {
     this.deps.document._history.push(deletion.command);
     this.deps.history._fireHistoryChange();
 
-    // Invalidate caches keyed off `layer.shapes` for every touched source.
     this.deps.cache._invalidateShapeCachesForSources(deletion.sourceIds);
 
-    // Clear the selection; the refs no longer exist.
     this.deps.selection._fireSelectionChange(this.deps.document._selection.clear());
     this.deps.signals.requestRender('redraw', undefined, false, deletion.dirtyBounds ?? undefined);
 

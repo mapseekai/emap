@@ -1,8 +1,5 @@
-import type { EditCommand } from '../edit-command';
-import {
-  getDefaultMapshaperAdapter,
-  type AppendedArc,
-} from '../../../integrations/mapshaper/adapter';
+import type { AppendedArc } from '../../../integrations/mapshaper/adapter';
+import { ArcTopologyPatchCommand, clonePathShape } from './arc-topology-patch';
 import {
   absArcId,
   isPathLayer,
@@ -10,9 +7,6 @@ import {
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
-import { markSourceChanged } from './_shared';
-// Re-exported so the public `@/edit/commands/split-shared-arcs` import path
-// (and `src/index.ts`) keep working after the type moved to the adapter.
 export type { AppendedArc };
 
 /**
@@ -54,54 +48,23 @@ export interface SplitSharedArcsCommandOptions {
  * re-rewrites. Both directions go through `arcs.updateVertexData` so the
  * collection's bounds and indices stay coherent.
  */
-export class SplitSharedArcsCommand implements EditCommand {
-  readonly label: string;
-
-  constructor(private readonly opts: SplitSharedArcsCommandOptions) {
-    this.label = `Split ${opts.appendedArcs.length} shared arc${opts.appendedArcs.length === 1 ? '' : 's'}`;
-  }
-
-  do(): void {
-    const source = asMutableTopologySource(this.opts.source);
-    const arcs = source.getArcs();
-    if (!arcs) return;
-    if (this.opts.appendedArcs.length > 0) {
-      if (arcs.size() !== this.opts.originalArcCount) {
-        throw new Error(
-          `SplitSharedArcsCommand: expected ${this.opts.originalArcCount} arcs before do(), found ${arcs.size()}`,
-        );
-      }
-      getDefaultMapshaperAdapter().appendArcs(arcs, this.opts.appendedArcs);
-    }
-    for (const r of this.opts.remaps) {
-      r.layer.shapes![r.featureId] = cloneShape(r.newShape);
-    }
-    markSourceChanged(source);
-  }
-
-  undo(): void {
-    const source = asMutableTopologySource(this.opts.source);
-    const arcs = source.getArcs();
-    if (!arcs) return;
-    if (this.opts.appendedArcs.length > 0) {
-      const expected = this.opts.originalArcCount + this.opts.appendedArcs.length;
-      if (arcs.size() !== expected) {
-        throw new Error(
-          `SplitSharedArcsCommand: expected ${expected} arcs before undo(), found ${arcs.size()}`,
-        );
-      }
-      getDefaultMapshaperAdapter().truncateArcs(arcs, this.opts.originalArcCount);
-    }
-    for (const r of this.opts.remaps) {
-      r.layer.shapes![r.featureId] = cloneShape(r.originalShape);
-    }
-    markSourceChanged(source);
+export class SplitSharedArcsCommand extends ArcTopologyPatchCommand {
+  constructor(opts: SplitSharedArcsCommandOptions) {
+    super(
+      {
+        ...opts,
+        shapePatches: opts.remaps.map(({ layer, featureId, originalShape, newShape }) => ({
+          layer,
+          featureId,
+          before: originalShape,
+          after: newShape,
+        })),
+      },
+      'SplitSharedArcsCommand',
+      `Split ${opts.appendedArcs.length} shared arc${opts.appendedArcs.length === 1 ? '' : 's'}`,
+    );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Public helper: compute the split plan from a selection
-// ---------------------------------------------------------------------------
 
 /**
  * Walks the dataset's path-feature shapes once, finds arcs referenced by
@@ -125,9 +88,6 @@ export function planSharedArcSplit(
   const arcCount = arcs.size();
   if (arcCount === 0 || selected.length === 0) return null;
 
-  // O(features) sweep: for every absolute arc id, count how many selected
-  // and unselected references touch it. Path features only — points don't
-  // share arcs.
   const selectedRefs = new Uint32Array(arcCount);
   const unselectedRefs = new Uint32Array(arcCount);
 
@@ -159,21 +119,17 @@ export function planSharedArcSplit(
     }
   }
 
-  // Decide which arcs need duplication: shared with at least one
-  // unselected feature.
   const sharedAbs: number[] = [];
   for (let i = 0; i < arcCount; i++) {
     if (selectedRefs[i] > 0 && unselectedRefs[i] > 0) sharedAbs.push(i);
   }
   if (sharedAbs.length === 0) return null;
 
-  // Allocate the new arc ids in the order they appear in `sharedAbs`.
   const oldToNew = new globalThis.Map<number, number>();
   for (let i = 0; i < sharedAbs.length; i++) {
     oldToNew.set(sharedAbs[i], arcCount + i);
   }
 
-  // Build vertex-data slices for each duplicated arc.
   const data = arcs.getVertexData?.();
   if (!data) return null;
   const { xx, yy, zz, ii, nn } = data;
@@ -187,8 +143,6 @@ export function planSharedArcSplit(
     };
   });
 
-  // Rewrite each selected feature's shape: any signed reference to a shared
-  // arc → corresponding new arc id with the same sign (preserving direction).
   const remaps: SplitSharedArcsRemap[] = [];
   for (const s of selected) {
     if (!isPathLayer(s.layer)) continue;
@@ -208,7 +162,7 @@ export function planSharedArcSplit(
     remaps.push({
       layer: s.layer,
       featureId: s.featureId,
-      originalShape: cloneShape(oldShape),
+      originalShape: clonePathShape(oldShape),
       newShape,
     });
   }
@@ -221,12 +175,4 @@ export function planSharedArcSplit(
     appendedArcs,
     originalArcCount: arcCount,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
-function cloneShape(shape: PathShape): PathShape {
-  return shape.map((part) => part.slice());
 }

@@ -35,7 +35,6 @@ for (const unavailable of [false, true]) {
           sizes: { geotiff: 1 },
         });
         const file = new File([new Uint8Array(bytes)], 'lzw.tif');
-        // Use the public client so startup and lazy WASM run through the real tasklane protocol.
         const source = window.lzwSource = await openGeoTIFF(file, {
           workerRuntime: runtime, workerCount: 1, blockCacheBytes: 8 * 1024 ** 2,
         });

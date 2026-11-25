@@ -1,3 +1,4 @@
+import { yieldTimerTurn as lodYield } from '../../../shared/yield-to-host';
 import { groundBounds } from '../../../domain/geo/perspective-transform';
 import { TriangulationCache } from './triangulation-cache';
 import { buildScreenPaths, type ScreenPathRequest, type ScreenPathPacket } from './screen-paths';
@@ -19,11 +20,7 @@ import { arcIdsFromShapes, pointGeometry, polygonGeometry, readPart, type Point 
 import { pathGeometry } from './path-geometry';
 import type { GeometryBuffer, Rect } from '../../../integrations/luma/types';
 
-export async function lodYield(signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  signal.throwIfAborted();
-}
+export { lodYield };
 export interface SpatialChunk {
   id: number;
   layer: number;
@@ -60,7 +57,6 @@ function merge(a: number[], b: readonly number[]): void {
 function intersects(a: Rect, b: Rect): boolean {
   return a[0] <= b[2] && a[1] <= b[3] && a[2] >= b[0] && a[3] >= b[1];
 }
-/** Small read-only display arcs, never a replacement of the authoritative ArcCollection. */
 function displayArcs(paths: readonly (readonly Point[])[]): ArcCollection {
   const iterate = (ids: readonly number[]): ArcIterator => {
     let part = 0,
@@ -88,10 +84,6 @@ function displayArcs(paths: readonly (readonly Point[])[]): ArcCollection {
   return { size: () => paths.length, getArcIter: (id) => iterate([id]), getShapeIter: iterate };
 }
 
-/**
- * Full-precision spatial chunks. No simplification, representative-point selection or
- * subpixel culling. Source coordinates, rings and attributes are never modified by rendering.
- */
 export class FullGeometrySource {
   private readonly triangulationCache = new TriangulationCache();
   get triangulationStats() {
@@ -213,7 +205,6 @@ export class FullGeometrySource {
       this.arcBounds!.set(b, arc * 4);
     }
   }
-  /** Rebuild only coordinate-dependent chunks; keep memberships and all unaffected caches. */
   async patch(patch: CoordinatePatch, signal: AbortSignal): Promise<SpatialChunk[]> {
     signal.throwIfAborted();
     const changed = applyCoordinatePatch(this.dataset, patch);
@@ -346,7 +337,6 @@ export class FullGeometrySource {
       .map((id) => this.chunks[id])
       .filter((chunk) => intersects(chunk.bounds, rect));
   }
-  /** Compatibility with the experimental harness; there is exactly one precision. */
   level(_transform: AffineTransform): number {
     return 0;
   }

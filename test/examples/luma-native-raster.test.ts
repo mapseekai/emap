@@ -4,12 +4,10 @@ import { NativeRasterLayer } from '../../packages/examples/src/luma-raster/nativ
 import { AffineTransform } from '../../src/domain/geo/transform';
 import { registerPerformanceSource } from '../../packages/examples/src/performance-monitor';
 
-// These cache contracts run without a browser; the monitor's DOM lifecycle is tested separately.
 vi.mock('../../packages/examples/src/performance-monitor', () => ({
   registerPerformanceSource: vi.fn(() => vi.fn()),
 }));
 
-// Small structural fixtures are only lifecycle contracts, never performance evidence.
 const metadata = {
   filename: 'contract',
   fileSize: 1,

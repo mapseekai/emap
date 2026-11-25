@@ -45,5 +45,4 @@ export class AffineTransform {
   }
 }
 
-// Re-export for backward compatibility
 export { AffineTransform as Transform };

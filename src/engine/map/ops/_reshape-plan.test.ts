@@ -38,7 +38,6 @@ function sourceFor(dataset: MapshaperDataset): MutableTopologySource {
     markDisplayArcsDirty: () => undefined,
     fire: () => undefined,
   };
-  // The planner and command use only this tested source surface.
   return source as unknown as MutableTopologySource;
 }
 
@@ -165,19 +164,10 @@ describe('planReshapeSource', () => {
     expect(result).not.toBeNull();
     expect(result).not.toBe('invalid');
     if (!result || result === 'invalid') throw new Error('expected a reshape plan');
-    const command = result.command as unknown as {
-      opts: { shapePatches: Array<{ layer: PathLayer; featureId: number; after: PathShape }> };
-    };
-    const candidatePatch = command.opts.shapePatches.find(
-      (patch) => patch.layer === layer && patch.featureId === 0,
-    );
-    const neighborPatch = command.opts.shapePatches.find(
-      (patch) => patch.layer === layer && patch.featureId === 1,
-    );
-    expect(candidatePatch).toBeDefined();
-    expect(neighborPatch).toBeDefined();
-    expect(candidatePatch!.after).toEqual([[1, 4, 3]]);
-    expect(neighborPatch!.after).toEqual([[-4, -3, -2], []]);
+    result.command.do();
+    expect(layer.shapes).toEqual([[[1, 4, 3]], [[-4, -3, -2], []]]);
+    result.command.undo();
+    expect(layer.shapes).toEqual([[[0]], [[-1], []]]);
   });
 
   it('returns null when nothing contacts the source', () => {

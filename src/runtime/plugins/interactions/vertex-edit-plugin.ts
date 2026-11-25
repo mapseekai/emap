@@ -1,5 +1,6 @@
 import { VertexEditHandler } from '../../../engine/core/handlers/vertex-edit';
 import type { Plugin } from 'cordis';
+import { presentVertexContextMenu } from '../../../ui/vertex-context-menu';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
 export const vertexEditPlugin: Plugin.Object = {
@@ -8,7 +9,12 @@ export const vertexEditPlugin: Plugin.Object = {
   provide: ['vertexEdit'],
   apply(ctx) {
     ctx.effect(function* () {
-      const handler = new VertexEditHandler(createEditHandlerHost(ctx));
+      const host = createEditHandlerHost(ctx);
+      const handler = new VertexEditHandler({
+        ...host,
+        _presentVertexContextMenu: (request) =>
+          presentVertexContextMenu(host.getCanvasContainer(), request),
+      });
       yield ctx.effect(() =>
         ctx.interaction.register(handler, {
           ...builtinInteractionOptions(handler.name),

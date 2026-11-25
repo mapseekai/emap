@@ -9,7 +9,12 @@ import type {
   PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
-import { CONTACT_EPSILON, normalizeConsecutiveCoordinates, type Coordinate } from './geometry-2d';
+import {
+  CONTACT_EPSILON,
+  coordinateBounds,
+  normalizeConsecutiveCoordinates,
+  type Coordinate,
+} from './geometry-2d';
 import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset } from './_mini-translate';
 import { reshapeSelectedPolylines, validatePolylineFeatureShape } from './reshape-selected-line';
@@ -23,7 +28,6 @@ type ReshapeBounds = {
   maxY: number;
 };
 
-/** Contact-tolerance margin scaled by coordinate magnitude and extent. */
 function boundsContactMargin(minX: number, minY: number, maxX: number, maxY: number): number {
   return (
     CONTACT_EPSILON *
@@ -39,18 +43,8 @@ function boundsContactMargin(minX: number, minY: number, maxX: number, maxY: num
   );
 }
 
-/** Bounding box of the drawn line, expanded by legacy contact tolerance. */
 export function reshapeLineBounds(line: readonly Coordinate[]): ReshapeBounds {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const [x, y] of line) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
+  const { xmin: minX, ymin: minY, xmax: maxX, ymax: maxY } = coordinateBounds(line);
   const margin = boundsContactMargin(minX, minY, maxX, maxY);
   return {
     minX: minX - margin,
@@ -81,7 +75,6 @@ function arcIntersectsBounds(
   return overlapsBounds(minX - margin, minY - margin, maxX + margin, maxY + margin, bounds);
 }
 
-/** True when any referenced arc's bounding box could contact the drawn line. */
 export function shapeIntersectsBounds(
   shape: PathShape,
   arcs: ArcCollection,
@@ -108,9 +101,6 @@ export function shapeIntersectsBounds(
         continue;
       }
 
-      // Arc bounds may be absent on structural/test collections. Scan the
-      // complete arc, then overlap its extent: endpoints can both be outside
-      // the drawn-line bounds while their segment crosses it.
       const start = data.ii[arcId]!;
       const end = start + data.nn[arcId]!;
       let minX = Infinity;

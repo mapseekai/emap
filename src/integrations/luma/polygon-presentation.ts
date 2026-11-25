@@ -9,7 +9,6 @@ import type { Shapes } from '../../engine/rendering/luma/geometry';
 import type { GeometryEntry, GeometryRequest } from './geometry-cache';
 
 export interface PolygonChannel {
-  /** Stable paint bucket identity and ordering, including currently empty buckets. */
   key: string;
   order: number;
   request: GeometryRequest;
@@ -30,7 +29,6 @@ interface Plan {
   cold?: PolygonColdGroup[];
 }
 interface Options {
-  /** Whole layers commit all fill and stroke paint buckets together. */
   atomic?: boolean;
   ready(entry: GeometryEntry): boolean;
   complete(request: GeometryRequest): boolean;
@@ -38,9 +36,6 @@ interface Options {
   report(error: Error): void;
 }
 
-/** A semantic polygon command owns fill plus optional outline presentation.
- * Geometry remains in the existing shared cache/Worker; this object owns only
- * references and a cancellable, bounded topology dependency plan. */
 export class PolygonPresentation {
   private channels: PolygonChannel[] = [];
   private entries: (GeometryEntry[] | null)[] = [];
@@ -143,7 +138,6 @@ export class PolygonPresentation {
         : await polygonPresentationGroups(targets, old, this.shapes, controller.signal);
       controller.signal.throwIfAborted();
       if (stableFills.some((entry) => !this.options.ready(entry))) {
-        // The cooperative dependency walk may yield while residency changes.
         this.controller = undefined;
         this.options.invalidate();
         return;
@@ -160,11 +154,8 @@ export class PolygonPresentation {
   }
   draw(): void {
     if (this.disposed) return;
-    // A lost residency selection can be repaired in place by the geometry cache.
     if (this.channels.some((c, i) => c.request.entries !== this.entries[i])) this.reset();
     if (this.stableFills.some((entry) => !this.options.ready(entry))) {
-      // Independent boundary handoffs are safe only while the shared face stays
-      // resident. Rejoin the last frame before replanning its full dependencies.
       this.reset();
       this.previous = this.previous.length ? [this.previous.flat()] : [];
       this.stableFills = [];
@@ -178,7 +169,6 @@ export class PolygonPresentation {
       if (this.channels.every((c) => this.options.complete(c.request))) {
         const current = this.parts();
         if (current.every((p) => this.options.ready(p.entry))) {
-          // Warm/fully ready frames need no dependency walk or extra latency.
           this.controller?.abort();
           this.controller = undefined;
           this.plan = undefined;
@@ -247,8 +237,6 @@ export class PolygonPresentation {
           if (members) for (const id of part.members) members.add(id);
         }
       }
-    // All fills retain expression-bucket order; all outlines remain above them.
-    // Shared path meshes draw once with the union of published owners, never twice.
     for (const draw of [...draws.values()].sort((a, b) => a.channel.order - b.channel.order)) {
       const original = draw.channel.request.entries ?? [];
       if (

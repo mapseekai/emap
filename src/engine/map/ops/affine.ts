@@ -1,14 +1,3 @@
-// affineLayer — apply an affine transform (translate / rotate / scale)
-// to every vertex in a layer or whole dataset via mapshaper's `-affine`.
-//
-// Distinct from `editSession.beginAffineSession()`:
-//   - Session = selection-driven, splits shared arcs first, builds an
-//     interactive drag UI.
-//   - This op = layer-wide one-shot, no split, no UI.
-//
-// Use the session for live editing; use this op for batch processing
-// (move a whole imported layer to a known origin, etc.).
-
 import { Err } from '../op-result';
 import type { AffineLayerOptions } from '../types';
 import { defineLayerOp } from './_define';
@@ -19,8 +8,6 @@ export const affineLayer = defineLayerOp<AffineLayerOptions>({
   target: 'optional',
   label: (o) => `Affine ${o.target ?? o.source}`,
   preGate: (o) => {
-    // At least one of shift / rotate / scale must be supplied; otherwise
-    // the op is a no-op and shouldn't pollute history.
     const hasShift = Array.isArray(o.shift);
     const hasRotate = typeof o.rotate === 'number' && o.rotate !== 0;
     const hasScale =

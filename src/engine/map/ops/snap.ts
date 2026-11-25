@@ -1,7 +1,3 @@
-// snapLayer — snap nearby vertices together via mapshaper's `-snap`.
-// Targeted fix for almost-but-not-quite-coincident vertices left over
-// from reprojection, manual digitisation, or merged sources.
-
 import type { SnapOptions } from '../types';
 import { defineLayerOp } from './_define';
 

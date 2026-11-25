@@ -202,7 +202,7 @@ describe('Selection', () => {
       expect(s.size).toBe(0);
       s.apply([A, B], 'add');
       expect(s.size).toBe(2);
-      s.apply([B, C], 'toggle'); // B removed, C added
+      s.apply([B, C], 'toggle');
       expect(s.size).toBe(2);
       s.remove([A]);
       expect(s.size).toBe(1);

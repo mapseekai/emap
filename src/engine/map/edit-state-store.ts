@@ -1,8 +1,3 @@
-// Centralised edit-mode state. Bundles the four pieces of state that
-// must move together (`mode`, `vertex`, `draw`, `measurement`) so callers
-// can no longer leave one stale when another changes — the store enforces
-// the invariant that each overlay belongs to its active mode automatically.
-
 import type { DrawOverlayState, MeasurementOverlayState } from '../rendering/painter';
 import type { EditVertexState } from './types';
 
@@ -26,24 +21,11 @@ export interface EditStateSnapshot {
 }
 
 export interface EditStateChange {
-  /** Snapshot after the mutation. */
   current: EditStateSnapshot;
-  /** Mode before the mutation. Equal to `current.mode` for non-mode mutations. */
   previousMode: EditMode;
-  /** True iff `current.mode !== previousMode`. */
   modeChanged: boolean;
 }
 
-/**
- * Single source of truth for edit-mode state. The owner (Emap) supplies
- * an `onChange` callback at construction; the store calls it on every
- * effective mutation so the owner can re-render, toggle the drag-pan
- * gesture, and emit `editmodechange` exactly once.
- *
- * Invariant: vertex/draw/measurement state is auto-cleared whenever the mode
- * leaves the corresponding edit mode, so a stale `setEditMode('none')` no
- * longer leaks the previous overlay into the next frame.
- */
 export class EditStateStore {
   private _mode: EditMode = 'none';
   private _vertex: EditVertexState | null = null;
@@ -69,8 +51,6 @@ export class EditStateStore {
     if (mode === this._mode) return;
     const previousMode = this._mode;
     this._mode = mode;
-    // Drop any state that no longer belongs to the active mode. Setting
-    // to `null` directly (not via the setters) so we only emit one change.
     if (mode !== 'vertex') this._vertex = null;
     this._draw = null;
     if (mode !== 'measure') this._measurement = null;

@@ -25,11 +25,6 @@ function isReshapeLine(value: unknown): value is Array<[number, number]> {
   );
 }
 
-/**
- * Reshape every path feature contacted by a user-drawn line, QGIS-style: no
- * selection is required. Every eligible source is planned before a single
- * composite command commits the contacted sources.
- */
 export async function reshapeSelected(
   ctx: OpContext,
   options: ReshapeSelectedOptions,

@@ -4,7 +4,6 @@ import type {
   ScaleViewMetrics,
 } from '../../../domain/geo/scale-calculator';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface ScaleContract {
   /** @internal */
   _scaleCalculator?: ScaleCalculator;

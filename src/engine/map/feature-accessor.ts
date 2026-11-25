@@ -1,21 +1,3 @@
-// Feature accessor — typed read-side API for individual features.
-//
-// Editor / SDK code repeatedly needs "given a FeatureRef, hand me the
-// geometry shape and the attribute record". The raw path is:
-//
-//     const layer = registry.resolve(ref.source, ref.layer);
-//     const geometry = layer?.shapes?.[ref.id];
-//     const properties = layer?.data?.getRecords()?.[ref.id] ?? {};
-//
-// Repeated in 5+ call sites with subtly different undefined handling.
-// `FeatureAccessor` collapses that into one place with one well-defined
-// null contract (return `null` for any failed lookup, freeze properties
-// so callers can't accidentally mutate the live record).
-//
-// Read-only by design: this module exposes no `update` / `set` paths —
-// mutations go through the existing `attribute-ops` / edit-command
-// pipeline so they participate in undo / history.
-
 import type { LegacyPointShape, PathShape, PointShape } from '../../shared/types/mapshaper-types';
 import type { EmapHostInternal } from './emap-host';
 import type { FeatureRef } from './types';

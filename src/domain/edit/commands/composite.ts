@@ -27,8 +27,6 @@ export class CompositeCommand implements EditCommand {
   }
 
   undo(): void {
-    // Reverse order so the last-applied mutation is reverted first; that is
-    // the only order in which each child's captured indices stay valid.
     for (let i = this.children.length - 1; i >= 0; i--) {
       this.children[i].undo();
     }
@@ -36,9 +34,69 @@ export class CompositeCommand implements EditCommand {
 
   publish(): void {
     for (const child of this.children) {
-      if ('publish' in child && typeof child.publish === 'function') {
-        Reflect.apply(child.publish, child, []);
-      }
+      child.publish?.();
     }
   }
+}
+
+/** Apply new commands and compensate in reverse order if a command throws. */
+export function applyEditCommands(commands: readonly EditCommand[]): void {
+  const started: EditCommand[] = [];
+  try {
+    for (const command of commands) {
+      started.push(command);
+      command.do();
+    }
+  } catch (error) {
+    recover(started, 'undo', error);
+  }
+}
+
+/** A composite whose successful children are restored when execution fails. */
+export class AtomicCompositeCommand extends CompositeCommand {
+  private applied = false;
+
+  constructor(
+    private readonly atomicChildren: readonly EditCommand[],
+    label?: string,
+  ) {
+    super(atomicChildren, label);
+  }
+
+  override do(): void {
+    applyEditCommands(this.atomicChildren);
+    this.applied = true;
+  }
+
+  override undo(): void {
+    if (!this.applied) return;
+    const undone: EditCommand[] = [];
+    for (let index = this.atomicChildren.length - 1; index >= 0; index--) {
+      const child = this.atomicChildren[index];
+      try {
+        child.undo();
+        undone.push(child);
+      } catch (error) {
+        recover(undone, 'do', error);
+      }
+    }
+    this.applied = false;
+  }
+}
+
+function recover(commands: readonly EditCommand[], phase: 'do' | 'undo', original: unknown): never {
+  const failures: unknown[] = [];
+  for (let index = commands.length - 1; index >= 0; index--) {
+    try {
+      commands[index]![phase]();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) {
+    throw new AggregateError([original, ...failures], 'Edit failed and rollback was incomplete', {
+      cause: original,
+    });
+  }
+  throw original;
 }

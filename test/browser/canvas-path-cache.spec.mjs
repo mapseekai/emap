@@ -13,7 +13,6 @@ for (const dpr of [1, 1.25, 2]) test(`Canvas exact path replay and invalidation 
     await page.evaluate(async () => {
       lumaBenchmark.dispose(); document.body.replaceChildren();
       const host = document.createElement('div'); host.style.cssText = 'position:fixed;inset:0'; document.body.append(host);
-      // Each cache/reference capture compares one fixed view, without user navigation.
       window.cacheMap = await emap.Emap.create({ container: host, renderer: 'canvas2d', preset: 'viewer', interactive: false });
       const features = Array.from({ length: 3000 }, (_, i) => {
         const x = (i % 60) * .1 - 3, y = Math.floor(i / 60) * .1 - 2.5;
@@ -21,7 +20,6 @@ for (const dpr of [1, 1.25, 2]) test(`Canvas exact path replay and invalidation 
         return { type: 'Feature', properties: { group: i % 2 }, geometry: { type: 'MultiPolygon', coordinates: [
           [ring(x,y,.15), ring(x+.03,y+.03,.04)],
           [ring(x+.16,y,.025)],
-          // Degenerate and subpixel rings must retain original edge coverage.
           [[[x,y],[x+.2,y+.2],[x,y]]],
           [ring(x-.00001,y-.00001,.00001)],
         ] } };
@@ -39,14 +37,11 @@ for (const dpr of [1, 1.25, 2]) test(`Canvas exact path replay and invalidation 
       const painter=cacheMap.ctx.render._painter,finish=painter.finishFrame,lookup=painter._fillPathCache;
       let frames=0,cacheLookups=0,immediateLookups=0,passes=0,retainPaths=true;
       painter.finishFrame=function(...args){const result=finish.apply(this,args);frames++;return result;};
-      // Returning a cache object counts a lookup, not a states 1/2/3 replay hit.
       painter._fillPathCache=function(...args){const result=retainPaths?lookup.apply(this,args):undefined;if(result)cacheLookups++;else immediateLookups++;return result;};
       const r=cacheMap.ctx.render,p=r._painter;
       const capture = async (mode,captures) => {
           const before={frames,cacheLookups,immediateLookups,passes};cacheMap.render();
           const yielded=!p.frameComplete,deadline=performance.now()+30_000;
-          // A cooperative frame keeps the old display image until its RAF jobs
-          // finish. Observe this render's finish call before reading its pixels.
           while(frames<=before.frames||!p.frameComplete||r._pendingRender||r._rafId){
             if(performance.now()>deadline)throw Error('Canvas frame did not finish');
             await new Promise(requestAnimationFrame);
@@ -70,7 +65,6 @@ for (const dpr of [1, 1.25, 2]) test(`Canvas exact path replay and invalidation 
       window.verifyCache = async () => {
         const captures=[];
         const retained = await capture('retained',captures);
-        // Bypass only path retention to use the original immediate Canvas path.
         p.clearGeometryCache();retainPaths=false;
         let expected;
         try { expected = await capture('immediate',captures); } finally { retainPaths=true; }

@@ -1,3 +1,4 @@
+import { createAbortScope } from '../../shared/abort-scope';
 import type * as maplibregl from 'maplibre-gl';
 import { awaitWithSignal } from '../../shared/await-with-signal';
 import type { MapLibreOverlayStyleService } from './maplibre-service';
@@ -53,7 +54,7 @@ function normalizeSprite(
   if (!sprite) return { sprites: [] };
 
   const input: SpriteEntry[] =
-    typeof sprite === 'string' ? [{ id: 'default', url: sprite }] : structuredClone(sprite);
+    typeof sprite === 'string' ? [{ id: 'default', url: sprite }] : sprite;
   const sprites = input.map(({ id, url }) => {
     const normalizedUrl = resolveUrl(url, baseUrl);
     resourceUrls.add(normalizedUrl);
@@ -187,29 +188,23 @@ export async function loadMapLibreStyle(
   styleUrl: string,
   options: LoadMapLibreOverlayStyleOptions,
 ): Promise<maplibregl.StyleSpecification> {
-  const controller = new AbortController();
-  const abort = () => {
-    if (!controller.signal.aborted) controller.abort(options.signal.reason);
-  };
+  const timeoutController = new AbortController();
+  const scope = createAbortScope([options.signal, timeoutController.signal]);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const timeoutReason = new DOMException('Timed out', 'TimeoutError');
-  const timeout = globalThis.setTimeout(() => {
-    if (!controller.signal.aborted) controller.abort(timeoutReason);
-  }, timeoutMs);
-  options.signal.addEventListener('abort', abort, { once: true });
-  if (options.signal.aborted) abort();
+  const timeout = globalThis.setTimeout(() => timeoutController.abort(timeoutReason), timeoutMs);
   try {
-    if (controller.signal.aborted) throw controller.signal.reason;
+    if (scope.signal.aborted) throw scope.signal.reason;
     const transformed = options.transformRequest
       ? await awaitWithSignal(
           Promise.resolve(options.transformRequest(styleUrl, 'Style' as maplibregl.ResourceType)),
-          controller.signal,
+          scope.signal,
         )
       : undefined;
     const request = transformed ?? { url: styleUrl };
     const response = await awaitWithSignal(
       options.fetch(request.url, {
-        signal: controller.signal,
+        signal: scope.signal,
         headers: request.headers as HeadersInit | undefined,
         method: request.method,
         body: request.body,
@@ -217,16 +212,16 @@ export async function loadMapLibreStyle(
         cache: request.cache,
         referrerPolicy: request.referrerPolicy,
       }),
-      controller.signal,
+      scope.signal,
     );
     if (!response.ok) {
       throw new Error(`MapLibre style request failed: HTTP ${response.status}`);
     }
     const style = (await awaitWithSignal(
       response.json(),
-      controller.signal,
+      scope.signal,
     )) as maplibregl.StyleSpecification;
-    assertMapLibreStyle(style);
+    assertMapLibreStyle(style, 'MapLibre');
     return normalizeMapLibreStyleUrls(style, response.url);
   } catch (error) {
     if (error === timeoutReason) {
@@ -235,7 +230,7 @@ export async function loadMapLibreStyle(
     throw error;
   } finally {
     globalThis.clearTimeout(timeout);
-    options.signal.removeEventListener('abort', abort);
+    scope.dispose();
   }
 }
 
@@ -258,14 +253,16 @@ export async function loadMapLibreOverlayStyle(
   }
 }
 
-function assertMapLibreStyle(style: maplibregl.StyleSpecification): void {
+function assertMapLibreStyle(
+  style: maplibregl.StyleSpecification,
+  owner = 'MapLibre overlay',
+): void {
   const input = style as unknown as StyleObject;
-  if (input.version !== 8) throw new Error('MapLibre overlay styles must use version 8');
+  if (input?.version !== 8) throw new Error(`${owner} styles must use version 8`);
   if (!input.sources || typeof input.sources !== 'object' || Array.isArray(input.sources)) {
-    throw new Error('MapLibre overlay style sources must be an object');
+    throw new Error(`${owner} style sources must be an object`);
   }
-  if (!Array.isArray(input.layers))
-    throw new Error('MapLibre overlay style layers must be an array');
+  if (!Array.isArray(input.layers)) throw new Error(`${owner} style layers must be an array`);
 }
 
 export function prepareMapLibreOverlayStyle(
@@ -274,7 +271,7 @@ export function prepareMapLibreOverlayStyle(
   baseUrl?: string,
 ): PreparedMapLibreOverlayStyle {
   assertMapLibreStyle(style);
-  const input = style as unknown as StyleObject;
+  const input = structuredClone(style) as unknown as StyleObject;
   const inputLayerIds = (input.layers as unknown[]).map((layer) => {
     const id = (layer as StyleObject).id;
     if (typeof id !== 'string') throw new Error('MapLibre overlay style layers require string IDs');
@@ -288,7 +285,7 @@ export function prepareMapLibreOverlayStyle(
   const sourceIds = Object.keys(input.sources as StyleObject).map((id) => `${prefix}:${id}`);
   assertUnique(sourceIds);
   for (const [sourceId, source] of Object.entries(input.sources as StyleObject)) {
-    const clonedSource = structuredClone(source) as StyleObject;
+    const clonedSource = source as StyleObject;
     normalizeSourceUrls(clonedSource, baseUrl, resourceUrls);
     sources[`${prefix}:${sourceId}`] = clonedSource as maplibregl.SourceSpecification;
   }
@@ -306,7 +303,7 @@ export function prepareMapLibreOverlayStyle(
   const layers = (input.layers as unknown[])
     .filter((layer) => (layer as StyleObject).type !== 'background')
     .map((layer) => {
-      const clonedLayer = structuredClone(layer) as StyleObject;
+      const clonedLayer = layer as StyleObject;
       const originalId = clonedLayer.id;
       if (typeof originalId !== 'string')
         throw new Error('MapLibre overlay style layers require string IDs');
@@ -329,7 +326,7 @@ export function prepareMapLibreOverlayStyle(
   return {
     serviceId,
     style: {
-      ...structuredClone(input),
+      ...input,
       sources,
       layers,
       ...(sprite.sprites.length > 0 ? { sprite: sprite.sprites } : { sprite: undefined }),

@@ -1,7 +1,3 @@
-// Covers the FlatGeobuf example plugin end-to-end through the real source
-// pipeline: '.fgb' must route to the registered DatasetFormatPlugin (not
-// mapshaper's `-i`), produce a dataset, and carry the FGB header CRS as
-// emap's canonical crs_string.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

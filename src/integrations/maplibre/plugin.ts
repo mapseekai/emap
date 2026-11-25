@@ -1,6 +1,5 @@
 import type { Plugin } from 'cordis';
 import { createMapLibreServiceManager } from './maplibre-service-manager';
-/** MapLibre is an online-layer provider, not the owner of editable topology. */
 export const mapLibrePlugin: Plugin.Object = {
   name: 'provider.maplibre',
   inject: ['surface', 'view', 'projection', 'options', 'mapEvents'],

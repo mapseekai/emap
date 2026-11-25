@@ -1,7 +1,6 @@
 import { MapshaperWorkerPool } from '../../core/mapshaper-worker-pool';
 import { DEFAULT_WORKER_THRESHOLD, type MapOptions } from '../../map/types';
 
-/** execution implementation, wired through explicit service dependencies. */
 export class ExecutionServiceImpl {
   _workerPool: MapshaperWorkerPool | null = null;
 

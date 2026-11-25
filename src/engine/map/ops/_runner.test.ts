@@ -9,6 +9,7 @@ import { TopologySource } from '../../../domain/source/topology-source';
 import { Transaction } from '../../../domain/edit/transaction';
 import { LayerRegistry } from '../layer-registry';
 import { MapshaperOps } from '../mapshaper-ops';
+import { scopedOperationHost } from '../operation-scope';
 import type { EmapHostInternal } from '../emap-host';
 import {
   _runPreparedDatasetMutation,
@@ -57,6 +58,61 @@ describe('dataset command selection history', () => {
   }
 
   const ref = { source: 's', layer: 'points', id: 0 };
+
+  it('commits already queued edits and rejects edits submitted while committing', async () => {
+    const { source, history, host, ops } = setup();
+    const tx = new Transaction(host);
+    const filter = () =>
+      ops.filterFeatures({ source: 's', target: 'points', expression: 'rank === 1' });
+    const accepted = filter();
+    const finished = tx.commit('Filter once');
+    const late = filter();
+    expect(tx.isOpen).toBe(false);
+    expect(() => tx.rollback()).toThrow();
+    await expect(tx.commit('Second commit')).rejects.toThrow();
+    await expect(late).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'validation', field: 'transaction' },
+    });
+    await expect(accepted).resolves.toMatchObject({ ok: true });
+    await expect(finished).resolves.toMatchObject({ ok: true });
+    expect(source.getDataset()?.layers[0]?.shapes).toHaveLength(1);
+    expect(history.undo()?.label).toBe('Filter once');
+    expect(source.getDataset()?.layers[0]?.shapes).toHaveLength(2);
+  });
+
+  it('cancels a running worker and skips queued work on rollback', async () => {
+    const { host, source, history, ops } = setup();
+    const pool = new MapshaperWorkerPool({
+      workerUrl: 'worker.js',
+      WorkerCtor: TasklaneTestWorker as unknown as typeof Worker,
+    });
+    TasklaneTestWorker.instances = [];
+    Object.assign(host, { _workerPool: pool, _workerMode: true });
+    const original = source.getDataset();
+    const tx = new Transaction(host);
+    try {
+      const sort = () => ops.sortFeatures({ source: 's', target: 'points', expression: 'rank' });
+      const running = sort();
+      await vi.waitFor(() => expect(TasklaneTestWorker.instances.at(-1)?.requests).toHaveLength(1));
+      const worker = TasklaneTestWorker.instances.at(-1)!;
+      const queued = sort();
+      tx.rollback();
+      for (const result of await Promise.all([running, queued])) {
+        expect(result).toMatchObject({
+          ok: false,
+          error: { kind: 'stale-operation', sourceId: 's' },
+        });
+      }
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(TasklaneTestWorker.instances.flatMap((item) => item.requests)).toHaveLength(1);
+      expect(source.getDataset()).toBe(original);
+      expect(history.size()).toBe(0);
+    } finally {
+      pool.destroy();
+      await pool.closed;
+    }
+  });
 
   it.each([
     'caller',
@@ -187,7 +243,6 @@ describe('dataset command selection history', () => {
 
 describe('inferEffectForHeads (PR-10)', () => {
   it.each([
-    // shape-count: feature added / removed / reordered
     [['target', 'clip'], 'shape-count'],
     [['target', 'erase'], 'shape-count'],
     [['target', 'dissolve'], 'shape-count'],
@@ -201,31 +256,24 @@ describe('inferEffectForHeads (PR-10)', () => {
     [['split-selected'], 'shape-count'],
     [['fill-ring'], 'shape-count'],
 
-    // topology-only: arc storage rebuilt, feature ids stable
     [['target', 'clean'], 'topology-only'],
     [['target', 'snap'], 'topology-only'],
     [['target', 'simplify'], 'topology-only'],
 
-    // attribute-only: only data table changes
     [['target', 'each'], 'attribute-only'],
     [['target', 'join'], 'attribute-only'],
     [['target', 'rename-fields'], 'attribute-only'],
     [['target', 'filter-fields'], 'attribute-only'],
     [['target', 'sort'], 'feature-order'],
 
-    // crs-only: coords reprojected
     [['target', 'proj'], 'crs-only'],
     [['target', 'project'], 'crs-only'],
 
-    // strongest-effect rule: shape-count wins over the rest
     [['target', 'each', 'dissolve'], 'shape-count'],
     [['target', 'sort', 'clean'], 'feature-order'],
 
-    // unknown command falls through to `unknown` (clear selection)
     [['target', 'fancy-new-op'], 'unknown'],
 
-    // empty / target-only ⇒ unknown (the runner won't invoke this with no
-    // action anyway, but exercise the path)
     [[], 'unknown'],
     [['target'], 'unknown'],
   ])('infers effect for %p as %p', (heads, expected) => {
@@ -534,7 +582,7 @@ describe('_runPreparedEditCommand', () => {
       's',
       'X',
       (planned, plannedSource) => {
-        expect(planned).toBe(dataset); // live, NOT a copy
+        expect(planned).toBe(dataset);
         expect(plannedSource).toBe(source);
         return { value: 42, command, affectedSourceIds: ['s'] };
       },
@@ -544,9 +592,31 @@ describe('_runPreparedEditCommand', () => {
     expect(command.publish).toHaveBeenCalledTimes(1);
     expect(host._history.size()).toBe(1);
     expect(host._fireHistoryChange).toHaveBeenCalledTimes(1);
-    // Side effects ride on publish's data event — runner must NOT duplicate them:
     expect(host._invalidateShapeCachesForSources).not.toHaveBeenCalled();
     expect(host._scheduleRender).not.toHaveBeenCalled();
+  });
+
+  it('rejects an edit to an unlocked source before applying or capturing it', async () => {
+    const dataset = { layers: [], arcs: null };
+    const host = makeHost({ getDataset: () => dataset });
+    host._activeTransaction = {
+      isOpen: true,
+      _captureFirstTouch: vi.fn(),
+      _trackOperation: vi.fn(),
+    };
+    const command = { do: vi.fn(), undo: vi.fn(), publish: vi.fn() };
+
+    const result = await _runPreparedEditCommand(host, 's', 'Edit', () => ({
+      value: undefined,
+      command,
+      affectedSourceIds: ['s', 'other'],
+    }));
+
+    expect(result).toMatchObject({ ok: false, error: { kind: 'validation', field: 'source' } });
+    expect(host._activeTransaction._captureFirstTouch).not.toHaveBeenCalled();
+    expect(command.do).not.toHaveBeenCalled();
+    expect(command.publish).not.toHaveBeenCalled();
+    expect(host._history.size()).toBe(0);
   });
 
   it('returns planner failure without touching history', async () => {
@@ -566,7 +636,7 @@ describe('_runPreparedEditCommand', () => {
     const host = makeHost(source);
     const command = { do: vi.fn(), undo: vi.fn() };
     const result = await _runPreparedEditCommand(host as any, 's', 'X', () => {
-      dataset.editVersion = 1; // concurrent edit slipped in
+      dataset.editVersion = 1;
       return { value: undefined, command, affectedSourceIds: ['s'] };
     });
     expect(result).toMatchObject({ ok: false, error: { kind: 'stale-operation' } });
@@ -580,7 +650,7 @@ describe('_runPreparedEditCommand', () => {
     const host = makeHost(source);
     const command = { do: vi.fn(), undo: vi.fn() };
     const result = await _runPreparedEditCommand(host, 's', 'X', () => {
-      dataset.attributeVersion = 1; // direct attribute edit slipped in
+      dataset.attributeVersion = 1;
       return { value: undefined, command, affectedSourceIds: ['s'] };
     });
     expect(result).toMatchObject({ ok: false, error: { kind: 'stale-operation' } });
@@ -623,7 +693,7 @@ describe('_runPreparedEditCommand', () => {
       affectedSourceIds: ['s'],
     }));
     expect(result.ok).toBe(true);
-    expect(host._history.size()).toBe(0); // captured, not pushed
+    expect(host._history.size()).toBe(0);
     expect(host._history.endCapture()).toEqual([command]);
     expect(host._fireHistoryChange).not.toHaveBeenCalled();
     expect(host._activeTransaction._captureFirstTouch).toHaveBeenCalledWith('s', dataset);
@@ -671,6 +741,27 @@ describe('multi-source direct edit runner', () => {
     releaseFirst.resolve();
     await Promise.all([first, overlapping]);
     expect(events).toEqual(['first:start', 'disjoint:start', 'first:end', 'overlap:start']);
+  });
+
+  it('serializes overlapping work through separate cancellation scopes', async () => {
+    const host = makeHost(new Map());
+    const a = scopedOperationHost(host, new AbortController().signal);
+    const b = scopedOperationHost(host, new AbortController().signal);
+    const releaseFirst = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const first = enqueueMultiSourceOperation(a, ['source'], async () => {
+      events.push('first:start');
+      await releaseFirst.promise;
+      events.push('first:end');
+    });
+    const second = enqueueMultiSourceOperation(b, ['source'], async () => {
+      events.push('second:start');
+    });
+
+    releaseFirst.resolve();
+    await Promise.all([first, second]);
+
+    expect(events).toEqual(['first:start', 'first:end', 'second:start']);
   });
 
   it('checks every unique source after planning before any child command runs', async () => {

@@ -1,6 +1,14 @@
-// Type-level contract for TopologySource's zero-copy read-only views.
-// Checked by `tsc --noEmit`; Vitest does not execute *.test-d.ts files.
-import type { TopologySource } from '../../../src/index';
+import type {
+  DataTable,
+  DataTableRow,
+  ITopologySource,
+  MapshaperAdapter,
+  MapshaperDataset,
+  ReadonlyDataTable,
+  ReadonlyMapshaperDataset,
+  ReplaceableTopologySource,
+  TopologySource,
+} from '../../../src/index';
 
 declare const source: TopologySource;
 
@@ -36,3 +44,63 @@ const arcs = source.getArcs();
 arcs?.transformPoints?.(() => [0, 0]);
 
 void source.export({ format: 'flatgeobuf' });
+
+function nullableRows(
+  concrete: TopologySource,
+  custom: ITopologySource,
+  legacy: DataTable,
+  legacyReadonly: ReadonlyDataTable,
+) {
+  const oldRecord: Record<string, unknown> = legacy.getRecordAt!(0);
+  const oldReadonly: Readonly<Record<string, unknown>> = legacyReadonly.getRecords!()[0];
+  const oldSourceRecord: Readonly<Record<string, unknown>> =
+    concrete.getDataset()!.layers[0].data!.getRecordAt!(0);
+  const oldContractRecord: Readonly<Record<string, unknown>> =
+    custom.getLayers()[0].data!.getRecordAt!(0);
+  void [oldRecord, oldReadonly, oldSourceRecord, oldContractRecord];
+
+  const records: DataTableRow[] = [null, undefined, { name: 'point' }];
+  const table: DataTable<DataTableRow> = {
+    getRecordAt: (id) => records[id],
+    getRecords: () => records,
+  };
+  const nullableDataset: MapshaperDataset<DataTableRow> = {
+    layers: [{ geometry_type: 'point', shapes: [null, null, [[1, 2]]], data: table }],
+  };
+  void concrete.replaceDataset(nullableDataset);
+  const replaceable: ReplaceableTopologySource<DataTableRow> = concrete;
+  void replaceable.replaceDataset(nullableDataset);
+
+  const view: ITopologySource<DataTableRow> = concrete;
+  const nullable: ReadonlyMapshaperDataset<DataTableRow> | undefined = view.getDataset();
+  const record = view.getDataset()!.layers[0].data!.getRecordAt!(0);
+  const customView: ITopologySource<DataTableRow> = custom;
+  const nullableTable: ReadonlyDataTable<DataTableRow> = customView.getLayers()[0].data!;
+  const bulkRecord = customView.getLayers()[0].data!.getRecords!()[0];
+  void [nullable, nullableTable];
+
+  // @ts-expect-error indexed reads require narrowing
+  void record.name;
+  // @ts-expect-error missing bulk rows remain part of the contract
+  const present: Readonly<Record<string, unknown>> = bulkRecord;
+  if (record) {
+    const name: unknown = record.name;
+    void name;
+    // @ts-expect-error present rows are still read-only
+    record.name = 'edited';
+  }
+  void present;
+}
+void nullableRows;
+
+function tableFactory(
+  adapter: MapshaperAdapter,
+  legacyFactory: (rows: Record<string, unknown>[]) => DataTable,
+) {
+  const oldAdapter: Pick<MapshaperAdapter, 'createDataTable'> = { createDataTable: legacyFactory };
+  const dense: DataTable = adapter.createDataTable([{ value: 1 }]);
+  const factoryResult: ReturnType<MapshaperAdapter['createDataTable']> = dense;
+  const denseResult: DataTable = factoryResult;
+  void [oldAdapter, denseResult];
+}
+void tableFactory;

@@ -212,7 +212,6 @@ describe('toArrowTable', () => {
         .slice()
         .reverse()
         .map((id) => ~id);
-    // Both complete loss (all holes) and partial loss (one orphan hole) must fail.
     for (const count of [2, 1]) {
       layer.shapes![0] = original.map((ring, index) => (index < count ? reverse(ring) : ring));
       expect(() => toArrowTable(dataset, { encoding })).toThrow(/bad-mask.*feature 0.*ring/i);
@@ -519,7 +518,10 @@ describe('toArrowTable', () => {
     });
   });
 
-  it('can reproject EPSG:3857 output to GeoParquet default WGS84 lon/lat', async () => {
+  it.each([
+    'EPSG:3857',
+    'EPSG:900913',
+  ])('can reproject %s output to GeoParquet default WGS84 lon/lat', async (crs) => {
     const lon = 120;
     const lat = 30;
     const radius = 6378137;
@@ -535,7 +537,7 @@ describe('toArrowTable', () => {
         },
       ],
     });
-    dataset.info = { ...dataset.info, crs_string: 'EPSG:3857' };
+    dataset.info = { ...dataset.info, crs_string: crs };
 
     const table = toArrowTable(dataset, {
       encoding: 'wkb',

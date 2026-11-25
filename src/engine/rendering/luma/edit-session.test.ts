@@ -3,7 +3,6 @@ import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adap
 import { AffineTransform } from '../../../domain/geo/transform';
 import { LumaEditSession } from './edit-session';
 
-// Tiny contract fixtures, not performance data; browser acceptance uses the five local files.
 function polygons() {
   const a = getDefaultMapshaperAdapter(),
     i = a.createPathImporter();

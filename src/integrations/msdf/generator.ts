@@ -13,7 +13,7 @@ export class MsdfGenerator {
     this.scratch = module._malloc(128);
     if (!this.scratch) throw new Error('MSDF scratch allocation failed.');
   }
-  static async create(wasm: ArrayBuffer): Promise<MsdfGenerator> {
+  static async create(this: void, wasm: ArrayBuffer): Promise<MsdfGenerator> {
     return new MsdfGenerator(await createModule({ wasm }));
   }
   get heapBytes(): number {
@@ -100,7 +100,6 @@ export class MsdfGenerator {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    // This object lives in a dedicated worker. Termination releases the module/FreeType face.
     this.module._free(this.scratch);
     this.scratch = 0;
     if (this.fontPointer) this.module._free(this.fontPointer);

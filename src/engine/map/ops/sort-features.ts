@@ -1,7 +1,3 @@
-// sortFeatures — sort features within a layer by a JS expression via
-// mapshaper's `-sort`. Bare field names work directly. Default order is
-// ascending; pass `descending: true` for the reverse.
-
 import { Err } from '../op-result';
 import type { SortFeaturesOptions } from '../types';
 import { defineLayerOp } from './_define';

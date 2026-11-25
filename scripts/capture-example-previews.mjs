@@ -30,7 +30,6 @@ const browser = await chromium.launch({
 });
 const context = await browser.newContext({ viewport: { width: 1280, height: 604 }, deviceScaleFactor: 1, locale: 'zh-CN', reducedMotion: 'reduce' });
 await context.addInitScript(() => {
-  // Preserve real WebGL frames for a content check before saving a capture.
   const getContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, options) {
     return getContext.call(this, type, type === 'webgl2' ? { ...options, preserveDrawingBuffer: true } : options);
@@ -180,7 +179,6 @@ async function prepare(page, example) {
   else if (id.startsWith('duckdb')) await runAction(page, '#run');
   else if (actions[id]) await runAction(page, actions[id]);
   await closeOperations(page);
-  // Refitting after the shell has resized keeps all geometry inside the preview.
   const home = page.locator('#map .emap-ctrl-home');
   if (id !== 'duckdb/join/attribute-join' && await home.isVisible()) await home.click();
   if (id === 'labels') await page.locator('.emap-ctrl-zoom-out').click();

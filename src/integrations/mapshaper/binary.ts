@@ -1,8 +1,12 @@
 import { getDefaultMapshaperAdapter } from './adapter';
+import { yieldToHost } from '../../shared/yield-to-host';
 
 const ARRAY_CHUNK_LENGTH = 2048;
-// Small messages are already bounded by their caller (e.g. 4096-row GPKG batches).
 const ARRAY_CHUNK_THRESHOLD = 4096;
+const ARRAY_HOLE_KEY = '~';
+const NEGATIVE_ZERO_KEY = '-';
+const ARRAY_HOLE = { [ARRAY_HOLE_KEY]: true };
+const NEGATIVE_ZERO = { [NEGATIVE_ZERO_KEY]: true };
 interface BinaryChunk {
   attachment?: number;
   bytes?: Uint8Array;
@@ -14,7 +18,11 @@ interface ChunkedArray {
 }
 
 /** Keep data under an envelope: unpackSessionData restores only root datasets. */
-export function encodeWorkerData(value: unknown, attachments?: Uint8Array[]): Uint8Array {
+export function encodeWorkerData(
+  value: unknown,
+  attachments?: Uint8Array[],
+  preserveSparseValues = false,
+): Uint8Array {
   const views: Array<{
     path: Array<string | number>;
     type: string;
@@ -29,7 +37,10 @@ export function encodeWorkerData(value: unknown, attachments?: Uint8Array[]): Ui
     const result = new Array(end - start);
     for (let i = start; i < end; i++) {
       const descriptor = Object.getOwnPropertyDescriptor(item, String(i));
-      if (!descriptor) continue;
+      if (!descriptor) {
+        if (preserveSparseValues) result[i - start] = ARRAY_HOLE;
+        continue;
+      }
       if (!('value' in descriptor))
         throw new TypeError('Worker binary data must not contain accessors');
       result[i - start] = visit(descriptor.value, [...path, i]);
@@ -37,6 +48,7 @@ export function encodeWorkerData(value: unknown, attachments?: Uint8Array[]): Ui
     return result;
   };
   const visit = (item: any, path: Array<string | number>): any => {
+    if (preserveSparseValues && Object.is(item, -0)) return NEGATIVE_ZERO;
     if (item instanceof Date) {
       dates.push({ path, time: Date.prototype.getTime.call(item) });
       return null;
@@ -73,7 +85,6 @@ export function encodeWorkerData(value: unknown, attachments?: Uint8Array[]): Ui
         if (Array.isArray(item)) {
           if (attachments && item.length > ARRAY_CHUNK_THRESHOLD) {
             const array: ChunkedArray = { path, length: item.length, chunks: [] };
-            // Preorder is important: parent arrays must exist before child paths decode.
             arrays.push(array);
             for (let i = 0; i < item.length; i += ARRAY_CHUNK_LENGTH) {
               const payload = visitArray(
@@ -82,15 +93,14 @@ export function encodeWorkerData(value: unknown, attachments?: Uint8Array[]): Ui
                 i,
                 Math.min(item.length, i + ARRAY_CHUNK_LENGTH),
               );
-              // Repeated record keys dominate large attribute tables. Keep one
-              // ordered schema per homogeneous chunk; mixed shapes stay generic.
               const first = payload[0];
               const keys =
                 first && typeof first === 'object' && !Array.isArray(first)
                   ? Object.keys(first)
                   : null;
               const tabular =
-                keys &&
+                keys !== null &&
+                keys.every((key) => key.startsWith(':')) &&
                 Object.keys(payload).length === payload.length &&
                 payload.every((row) => {
                   if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
@@ -146,13 +156,18 @@ export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): 
   const envelope = await getDefaultMapshaperAdapter().unpackSessionData(bytes);
   const restoreKeys = (item: any): any => {
     if (Array.isArray(item)) {
-      for (let i = 0; i < item.length; i++) item[i] = restoreKeys(item[i]);
+      for (let i = 0; i < item.length; i++) {
+        if (item[i]?.[ARRAY_HOLE_KEY] === true) Reflect.deleteProperty(item, String(i));
+        else item[i] = restoreKeys(item[i]);
+      }
       return item;
     }
-    if (item && typeof item === 'object')
+    if (item && typeof item === 'object') {
+      if (item[NEGATIVE_ZERO_KEY] === true) return -0;
       return Object.fromEntries(
         Object.entries(item).map(([key, value]) => [key.slice(1), restoreKeys(value)]),
       );
+    }
     return item;
   };
   let result = restoreKeys(envelope.payload);
@@ -170,7 +185,7 @@ export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): 
     }
   };
   const arrays = (envelope.arrays ?? []) as ChunkedArray[];
-  if (arrays.length) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  if (arrays.length) await yieldToHost({ timerTurn: true });
   let slice = performance.now();
   for (const array of arrays) {
     const values = new Array(array.length);
@@ -213,9 +228,11 @@ export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): 
         offset + items.length > values.length
       )
         throw new TypeError('Invalid Worker array chunk');
-      for (let i = 0; i < items.length; i++) values[offset++] = items[i];
+      for (let i = 0; i < items.length; i++, offset++) {
+        if (Object.hasOwn(items, i)) values[offset] = items[i];
+      }
       if (performance.now() - slice > 4) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await yieldToHost();
         slice = performance.now();
       }
     }
@@ -264,7 +281,6 @@ export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): 
   return result as T;
 }
 
-/** Object metadata plus bounded binary attachments, all owned by the returned packet. */
 export interface WorkerDataPacket {
   bytes: Uint8Array;
   buffers: Uint8Array[];
@@ -272,9 +288,10 @@ export interface WorkerDataPacket {
 export function encodeWorkerPacket(
   value: unknown,
   transfer: readonly Transferable[] = [],
+  preserveSparseValues = false,
 ): WorkerDataPacket {
   const buffers: Uint8Array[] = [];
-  const bytes = encodeWorkerData(value, buffers);
+  const bytes = encodeWorkerData(value, buffers, preserveSparseValues);
   const owned = new Set(transfer);
   return {
     bytes,
@@ -294,7 +311,6 @@ export function workerPacketTransfers(packet: WorkerDataPacket): ArrayBuffer[] {
   ] as ArrayBuffer[];
 }
 
-/** Conservative wire/preparation bound without constructing a second object tree. */
 export function workerDataByteBound(value: unknown, limit = 2 * 1024 ** 3): number {
   let bytes = 1024 ** 2;
   const ancestors = new Set<object>();

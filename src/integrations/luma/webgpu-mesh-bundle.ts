@@ -2,7 +2,7 @@
 import {
   Buffer,
   RenderBundle,
-  RenderPass,
+  type RenderPass,
   type Device,
   type RenderPipeline,
   type VertexArray,
@@ -11,6 +11,11 @@ import {
   type RenderPassDrawOptions,
 } from '@luma.gl/core';
 import type { WebGPUDevice } from '@luma.gl/webgpu';
+
+export type MeshDrawSink = Pick<
+  RenderPass,
+  'setPipeline' | 'setBindings' | 'setVertexArray' | 'draw'
+>;
 
 class MeshBundle extends RenderBundle {
   readonly device: Device;
@@ -29,7 +34,7 @@ class MeshBundle extends RenderBundle {
  * encoder rejects MSAA>1; use standard native recording, keep luma-owned resources
  * and execute via RenderPass.executeBundles so adapter draw state is reset correctly.
  * No dependency patches, framebuffer copies or mutable native-pass handle swaps. */
-export class WebgpuMeshRecorder extends RenderPass {
+export class WebgpuMeshRecorder implements MeshDrawSink {
   readonly device: WebGPUDevice;
   readonly handle: GPURenderBundleEncoder;
   private pipeline: RenderPipeline | null = null;
@@ -48,7 +53,6 @@ export class WebgpuMeshRecorder extends RenderPass {
     sampleCount: number,
     private readonly report: (error: Error) => void,
   ) {
-    super(device, {});
     this.device = device as WebGPUDevice;
     this.device.handle.pushErrorScope('validation');
     try {
@@ -62,7 +66,7 @@ export class WebgpuMeshRecorder extends RenderPass {
       throw error;
     }
   }
-  override setPipeline(pipeline: RenderPipeline): void {
+  setPipeline(pipeline: RenderPipeline): void {
     const bindings = pipeline.shaderLayout.bindings;
     if (
       bindings.length !== 1 ||
@@ -73,7 +77,7 @@ export class WebgpuMeshRecorder extends RenderPass {
     this.pipeline = pipeline;
     this.handle.setPipeline(pipeline.handle as GPURenderPipeline);
   }
-  override setBindings(bindings: Bindings | BindingsByGroup): void {
+  setBindings(bindings: Bindings | BindingsByGroup): void {
     if (!this.pipeline) throw new Error('Mesh bundle pipeline must precede bindings');
     const uniform = (bindings as Bindings).emapUniforms;
     if (!(uniform instanceof Buffer) || Object.keys(bindings).length !== 1)
@@ -93,14 +97,15 @@ export class WebgpuMeshRecorder extends RenderPass {
     this.handle.setBindGroup(0, group);
     this.boundPipeline = this.pipeline;
   }
-  override setVertexArray(array: VertexArray): void {
+  setVertexArray(array: VertexArray): void {
     this.vertexArray = array;
   }
-  override draw(options: RenderPassDrawOptions): boolean {
+  draw(options: RenderPassDrawOptions): boolean {
     if (!this.pipeline || this.boundPipeline !== this.pipeline || !this.vertexArray)
       throw new Error('Mesh bundle draw requires pipeline, bindings and vertices');
-    // Existing luma VertexArray resolves expanded physical slots and index format.
-    this.vertexArray.bindBeforeRender(this);
+    // The installed WebGPU vertex array binds through the native encoder handle.
+    const target: Pick<RenderPass, 'handle'> = this;
+    this.vertexArray.bindBeforeRender(target as RenderPass);
     if (options.indexCount !== undefined)
       this.handle.drawIndexed(
         options.indexCount,
@@ -116,7 +121,7 @@ export class WebgpuMeshRecorder extends RenderPass {
         options.firstVertex ?? 0,
         options.firstInstance ?? 0,
       );
-    this.vertexArray.unbindAfterRender(this);
+    this.vertexArray.unbindAfterRender(target as RenderPass);
     return true;
   }
   finish(): RenderBundle {
@@ -126,7 +131,7 @@ export class WebgpuMeshRecorder extends RenderPass {
       this.destroy();
     }
   }
-  override destroy(): void {
+  destroy(): void {
     if (this.scopeOpen) {
       this.scopeOpen = false;
       void this.device.handle
@@ -139,36 +144,5 @@ export class WebgpuMeshRecorder extends RenderPass {
     this.bindings.clear();
     this.pipeline = this.boundPipeline = null;
     this.vertexArray = null;
-    this.destroyResource();
-  }
-  override end(): void {
-    throw new Error('Finish a mesh bundle instead of ending a pass');
-  }
-  override setParameters(): void {
-    throw new Error('Dynamic state is set outside mesh bundles');
-  }
-  override drawIndirect(): void {
-    throw new Error('Indirect mesh commands are unsupported');
-  }
-  override drawIndexedIndirect(): void {
-    throw new Error('Indirect mesh commands are unsupported');
-  }
-  override executeBundles(): void {
-    throw new Error('Mesh bundles cannot nest');
-  }
-  override beginOcclusionQuery(): void {
-    throw new Error('Queries are outside mesh bundles');
-  }
-  override endOcclusionQuery(): void {
-    throw new Error('Queries are outside mesh bundles');
-  }
-  override pushDebugGroup(label: string): void {
-    this.handle.pushDebugGroup(label);
-  }
-  override popDebugGroup(): void {
-    this.handle.popDebugGroup();
-  }
-  override insertDebugMarker(label: string): void {
-    this.handle.insertDebugMarker(label);
   }
 }

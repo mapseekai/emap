@@ -1,3 +1,4 @@
+import { yieldTimerTurn } from '../../../shared/yield-to-host';
 import type { AffineTransform } from '../../../domain/geo/transform';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import {
@@ -54,14 +55,13 @@ export async function featureBounds(
   return box;
 }
 
-// Check only at bounded vertex intervals; small features stay in the current task.
 function layoutCheckpoint(signal?: AbortSignal) {
   let slice: number | undefined;
   return async () => {
     signal?.throwIfAborted();
     slice ??= performance.now();
     if (performance.now() - slice < 4) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await yieldTimerTurn();
     signal?.throwIfAborted();
     slice = performance.now();
   };
@@ -99,7 +99,6 @@ async function sortIntersections(
   return from;
 }
 
-/** Reads authoritative coordinates, independent of ArcCollection's retained interval. */
 export async function featurePaths(
   dataset: MapshaperDataset,
   layer: MapshaperLayer,
@@ -133,8 +132,6 @@ export async function featurePaths(
   return paths;
 }
 
-/** Even-odd scanlines choose an interior span, excluding holes and supporting multipart islands.
- * Unlike a centroid this cannot place an anchor in a concavity or a hole. */
 export async function polygonAnchor(
   paths: readonly (readonly XY[])[],
   signal?: AbortSignal,
@@ -184,7 +181,6 @@ export interface LabelPose {
   y: number;
   angle: number;
 }
-/** Longest visible run, measured in projected CSS pixels. Too-short/bent lines are omitted. */
 export async function linePose(
   paths: readonly (readonly XY[])[],
   view: AffineTransform,
@@ -287,7 +283,6 @@ function clipSegment(a: XY, b: XY, box: Box): [XY, XY] | null {
   ];
 }
 
-/** Conservative screen-space AABB collision grid. Rotated labels never under-report bounds. */
 export class LabelCollisionGrid {
   private cells = new Map<string, Box[]>();
   private keys(b: Box): string[] {

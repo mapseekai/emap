@@ -11,7 +11,6 @@ const rootExportedMetricTypes: [GetScaleMetricsOptions, ScaleMetrics] = [
 ];
 void rootExportedMetricTypes;
 beforeAll(() => {
-  // jsdom's integration host implements the 2D methods used by this suite.
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({

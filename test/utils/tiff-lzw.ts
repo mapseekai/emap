@@ -1,4 +1,3 @@
-/** Deterministic TIFF early-change LZW encoder for test fixtures. */
 export function encodeTiffLzw(input: Uint8Array): Uint8Array {
   const dictionary = new Map<string, number>();
   for (let i = 0; i < 256; i++) dictionary.set(String(i), i);

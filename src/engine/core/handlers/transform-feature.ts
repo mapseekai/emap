@@ -1,3 +1,4 @@
+import { bindModalEdit } from './modal-edit';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import type {
   DragSessionOptions,
@@ -33,21 +34,14 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
   private _affine: FeatureAffineSession | null = null;
   private _lastMap: [number, number] | null = null;
   private _hoveringSelected = false;
-  /** Injected by HandlerManager.register (cursor recompute on mode flips). */
   _manager?: { refreshCursor(): void };
-  // Affine reference state: (re)initialized at every affine-mode pointerdown
-  // (see handlePointer 'down'); only read while `_affine` is non-null, so the
-  // numeric defaults below are never observed. Kept numeric (not null) because
-  // the ported example math assigns them unconditionally on down.
   private _prevAngle = 0;
   private _prevDist = 1;
   private _onKeyDownBound = (e: KeyboardEvent) => this._onKeyDown(e);
 
-  constructor(private _map: EditHandlerHost) {
-    this._map.on('editmodechange', (e: { mode: string }) => {
-      if (e.mode !== 'transform' && this._enabled) this._quietDisable();
-    });
-  }
+  private _unbindModal?: () => void;
+
+  constructor(private _map: EditHandlerHost) {}
 
   private get _mode(): 'translate' | 'rotate' | 'scale' {
     return this._opts.mode ?? 'translate';
@@ -60,17 +54,23 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
   enable(): void {
     if (this._enabled) return;
     this._enabled = true;
+    this._unbindModal = bindModalEdit(
+      this._map,
+      'transform',
+      () => this._quietDisable(),
+      this._onKeyDownBound,
+    );
     this._map.setEditMode('transform');
-    window.addEventListener('keydown', this._onKeyDownBound);
     this._manager?.refreshCursor();
   }
 
   disable(): void {
     if (!this._enabled) return;
     this._enabled = false;
+    this._unbindModal?.();
+    this._unbindModal = undefined;
     this._cancelSession();
     this._hoveringSelected = false;
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._map.setEditMode('none');
     this._manager?.refreshCursor();
     this._map.render();
@@ -78,9 +78,10 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
 
   private _quietDisable(): void {
     this._enabled = false;
+    this._unbindModal?.();
+    this._unbindModal = undefined;
     this._cancelSession();
     this._hoveringSelected = false;
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._manager?.refreshCursor();
     this._map.render();
   }
@@ -127,14 +128,6 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
       if (ev.button !== 0) return 'passthrough';
       const hits = this._map.queryFeatures([ev.point.x, ev.point.y], this._queryOptions);
       if (this._mode === 'translate') this._hoveringSelected = hits.length > 0;
-      // Option A (spec §15.11): transformFeature only drags an ALREADY-
-      // selected feature and owns no selection logic. No hit, or a hit
-      // that is not already selected → passthrough so the modifier-aware
-      // clickSelect/boxSelect own selection (click=replace, shift+click=
-      // add, click-empty=clear). The user selects first, then press-drags
-      // to move the whole selection. A down on any feature still switches the
-      // cursor to `move`; clickSelect will complete the actual selection on
-      // the following click event.
       if (!hits.length || !this._map.isSelected(hits[0])) return 'passthrough';
       const cur = this._map.unproject(ev.point.x, ev.point.y);
       if (this._mode === 'translate') {
@@ -142,10 +135,6 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
         if (!this._translate) return 'passthrough';
         this._lastMap = cur;
       } else {
-        // beginAffineSession(origin?, opts?) — first arg is the pivot
-        // (the examples pass NONE → bbox-centroid default). Pass
-        // `undefined` for origin to keep that default while still
-        // forwarding the optional session options.
         this._affine = this._map.editSession.beginAffineSession(undefined, this._opts.session);
         if (!this._affine) return 'passthrough';
         const [ox, oy] = this._affine.origin;

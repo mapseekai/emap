@@ -1,13 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { FeatureQuery } from './feature-query';
 import { AffineTransform } from '../../domain/geo/transform';
-
-/**
- * FeatureQuery's spatial-index path is exercised through Emap-level tests
- * elsewhere. This file pins the index correctness in isolation: build it
- * by hand on a small fixture, run `_getOrBuildIndex` directly via Reflect,
- * and assert search() returns the right shape ids.
- */
+import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 
 function setPrivate(target: object, key: string, value: unknown): void {
   Reflect.set(target, key, value);
@@ -22,13 +16,10 @@ interface MockArcs {
   getSimpleShapeBbox: (parts: number[], out: number[]) => void;
 }
 
-/** Tiny mock arcs that returns hard-coded bboxes per arc id. */
 function makeMockArcs(arcBboxes: number[][]): MockArcs {
   return {
     size: () => arcBboxes.length,
     getSimpleShapeBbox: (parts: number[], out: number[]) => {
-      // `parts` is an array of (signed) arc ids. Compute union of those
-      // arcs' bboxes.
       let xmin = Infinity,
         ymin = Infinity,
         xmax = -Infinity,
@@ -60,6 +51,35 @@ function makeFeatureQuery(): FeatureQuery {
   );
 }
 
+it('uses boundary distance only to rank overlapping polygons or find a nearby miss', () => {
+  const adapter = getDefaultMapshaperAdapter();
+  const box = (min: number, max: number) => ({
+    xx: Float64Array.of(min, min, max, max, min),
+    yy: Float64Array.of(min, max, max, min, min),
+  });
+  const arcs = adapter.createArcCollection([box(0, 100), box(30, 70)]);
+  const source = {
+    getLayers: () => [{ name: 'parcels', geometry_type: 'polygon', shapes: [[[0]], [[1]]] }],
+    getDisplayArcs: () => null,
+    getArcs: () => arcs,
+  };
+  const fq = makeFeatureQuery();
+  setPrivate(fq, '_sources', new Map([['s', source]]));
+  setPrivate(fq, '_getTransform', () => new AffineTransform());
+  const distance = vi.spyOn(adapter, 'getPointToShapeInfo');
+  try {
+    expect(fq.query([10, 50]).map((hit) => hit.id)).toEqual([0]);
+    expect(distance).not.toHaveBeenCalled();
+    expect(fq.query([40, 50]).map((hit) => hit.id)).toEqual([1]);
+    expect(distance).toHaveBeenCalledTimes(2);
+    distance.mockClear();
+    expect(fq.query([112, 50]).map((hit) => hit.id)).toEqual([0]);
+    expect(distance).toHaveBeenCalledOnce();
+  } finally {
+    distance.mockRestore();
+  }
+});
+
 describe('FeatureQuery._getOrBuildIndex', () => {
   let fq: FeatureQuery;
   beforeEach(() => {
@@ -78,58 +98,47 @@ describe('FeatureQuery._getOrBuildIndex', () => {
     const layer = {
       geometry_type: 'point',
       shapes: [
-        [[0, 0]], // shape 0: single point at origin
-        [[10, 10]], // shape 1: single point
+        [[0, 0]],
+        [[10, 10]],
         [
           [5, 5],
           [15, 15],
-        ], // shape 2: multipoint
+        ],
       ],
     };
     const result = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, undefined);
     expect(result).not.toBeNull();
     expect(result.shapeCount).toBe(3);
 
-    // Query bbox covering only shape 0
     const a = result.index.search(-1, -1, 1, 1);
     expect(a.sort()).toEqual([0]);
 
-    // Query bbox covering shapes 1 and 2
     const b = result.index.search(8, 8, 16, 16);
     expect(b.sort()).toEqual([1, 2]);
 
-    // Query bbox covering everything
     const c = result.index.search(-1, -1, 20, 20);
     expect(c.sort()).toEqual([0, 1, 2]);
   });
 
   it('builds an index for a path layer using arc bboxes', () => {
     const arcs = makeMockArcs([
-      [0, 0, 5, 5], // arc 0
-      [10, 10, 20, 20], // arc 1
-      [50, 50, 60, 60], // arc 2
+      [0, 0, 5, 5],
+      [10, 10, 20, 20],
+      [50, 50, 60, 60],
     ]);
     const layer = {
       geometry_type: 'polyline',
-      shapes: [
-        [[0]], // shape 0 uses arc 0
-        [[1]], // shape 1 uses arc 1
-        [[0, 1]], // shape 2 spans arcs 0 + 1 (one part with two arcs)
-        [[2]], // shape 3 uses arc 2
-      ],
+      shapes: [[[0]], [[1]], [[0, 1]], [[2]]],
     };
     const result = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs);
     expect(result).not.toBeNull();
 
-    // Bbox over arc 0 only finds shapes 0 and 2
     const a = result.index.search(-1, -1, 6, 6);
     expect(a.sort()).toEqual([0, 2]);
 
-    // Bbox over arc 1 finds shapes 1 and 2
     const b = result.index.search(11, 11, 19, 19);
     expect(b.sort()).toEqual([1, 2]);
 
-    // Bbox over arc 2 finds only shape 3
     const c = result.index.search(55, 55, 56, 56);
     expect(c.sort()).toEqual([3]);
   });
@@ -138,17 +147,11 @@ describe('FeatureQuery._getOrBuildIndex', () => {
     const arcs = makeMockArcs([[0, 0, 5, 5]]);
     const layer = {
       geometry_type: 'polyline',
-      shapes: [
-        [[0]],
-        null, // null shape
-        [[0]],
-      ],
+      shapes: [[[0]], null, [[0]]],
     };
     const result = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer as any, arcs);
     expect(result).not.toBeNull();
 
-    // Query that doesn't touch (0, 0) — null shape's degenerate placeholder
-    // is at the origin, so it's filtered.
     const a = result.index.search(2, 2, 4, 4);
     expect(a.sort()).toEqual([0, 2]);
   });
@@ -161,7 +164,7 @@ describe('FeatureQuery._getOrBuildIndex', () => {
     };
     const a = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs);
     const b = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs);
-    expect(a).toBe(b); // same instance — cache hit
+    expect(a).toBe(b);
   });
 
   it('cache invalidates when shape count changes', () => {
@@ -235,7 +238,7 @@ describe('FeatureQuery.clear', () => {
     buildSomeIndexes();
     expect(cacheSize()).toBe(3);
     fq.clear('src1');
-    expect(cacheSize()).toBe(1); // only src2 remains
+    expect(cacheSize()).toBe(1);
   });
 
   it('clear(unknownSourceId) is a safe no-op', () => {
@@ -256,50 +259,27 @@ describe('FeatureQuery.clear', () => {
   });
 });
 
-// ===========================================================================
-// Regression: editVersion-keyed cache invalidation
-//
-// Bug history (commit b40493d): vertex-edit-control mutated arcs in place
-// (via adapter.snapVertices) without bumping `dataset.editVersion`. The
-// spatial-index cache key includes editVersion, so the cache stayed valid
-// against the OLD bbox. Hovering into the newly-expanded area produced no
-// hit because Flatbush.search prefiltered the polygon out by stale bbox.
-//
-// These tests pin the cache-key invalidation contract in isolation:
-//   - same dataset shape + arcs.size + layer.shapes.length
-//   - editVersion bump → fresh index with current arc bboxes
-// so a future refactor that loses the editVersion path fails loudly.
-// ===========================================================================
-
 describe('FeatureQuery editVersion cache invalidation (regression)', () => {
   it('rebuilds the index when editVersion changes (same shape/arc counts)', () => {
     const fq = makeFeatureQuery();
-    // Mutable arcs holder so we can change bbox between queries.
     const arcBboxes = [[0, 0, 10, 10]];
     const arcs = makeMockArcs(arcBboxes);
     const layer = {
       geometry_type: 'polygon',
-      shapes: [[[0]]], // one polygon using one arc
+      shapes: [[[0]]],
     };
 
-    // First build at editVersion=0
     const dataset0 = { editVersion: 0 };
     const indexed0 = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, dataset0);
     expect(indexed0.index.search(2, 2, 8, 8).sort()).toEqual([0]);
-    // Probe outside the original bbox — should miss
     expect(indexed0.index.search(50, 50, 60, 60)).toEqual([]);
 
-    // Simulate vertex drag expanding the arc's bbox in place (what
-    // `adapter.snapVertices` does live during a drag).
     arcBboxes[0] = [0, 0, 100, 100];
 
-    // Without editVersion bump, the cache returns the OLD index — the
-    // bug we're guarding against.
     const indexedStale = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, dataset0);
-    expect(indexedStale).toBe(indexed0); // same reference, no rebuild
-    expect(indexedStale.index.search(50, 50, 60, 60)).toEqual([]); // still miss
+    expect(indexedStale).toBe(indexed0);
+    expect(indexedStale.index.search(50, 50, 60, 60)).toEqual([]);
 
-    // With editVersion bump, the index rebuilds and now sees (50,50).
     const dataset1 = { editVersion: 1 };
     const indexed1 = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, dataset1);
     expect(indexed1).not.toBe(indexed0);
@@ -312,14 +292,10 @@ describe('FeatureQuery editVersion cache invalidation (regression)', () => {
     const arcs = makeMockArcs(arcBboxes);
     const layer = { geometry_type: 'polygon', shapes: [[[0]]] };
 
-    // Build at v=0, then v=1, then v=2. Each rebuild should evict the
-    // previous (sourceId, layerIndex) entries so the cache doesn't grow
-    // without bound across many in-place edits.
     callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, { editVersion: 0 });
     callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, { editVersion: 1 });
     callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, { editVersion: 2 });
     const cache = Reflect.get(fq, '_indexCache') as Map<string, Map<number, unknown>>;
-    // Only the latest entry should remain for this (source,layer) pair.
     expect(cache.get('src1')?.size).toBe(1);
   });
 
@@ -329,10 +305,8 @@ describe('FeatureQuery editVersion cache invalidation (regression)', () => {
     const layer = { geometry_type: 'polygon', shapes: [[[0]]] };
 
     const a = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, undefined);
-    const b = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, {
-      /* no editVersion */
-    });
-    expect(a).toBe(b); // same cache key
+    const b = callPrivate<any>(fq, '_getOrBuildIndex', 'src1', 0, layer, arcs, {});
+    expect(a).toBe(b);
   });
 });
 

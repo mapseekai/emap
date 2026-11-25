@@ -6,13 +6,10 @@ import { selectRasterLevel } from './tile';
 export interface NativeRasterTile {
   readonly key: string;
   readonly level: RasterLevel;
-  /** Nonoverlapping pixel-corner extent; texture reads include an additional halo. */
   readonly core: RasterWindow;
   readonly window: RasterWindow;
   readonly bounds: RasterWindow;
 }
-/** Same source CRS only. Uses the formal Canvas overview policy, not a different
- * resolution target. The source tile identity is independent of view and style. */
 export function planNativeRasterTiles(
   metadata: RasterMetadata,
   view: AffineTransform,
@@ -35,12 +32,9 @@ export function planNativeRasterTiles(
     Math.min(footprint[2], extent[2]),
     Math.min(footprint[3], extent[3]),
   ];
-  // Preserve the original 2D policy; perspective additionally resolves the near
-  // side of the ground plane before applying the existing bounded tile budget.
   const resolution = perspectiveActive(view) ? view.groundResolution() : 1 / view.mx;
   let pixelSize = 2 ** (Math.floor(Math.log2(resolution / Math.min(2, dpr)) * 2) / 2);
   if (box[0] >= box[2] || box[1] >= box[3]) return { tiles: [], level: -1, pixelSize };
-  // Match the single-source, 32 MiB formal Canvas display-tile planning budget.
   const count = () => {
     const span = pixelSize * 256;
     return (
@@ -65,7 +59,6 @@ export function planNativeRasterTiles(
   );
   const p = transform.unproject(box[0], box[3]),
     q = transform.unproject(box[2], box[1]);
-  // Group small native blocks into 512-pixel windows to amortize halo reads; wide strips use 256-pixel windows.
   const tiled = level.tileWidth < level.width;
   const tw = tiled ? Math.max(512, Math.min(1024, level.tileWidth)) : 256;
   const th = tiled ? Math.max(512, Math.min(1024, level.tileHeight)) : 256;

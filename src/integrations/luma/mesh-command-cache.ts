@@ -1,5 +1,5 @@
 import type { RenderBundle } from '@luma.gl/core';
-import type { GpuMesh } from './gpu-renderer';
+import type { GpuMesh, MeshDrawCounts } from './gpu-renderer';
 import type { PathDrawRange, FillDrawRange } from './types';
 import type { PipelineKind } from './portable-shaders';
 export interface MeshDraw {
@@ -8,7 +8,7 @@ export interface MeshDraw {
   indexRanges?: readonly FillDrawRange[] | null;
 }
 export interface CompiledMeshDraw extends MeshDraw {
-  original?: GpuMesh;
+  span?: { count: number; logicalCount: number };
 }
 export interface MeshCommandPlan {
   draws: MeshDraw[];
@@ -20,7 +20,7 @@ export interface MeshCommandPlan {
   repeats: number;
   weight: number;
   frame: number;
-  native?: { bundle: RenderBundle; kinds: PipelineKind[]; counts: Record<string, number> };
+  native?: { bundle: RenderBundle; kinds: PipelineKind[]; counts: MeshDrawCounts };
   dispose?: () => void;
 }
 function meshState(m: GpuMesh): unknown[] {
@@ -76,7 +76,6 @@ function sameDraw(a: MeshDraw, b: MeshDraw): boolean {
         u.every((r, i) => r.firstIndex === v[i].firstIndex && r.indexCount === v[i].indexCount)))
   );
 }
-/** Validate in each original slice's coordinate space before enlarging a span. */
 function validateRanges(draw: MeshDraw): void {
   const { mesh, ranges, indexRanges } = draw;
   if (ranges && mesh.kind !== 'path') throw new Error('Instance ranges require a path mesh.');
@@ -105,8 +104,6 @@ function validateRanges(draw: MeshDraw): void {
 function emptyDraw(draw: MeshDraw): boolean {
   return draw.ranges?.length === 0 || draw.indexRanges?.length === 0;
 }
-/** Keep all selected intervals, coalesce only exact adjacency, never bridge a
- * retired region or an unselected triangle. Fill alignment padding stays omitted. */
 function spanRanges(
   draws: readonly MeshDraw[],
   first: number,
@@ -134,7 +131,6 @@ function spanRanges(
     ? { indexRanges: ranges.map((r) => ({ firstIndex: r.firstInstance, indexCount: r.count })) }
     : { ranges };
 }
-/** Compile adjacent physical slices without moving anything across a range or paint boundary. */
 function compile(
   draws: readonly MeshDraw[],
   orderOpaque: boolean,
@@ -143,9 +139,6 @@ function compile(
 ): CompiledMeshDraw[] {
   for (const draw of draws) validateRanges(draw);
   if (orderOpaque || groupFills) {
-    // Group only a commutative single paint scope. Opaque strokes form a coverage
-    // union; constant-color fills preserve the count of identical source-over
-    // operations at each sample, including alpha. Never cross paints/layers.
     const buffers = new Map<GpuMesh['buffer'], MeshDraw[]>();
     for (const d of draws) {
       let group = buffers.get(d.mesh.buffer);
@@ -193,12 +186,10 @@ function compile(
     }
     if (j === i + 1) result.push(a);
     else {
-      const span = Object.create(first) as GpuMesh;
-      span.count =
+      const count =
         first.kind === 'fill'
           ? last.firstIndex! + last.count - first.firstIndex!
           : last.firstInstance! + last.count - first.firstInstance!;
-      span.logicalCount = logical;
       const selected = hasRanges ? spanRanges(draws, i, j) : {};
       if (hasRanges) {
         let priorDraws = 0,
@@ -214,22 +205,18 @@ function compile(
             wholeRun = true;
           }
         }
-        // Omitting padding between partial fills can split an existing cheap
-        // full-span draw. Never trade fewer command objects for more draw calls.
         if ((selected.ranges?.length ?? selected.indexRanges?.length ?? 0) > priorDraws) {
           result.push(...compile(draws.slice(i, j), false, false, false));
           i = j;
           continue;
         }
       }
-      result.push({ mesh: span, original: first, ...selected });
+      result.push({ mesh: first, span: { count, logicalCount: logical }, ...selected });
     }
     i = j;
   }
   return result;
 }
-/** Frame-local ordered scopes, bounded independently of GPU geometry storage.
- * Numeric range snapshots detect in-place edits; references are dropped on resource retirement. */
 export class MeshCommandCache {
   private entries = new Map<number, MeshCommandPlan>();
   private dependencies = new Map<GpuMesh, Set<number>>();
@@ -317,8 +304,6 @@ export class MeshCommandCache {
   end(): void {
     for (const [slot, plan] of this.entries) if (plan.frame !== this.frame) this.drop(slot);
   }
-  /** Retire only plans that name this exact slice. Other slices on the same
-   * physical page remain valid until their own ownership or draw ranges change. */
   retire(mesh: GpuMesh): void {
     const slots = this.dependencies.get(mesh);
     if (!slots) return;

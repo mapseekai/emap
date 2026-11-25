@@ -5,8 +5,6 @@
 export const PATH_CORNERS = [0, 0, 0, -1, 0, 1, 1, -1, 1, 1, 1, 0];
 export const PATH_INDICES = [0, 1, 2, 1, 4, 2, 1, 3, 4, 3, 5, 4];
 
-// Bound only a distant envelope endpoint, keeping the real segment for fragment
-// clipping. Huge clip coordinates can lose the nearby endpoint during GPU clipping.
 export const capsuleEnvelopeGLSL = `
 vec2 capsuleEnvelopePosition(vec2 position,vec4 segment,float radius) {
  if(any(greaterThan(abs(segment.xy),emap.viewport*0.5+vec2(radius*4.0)))) return position;
@@ -56,7 +54,6 @@ void main() {
  vec4 prev = end ? startPosition : previousPosition;
  vec4 curr = end ? endPosition : startPosition;
  vec4 next = end ? nextPosition : endPosition;
- // Subtract hi/lo coordinates before projection; translation cancels exactly.
  vec2 da = projectDifference(curr, prev)/width;
  vec2 db = projectDifference(next, curr)/width;
  float la = length(da), lb = length(db);
@@ -212,7 +209,6 @@ struct PathCoverage {
 }
 `;
 
-// Solid paths share the reference join/projection math, but never read dash distances.
 export const solidPathVS = pathMsaaVS.replace('in vec2 pathDistance;\n', '');
 export const solidPathWGSL = pathMsaaWGSL.replace('@location(5) pathDistance:vec2<f32>, ', '');
 function exactXYPath(source: string, wgsl: boolean): string {

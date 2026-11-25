@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { isAbsolute, posix, relative, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 
 interface RuntimeAssetEntry {
@@ -131,11 +132,17 @@ function publicRequestPath(base: string, requestPath: string): string {
 
 export function runtimeAssetsPlugin(): Plugin {
   let outputRoot = examplesBuildRoot;
+  let assetsDir = 'assets';
 
   return {
     name: 'emap-example-runtime-assets',
+    config() {
+      // Keep the worker's relative URL in MapLibre's dependency directory during development.
+      return { optimizeDeps: { exclude: ['maplibre-gl'] } };
+    },
     configResolved(config) {
       outputRoot = resolve(config.root, config.build.outDir);
+      assetsDir = config.build.assetsDir;
       for (const asset of runtimeAssetEntries) {
         assertInside(
           examplesBuildRoot,
@@ -177,16 +184,27 @@ export function runtimeAssetsPlugin(): Plugin {
       });
     },
     async generateBundle() {
-      for (const asset of runtimeAssetEntries) {
+      const require = createRequire(import.meta.url);
+      const assets = runtimeAssetEntries.map(({ buildPath, productionSource }) => ({
+        fileName: buildPath,
+        source: sourcePath(productionSource),
+      }));
+      for (const name of ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs']) {
+        assets.push({
+          fileName: posix.join(assetsDir, name),
+          source: require.resolve('maplibre-gl/dist/' + name),
+        });
+      }
+      for (const { fileName, source } of assets) {
         assertInside(
           examplesBuildRoot,
-          resolve(outputRoot, asset.buildPath),
+          resolve(outputRoot, fileName),
           'Runtime asset build target',
         );
         this.emitFile({
           type: 'asset',
-          fileName: asset.buildPath,
-          source: await readFile(sourcePath(asset.productionSource)),
+          fileName,
+          source: await readFile(source),
         });
       }
     },

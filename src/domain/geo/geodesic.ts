@@ -2,11 +2,6 @@ import { Geodesic } from 'geographiclib-geodesic';
 
 export type GeodesicInstance = InstanceType<typeof Geodesic.Geodesic>;
 
-/**
- * Shortest-path distance in meters between two `[lng, lat]` points on the
- * given ellipsoid. Returns `null` when the inverse solution is unavailable
- * or non-finite.
- */
 export function geodesicDistanceMeters(
   geodesic: GeodesicInstance,
   first: readonly [number, number],

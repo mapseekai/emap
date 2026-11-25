@@ -1,13 +1,10 @@
-// Strict path geometry + vertex/edge snapping for reshape and split.
-// Single-feature ring/part editing keeps its weaker vertex-only selection-snap contract.
-
 import type {
   ArcCollection,
   ArcVertexData,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
 import type { EditHandlerHost } from './edit-handler-host';
-import { projectPointOnSegment } from './draw-feature';
+import { projectPointOnSegment } from '../../../domain/geo/segment-projection';
 import type { SketchSnapTarget } from './sketch-session';
 
 export interface PathSnapContext {
@@ -16,7 +13,6 @@ export interface PathSnapContext {
   arcIds: readonly number[];
 }
 
-/** Collect canonical arc IDs from a dense, nonempty path shape. */
 export function collectPathShapeArcIds(
   shape: unknown,
   id: number,
@@ -48,7 +44,6 @@ export function collectPathShapeArcIds(
   return true;
 }
 
-/** Require a complete arc with at least two finite vertices before snapping. */
 export function isValidPathArc(arcId: number, vertexData: ArcVertexData): boolean {
   const start = vertexData.ii[arcId];
   const count = vertexData.nn[arcId];
@@ -62,42 +57,69 @@ export function isValidPathArc(arcId: number, vertexData: ArcVertexData): boolea
   return true;
 }
 
-/**
- * Search validated, deduplicated arcs within a world-space bbox, then compare
- * distances in screen pixels. Strict improvement keeps vertices ahead of equal
- * edge hits. Without the segment API, vertex hits remain available.
- */
+type SnapMap = Pick<EditHandlerHost, 'project' | 'unproject'>;
+
+function snapBounds(map: SnapMap, px: number, py: number, threshold: number) {
+  const c0 = map.unproject(px - threshold, py - threshold);
+  const c1 = map.unproject(px + threshold, py + threshold);
+  return {
+    minX: Math.min(c0[0], c1[0]),
+    maxX: Math.max(c0[0], c1[0]),
+    minY: Math.min(c0[1], c1[1]),
+    maxY: Math.max(c0[1], c1[1]),
+  };
+}
+
+function closestVertex(
+  map: SnapMap,
+  px: number,
+  py: number,
+  threshold: number,
+  { minX, maxX, minY, maxY }: ReturnType<typeof snapBounds>,
+  { vertexData, arcIds }: Pick<PathSnapContext, 'vertexData' | 'arcIds'>,
+): { target: SketchSnapTarget | null; distance: number } {
+  let distance = threshold;
+  let target: SketchSnapTarget | null = null;
+  for (const arcId of arcIds) {
+    const start = vertexData.ii[arcId];
+    const count = vertexData.nn[arcId];
+    if (!Number.isInteger(start) || !Number.isInteger(count)) continue;
+    for (let index = start; index < start + count; index++) {
+      const coord: [number, number] = [vertexData.xx[index]!, vertexData.yy[index]!];
+      if (coord[0] < minX || coord[0] > maxX || coord[1] < minY || coord[1] > maxY) continue;
+      const projected = map.project(coord[0], coord[1]);
+      const next = Math.hypot(projected[0] - px, projected[1] - py);
+      if (next < distance) {
+        distance = next;
+        target = { coord, kind: 'vertex' };
+      }
+    }
+  }
+  return { target, distance };
+}
+
+export function findPathVertexSnapTarget(
+  map: SnapMap,
+  px: number,
+  py: number,
+  threshold: number,
+  context: Pick<PathSnapContext, 'vertexData' | 'arcIds'>,
+): SketchSnapTarget | null {
+  return closestVertex(map, px, py, threshold, snapBounds(map, px, py, threshold), context).target;
+}
+
 export function findPathSnapTarget(
-  map: Pick<EditHandlerHost, 'project' | 'unproject'>,
+  map: SnapMap,
   px: number,
   py: number,
   threshold: number,
   context: PathSnapContext,
 ): SketchSnapTarget | null {
-  const c0 = map.unproject(px - threshold, py - threshold);
-  const c1 = map.unproject(px + threshold, py + threshold);
-  const minX = Math.min(c0[0], c1[0]);
-  const maxX = Math.max(c0[0], c1[0]);
-  const minY = Math.min(c0[1], c1[1]);
-  const maxY = Math.max(c0[1], c1[1]);
-  let bestDistance = threshold;
-  let best: SketchSnapTarget | null = null;
-  const { arcs, vertexData, arcIds } = context;
-  for (const arcId of arcIds) {
-    const start = vertexData.ii[arcId]!;
-    const count = vertexData.nn[arcId]!;
-    for (let index = start; index < start + count; index++) {
-      const coord = [vertexData.xx[index]!, vertexData.yy[index]!] as [number, number];
-      if (coord[0] < minX || coord[0] > maxX || coord[1] < minY || coord[1] > maxY) continue;
-      const projected = map.project(coord[0], coord[1]);
-      const distance = Math.hypot(projected[0] - px, projected[1] - py);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = { coord, kind: 'vertex' };
-      }
-    }
-  }
-  if (!arcs.forEachArcSegment) return best;
+  const bounds = snapBounds(map, px, py, threshold);
+  const { minX, maxX, minY, maxY } = bounds;
+  const { arcs, arcIds } = context;
+  let { target, distance } = closestVertex(map, px, py, threshold, bounds, context);
+  if (!arcs.forEachArcSegment) return target;
   for (const arcId of arcIds) {
     arcs.forEachArcSegment(arcId, (i, j, xx, yy) => {
       const ax = xx[i];
@@ -112,10 +134,10 @@ export function findPathSnapTarget(
       )
         return;
       const projected = projectPointOnSegment([px, py], map.project(ax, ay), map.project(bx, by));
-      if (projected.dist >= bestDistance) return;
-      bestDistance = projected.dist;
-      best = { coord: map.unproject(projected.point[0], projected.point[1]), kind: 'edge' };
+      if (projected.dist >= distance) return;
+      distance = projected.dist;
+      target = { coord: map.unproject(projected.point[0], projected.point[1]), kind: 'edge' };
     });
   }
-  return best;
+  return target;
 }

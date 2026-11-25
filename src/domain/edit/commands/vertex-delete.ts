@@ -1,5 +1,6 @@
 import type { EditCommand } from '../edit-command';
 import {
+  absArcId,
   isPathLayer,
   type ArcCollection,
   type ArcVertexData,
@@ -12,7 +13,7 @@ import {
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
 import { BulkFeatureDeleteCommand } from './feature-delete';
-import { CompositeCommand } from './composite';
+import { AtomicCompositeCommand } from './composite';
 import {
   SplitSharedArcsCommand,
   type AppendedArc,
@@ -57,6 +58,7 @@ export class VertexDeleteCommand implements EditCommand {
 export interface TopologyNodeDeletion {
   command: EditCommand;
   deletedFeatureCount: number;
+  deletedFeatures: ReadonlyMap<MapshaperLayer, readonly number[]>;
   shapeChanged: boolean;
 }
 
@@ -68,12 +70,6 @@ interface DeletedVertex {
   z: number | null;
 }
 
-/**
- * Plan one topology-aware node deletion. Every supplied vertex id is removed
- * together, so a coordinate shared by several arcs remains topologically
- * consistent. Features that would contain an invalid path afterwards are
- * removed in the same undoable command.
- */
 export function planTopologyNodeDeletion(
   source: TopologySource,
   vertexIds: readonly number[],
@@ -121,6 +117,7 @@ export function planTopologyNodeDeletion(
     );
   }
   let deletedFeatureCount = 0;
+  const deletedFeatures = new Map<MapshaperLayer, readonly number[]>();
 
   for (const layer of allLayers) {
     if (!layer.shapes || !isPathLayer(layer)) continue;
@@ -133,7 +130,7 @@ export function planTopologyNodeDeletion(
     const minimumVertexCount = layer.geometry_type === 'polygon' ? 3 : 2;
 
     for (let featureId = 0; featureId < layer.shapes.length; featureId++) {
-      const shape = layer.shapes[featureId] as PathShape | null;
+      const shape = layer.shapes[featureId];
       if (!shape) continue;
       let invalid = false;
       for (const part of shape) {
@@ -157,14 +154,32 @@ export function planTopologyNodeDeletion(
     if (snapshots.length > 0) {
       children.push(new BulkFeatureDeleteCommand({ layer, snapshots, source }));
       deletedFeatureCount += snapshots.length;
+      deletedFeatures.set(
+        layer,
+        snapshots.map(({ id }) => id),
+      );
     }
   }
 
   return {
-    command: new CompositeCommand(children, 'Delete topology node'),
+    command: new TopologyNodeDeletionCommand(source, children),
     deletedFeatureCount,
+    deletedFeatures,
     shapeChanged: bridges.remaps.length > 0 || deletedFeatureCount > 0,
   };
+}
+
+class TopologyNodeDeletionCommand extends AtomicCompositeCommand {
+  constructor(
+    private readonly source: TopologySource,
+    children: readonly EditCommand[],
+  ) {
+    super(children, 'Delete topology node');
+  }
+
+  override publish(): void {
+    this.source.fire?.('data', { reason: 'edit' });
+  }
 }
 
 interface EndpointBridgePlan {
@@ -206,7 +221,7 @@ function planEndpointBridges(
     if (!layer.shapes || !isPathLayer(layer)) continue;
     const wrap = layer.geometry_type === 'polygon';
     for (let featureId = 0; featureId < layer.shapes.length; featureId++) {
-      const shape = layer.shapes[featureId] as PathShape | null;
+      const shape = layer.shapes[featureId];
       if (!shape) continue;
       let touched = false;
       const newShape: PathShape = shape.map((part) => {
@@ -217,7 +232,7 @@ function planEndpointBridges(
           const nextIndex = (index + 1) % part.length;
           const currentArcId = part[index];
           const nextArcId = part[nextIndex];
-          const currentLength = data.nn[currentArcId >= 0 ? currentArcId : ~currentArcId];
+          const currentLength = data.nn[absArcId(currentArcId)];
           const currentEndId = traversalVertexId(currentArcId, currentLength - 1, data);
           const nextStartId = traversalVertexId(nextArcId, 0, data);
           if (!deletedIds.has(currentEndId) || !deletedIds.has(nextStartId)) continue;
@@ -254,7 +269,7 @@ function planEndpointBridges(
 }
 
 function traversalVertexId(rawArcId: number, traversalIndex: number, data: ArcVertexData): number {
-  const arcId = rawArcId >= 0 ? rawArcId : ~rawArcId;
+  const arcId = absArcId(rawArcId);
   const start = data.ii[arcId];
   const length = data.nn[arcId];
   return rawArcId >= 0 ? start + traversalIndex : start + length - 1 - traversalIndex;
@@ -266,7 +281,7 @@ function findRemainingArcEndpoint(
   deletedIds: ReadonlySet<number>,
   fromStart: boolean,
 ): Coordinate | null {
-  const arcId = rawArcId >= 0 ? rawArcId : ~rawArcId;
+  const arcId = absArcId(rawArcId);
   const length = data.nn[arcId];
   for (let offset = 0; offset < length; offset++) {
     const traversalIndex = fromStart ? offset : length - 1 - offset;
@@ -278,6 +293,7 @@ function findRemainingArcEndpoint(
 
 class TopologyNodeDeleteCommand implements EditCommand {
   readonly label = 'Delete topology node vertices';
+  private _canUndo = false;
   private readonly _originalNn: Int32Array;
   private readonly _originalPointCount: number;
   private readonly _hadZ: boolean;
@@ -294,8 +310,11 @@ class TopologyNodeDeleteCommand implements EditCommand {
   }
 
   do(): void {
+    this._canUndo = false;
     const data = this._arcs.getVertexData?.();
-    if (!data) return;
+    if (!data || data.xx.length !== this._originalPointCount) {
+      throw new Error('Cannot delete vertices from changed arc coordinates');
+    }
     const deletedIds = new Set(this._deleted.map((vertex) => vertex.index));
     const newXx = new Float64Array(data.xx.length - deletedIds.size);
     const newYy = new Float64Array(data.yy.length - deletedIds.size);
@@ -311,13 +330,18 @@ class TopologyNodeDeleteCommand implements EditCommand {
 
     const newNn = new Int32Array(this._originalNn);
     for (const vertex of this._deleted) newNn[vertex.arcId]--;
+    this._canUndo = true;
     updateVertexData(this._arcs, newNn, newXx, newYy, newZz);
     this._markChanged();
   }
 
   undo(): void {
+    if (!this._canUndo) return;
     const data = this._arcs.getVertexData?.();
-    if (!data) return;
+    if (data?.xx.length === this._originalPointCount) return;
+    if (!data || data.xx.length !== this._originalPointCount - this._deleted.length) {
+      throw new Error('Cannot restore vertices into changed arc coordinates');
+    }
     const deletedByIndex = new Map(this._deleted.map((vertex) => [vertex.index, vertex]));
     const restoredXx = new Float64Array(this._originalPointCount);
     const restoredYy = new Float64Array(this._originalPointCount);
@@ -345,6 +369,7 @@ class TopologyNodeDeleteCommand implements EditCommand {
       restoredZz,
     );
     this._markChanged();
+    this._canUndo = false;
   }
 
   private _markChanged(): void {
@@ -366,7 +391,7 @@ function updateVertexData(
 
 function partUsesAnyArc(part: readonly number[], arcIds: ReadonlySet<number>): boolean {
   for (const rawArcId of part) {
-    const arcId = rawArcId >= 0 ? rawArcId : ~rawArcId;
+    const arcId = absArcId(rawArcId);
     if (arcIds.has(arcId)) return true;
   }
   return false;
@@ -385,7 +410,7 @@ function countRemainingPathVertices(
   let lastY = 0;
 
   for (const rawArcId of part) {
-    const arcId = rawArcId >= 0 ? rawArcId : ~rawArcId;
+    const arcId = absArcId(rawArcId);
     if (arcId < 0 || arcId >= data.nn.length) continue;
     const start = data.ii[arcId];
     const length = data.nn[arcId];

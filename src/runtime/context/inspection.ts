@@ -1,7 +1,6 @@
 import { nativeFiberStates } from './state';
 import { Context, type Fiber } from 'cordis';
 
-/** Read the native registry directly; never cache a second plugin graph. */
 export function contextFibers(ctx: Context): readonly Fiber[] {
   return [...ctx.registry.values()].flatMap((runtime) => [...runtime.fibers]);
 }

@@ -16,7 +16,6 @@ export interface GeometryColumnInfo {
   crsString: string | null;
 }
 
-/** Column names the heuristic fallback accepts as a WKB geometry column. */
 const GEOMETRY_NAME_HINTS = ['geometry', 'geom', 'wkb_geometry', 'wkb'];
 
 /**
@@ -38,7 +37,6 @@ export function detectGeometryColumn(
 
   const findIndex = (name: string) => fields.findIndex((f) => f.name === name);
 
-  // Explicit caller override
   if (geometryColumn) {
     const idx = findIndex(geometryColumn);
     if (idx === -1) {
@@ -47,7 +45,6 @@ export function detectGeometryColumn(
     return describeField(table, idx, geo?.columns[geometryColumn]);
   }
 
-  // 1. GeoParquet geo metadata
   if (geo) {
     const idx = findIndex(geo.primary_column);
     if (idx !== -1) {
@@ -55,7 +52,6 @@ export function detectGeometryColumn(
     }
   }
 
-  // 2. geoarrow extension metadata
   for (let i = 0; i < fields.length; i++) {
     const extName = fields[i].metadata.get(ARROW_EXTENSION_NAME);
     if (extName?.startsWith('geoarrow.')) {
@@ -63,7 +59,6 @@ export function detectGeometryColumn(
     }
   }
 
-  // 3. name + Binary type heuristic (duckdb ST_AsWKB bridge)
   for (const hint of GEOMETRY_NAME_HINTS) {
     const idx = fields.findIndex((f) => f.name.toLowerCase() === hint);
     if (idx !== -1 && isBinaryField(table, idx)) {
@@ -92,7 +87,6 @@ function describeField(
 ): GeometryColumnInfo {
   const field = table.schema.fields[idx];
 
-  // Encoding: geo metadata wins, then extension name, then Binary→WKB.
   let encoding: GeoEncoding | null = null;
   const declaredEncoding = geoColumn?.encoding;
   if (declaredEncoding !== undefined) {
@@ -143,9 +137,7 @@ function describeField(
       try {
         const parsed = JSON.parse(extMeta);
         if (parsed && 'crs' in parsed) crsString = projjsonToCrsString(parsed.crs);
-      } catch {
-        // tolerate malformed extension metadata
-      }
+      } catch {}
     }
   }
 

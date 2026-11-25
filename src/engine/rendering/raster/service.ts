@@ -13,6 +13,7 @@ import {
 import { AffineTransform } from '../../../domain/geo/transform';
 import { RasterError } from '../../../domain/raster/policy';
 import type {
+  RasterLevel,
   RasterSource,
   RasterStyle,
   RasterWindow,
@@ -43,9 +44,7 @@ import {
 export interface RasterRenderOptions {
   readonly cacheBytes?: number;
   readonly concurrency?: number;
-  /** Delay after the last view movement; active pointer/camera gestures always hold decoding. */
   readonly settleDelay?: number;
-  /** Group ready tiles for at most this many ms; complete batches flush immediately. */
   readonly presentationInterval?: number;
 }
 interface Layer {
@@ -79,6 +78,18 @@ interface Task {
   gridRow: number;
   sourceRow: number;
 }
+interface RasterViewPlan {
+  crs: string;
+  view: RasterWindow;
+  resolution: number;
+  idealViewportTiles: number;
+  tileBudget: number;
+}
+interface RasterLayerPlan {
+  bounds: RasterWindow;
+  tasks: Task[];
+  diagnostics: RasterPlanningDiagnostics['layers'][number];
+}
 interface TileBatch {
   readonly keys: ReadonlySet<string>;
   readonly ready: Set<string>;
@@ -107,7 +118,129 @@ function intersects(a: RasterWindow, b: RasterWindow): boolean {
   return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 }
 
-/** Bounded raster scheduling; display is drawn on the existing vector map canvas. */
+function planRasterLayer(
+  layer: Layer,
+  target: RasterViewPlan,
+  toSource: RasterCoordinateTransform,
+  fromSource: RasterCoordinateTransform,
+): RasterLayerPlan | undefined {
+  const { metadata } = layer.source;
+  const { view, crs, resolution, idealViewportTiles, tileBudget } = target;
+  const extent = transformRasterBounds(metadata.bounds, fromSource);
+  if (!intersects(view, extent)) return;
+  const clipped: RasterWindow = [
+    Math.max(view[0], extent[0]),
+    Math.max(view[1], extent[1]),
+    Math.min(view[2], extent[2]),
+    Math.min(view[3], extent[3]),
+  ];
+  let pixelSize = 2 ** (Math.floor(Math.log2(resolution) * 2) / 2);
+  let span = pixelSize * RASTER_TILE_SIZE;
+  const gridBounds = () =>
+    [
+      Math.floor((clipped[0] - extent[0]) / span),
+      Math.floor((clipped[1] - extent[1]) / span),
+      Math.ceil((clipped[2] - extent[0]) / span),
+      Math.ceil((clipped[3] - extent[1]) / span),
+    ] as const;
+  let [left, bottom, right, top] = gridBounds();
+  let coarsen = 0;
+  while ((right - left) * (top - bottom) > tileBudget && coarsen++ < 64) {
+    pixelSize *= 2;
+    span = pixelSize * RASTER_TILE_SIZE;
+    [left, bottom, right, top] = gridBounds();
+  }
+  if (!Number.isFinite(span) || span <= 0) return;
+  const gridX = Math.max(0, right - left);
+  const gridY = Math.max(0, top - bottom);
+  const tasks: Task[] = [];
+  const selections = new Map<
+    number,
+    { level: RasterLevel; tiles: number; min: number; max: number }
+  >();
+  for (let y = bottom; y < top; y++)
+    for (let x = left; x < right; x++) {
+      const key = JSON.stringify([layer.id, layer.revision, crs, span, x, y]);
+      const bounds: RasterWindow = [
+        extent[0] + x * span,
+        extent[1] + y * span,
+        extent[0] + (x + 1) * span,
+        extent[1] + (y + 1) * span,
+      ];
+      const { level, sourcePixelsPerDisplayPixel } = selectRasterLevel(metadata, bounds, toSource);
+      const sourceCenter = toSource((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2);
+      const sourceRow =
+        sourceCenter && Number.isFinite(sourceCenter[1]) && metadata.resolution[1]
+          ? (sourceCenter[1] - metadata.origin[1]) / metadata.resolution[1]
+          : Number.POSITIVE_INFINITY;
+      tasks.push({
+        key,
+        layer,
+        revision: layer.revision,
+        crs,
+        bounds,
+        toSource,
+        span,
+        selectedLevel: level.id,
+        rowStriped: level.tileWidth >= level.width && level.tileHeight < level.height,
+        gridRow: y,
+        sourceRow,
+      });
+      const current = selections.get(level.id);
+      if (current) {
+        current.tiles++;
+        current.min = Math.min(current.min, sourcePixelsPerDisplayPixel);
+        current.max = Math.max(current.max, sourcePixelsPerDisplayPixel);
+      } else {
+        selections.set(level.id, {
+          level,
+          tiles: 1,
+          min: sourcePixelsPerDisplayPixel,
+          max: sourcePixelsPerDisplayPixel,
+        });
+      }
+    }
+  const base = metadata.levels[0];
+  const selectedLevels = [...selections.values()]
+    .sort((a, b) => a.level.id - b.level.id)
+    .map(({ level, tiles, min, max }) => ({
+      level: level.id,
+      tiles,
+      size: [level.width, level.height] as const,
+      blockSize: [level.tileWidth, level.tileHeight] as const,
+      reduction: Math.max(base.width / level.width, base.height / level.height),
+      source: level.source ?? ('unknown' as const),
+      sourcePixelsPerDisplayPixel: [min, max] as const,
+    }));
+  const uniform = selectedLevels.length === 1 ? selectedLevels[0] : null;
+  return {
+    bounds: clipped,
+    tasks,
+    diagnostics: {
+      id: layer.id,
+      grid: [gridX, gridY],
+      tiles: gridX * gridY,
+      idealViewportTiles,
+      amplification: (gridX * gridY) / idealViewportTiles,
+      pixelSize,
+      span,
+      targetResolution: resolution,
+      sourceResolution: metadata.resolution,
+      sourcePixelsPerDisplayPixel: selectedLevels.length
+        ? [
+            Math.min(...selectedLevels.map((item) => item.sourcePixelsPerDisplayPixel[0])),
+            Math.max(...selectedLevels.map((item) => item.sourcePixelsPerDisplayPixel[1])),
+          ]
+        : null,
+      selectedLevel: uniform?.level ?? null,
+      selectedLevelSize: uniform?.size ?? null,
+      selectedLevelReduction: uniform?.reduction ?? null,
+      selectedLevelSource: uniform?.source ?? null,
+      selectedLevels,
+    },
+  };
+}
+
 export class RasterRenderService implements RasterContract {
   private readonly layers = new Map<string, Layer>();
   private readonly cache = new Map<string, Tile>();
@@ -227,8 +360,6 @@ export class RasterRenderService implements RasterContract {
             true,
           );
         } else {
-          // A host may supply a different painter later. Convert once and replace
-          // the CPU cache owner, rather than keeping both RGBA and Canvas copies.
           if ('data' in tile.image)
             tile.image = this.uploadRasterTile(
               tile.image.data,
@@ -279,187 +410,52 @@ export class RasterRenderService implements RasterContract {
     const planningStarted = performance.now();
     this.taskErrors.length = 0;
     const visible = [...this.layers.values()].filter((layer) => layer.visible);
-    // Reserve at least half the byte budget for previous views while panning.
     const perLayer = Math.max(
       1,
       Math.floor(this.cacheLimit / (RASTER_TILE_SIZE ** 2 * 4) / 2 / Math.max(1, visible.length)),
     );
-    const tasks: Task[] = [];
-    const planningLayers: RasterPlanningDiagnostics['layers'][number][] = [];
-    const plannedBounds = new Map<string, RasterWindow>();
-
-    for (const layer of visible) {
-      try {
-        const [toSource, fromSource] = await Promise.all([
+    const effectivePixelRatio = Math.min(2, frame.pixelRatio);
+    const idealX = Math.max(1, Math.ceil((frame.width * effectivePixelRatio) / RASTER_TILE_SIZE));
+    const idealY = Math.max(1, Math.ceil((frame.height * effectivePixelRatio) / RASTER_TILE_SIZE));
+    const target: RasterViewPlan = {
+      crs,
+      view,
+      resolution: 1 / Math.abs(frame.transform.mx) / effectivePixelRatio,
+      idealViewportTiles: idealX * idealY,
+      tileBudget: perLayer,
+    };
+    const projections = await Promise.allSettled(
+      visible.map((layer) =>
+        Promise.all([
           rasterCoordinateTransform(crs, layer.source.metadata.crs),
           rasterCoordinateTransform(layer.source.metadata.crs, crs),
-        ]);
-        if (this.disposed || epoch !== this.epoch) return;
-        const extent = transformRasterBounds(layer.source.metadata.bounds, fromSource);
-        if (!intersects(view, extent)) continue;
-        const clipped: RasterWindow = [
-          Math.max(view[0], extent[0]),
-          Math.max(view[1], extent[1]),
-          Math.min(view[2], extent[2]),
-          Math.min(view[3], extent[3]),
-        ];
-        plannedBounds.set(layer.id, clipped);
-        const resolution = 1 / Math.abs(frame.transform.mx) / Math.min(2, frame.pixelRatio);
-        let pixelSize = 2 ** (Math.floor(Math.log2(resolution) * 2) / 2);
-        let span = pixelSize * RASTER_TILE_SIZE;
-        const count = () =>
-          (Math.ceil((clipped[2] - extent[0]) / span) -
-            Math.floor((clipped[0] - extent[0]) / span)) *
-          (Math.ceil((clipped[3] - extent[1]) / span) -
-            Math.floor((clipped[1] - extent[1]) / span));
-        let coarsen = 0;
-        while (count() > perLayer && coarsen++ < 64) {
-          pixelSize *= 2;
-          span = pixelSize * RASTER_TILE_SIZE;
-        }
-        if (!Number.isFinite(span) || span <= 0) continue;
-        const gridX = Math.max(
-          0,
-          Math.ceil((clipped[2] - extent[0]) / span) - Math.floor((clipped[0] - extent[0]) / span),
-        );
-        const gridY = Math.max(
-          0,
-          Math.ceil((clipped[3] - extent[1]) / span) - Math.floor((clipped[1] - extent[1]) / span),
-        );
-        const effectivePixelRatio = Math.min(2, frame.pixelRatio);
-        const idealX = Math.max(
-          1,
-          Math.ceil((frame.width * effectivePixelRatio) / RASTER_TILE_SIZE),
-        );
-        const idealY = Math.max(
-          1,
-          Math.ceil((frame.height * effectivePixelRatio) / RASTER_TILE_SIZE),
-        );
-        const layerTasks: Task[] = [];
-        for (
-          let y = Math.floor((clipped[1] - extent[1]) / span);
-          y < Math.ceil((clipped[3] - extent[1]) / span);
-          y++
-        )
-          for (
-            let x = Math.floor((clipped[0] - extent[0]) / span);
-            x < Math.ceil((clipped[2] - extent[0]) / span);
-            x++
-          ) {
-            const key = JSON.stringify([layer.id, layer.revision, crs, span, x, y]);
-            const bounds: RasterWindow = [
-              extent[0] + x * span,
-              extent[1] + y * span,
-              extent[0] + (x + 1) * span,
-              extent[1] + (y + 1) * span,
-            ];
-            const selection = selectRasterLevel(layer.source.metadata, bounds, toSource);
-            const worldCenter: [number, number] = [
-              (bounds[0] + bounds[2]) / 2,
-              (bounds[1] + bounds[3]) / 2,
-            ];
-            const sourceCenter = toSource(worldCenter[0], worldCenter[1]);
-            const sourceRow =
-              sourceCenter &&
-              Number.isFinite(sourceCenter[1]) &&
-              layer.source.metadata.resolution[1]
-                ? (sourceCenter[1] - layer.source.metadata.origin[1]) /
-                  layer.source.metadata.resolution[1]
-                : Number.POSITIVE_INFINITY;
-            const task: Task = {
-              key,
-              layer,
-              revision: layer.revision,
-              crs,
-              bounds,
-              toSource,
-              span,
-              selectedLevel: selection.level.id,
-              rowStriped:
-                selection.level.tileWidth >= selection.level.width &&
-                selection.level.tileHeight < selection.level.height,
-              gridRow: y,
-              sourceRow,
-            };
-            tasks.push(task);
-            layerTasks.push(task);
-          }
-        const base = layer.source.metadata.levels[0];
-        const selections = new Map<
-          number,
-          {
-            level: (typeof layer.source.metadata.levels)[number];
-            tiles: number;
-            min: number;
-            max: number;
-          }
-        >();
-        for (const task of layerTasks) {
-          const selection = selectRasterLevel(layer.source.metadata, task.bounds, task.toSource);
-          const current = selections.get(selection.level.id);
-          if (current) {
-            current.tiles++;
-            current.min = Math.min(current.min, selection.sourcePixelsPerDisplayPixel);
-            current.max = Math.max(current.max, selection.sourcePixelsPerDisplayPixel);
-          } else
-            selections.set(selection.level.id, {
-              level: selection.level,
-              tiles: 1,
-              min: selection.sourcePixelsPerDisplayPixel,
-              max: selection.sourcePixelsPerDisplayPixel,
-            });
-        }
-        const selectedLevels = [...selections.values()]
-          .sort((a, b) => a.level.id - b.level.id)
-          .map(({ level, tiles, min, max }) => ({
-            level: level.id,
-            tiles,
-            size: [level.width, level.height] as const,
-            blockSize: [level.tileWidth, level.tileHeight] as const,
-            reduction: Math.max(base.width / level.width, base.height / level.height),
-            source: level.source ?? ('unknown' as const),
-            sourcePixelsPerDisplayPixel: [min, max] as const,
-          }));
-        const uniform = selectedLevels.length === 1 ? selectedLevels[0] : null;
-        const sourcePixels = selectedLevels.length
-          ? ([
-              Math.min(...selectedLevels.map((item) => item.sourcePixelsPerDisplayPixel[0])),
-              Math.max(...selectedLevels.map((item) => item.sourcePixelsPerDisplayPixel[1])),
-            ] as const)
-          : null;
-        planningLayers.push({
-          id: layer.id,
-          grid: [gridX, gridY],
-          tiles: gridX * gridY,
-          idealViewportTiles: idealX * idealY,
-          amplification: (gridX * gridY) / (idealX * idealY),
-          pixelSize,
-          span,
-          targetResolution: resolution,
-          sourceResolution: layer.source.metadata.resolution,
-          sourcePixelsPerDisplayPixel: sourcePixels,
-          selectedLevel: uniform?.level ?? null,
-          selectedLevelSize: uniform?.size ?? null,
-          selectedLevelReduction: uniform?.reduction ?? null,
-          selectedLevelSource: uniform?.source ?? null,
-          selectedLevels,
-        });
+        ]),
+      ),
+    );
+    const plans = new Map<Layer, RasterLayerPlan>();
+    for (const [index, layer] of visible.entries()) {
+      if (this.disposed || epoch !== this.epoch) return;
+      try {
+        const projection = projections[index];
+        if (projection.status === 'rejected') throw projection.reason;
+        const plan = planRasterLayer(layer, target, ...projection.value);
+        if (plan) plans.set(layer, plan);
       } catch (error) {
         if (epoch === this.epoch && !this.disposed) this.deps.reportError(layer.id, error);
       }
     }
     if (this.disposed || epoch !== this.epoch) return;
+    const tasks = [...plans.values()].flatMap((plan) => plan.tasks);
     this.wanted = new Set(tasks.map((task) => task.key));
     this.currentTasks.clear();
     for (const task of tasks) this.currentTasks.set(task.key, task);
     this.pendingBatches.clear();
     for (const layer of visible) {
-      const keys = new Set(tasks.filter((task) => task.layer === layer).map((task) => task.key));
-      const bounds = plannedBounds.get(layer.id);
-      if (keys.size && bounds) {
-        this.preparePresentation(layer, bounds, crs, frame, perLayer);
+      const plan = plans.get(layer);
+      if (plan?.tasks.length) {
+        this.preparePresentation(layer, plan.bounds, crs, frame, perLayer);
         this.pendingBatches.set(layer.id, {
-          keys,
+          keys: new Set(plan.tasks.map((task) => task.key)),
           ready: new Set(),
           crs,
           revision: layer.revision,
@@ -512,15 +508,15 @@ export class RasterRenderService implements RasterContract {
     this.planningDiagnostics = {
       viewportCss: [frame.width, frame.height],
       pixelRatio: frame.pixelRatio,
-      effectivePixelRatio: Math.min(2, frame.pixelRatio),
+      effectivePixelRatio,
       viewportDevice: [
-        Math.ceil(frame.width * Math.min(2, frame.pixelRatio)),
-        Math.ceil(frame.height * Math.min(2, frame.pixelRatio)),
+        Math.ceil(frame.width * effectivePixelRatio),
+        Math.ceil(frame.height * effectivePixelRatio),
       ],
       layerCount: visible.length,
       tileBudgetPerLayer: perLayer,
       displayTileSize: RASTER_TILE_SIZE,
-      layers: planningLayers,
+      layers: [...plans.values()].map((plan) => plan.diagnostics),
     };
     this.planningMs += performance.now() - planningStarted;
     this.pump();
@@ -626,9 +622,6 @@ export class RasterRenderService implements RasterContract {
   ): NonNullable<Tile['image']> {
     if (!this.rawPixels) return this.uploadRasterTile(rgba, width, height);
     const started = performance.now();
-    // Provider buffers may be recycled and can be views of larger allocations.
-    // Keep one exact owned CPU snapshot instead of a Canvas backing store; this
-    // bounded copy is intentional, not a zero-copy ownership assumption.
     // Canvas quantizes premultiplied partial alpha. Keep its established path
     // for continuous-alpha tiles rather than silently changing edge colors.
     if (!canonicalBinaryAlpha) {
@@ -640,8 +633,6 @@ export class RasterRenderService implements RasterContract {
       }
     }
     const data = rgba.slice();
-    // Built-in colorizers classify their output where it is produced. Generic
-    // sources keep the checked path; no unverified metadata-based alpha inference.
     if (canonicalBinaryAlpha) this.pixelPreclassifiedTiles++;
     else
       for (let i = 3; i < data.length; i += 4)
@@ -777,18 +768,7 @@ export class RasterRenderService implements RasterContract {
     try {
       plan = planRasterTile(source.metadata, task.bounds, task.toSource, style);
     } catch (error) {
-      if (this.taskErrors.length < 5) {
-        const value = error as { name?: unknown; code?: unknown; message?: unknown };
-        const level = source.metadata.levels.find((item) => item.id === task.selectedLevel);
-        this.taskErrors.push({
-          stage: 'planRasterTile',
-          name: typeof value?.name === 'string' ? value.name : 'Error',
-          code: typeof value?.code === 'string' ? value.code : null,
-          message: typeof value?.message === 'string' ? value.message : String(error),
-          selectedLevel: task.selectedLevel,
-          blockSize: level ? [level.tileWidth, level.tileHeight] : null,
-        });
-      }
+      this.recordTaskError(task, 'planRasterTile', error);
       throw error;
     }
     let image: Tile['image'] = null;
@@ -825,7 +805,6 @@ export class RasterRenderService implements RasterContract {
             'Provider returned an invalid display tile.',
           );
       } else {
-        // Compatibility for third-party sources implementing only the raw-window contract.
         const result = await awaitWithSignal(source.readWindow(plan.request, signal), signal);
         signal.throwIfAborted();
         rgba = colorizeRasterTile(source.metadata, plan, result, style);
@@ -864,7 +843,6 @@ export class RasterRenderService implements RasterContract {
     batch.ready.add(key);
     this.presentedTiles++;
     this.completeBatch(tile.layer);
-    // One render request follows the entire bounded presentation group.
   }
   private completeBatch(id: string): void {
     const batch = this.pendingBatches.get(id);
@@ -882,8 +860,6 @@ export class RasterRenderService implements RasterContract {
   ): void {
     const previous = this.displayed.get(layer.id);
     let patches = previous?.crs === crs ? clipCoverage(previous.patches, bounds) : [];
-    // Missing coverage may reuse cached parent/old-view tiles. Preserve prior
-    // ownership first, including transparent pixels; current ready tiles win later.
     const parents = [...this.cache.values()]
       .filter(
         (tile) =>
@@ -906,9 +882,6 @@ export class RasterRenderService implements RasterContract {
       bytes > tileBudget * RASTER_TILE_SIZE ** 2 * 4 ||
       patches.length > 2048
     ) {
-      // Repeated interrupted zooms can retain fragments from many generations.
-      // Compact only under pressure, preserving their composited coverage at a bounded resolution
-      // in one bounded in-memory fallback (never an OPFS or source-file write).
       const maxPixels = tileBudget * RASTER_TILE_SIZE ** 2;
       const ratio = (bounds[2] - bounds[0]) / (bounds[3] - bounds[1]);
       let width = Math.max(
@@ -938,8 +911,6 @@ export class RasterRenderService implements RasterContract {
       for (const patch of patches) {
         const tile = this.cache.get(patch.key);
         if (tile?.image) {
-          // Pressure-only fallback keeps the existing bounded Canvas composition.
-          // Materialize one temporary tile at a time and drop it synchronously.
           const temporary = 'data' in tile.image;
           const source =
             'data' in tile.image
@@ -998,7 +969,6 @@ export class RasterRenderService implements RasterContract {
     for (const controller of this.active.values())
       controller.abort(new DOMException('View superseded', 'AbortError'));
   }
-  /** Navigation changes only transform displayed pixels; new I/O waits for idle. */
   beginNavigation(kind: 'pointer' | 'camera'): void {
     if (this.disposed) return;
     this.gestures.add(kind);
@@ -1121,7 +1091,6 @@ export class RasterRenderService implements RasterContract {
       beforeBands.length !== afterBands.length ||
       beforeBands.some((band, i) => band !== afterBands[i]);
     if (bandsChanged && !Object.prototype.hasOwnProperty.call(style, 'ranges')) {
-      // Inherited channel ranges must not follow a different source band selection.
       delete next.ranges;
     }
     validateRasterStyle(layer.source.metadata, next);
@@ -1131,7 +1100,6 @@ export class RasterRenderService implements RasterContract {
       return;
     }
     layer.revision = ++this.version;
-    // Keep old coverage until each new-style region has a ready replacement.
     this.invalidate();
   }
   setVisibility(id: string, visible: boolean): void {
@@ -1351,7 +1319,6 @@ export class RasterRenderService implements RasterContract {
       ]),
     ];
     this.layers.clear();
-    // Run every teardown even when an external provider has a faulty dispose().
     const failures: unknown[] = [];
     for (const source of sources) {
       try {

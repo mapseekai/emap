@@ -228,7 +228,6 @@ describe('local GeoTIFF source', () => {
       GeoTIFFReader.open(file({ mask: true }, 'mask-only.tif', RASTER_PYRAMID_THRESHOLD + 1)),
     ).rejects.toMatchObject({ code: 'PYRAMID_REQUIRED' });
     const external = file({ subfileType: 1, width: 4, height: 4 }, 'image.tif.ovr');
-    // Reject unrelated extents even if the supplied .ovr has the expected name.
     await expect(
       GeoTIFFReader.open(file({}, 'image.tif', RASTER_PYRAMID_THRESHOLD + 1), {
         overviewFile: external,
@@ -279,6 +278,22 @@ describe('local GeoTIFF source', () => {
       source.readWindow({ level: 0, window: [0, 0, 1, 1], samples: [0] }, c.signal),
     ).rejects.toMatchObject({ name: 'AbortError' });
     source.dispose();
+  });
+  it('preserves the caller reason on an active read and can read again', async () => {
+    const source = await GeoTIFFReader.open(file());
+    const controller = new AbortController();
+    const reason = new Error('Caller cancelled the read');
+    const request = { level: 0, window: [0, 0, 1, 1], samples: [0] } as const;
+    try {
+      const read = source.readWindow(request, controller.signal);
+      const rejected = expect(read).rejects.toBe(reason);
+      await Promise.resolve();
+      controller.abort(reason);
+      await rejected;
+      await expect(source.readWindow(request)).resolves.toMatchObject({ width: 1, height: 1 });
+    } finally {
+      source.dispose();
+    }
   });
   it('does not retain decoded pixels in the serial queue tail', async () => {
     const reader = await GeoTIFFReader.open(file());

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Node timings measure the LOD algorithm, not Canvas rendering or browser FPS.
-// Run: node --expose-gc --max-old-space-size=8192 scripts/benchmark-point-lod.mjs
 import { build } from 'esbuild';
 import { performance } from 'node:perf_hooks';
 import { platform, arch, cpus } from 'node:os';
@@ -101,8 +99,6 @@ for (const count of sizes) {
   }
 }
 
-// The formerly failing ordinary-view scale transition, with a separate full
-// viewport budget even when a pointer performs the first query at the new scale.
 for (const [width, height] of [
   [1920, 1080],
   [3840, 2160],

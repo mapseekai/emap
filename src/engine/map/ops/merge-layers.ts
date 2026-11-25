@@ -1,11 +1,3 @@
-// mergeLayers — combine two or more layers in the same source into one
-// via mapshaper's `-merge-layers`. Targets are joined with commas inside
-// one quoted `-target` argument (matching mapshaper's CLI grammar).
-//
-// Up-front geometry-type check: if targets disagree and the caller didn't
-// pass `force: true`, returns a validation error rather than letting
-// mapshaper throw an opaque mid-pipeline error.
-
 import { Err, type OpResult } from '../op-result';
 import type { MergeLayersOptions } from '../types';
 import type { OpContext } from './_context';

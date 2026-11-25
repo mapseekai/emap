@@ -5,7 +5,7 @@ vi.mock('@luma.gl/core', () => {
   class Resource {
     destroyResource() {}
   }
-  return { Buffer: class {}, RenderPass: Resource, RenderBundle: Resource };
+  return { Buffer: class {}, RenderBundle: Resource };
 });
 function fixture() {
   const handle = {
@@ -60,10 +60,9 @@ describe('MSAA native command bridge with luma resources', () => {
     f.recorder.destroy();
     expect(f.native.popErrorScope).toHaveBeenCalledOnce();
   });
-  it('rejects unsupported bindings and dynamic state instead of recording incorrect commands', () => {
+  it('rejects draws with unsupported or missing bindings', () => {
     const f = fixture();
     expect(() => f.recorder.draw({ vertexCount: 3 })).toThrow();
-    expect(() => f.recorder.setParameters()).toThrow('outside');
     f.recorder.setPipeline(f.pipeline);
     expect(() => f.recorder.setBindings({ emapUniforms: f.buffer, other: f.buffer })).toThrow(
       'Only',

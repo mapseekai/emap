@@ -5,7 +5,6 @@ interface Dependencies {
   events: EventDispatcher;
 }
 
-/** policy implementation, wired through explicit service dependencies. */
 export class ExpressionPolicyService {
   _expressionPolicy: ExpressionEvaluationPolicy = 'disabled';
 
@@ -21,8 +20,6 @@ export class ExpressionPolicyService {
     const hasExpression = values.some(
       (value) => typeof value === 'string' && value.trim().length > 0,
     );
-    // No expression payload → always allowed regardless of policy.
-    // Policy is `'trusted'` → opt-in, allowed. Anything else → block.
     if (!hasExpression || this.getExpressionPolicy() === 'trusted') return true;
     this.deps.events.fire('error', {
       error: new Error(`${operation}: expression evaluation is disabled`),

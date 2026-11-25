@@ -108,10 +108,9 @@ describe('EditHistory', () => {
     const cmds = [makeCmd('a'), makeCmd('b'), makeCmd('c'), makeCmd('d')];
     for (const c of cmds) h.push(c);
     expect(h.size()).toBe(3);
-    // The oldest ('a') should have been evicted; undoing 3 times reaches b/c/d in reverse
-    h.undo(); // d
-    h.undo(); // c
-    h.undo(); // b
+    h.undo();
+    h.undo();
+    h.undo();
     expect(cmds[3].undo).toHaveBeenCalledTimes(1);
     expect(cmds[2].undo).toHaveBeenCalledTimes(1);
     expect(cmds[1].undo).toHaveBeenCalledTimes(1);
@@ -156,10 +155,6 @@ describe('EditHistory', () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// Stale-marker flow (PR-6, H2)
-// ---------------------------------------------------------------------------
 
 function makeBarrier(label?: string): EditCommand & {
   do: ReturnType<typeof vi.fn<() => void>>;
@@ -257,10 +252,6 @@ describe('EditHistory stale marker (history barrier)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Merge fast-path (PR-9, M2)
-// ---------------------------------------------------------------------------
-
 function makeMergeable(
   label: string,
   key: string,
@@ -318,7 +309,6 @@ describe('EditHistory merge fast-path', () => {
     h.undo();
     expect(h.canRedo()).toBe(true);
     const b = makeMergeable('move', 'k1');
-    // 'a' is the new top after undo of 'x'. b merges into a.
     h.push(b);
     expect(h.canRedo()).toBe(false);
     expect(a.merge).toHaveBeenCalled();
@@ -328,11 +318,10 @@ describe('EditHistory merge fast-path', () => {
     const h = new EditHistory();
     const a = makeMergeable('move', 'k1');
     h.push(a);
-    h.push(makeBarrier('clip')); // marks `a` stale
-    h.undo(); // pop barrier
+    h.push(makeBarrier('clip'));
+    h.undo();
     const b = makeMergeable('move', 'k1');
     h.push(b);
-    // `a` is stale — merge fast-path bypassed; `b` is pushed alongside.
     expect(h.size()).toBe(2);
     expect(a.merge).not.toHaveBeenCalled();
   });

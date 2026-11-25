@@ -19,9 +19,6 @@ function spread(value: number): number {
   n = (n | (n << 2)) & 0x33333333;
   return (n | (n << 1)) & 0x55555555;
 }
-/** Reorder only triangles within ONE uniform paint, never layers/style buckets.
- * All original triangles and indices are retained; bounds include every vertex.
- */
 export function spatialFillGeometry(g: GeometryBuffer): GeometryBuffer {
   if (g.kind !== 'fill' || !g.indices || g.count <= 3072) return g;
   const n = g.count / 3;
@@ -68,7 +65,6 @@ export function spatialFillGeometry(g: GeometryBuffer): GeometryBuffer {
   }
   return { ...g, indices };
 }
-/** Source-coordinate range metadata travels with the mesh, not with the camera. */
 export function buildFillRanges(g: GeometryBuffer, blockSize = 96): FillRangeData {
   if (g.kind !== 'fill' || !g.indices || g.count % 3 || blockSize <= 0 || blockSize % 3)
     throw new Error('Invalid triangle range input');
@@ -148,7 +144,6 @@ export class FillRangeIndex {
       else ranges.push({ firstIndex, indexCount });
       indices += indexCount;
     }
-    // Keep all false positives rather than issuing unbounded fragmented draws.
     if (ranges.length > 128 || indices > this.count * 0.9)
       return (this.selected = { ranges: null, triangles: this.count / 3, rejected: 0 });
     return (this.selected = {

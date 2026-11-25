@@ -29,7 +29,6 @@ export function resolveAttributeOutputColumn(table: Table, requestedName: string
   return resolveTableColumnName(table, requestedName);
 }
 
-/** Shared scalar-attribute runner used by all attribute calculation tools. */
 export async function runAttributeTool(
   dataset: MapshaperDataset,
   opts: AttributeRunnerOptions,

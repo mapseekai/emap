@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -45,13 +46,11 @@ describe('README transaction examples match the live API', () => {
     'success',
     'throw',
   ] as const)('handles the %s path', async (scenario) => {
-    // Execute only the trusted, checked-in documentation example, not user data.
     const compiled = ts.transpileModule(example('README.md'), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText;
     const exports: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval -- Executes this repository's compiled example fixture.
-    new Function('exports', compiled)(exports);
+    runInNewContext(compiled, { exports });
     const ok = { ok: true, value: undefined };
     const failure = {
       ok: false,

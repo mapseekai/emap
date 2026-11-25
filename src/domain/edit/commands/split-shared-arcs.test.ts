@@ -1,15 +1,8 @@
+import { applyEditCommands } from './composite';
 import { describe, it, expect } from 'vitest';
 import { planSharedArcSplit, SplitSharedArcsCommand } from './split-shared-arcs';
 
-// Two adjacent rectangles sharing one vertical edge (arc 1):
-//   A: arc 0 (top), arc 1 (right=shared), arc 2 (bottom-left)
-//   B: arc 3 (top), ~arc 1 (left=shared, reversed), arc 4 (bottom-right)
-//
-// Selection = [A]. Plan should duplicate arc 1 → arc 5, rewrite A's
-// shape to use arc 5, and leave B untouched.
-
 function buildFixture() {
-  // Mock vertex data — values are irrelevant beyond ii/nn correctness.
   const xx = new Float64Array([0, 1, 1, 2, 1, 0, 1, 2, 2, 1]);
   const yy = new Float64Array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
   const nn = new Int32Array([2, 2, 2, 2, 2]);
@@ -64,7 +57,6 @@ function buildFixture() {
 describe('planSharedArcSplit', () => {
   it('returns null when selection has no shared boundary', () => {
     const { source, layerA } = buildFixture();
-    // Pretend B doesn't exist by passing only [layerA].
     const plan = planSharedArcSplit(source, [{ layer: layerA, featureId: 0 }], [layerA]);
     expect(plan).toBeNull();
   });
@@ -92,12 +84,9 @@ describe('planSharedArcSplit', () => {
 
   it('preserves direction of reversed arc references in selection', () => {
     const { source, arcs, layerA, layerB } = buildFixture();
-    // Make A reference the shared arc reversed (~1) instead of forward.
     layerA.shapes[0] = [[0, ~1, 2]];
     const plan = planSharedArcSplit(source, [{ layer: layerA, featureId: 0 }], [layerA, layerB]);
     expect(plan).not.toBeNull();
-    // Selected feature's reference was ~1 (reversed). Replacement must
-    // preserve the reversed sign: ~5.
     expect(plan!.remaps[0].newShape).toEqual([[0, ~5, 2]]);
     void arcs;
     void layerB;
@@ -111,14 +100,12 @@ describe('SplitSharedArcsCommand', () => {
     new SplitSharedArcsCommand(plan).do();
     expect(arcs.size()).toBe(6);
     expect(layerA.shapes[0]).toEqual([[0, 5, 2]]);
-    // B is untouched and still references the original arc 1.
     expect(layerB.shapes[0]).toEqual([[3, ~1, 4]]);
   });
 
   it('do() throws before mutating when the arc count drifted from the plan', () => {
     const { source, arcs, layerA, layerB } = buildFixture();
     const plan = planSharedArcSplit(source, [{ layer: layerA, featureId: 0 }], [layerA, layerB])!;
-    // Simulate a bypassing append between planning and command construction.
     arcs.updateVertexData(
       new Int32Array([2, 2, 2, 2, 2, 3]),
       new Float64Array(13),
@@ -126,7 +113,7 @@ describe('SplitSharedArcsCommand', () => {
     );
     const command = new SplitSharedArcsCommand(plan);
 
-    expect(() => command.do()).toThrow(
+    expect(() => applyEditCommands([command])).toThrow(
       'SplitSharedArcsCommand: expected 5 arcs before do(), found 6',
     );
     expect(arcs.size()).toBe(6);

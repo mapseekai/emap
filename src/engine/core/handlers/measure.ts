@@ -1,13 +1,16 @@
+import { bindModalEdit } from './modal-edit';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import {
   formatMeasurement,
+  interpolateGreatCircle,
+  shiftTowardWorldCopy,
   MeasurementCalculator,
   type MeasurementContext,
   type MeasurementMode,
   type MeasurementPoint,
 } from '../../../domain/geo/measurement';
 import type { MeasurementOverlayState, MeasurementSegmentLabel } from '../../rendering/painter';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import type { EditHandlerHost } from './edit-handler-host';
 
 const CLOSE_THRESHOLD = 12;
@@ -34,7 +37,6 @@ export interface MeasureResult {
   areaSquareMeters: number | null;
 }
 
-/** Resolver boundary retained for deterministic handler tests and alternate map runtimes. */
 export interface MeasurementContextResolver {
   getContext(crs: string): Promise<MeasurementContext | null>;
 }
@@ -52,12 +54,13 @@ export class MeasureHandler implements Handler<MeasureOptions> {
   private _contextRequest = 0;
   private _lengthMeters: number | null = null;
   private _areaSquareMeters: number | null = null;
-  /** Injected by HandlerManager.register (cursor recompute on mode flips). */
   _manager?: { refreshCursor(): void };
 
   private _onMapMoveBound = () => this._onMapMove();
   private _onCrsChangeBound = () => this._onCrsChange();
   private _onKeyDownBound = (event: KeyboardEvent) => this._onKeyDown(event);
+
+  private _unbindModal?: () => void;
 
   constructor(
     map: EditHandlerHost,
@@ -67,9 +70,6 @@ export class MeasureHandler implements Handler<MeasureOptions> {
     this._map = map;
     this._opts = { ...DEFAULT_OPTIONS, ...options };
     this._resolver = resolver;
-    this._map.on('editmodechange', (event: { mode: string }) => {
-      if (event.mode !== 'measure' && this._enabled) this._quietDisable();
-    });
   }
 
   enable(): void {
@@ -79,10 +79,16 @@ export class MeasureHandler implements Handler<MeasureOptions> {
     }
 
     this._enabled = true;
-    this._map.setEditMode('measure');
-    window.addEventListener('keydown', this._onKeyDownBound);
+    this._unbindModal = bindModalEdit(
+      this._map,
+      'measure',
+      () => this._quietDisable(),
+      this._onKeyDownBound,
+    );
     this._map.on('move', this._onMapMoveBound);
     this._map.on('crschange', this._onCrsChangeBound);
+    this._map.setEditMode('measure');
+    if (!this._enabled) return;
     this._requestContext();
     this._manager?.refreshCursor();
     this._refreshOverlay();
@@ -91,9 +97,10 @@ export class MeasureHandler implements Handler<MeasureOptions> {
   disable(): void {
     if (!this._enabled) return;
     this._enabled = false;
+    this._unbindModal?.();
+    this._unbindModal = undefined;
     this._contextRequest++;
     this._resetMeasurement();
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._map.off('move', this._onMapMoveBound);
     this._map.off('crschange', this._onCrsChangeBound);
     this._map.setEditMode('none');
@@ -164,9 +171,10 @@ export class MeasureHandler implements Handler<MeasureOptions> {
 
   private _quietDisable(): void {
     this._enabled = false;
+    this._unbindModal?.();
+    this._unbindModal = undefined;
     this._contextRequest++;
     this._resetMeasurement();
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._map.off('move', this._onMapMoveBound);
     this._map.off('crschange', this._onCrsChangeBound);
     this._map.clearEditMeasurementState();
@@ -512,22 +520,6 @@ function copyPoints(points: readonly MeasurementPoint[], close = false): [number
   return copied;
 }
 
-// CRS transforms normalize into the base world copy (±180° for geographic
-// CRS) while the canvas pans across world copies with unwrapped coordinates.
-// Shift a transformed point toward a reference copy so adjacent path points
-// never jump a full world width across the canvas.
-function shiftTowardWorldCopy(
-  point: [number, number],
-  reference: MeasurementPoint,
-  worldWidth: number,
-): [number, number] {
-  if (worldWidth <= 0) return point;
-  let x = point[0];
-  while (x - reference[0] > worldWidth / 2) x -= worldWidth;
-  while (x - reference[0] < -worldWidth / 2) x += worldWidth;
-  return x === point[0] ? point : [x, point[1]];
-}
-
 function isMeasurementMode(mode: unknown): mode is MeasurementMode {
   return mode === 'length' || mode === 'area';
 }
@@ -538,38 +530,6 @@ function isFinitePoint(point: readonly [number, number]): boolean {
 
 function samePoint(first: MeasurementPoint, second: MeasurementPoint): boolean {
   return first[0] === second[0] && first[1] === second[1];
-}
-
-function interpolateGreatCircle(
-  first: MeasurementPoint,
-  second: MeasurementPoint,
-): [number, number] | null {
-  const firstVector = lngLatToVector(first);
-  const secondVector = lngLatToVector(second);
-  const dot = clamp(dotProduct(firstVector, secondVector), -1, 1);
-  const angle = Math.acos(dot);
-  const sinAngle = Math.sin(angle);
-  if (sinAngle < 1e-12) return null;
-
-  const firstWeight = Math.sin(angle * 0.5) / sinAngle;
-  const secondWeight = firstWeight;
-  const x = firstVector[0] * firstWeight + secondVector[0] * secondWeight;
-  const y = firstVector[1] * firstWeight + secondVector[1] * secondWeight;
-  const z = firstVector[2] * firstWeight + secondVector[2] * secondWeight;
-  const longitude = Math.atan2(y, x) * (180 / Math.PI);
-  const latitude = Math.atan2(z, Math.hypot(x, y)) * (180 / Math.PI);
-  return Number.isFinite(longitude) && Number.isFinite(latitude) ? [longitude, latitude] : null;
-}
-
-function lngLatToVector(point: MeasurementPoint): [number, number, number] {
-  const longitude = point[0] * (Math.PI / 180);
-  const latitude = point[1] * (Math.PI / 180);
-  const cosLatitude = Math.cos(latitude);
-  return [Math.cos(longitude) * cosLatitude, Math.sin(longitude) * cosLatitude, Math.sin(latitude)];
-}
-
-function dotProduct(first: readonly number[], second: readonly number[]): number {
-  return first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

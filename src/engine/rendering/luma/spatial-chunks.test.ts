@@ -4,7 +4,6 @@ import { AffineTransform } from '../../../domain/geo/transform';
 import { FullGeometrySource, packDisplayChunk, unpackDisplayChunk } from './spatial-chunks';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 
-// Small structural fixtures verify contracts, not throughput or claimed performance.
 describe('full-precision spatial chunk contracts', () => {
   it('retains source coordinates and every original point across viewport changes', async () => {
     const dataset: MapshaperDataset = {
@@ -78,7 +77,6 @@ describe('full-precision spatial chunk contracts', () => {
     expect(raw.xx).toEqual(x);
     expect(raw.yy).toEqual(y);
     expect(JSON.stringify(dataset.layers[0].shapes)).toBe(shapes);
-    // A viewport completely inside the shell still includes its fill chunk.
     expect(index.visible(new AffineTransform(10, -10, -500, 700), 100, 100)).toContain(fill);
   });
   it('never changes point count or path detail with scale or legacy level arguments', async () => {

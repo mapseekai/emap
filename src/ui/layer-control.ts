@@ -1,3 +1,4 @@
+import { listenForPopupDismissal } from './popup-dismissal';
 import type { LayerSpecification } from '../engine/map/layer';
 import type {
   MapLibreOverlayService,
@@ -20,7 +21,8 @@ function isAbortError(error: unknown): boolean {
 export class LayerControl implements Control {
   private readonly _instanceId = ++layerControlSequence;
   private _map: ControlContext | null = null;
-  private _manager: MapLibreServiceManager | null = null;
+  private _manager: MapLibreServiceManager | undefined;
+  private _stopWatchingManager?: () => void;
   private _container: HTMLElement | null = null;
   private _trigger: HTMLButtonElement | null = null;
   private _panel: HTMLElement | null = null;
@@ -62,28 +64,21 @@ export class LayerControl implements Control {
     }
   };
 
-  private readonly _handlePanelKeydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    this._setOpen(false);
-    this._trigger?.focus();
-  };
-
-  private readonly _handleDocumentMouseDown = (event: MouseEvent): void => {
-    if (this._container && !this._container.contains(event.target as Node)) {
-      this._setOpen(false);
-    }
-  };
+  private _stopDismissal?: () => void;
 
   onAdd(map: ControlContext): HTMLElement {
     this._map = map;
-    this._manager = map.mapLibreServices;
     this._createDom();
 
     map.on('layerchange', this._handleLayerChange);
-    this._manager.on('change', this._handleManagerChange);
-    this._manager.on('error', this._handleManagerError);
-    document.addEventListener('mousedown', this._handleDocumentMouseDown);
+    if (map.watchMapLibreServices) {
+      this._stopWatchingManager = map.watchMapLibreServices((manager) => {
+        this._setManager(manager);
+        this._render();
+      });
+    } else {
+      this._setManager(map.mapLibreServices);
+    }
 
     this._render();
     return this._container!;
@@ -91,22 +86,31 @@ export class LayerControl implements Control {
 
   onRemove(): void {
     this._map?.off('layerchange', this._handleLayerChange);
-    this._manager?.off('change', this._handleManagerChange);
-    this._manager?.off('error', this._handleManagerError);
-    document.removeEventListener('mousedown', this._handleDocumentMouseDown);
+    this._stopWatchingManager?.();
+    this._stopWatchingManager = undefined;
+    this._setManager(undefined);
+    this._stopDismissal?.();
+    this._stopDismissal = undefined;
     this._trigger?.removeEventListener('click', this._handleTriggerClick);
     this._panel?.removeEventListener('change', this._handleCheckboxChange);
-    this._panel?.removeEventListener('keydown', this._handlePanelKeydown);
     this._container?.remove();
 
     this._map = null;
-    this._manager = null;
     this._container = null;
     this._trigger = null;
     this._panel = null;
     this._businessGroup = null;
     this._onlineGroup = null;
     this._status = null;
+  }
+
+  private _setManager(manager: MapLibreServiceManager | undefined): void {
+    if (this._manager === manager) return;
+    this._manager?.off('change', this._handleManagerChange);
+    this._manager?.off('error', this._handleManagerError);
+    this._manager = manager;
+    this._manager?.on('change', this._handleManagerChange);
+    this._manager?.on('error', this._handleManagerError);
   }
 
   private _createDom(): void {
@@ -137,7 +141,6 @@ export class LayerControl implements Control {
     this._panel.setAttribute('aria-label', 'Layers');
     this._panel.setAttribute('aria-busy', 'false');
     this._panel.addEventListener('change', this._handleCheckboxChange);
-    this._panel.addEventListener('keydown', this._handlePanelKeydown);
 
     this._businessGroup = this._createGroup('Business layers', 'emap-layer-group--business');
     this._onlineGroup = this._createGroup('Online overlays', 'emap-layer-group--online');
@@ -167,39 +170,34 @@ export class LayerControl implements Control {
   }
 
   private _render(transientError?: Error): void {
-    if (
-      !this._map ||
-      !this._manager ||
-      !this._panel ||
-      !this._businessGroup ||
-      !this._onlineGroup ||
-      !this._status
-    ) {
+    if (!this._map || !this._panel || !this._businessGroup || !this._onlineGroup || !this._status) {
       return;
     }
 
     const focused = this._focusedCheckbox();
     const businessLayers = this._map.getRenderedLayers();
-    const overlays = this._manager
-      .getServices()
-      .filter((service): service is MapLibreOverlayService => service.role === 'overlay');
+    const manager = this._manager;
+    const overlays = (manager?.getServices() ?? []).filter(
+      (service): service is MapLibreOverlayService => service.role === 'overlay',
+    );
 
     this._businessGroup.replaceChildren(
       this._groupTitle('Business layers'),
       ...businessLayers.map((layer, index) => this._businessRow(layer, index)),
     );
+    this._onlineGroup.hidden = !manager;
     this._onlineGroup.replaceChildren(
       this._groupTitle('Online overlays'),
       ...overlays.map((service, index) => this._onlineRow(service, index)),
     );
 
     const loading = overlays.filter(
-      (service) => this._manager?.getServiceState(service.id)?.status === 'loading',
+      (service) => manager?.getServiceState(service.id)?.status === 'loading',
     );
     const errored = overlays.find(
-      (service) => this._manager?.getServiceState(service.id)?.status === 'error',
+      (service) => manager?.getServiceState(service.id)?.status === 'error',
     );
-    const stateError = errored ? this._manager.getServiceState(errored.id)?.error : undefined;
+    const stateError = errored ? manager?.getServiceState(errored.id)?.error : undefined;
     const hasError = transientError !== undefined || errored !== undefined;
 
     this._panel.setAttribute('aria-busy', String(loading.length > 0));
@@ -212,7 +210,10 @@ export class LayerControl implements Control {
     } else if (loading.length > 0) {
       this._status.textContent = `Loading ${loading.map((service) => service.name).join(', ')}…`;
     } else {
-      this._status.textContent = `${businessLayers.length} business layers, ${overlays.length} online overlays`;
+      const business = `${businessLayers.length} business layers`;
+      this._status.textContent = manager
+        ? `${business}, ${overlays.length} online overlays`
+        : business;
     }
 
     if (focused && !this._panel.hidden) {
@@ -287,10 +288,20 @@ export class LayerControl implements Control {
   }
 
   private _setOpen(open: boolean): void {
-    if (!this._panel || !this._trigger) return;
+    if (!this._container || !this._panel || !this._trigger) return;
+    this._stopDismissal?.();
+    this._stopDismissal = undefined;
     this._panel.hidden = !open;
     this._trigger.setAttribute('aria-expanded', String(open));
     if (open) {
+      this._stopDismissal = listenForPopupDismissal(
+        this._container,
+        this._panel,
+        (restoreFocus) => {
+          this._setOpen(false);
+          if (restoreFocus) this._trigger?.focus();
+        },
+      );
       this._render();
       (this._getCheckboxes()[0] ?? this._panel).focus();
     }

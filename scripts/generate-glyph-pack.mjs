@@ -26,7 +26,6 @@ async function publish(path, data) {
   }
 }
 
-// Planar horizontal deltas compress losslessly; the shader's alpha is always 255.
 function encodeRGB({ data, width, height }) {
   const area = width * height,
     out = Buffer.allocUnsafe(area * 3);
@@ -69,7 +68,6 @@ async function main() {
   const faces = new Map(),
     licenses = new Set();
   const fonts = JSON.parse(await readFile(join(sdk, 'fonts.json'), 'utf8'));
-  // Include the physical faces used by the shaper's fallback chain.
   for (const family of new Set(families.length ? [...families, 'sans-serif'] : []))
     for (const weight of weights)
       for (const { url } of fonts[`${family}:${weight}`]) {
@@ -81,7 +79,7 @@ async function main() {
   const catalog = { version: 2, assets, ranges, faces: {} };
   if (values.font) {
     const bytes = await readFile(values.font);
-    decodeFont(bytes); // Validate the format before publishing it for shaping.
+    decodeFont(bytes);
     const ext = { 0x774f4646: 'woff', 0x4f54544f: 'otf', 0x00010000: 'ttf' }[bytes.readUInt32BE(0)];
     const name = 'font-' + createHash('sha256').update(bytes).digest('hex') + '.' + ext;
     await publish(join(dir, name), bytes);
@@ -126,7 +124,7 @@ async function main() {
               id++
             ) {
               const ext = font.glyphExtents(id);
-              if (!ext?.width || !ext?.height) continue; // Spacing still comes from HarfBuzz.
+              if (!ext?.width || !ext?.height) continue;
               const path = font.glyphToPath(id);
               if (path.length > 65536) throw new Error(`Glyph outline too large: ${name} #${id}`);
               const g = generator.generate({ id, range, key: '' }, path, face.upem);

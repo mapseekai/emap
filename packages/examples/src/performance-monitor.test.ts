@@ -52,7 +52,7 @@ describe('example performance monitor', () => {
     expect(value('calls')).toBe('0.0');
     expect(value('gpu')).toBe('—');
     expect(value('longTasks')).toBe('不支持');
-    expect(read).toHaveBeenCalledTimes(2); // registration + one sample, never per frame
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('uses elapsed time for rates and retains a visible long frame', () => {
@@ -112,7 +112,7 @@ describe('example performance monitor', () => {
     document.querySelector<HTMLButtonElement>('.emap-performance button')!.click();
     expect(callbacks.size).toBe(0);
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(callbacks.size).toBe(0); // manual pause survives visibility changes
+    expect(callbacks.size).toBe(0);
     document.querySelector<HTMLButtonElement>('.emap-performance button')!.click();
     expect(callbacks.size).toBe(1);
   });

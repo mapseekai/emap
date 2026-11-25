@@ -71,8 +71,6 @@ describe('Emap camera facade (DX P9)', () => {
       y: 0,
       toJSON() {},
     });
-    // Start a real long animation, then prove the drag actually terminates it
-    // (a dangling moveend would never fire if stop() were a no-op here).
     let ended = false;
     map.on('moveend', () => {
       ended = true;
@@ -88,7 +86,6 @@ describe('Emap camera facade (DX P9)', () => {
     const map = await createBrowserTestMap({ container: container() });
     map.setExtent(new Bounds(0, 0, 100, 100));
     const center = map.getCenter();
-    // The default geographic CRS has no numeric zoom level; observe its view scale.
     const scale = Math.abs(map.getTransform().mx);
     vi.useFakeTimers({
       toFake: ['Date', 'requestAnimationFrame', 'cancelAnimationFrame'],

@@ -43,9 +43,6 @@ struct CircleOut {
 }
 `;
 
-/** Classify only analytically fully-covered samples as opaque. Fractional
- * coverage is never rounded up, quantized, sampled or used to remove points.
- */
 export const circleCoreVS = circleVS;
 export const circleCoreFS = circleFS.replace(
   'if (coverage <= 0.0) discard;',

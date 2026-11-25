@@ -9,7 +9,6 @@ import {
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import { Bounds } from '../../../src/domain/geo/bounds';
 import type { MeshPaint } from '../../../src/integrations/luma/types';
-// Functional geometry is taken from the real input; this subset is NOT a performance sample.
 (window as any).verifyLinePixels = async (backend: 'webgl' | 'webgpu') => {
   const d = (window as any).lumaBenchmark.scene.dataset;
   const paths: [number, number][][] = [];

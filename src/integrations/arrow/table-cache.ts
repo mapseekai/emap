@@ -1,5 +1,6 @@
 import { tableFromIPC, tableToIPC, type Data, type Table } from 'apache-arrow';
 import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import { transferExportSnapshotCache } from '../../shared/export-snapshot-cache';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import type { ToArrowTableOptions } from './dataset-to-table';
 import { detectGeometryColumn } from './geometry-column';
@@ -21,8 +22,6 @@ interface Entry {
   geometryColumn?: string;
 }
 
-// Weak dataset ownership; at most two recent representations and 64 MiB per dataset.
-// Large tables still convert correctly, without retaining another full representation.
 const tables = new WeakMap<MapshaperDataset, Entry[]>();
 const MAX_BYTES = 64 * 1024 * 1024;
 
@@ -97,7 +96,6 @@ export function cacheArrowTable(
   tables.set(dataset, entries);
 }
 
-/** Called only after a lossless, single-layer import. */
 export function seedArrowTable(
   dataset: MapshaperDataset,
   table: Table,
@@ -117,16 +115,23 @@ export function seedArrowTable(
         (n, rings) => n + rings.length,
         0,
       );
-      // Seeds bypass conversion, so apply its ring-preservation check at admission.
       if (grouped !== paths.filter((path) => (path.area ?? 0) !== 0).length) return;
     }
   }
-  // Public Arrow tables and IPC input bytes are mutable; retain independent buffers.
   const owned = tableFromIPC(tableToIPC(table, 'stream'));
   cacheArrowTable(dataset, dataset.layers[0], undefined, owned, geometryColumn);
+  Object.defineProperty(dataset, transferExportSnapshotCache, {
+    configurable: true,
+    value: (snapshot: MapshaperDataset) => {
+      const seed = freshEntries(dataset).find((entry) => entry.key === undefined);
+      if (!seed) return;
+      const layer = snapshot.layers[dataset.layers.indexOf(seed.layer)];
+      if (!layer) return;
+      tables.set(snapshot, [{ ...seed, layer, stamp: stamp(snapshot, layer) }]);
+    },
+  });
 }
 
-/** CRS inheritance changes metadata only; never refresh seeds after geometry/attribute edits. */
 export function refreshSeededArrowCrs(dataset: MapshaperDataset): void {
   for (const entry of tables.get(dataset) ?? []) {
     const current = stamp(dataset, entry.layer);
@@ -157,7 +162,6 @@ export function getSeededArrowTable(
   const geo = parseGeoMetadata(table.schema.metadata);
   const column = geo?.columns[name];
   const bbox = column?.covering?.bbox;
-  // A covering column is not an attribute: omitting or renaming it requires conversion.
   if (
     opts.bboxColumn
       ? !bbox ||

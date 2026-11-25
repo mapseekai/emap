@@ -10,11 +10,8 @@ import { snapshotLiveArc, type MiniDataset } from './_mini-dataset';
 import { unsignedArcId } from './geometry-2d';
 
 export interface MiniTranslation {
-  /** Arcs to append onto the live collection, in live id order. */
   appendedArcs: AppendedArc[];
-  /** Patches for candidates (translated mini shapes) and spliced neighbors. */
   shapePatches: PathShapePatch[];
-  /** Post-operation mini arc id to final live arc id; unmapped runtime arcs are holes. */
   miniToLiveFinal: readonly (number | undefined)[];
 }
 
@@ -98,10 +95,6 @@ export function translateMiniDataset(opts: {
     if (lineage.length !== 1 || lineage[0]! < 0) continue;
     const postId = unsignedArcId(lineage[0]!);
     const liveId = mini.miniToLiveArc[k]!;
-    // Copied arcs start at ids 0..n-1 and runtime arcs only append. Reuse is
-    // therefore identity-safe only when the sentinel remains a positive,
-    // uniquely owned singleton at its original mini id. Equal coordinates at
-    // any other post id are geometry equality, never provenance.
     if (ownerCount.get(postId) === 1 && postId === k) miniToLiveFinal[postId] = liveId;
   }
   const spliceableLineages = new Set<number>();
@@ -212,7 +205,6 @@ export function translateMiniDataset(opts: {
   return translation;
 }
 
-/** Translate one mini-space shape to live arc ids. Throws on unmappable refs. */
 export function translateShapeFromMini(translation: MiniTranslation, shape: PathShape): PathShape {
   return shape.map((part) =>
     part.map((ref) => {

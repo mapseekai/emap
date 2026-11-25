@@ -20,17 +20,15 @@ export interface MeasurementContext {
 }
 
 export class MeasurementCalculator {
-  private readonly _contexts = new Map<string, Promise<MeasurementContext | null>>();
+  private _projection?: { signature: string; context: MeasurementContext | null };
 
   async getContext(crs: string): Promise<MeasurementContext | null> {
     try {
       const { definition, signature } = await resolveProjectCrsDefinition(crs);
-      let context = this._contexts.get(signature);
-      if (!context) {
-        context = Promise.resolve().then(() => this._createContext(definition));
-        this._contexts.set(signature, context);
-      }
-      return await context;
+      if (this._projection?.signature === signature) return this._projection.context;
+      const context = this._createContext(definition);
+      this._projection = { signature, context };
+      return context;
     } catch {
       return null;
     }
@@ -153,4 +151,52 @@ function isGeographicPoint(point: MeasurementPoint): boolean {
   return (
     Number.isFinite(point[0]) && Number.isFinite(point[1]) && point[1] >= -90 && point[1] <= 90
   );
+}
+
+export function interpolateGreatCircle(
+  first: MeasurementPoint,
+  second: MeasurementPoint,
+): [number, number] | null {
+  const firstVector = lngLatToVector(first);
+  const secondVector = lngLatToVector(second);
+  const dot = Math.max(-1, Math.min(1, dotProduct(firstVector, secondVector)));
+  const angle = Math.acos(dot);
+  const sinAngle = Math.sin(angle);
+  if (sinAngle < 1e-12) return null;
+
+  const firstWeight = Math.sin(angle * 0.5) / sinAngle;
+  const secondWeight = firstWeight;
+  const x = firstVector[0] * firstWeight + secondVector[0] * secondWeight;
+  const y = firstVector[1] * firstWeight + secondVector[1] * secondWeight;
+  const z = firstVector[2] * firstWeight + secondVector[2] * secondWeight;
+  const longitude = Math.atan2(y, x) * (180 / Math.PI);
+  const latitude = Math.atan2(z, Math.hypot(x, y)) * (180 / Math.PI);
+  return Number.isFinite(longitude) && Number.isFinite(latitude) ? [longitude, latitude] : null;
+}
+
+function lngLatToVector(point: MeasurementPoint): [number, number, number] {
+  const longitude = point[0] * (Math.PI / 180);
+  const latitude = point[1] * (Math.PI / 180);
+  const cosLatitude = Math.cos(latitude);
+  return [Math.cos(longitude) * cosLatitude, Math.sin(longitude) * cosLatitude, Math.sin(latitude)];
+}
+
+function dotProduct(first: readonly number[], second: readonly number[]): number {
+  return first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
+}
+
+// CRS transforms normalize into the base world copy (±180° for geographic
+// CRS) while the canvas pans across world copies with unwrapped coordinates.
+// Shift a transformed point toward a reference copy so adjacent path points
+// never jump a full world width across the canvas.
+export function shiftTowardWorldCopy(
+  point: [number, number],
+  reference: MeasurementPoint,
+  worldWidth: number,
+): [number, number] {
+  if (worldWidth <= 0) return point;
+  let x = point[0];
+  while (x - reference[0] > worldWidth / 2) x -= worldWidth;
+  while (x - reference[0] < -worldWidth / 2) x += worldWidth;
+  return x === point[0] ? point : [x, point[1]];
 }

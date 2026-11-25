@@ -52,7 +52,6 @@ export class HistoryControl implements Control {
     });
     this._container.appendChild(this._redoBtn);
 
-    // Initial enabled state — drives off the current map state, not just future events.
     this._setEnabled(map.canUndo(), map.canRedo());
 
     this._onHistoryChange = (e) => this._setEnabled(e.canUndo, e.canRedo);

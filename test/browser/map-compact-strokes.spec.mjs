@@ -5,7 +5,6 @@ async function boot(page,renderer,exact=false,precision=false) {
  await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
  await page.evaluate(async({renderer,exact,precision})=>{
   lumaBenchmark.dispose();document.body.replaceChildren();const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;width:800px;height:600px';document.body.append(host);
-  // These cases exercise the opt-in screen-space stroke formats.
   window.strokeMap=await emap.Emap.create({container:host,renderer,preset:'viewer',screenPathFiltering:true});window.strokeErrors=[];strokeMap.on('error',e=>strokeErrors.push(String(e.error)));
   if(precision){
    window.strokePrecision={nonzeroLow:0,endpoints:0,maxError:0};
@@ -39,7 +38,6 @@ async function boot(page,renderer,exact=false,precision=false) {
   const source=new emap.TopologySource('s');await source.setData({filename:'stroke.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});
   source.getDisplayArcs=()=>null;await strokeMap.addSource('s',source);
   strokeMap.addLayer({id:'lines',type:'line',source:'s','source-layer':source.getLayers()[0].name,paint:{'line-color':'#174bd4','line-width':2}});
-  // Dyadic inputs and a power-of-two detail frame give the XY case zero low words.
   const edge=exact?4.6875:4;
   strokeMap.setExtent(new emap.Bounds(-edge,-edge,edge,edge));strokeMap.render();
   window.captureStroke=async()=>{const d=await readCanvasPixels(strokeMap.ctx.render._canvas);return d;};
@@ -57,7 +55,6 @@ async function strokeScreenshot(page,baseline=false,difference=false){
   const pixels=ctx.getImageData(0,0,800,600).data;
   if(baseline){
    window.strokeScreenshotPixels=pixels;
-   // The empty corner gives the background chroma, including thin MSAA coverage.
    const redChroma=pixels[2]-pixels[0],greenChroma=pixels[2]-pixels[1];
    return pixels.some((v,i)=>i%4===0&&pixels[i+2]-v>redChroma&&pixels[i+2]-pixels[i+1]>greenChroma);
   }
@@ -69,7 +66,6 @@ for(const renderer of ['webgl2','webgpu']) {
  test(`${renderer}: compact valid strokes preserve endpoints, joined corners and pooled draw pixels`,async({page})=>{
   test.setTimeout(120000);await boot(page,renderer,false,true);await settle(page);
   const compact=await page.evaluate(()=>{const p=strokeMap.ctx.render._painter;return [...p.gpu.meshes].filter(m=>m.compactStroke).length;});expect(compact).toBeGreaterThan(0);
-  // Decimal coordinates legitimately need nonzero low words, unlike the XY case.
   const precision=await page.evaluate(()=>strokePrecision);
   console.log('STROKE_PRECISION',renderer,JSON.stringify(precision));
   expect(precision.nonzeroLow).toBeGreaterThan(0);expect(precision.endpoints).toBeGreaterThan(0);
@@ -84,13 +80,11 @@ for(const renderer of ['webgl2','webgpu']) {
    console.log('STROKE_PIXELS',renderer,width,{different,max});expect(different).toBeLessThan(800*600*.002);
    expect(await strokeScreenshot(page,false,true)).toBeLessThan(800*600*.002);
   }
-  // Native navigation keeps the existing page slices, not a snapshot bitmap.
   await page.evaluate(()=>strokeModes(true,true));await settle(page);
   const before=await page.evaluate(()=>strokeMap.ctx.render._painter.stats.uploads);
   await page.evaluate(()=>{const p=strokeMap.ctx.render._painter,v=strokeMap.getTransform();v.translate(21,-13);window.navigationAccepted=p.renderNavigation(v);});
   expect(await page.evaluate(()=>navigationAccepted)).toBe(true);
   expect(await page.evaluate(()=>strokeMap.ctx.render._painter.stats.uploads)).toBe(before);
-  // A nonuniform camera cannot reuse the affine join coefficients.
   expect(await page.evaluate(()=>{const p=strokeMap.ctx.render._painter,v=strokeMap.getTransform();v.my*=1.1;return p.renderNavigation(v);})).toBe(false);
   await page.evaluate(()=>{strokeMap.ctx.view._viewport.transform.my*=1.1;strokeMap.render();});await settle(page);
   expect(await page.evaluate(()=>[...strokeMap.ctx.render._painter.chunks.requests.values()].some(r=>r.input.compactStroke))).toBe(false);
@@ -259,8 +253,6 @@ test('webgpu: stroke sample masks preserve discard coverage and depth across pai
         window.coveragePipelines = [];
         for (const [kind, entry] of gpu.pipelines) {
           if (!kind.startsWith('path-msaa')) continue;
-          // Compare sample-mask rejection with discard for the same envelope,
-          // including the bounded whole-segment capsule mode.
           const input = kind.includes('compact') ? 'CompactOut' : 'PathOut';
           const source = entry.shaders[0].source.split('@fragment')[0] + `
             @fragment fn fragmentMain(p:${input})->@location(0) vec4<f32> {
@@ -280,7 +272,6 @@ test('webgpu: stroke sample masks preserve discard coverage and depth across pai
         window.captureCoverage = async reference => {
           gpu.commandCache?.clear();
           for (const entry of coveragePipelines) entry.pipeline.handle = reference ? entry.reference : entry.optimized;
-          // The debug-only pipeline swap must submit even when the semantic scene is unchanged.
           for (let i = 0; i < 3; i++) {
             const frames = gpu.stats.frames;
             if (!p.renderNavigation(strokeMap.ctx.view._viewport.transform) || gpu.stats.frames !== frames + 1)

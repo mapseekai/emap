@@ -2,22 +2,11 @@ import type { DrawOverlayState, EditPainter, MeasurementOverlayState } from './p
 import type { ArcCollection } from '../../shared/types/mapshaper-types';
 import type { EditVertexState } from '../map/types';
 import type { EditMode } from '../map/edit-state-store';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 
 const EDIT_VERTEX_COLOR = EMAP_THEME_COLORS.primary;
 const EDIT_POLYGON_FILL_OPACITY = 0.2;
 
-/**
- * Draws edit-mode-only decorations on top of the regular layer pass:
- *   - polygon fill highlight while editing a polygon's vertices
- *   - vertex dots (with hover affordance) while in vertex mode
- *   - the in-progress draw overlay while creating a new feature
- *   - the temporary measurement overlay while measuring
- *
- * Pulled out of `Emap.render()` so the main render loop deals with layers
- * only and doesn't need to introspect edit-mode flags or downcast the
- * Painter to a concrete implementation.
- */
 export class EditOverlayRenderer {
   constructor(private _painter: EditPainter) {}
 

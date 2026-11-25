@@ -1,4 +1,3 @@
-/** Billboard icon offsets in CSS pixels; map anchors use the shared high/low camera. */
 export const iconVS = `#version 300 es
 in vec2 corners;
 in vec4 instancePositions;

@@ -1,9 +1,7 @@
 import { AffineTransform } from './transform';
 
 export interface PerspectiveOptions {
-  /** Degrees from nadir. Restricted to [0, 60] so the viewport never crosses the horizon. */
   pitch?: number;
-  /** Clockwise camera bearing in degrees. North moves left at a positive bearing. */
   bearing?: number;
 }
 
@@ -11,12 +9,6 @@ export type CameraUniforms = readonly [number, number, number, number];
 const IDENTITY_CAMERA: CameraUniforms = [1, 0, 1, 0];
 const RADIANS = Math.PI / 180;
 
-/**
- * Opt-in ground-plane perspective for the luma renderer. The inherited affine
- * coefficients still describe the north-up, unpitched map in CSS pixels.
- * Existing Canvas renderers must not consume this transform when active.
- * All coordinates remain in the source CRS; this is not a globe or a DEM.
- */
 export class PerspectiveTransform extends AffineTransform {
   private _pitch = 0;
   private _bearing = 0;
@@ -52,7 +44,6 @@ export class PerspectiveTransform extends AffineTransform {
   get active(): boolean {
     return this._pitch !== 0 || this._bearing !== 0;
   }
-  /** cos(bearing), sin(bearing), cos(pitch), sin(pitch)/focalLength. */
   get cameraUniforms(): CameraUniforms {
     return this._camera;
   }
@@ -80,7 +71,6 @@ export class PerspectiveTransform extends AffineTransform {
     this._bearing = ((((bearing + 180) % 360) + 360) % 360) - 180;
     const b = this._bearing * RADIANS,
       p = pitch * RADIANS;
-    // Fixed altitude of 1.5 viewport heights, independent of devicePixelRatio.
     this._camera = [Math.cos(b), Math.sin(b), Math.cos(p), Math.sin(p) / (1.5 * this._height)];
     return this;
   }
@@ -93,7 +83,6 @@ export class PerspectiveTransform extends AffineTransform {
     return this.setOrientation({});
   }
 
-  /** Unpitched CSS pixels to screen pixels. Points behind the camera are not pickable. */
   projectFlat(px: number, py: number): [number, number] {
     if (!this.active) return [px, py];
     const [cb, sb, cp, sp] = this._camera;
@@ -106,7 +95,6 @@ export class PerspectiveTransform extends AffineTransform {
     return [this._width / 2 + rx / w, this._height / 2 + (cp * ry) / w];
   }
 
-  /** Screen ray intersected with the z=0 ground plane, returned in flat CSS pixels. */
   unprojectFlat(px: number, py: number): [number, number] {
     if (!this.active) return [px, py];
     const [cb, sb, cp, sp] = this._camera;
@@ -131,8 +119,6 @@ export class PerspectiveTransform extends AffineTransform {
       bearing: this._bearing,
     });
   }
-  /** Finest local ground resolution sampled across the viewport, in source units/CSS px.
-   * The inverse-camera Jacobian avoids subtracting large geospatial coordinates. */
   groundResolution(): number {
     const [cb, sb, cp, sp] = this._camera;
     let finest = 1 / Math.abs(this.mx);
@@ -156,7 +142,6 @@ export class PerspectiveTransform extends AffineTransform {
     return finest;
   }
 
-  /** Zoom around the actual pointer ray, not around its unpitched screen location. */
   override scale(k: number, px: number, py: number): void {
     if (!Number.isFinite(k) || k <= 0) throw new Error('Zoom factor must be finite and positive.');
     const focus = this.unprojectFlat(px, py);
@@ -171,7 +156,6 @@ export class PerspectiveTransform extends AffineTransform {
       throw new Error('Zoom exceeds finite coordinate precision.');
     super.scale(k, ...focus);
   }
-  /** Keep the ground point grabbed at (x-dx,y-dy) attached to the moving pointer. */
   pan(dx: number, dy: number, x = this._width / 2, y = this._height / 2): void {
     const from = this.unprojectFlat(x - dx, y - dy),
       to = this.unprojectFlat(x, y);
@@ -190,7 +174,6 @@ export function cameraUniforms(view: AffineTransform): CameraUniforms {
   return view instanceof PerspectiveTransform ? view.cameraUniforms : IDENTITY_CAMERA;
 }
 
-/** Conservative footprint: opposite corners are insufficient after bearing/pitch. */
 export function groundBounds(
   view: AffineTransform,
   width: number,
@@ -203,7 +186,6 @@ export function groundBounds(
     [width + padding, height + padding],
     [-padding, height + padding],
   ].map(([x, y]) => view.unproject(x, y));
-  // A caller requesting padding across the horizon must retain candidates, not drop them.
   if (!points.every((p) => p.every(Number.isFinite)))
     return [-Infinity, -Infinity, Infinity, Infinity];
   return [
@@ -214,11 +196,6 @@ export function groundBounds(
   ];
 }
 
-/** Reproject a completed ground-plane screenshot into the next camera. Column-major
- * CSS-compatible homogeneous matrix; used only for transient navigation previews.
- * Work in relative affine pixels so the map's large source origin cancels first.
- * A snapshot crossing the camera plane is rejected instead of folding the bitmap.
- */
 export function groundSnapshotMatrix(
   from: AffineTransform,
   to: AffineTransform,

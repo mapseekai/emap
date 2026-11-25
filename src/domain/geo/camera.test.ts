@@ -3,7 +3,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { Camera } from './camera';
 import { Bounds } from './bounds';
 
-/** Minimal viewport-host stub: in-memory camera state + spy. */
 function hostStub() {
   let st = { center: [0, 0] as [number, number], scale: 1 };
   const fired: Array<{ type: string; e: any }> = [];
@@ -13,7 +12,7 @@ function hostStub() {
       applyCameraState: (c: [number, number], s: number) => {
         st = { center: [c[0], c[1]], scale: s };
       },
-      scaleFromZoom: (z: number) => Math.pow(2, z), // pretend WebMercator-ish
+      scaleFromZoom: (z: number) => Math.pow(2, z),
       fire: (type: string, e: any) => fired.push({ type, e }),
       requestRender: vi.fn(),
       getViewportSize: () => ({ width: 0, height: 0 }),
@@ -27,7 +26,7 @@ describe('Camera.jumpTo', () => {
   it('applies center+scale instantly and fires move/zoom lifecycle synchronously', () => {
     const { host, fired, state } = hostStub();
     const cam = new Camera(host as any);
-    cam.jumpTo({ center: [10, 20], zoom: 3 }); // scale = 2^3 = 8
+    cam.jumpTo({ center: [10, 20], zoom: 3 });
     expect(state()).toEqual({ center: [10, 20], scale: 8 });
     const types = fired.map((f) => f.type);
     expect(types).toEqual(['movestart', 'zoomstart', 'move', 'zoom', 'moveend', 'zoomend']);
@@ -38,7 +37,7 @@ describe('Camera.jumpTo', () => {
   it('pure pan (zoom unchanged) fires only move* — no zoom*', () => {
     const { host, fired } = hostStub();
     const cam = new Camera(host as any);
-    cam.jumpTo({ center: [5, 5] }); // scale stays 1
+    cam.jumpTo({ center: [5, 5] });
     expect(fired.map((f) => f.type)).toEqual(['movestart', 'move', 'moveend']);
   });
 
@@ -84,7 +83,7 @@ describe('Camera.easeTo', () => {
     cam.easeTo({ center: [100, 0], scale: 4, duration: 100, easing: (t) => t });
     expect(cam.isMoving()).toBe(true);
     expect(fired.filter((f) => f.type === 'movestart')).toHaveLength(1);
-    vi.advanceTimersByTime(200); // run all rAF/timeout ticks
+    vi.advanceTimersByTime(200);
     const t = fired.map((f) => f.type);
     expect(t.filter((x) => x === 'movestart')).toHaveLength(1);
     expect(t.filter((x) => x === 'move').length).toBeGreaterThanOrEqual(1);
@@ -108,7 +107,6 @@ describe('Camera.easeTo', () => {
     expect(firstEnd).toBeGreaterThanOrEqual(0);
     expect(secondStart).toBeGreaterThan(firstEnd);
     vi.advanceTimersByTime(200);
-    // second animation completes cleanly: idle + exactly two moveends total
     expect(cam.isMoving()).toBe(false);
     expect(fired.filter((f) => f.type === 'moveend')).toHaveLength(2);
     vi.useRealTimers();
@@ -124,7 +122,7 @@ describe('Camera.easeTo', () => {
     expect(fired.map((f) => f.type)).toContain('moveend');
     expect(cam.isMoving()).toBe(false);
     const n = fired.length;
-    cam.stop(); // idle → no-op
+    cam.stop();
     expect(fired.length).toBe(n);
     vi.useRealTimers();
   });
@@ -136,20 +134,20 @@ describe('Camera wrappers / fitBounds / flyTo', () => {
     const cam = new Camera(host as any);
     cam.setCenter([3, 4]);
     expect(state().center).toEqual([3, 4]);
-    cam.setZoom(2); // scale 2^2=4
+    cam.setZoom(2);
     expect(state().scale).toBe(4);
-    cam.zoomTo(3, { duration: 0 }); // scale 8
+    cam.zoomTo(3, { duration: 0 });
     expect(state().scale).toBe(8);
     cam.panTo([10, 10], { duration: 0 });
     expect(state().center).toEqual([10, 10]);
-    expect(state().scale).toBe(8); // pan keeps scale
+    expect(state().scale).toBe(8);
   });
 
   it('panBy shifts the centre by a pixel delta converted through current scale', () => {
     const { host, state } = hostStub();
     const cam = new Camera(host as any);
-    cam.jumpTo({ center: [0, 0], scale: 2 }); // 1 data unit = 2 px
-    cam.panBy([20, 10], { duration: 0 }); // → +10 data x, ∓ y (flipY)
+    cam.jumpTo({ center: [0, 0], scale: 2 });
+    cam.panBy([20, 10], { duration: 0 });
     expect(state().center[0]).toBeCloseTo(10, 6);
     expect(Math.abs(state().center[1])).toBeCloseTo(5, 6);
   });
@@ -157,10 +155,9 @@ describe('Camera wrappers / fitBounds / flyTo', () => {
   it('fitBounds centres on the bounds and never exceeds maxScale; zero-area → maxScale/current', () => {
     const { host, state } = hostStub();
     const cam = new Camera(host as any);
-    // host stub has no width/height; fitBounds needs viewport size — extend stub:
     (host as any).getViewportSize = () => ({ width: 800, height: 600 });
     cam.fitBounds(new Bounds(0, 0, 100, 50), { padding: 0, duration: 0 });
-    expect(state().center).toEqual([50, 25]); // bounds centre
+    expect(state().center).toEqual([50, 25]);
     expect(state().scale).toBeGreaterThan(0);
     cam.fitBounds(new Bounds(10, 10, 10, 10), { duration: 0, maxScale: 7 });
     expect(state().center).toEqual([10, 10]);
@@ -183,10 +180,10 @@ describe('Camera wrappers / fitBounds / flyTo', () => {
     };
     cam.flyTo({ center: [10000, 10000], scale: 8, duration: 200, easing: (t) => t });
     vi.advanceTimersByTime(400);
-    expect(scales.some((s) => s < 8)).toBe(true); // zoomed out mid-flight
+    expect(scales.some((s) => s < 8)).toBe(true);
     expect(lastC[0]).toBeCloseTo(10000, 3);
     expect(lastC[1]).toBeCloseTo(10000, 3);
-    expect(lastS).toBeCloseTo(8, 6); // lands exactly on target
+    expect(lastS).toBeCloseTo(8, 6);
     vi.useRealTimers();
   });
 
@@ -196,10 +193,9 @@ describe('Camera wrappers / fitBounds / flyTo', () => {
     (host as any).getViewportSize = () => ({ width: 800, height: 600 });
     const cam = new Camera(host as any);
     cam.jumpTo({ center: [0, 0], scale: 8 });
-    // duration is ignored when speed is set; a high speed completes fast.
     cam.flyTo({ center: [4000, 0], scale: 8, speed: 50, duration: 999999, easing: (t) => t });
     expect(cam.isMoving()).toBe(true);
-    vi.advanceTimersByTime(2000); // far less than the bogus 999999ms duration
+    vi.advanceTimersByTime(2000);
     expect(cam.isMoving()).toBe(false);
     expect(state().center[0]).toBeCloseTo(4000, 3);
     expect(state().scale).toBeCloseTo(8, 6);
@@ -213,5 +209,105 @@ describe('Camera wrappers / fitBounds / flyTo', () => {
     expect(() => cam.flyTo({ center: [1, 1], speed: 0 })).toThrow(/speed/);
     expect(() => cam.flyTo({ center: [1, 1], speed: -2 })).toThrow(/speed/);
     expect(() => cam.flyTo({ center: [1, 1], speed: Infinity })).toThrow(/speed|finite/);
+  });
+});
+
+describe('reentrant camera animation events', () => {
+  it.each([
+    'easeTo',
+    'flyTo',
+  ] as const)('keeps a replacement started inside %s movestart', (method) => {
+    vi.useFakeTimers();
+    const { host, fired, state } = hostStub();
+    const cam = new Camera(host);
+    host.getViewportSize = () => ({ width: 800, height: 600 });
+    const record = host.fire;
+    let replaced = false;
+    host.fire = (type, event) => {
+      const count = record(type, event);
+      if (type === 'movestart' && !replaced) {
+        replaced = true;
+        cam.easeTo({ center: [17, 9], duration: 50 });
+      }
+      return count;
+    };
+
+    try {
+      cam[method]({ center: [100, 50], scale: 3, duration: 200 });
+      vi.advanceTimersByTime(300);
+      expect(state()).toEqual({ center: [17, 9], scale: 1 });
+      expect(fired.filter(({ type }) => type === 'moveend')).toHaveLength(2);
+      expect(fired.map(({ type }) => type)).not.toContain('zoomstart');
+      expect(cam.isMoving()).toBe(false);
+    } finally {
+      cam.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    'easeTo',
+    'flyTo',
+  ] as const)('keeps a replacement stoppable after the final %s move', (method) => {
+    vi.useFakeTimers();
+    const { host, fired, state } = hostStub();
+    const cam = new Camera(host);
+    host.getViewportSize = () => ({ width: 800, height: 600 });
+    const record = host.fire;
+    let replaced = false;
+    host.fire = (type, event) => {
+      const count = record(type, event);
+      if (type === 'move' && event.center[0] === 100 && !replaced) {
+        replaced = true;
+        cam.flyTo({ center: [200, 50], scale: 5, duration: 200 });
+      }
+      return count;
+    };
+
+    try {
+      cam[method]({ center: [100, 50], scale: 3, duration: 50 });
+      vi.advanceTimersByTime(100);
+      expect(replaced).toBe(true);
+      expect(cam.isMoving()).toBe(true);
+      expect(fired.filter(({ type }) => type === 'moveend')).toHaveLength(1);
+      cam.stop();
+      const stopped = state();
+      vi.advanceTimersByTime(300);
+      expect(state()).toEqual(stopped);
+      expect(fired.filter(({ type }) => type === 'moveend')).toHaveLength(2);
+      expect(cam.isMoving()).toBe(false);
+    } finally {
+      cam.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the animation requested by a cancelled movement’s end listener', () => {
+    vi.useFakeTimers();
+    const { host, state } = hostStub();
+    const cam = new Camera(host);
+    host.getViewportSize = () => ({ width: 800, height: 600 });
+    const record = host.fire;
+    let redirected = false;
+    host.fire = (type, event) => {
+      const count = record(type, event);
+      if (type === 'moveend' && !redirected) {
+        redirected = true;
+        cam.easeTo({ center: [37, 41], duration: 50 });
+      }
+      return count;
+    };
+
+    try {
+      cam.easeTo({ center: [100, 0], duration: 200 });
+      vi.advanceTimersByTime(20);
+      cam.flyTo({ center: [200, 0], duration: 100 });
+      vi.advanceTimersByTime(300);
+      expect(state().center).toEqual([37, 41]);
+      expect(cam.isMoving()).toBe(false);
+    } finally {
+      cam.stop();
+      vi.useRealTimers();
+    }
   });
 });

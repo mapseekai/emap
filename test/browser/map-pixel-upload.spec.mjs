@@ -39,7 +39,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: direct RGBA and 
         comparisons.push({continuous,smoothing,opacity,max,alphaMax,changed});
       }
       if (g.backend === 'webgl') {
-        // Read uploaded texels before filtering to isolate browser sampling precision.
         const gl=g.device.gl,previous=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),framebuffer=gl.createFramebuffer(),texels=[];
         try {
           gl.bindFramebuffer(gl.READ_FRAMEBUFFER,framebuffer);
@@ -58,8 +57,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: direct RGBA and 
       g.forgetImage(image);g.forgetImage(canvas);
       canvas.width=canvas.height=0;if(!('data' in image))image.width=image.height=0;
     }
-    // CPU representation preparation only, fixed input/iteration count; this is
-    // neither an FPS claim nor a GPU upload benchmark. Release each Canvas immediately.
     const bytes=new Uint8ClampedArray(256*256*4);for(let i=0;i<bytes.length;i+=4)bytes.set([180,70,30,255],i);
     const preparation=[];
     for(const direct of [false,true,true,false]){
@@ -91,7 +88,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: direct RGBA and 
     expect(c.max,JSON.stringify(c)).toBeLessThanOrEqual(tolerance);
   }
   expect(result.representations).toEqual([{continuous:false,pixels:true},{continuous:true,pixels:false}]);
-  // Initialization also warms the two solid source-path layouts.
   expect(result.pixelUploads).toBe(1);expect(result.pipelines).toBe(15);
   await page.screenshot({path:info.outputPath('pixel-upload.png')});
   const released=await page.evaluate(async()=>{const g=pixelMap.ctx.render._painter.gpu;await pixelMap.dispose();return g.memoryStats;});
@@ -112,8 +108,6 @@ for(const renderer of ['webgl2','webgpu'])for(const name of ['GJ_COG_zip.tif','S
   await page.locator('#load').click();
   await expect.poll(()=>page.evaluate(()=>geotiffDemo.loading),{timeout:120000}).toBe(false);
   expect(await page.evaluate(()=>geotiffDemo.error)).toBeNull();
-  // Metadata loading can finish before the first viewport planning RAF. Wait for
-  // this source's actual display tiles, not an idle counter that is still zero.
   await page.evaluate(()=>geotiffDemo.map.render());
   await expect.poll(()=>page.evaluate(()=>[...geotiffDemo.map.ctx.raster.cache.values()].filter(t=>t.layer===geotiffDemo.currentId&&t.image).length),{timeout:120000}).toBeGreaterThan(0);
   await expect.poll(()=>page.evaluate(()=>{const s=geotiffDemo.stats();return s.activeReads+s.queuedReads+s.pendingFrames;}),{timeout:120000}).toBe(0);

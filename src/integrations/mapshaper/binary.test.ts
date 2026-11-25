@@ -185,3 +185,22 @@ it('retains the legacy representation of holes in large sparse arrays', async ()
     await decodeWorkerData(encodeWorkerData(rows)),
   );
 });
+
+it('preserves absent slots and signed zero across field-rename packet chunks', async () => {
+  const { encodeWorkerPacket } = await import('./binary');
+  const nested = new Array(4200);
+  nested[1] = undefined;
+  nested[4199] = -0;
+  const rows = new Array(5000);
+  rows[0] = null;
+  rows[4999] = { nested, '~': 'literal key' };
+  const result = await decodeWorkerData<typeof rows>(encodeWorkerPacket(rows, [], true));
+  expect(result[0]).toBeNull();
+  expect(Object.hasOwn(result, 1)).toBe(false);
+  expect(result[4999]['~']).toBe('literal key');
+  const array = result[4999].nested;
+  expect(Object.hasOwn(array, 0)).toBe(false);
+  expect(Object.hasOwn(array, 1)).toBe(true);
+  expect(array[1]).toBeUndefined();
+  expect(Object.is(array[4199], -0)).toBe(true);
+});

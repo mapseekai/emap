@@ -712,7 +712,6 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
           outputLayer: `${getLayerId(dataset.layers[selected.layerIndex], selected.layerIndex)}_${operation.operation}`,
         };
         let result;
-        // 记录本次运行消费的 source 身份；发布后若被替换（如 CRS 修复重载）则丢弃结果
         const consumedSources = new Map<string, unknown>([
           [INPUT_SOURCE_ID, inputSource],
           [selected.sourceId, selectedSource],
@@ -735,8 +734,6 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
             ...maskInput,
             layers: [maskInput.layers[mask.layerIndex]!],
           };
-          // near/nearest 要求投影 CRS；GeoJSON 总是以 EPSG:4326 载入，先 reproject 再算；
-          // 结果带 3857 元数据，addSource 会在注册时规范化回地图 CRS
           const projectBoth = async () => ({
             input: await reproject(
               dataset,
@@ -813,7 +810,6 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
               result = await append(dataset, maskDataset, options, runtime);
               break;
             default: {
-              // distance/distanceWithin 同样要求投影 CRS，与 near/nearest 共用预投影
               const distanceOp =
                 operation.operation === 'distance' || operation.operation === 'distanceWithin';
               const projected = distanceOp ? await projectBoth() : undefined;
@@ -838,7 +834,6 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
             }
           }
         } else result = await runGeometryOrAttribute(dataset, options, runtime);
-        // allowOutputReplacement：发布后 OUTPUT_SOURCE_ID 被新 source 替换是预期行为，不算过期
         const inputsStale = (allowOutputReplacement: boolean) =>
           [...consumedSources].some(
             ([id, source]) =>

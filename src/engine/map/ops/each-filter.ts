@@ -1,7 +1,3 @@
-// applyExpression / filterFeatures — both run a JS expression per feature
-// via mapshaper's `-each` (mutate) or `-filter` (drop). Grouped because
-// they share expression-policy gating + similar option shape.
-
 import { Err } from '../op-result';
 import type { ApplyExpressionOptions, FilterOptions } from '../types';
 import { defineLayerOp } from './_define';

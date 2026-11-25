@@ -1,13 +1,22 @@
+import type { EmapEventMap } from '../event-map';
+import type { getEditScope } from '../../../domain/edit/transaction';
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { EditSessions } from '../../map/edit-sessions';
 import type { EditMode } from '../../map/edit-state-store';
 import type { MapshaperOps } from '../../map/mapshaper-ops';
+import type { Selection, SelectionDiff } from '../../map/selection';
 import type { EditVertexState, FeatureRef } from '../../map/types';
 import type { DrawOverlayState, MeasurementOverlayState } from '../../rendering/painter';
 import type { EventDispatcher } from '../events';
 import type { SelectionHandlerHost } from './selection-handler-host';
 
+export type VertexContextMenuRequest = EmapEventMap['vertex_contextmenu'];
+
 export interface EditHandlerHost extends SelectionHandlerHost {
+  _presentVertexContextMenu?(request: VertexContextMenuRequest): () => void;
+  readonly _selection?: Selection;
+  _fireSelectionChange?(diff: SelectionDiff): void;
+  _editScope?(): ReturnType<typeof getEditScope>;
   readonly editSession: Pick<EditSessions, keyof EditSessions>;
   readonly ops: Pick<
     MapshaperOps,

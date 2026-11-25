@@ -1,6 +1,5 @@
 import type { RasterWindow } from '../../../domain/raster/types';
 
-/** Disjoint, map-coordinate ownership. A transparent tile owns its rectangle too. */
 export interface RasterPatch {
   readonly key: string;
   readonly bounds: RasterWindow;
@@ -23,7 +22,6 @@ function subtract(bounds: RasterWindow, cover: RasterWindow): RasterWindow[] {
   if (cut[2] < bounds[2]) out.push([cut[2], cut[1], bounds[2], cut[3]]);
   return out;
 }
-/** Replace only this rectangle; never draw old samples underneath a new alpha pixel. */
 export function replaceCoverage(
   patches: readonly RasterPatch[],
   key: string,
@@ -36,7 +34,6 @@ export function replaceCoverage(
   out.push({ key, bounds });
   return out;
 }
-/** Cached parents may fill missing regions, but cannot overwrite already resolved coverage. */
 export function fillCoverage(
   patches: readonly RasterPatch[],
   key: string,

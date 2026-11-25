@@ -48,20 +48,7 @@ export class EditHistory {
   private _undoStack: EditCommand[] = [];
   private _redoStack: EditCommand[] = [];
   private _maxSize: number;
-  /**
-   * `true` for exactly one snapshot following an `undo()` / `redo()` call
-   * that traversed a stale command. Surfaced via `snapshot().skippedStale`
-   * so the host can fire one-shot UI feedback. Reset on the next
-   * non-stale traversal or on `clear()`.
-   */
   private _lastSkippedStale = false;
-  /**
-   * Active capture buffer for the {@link beginCapture} protocol used by
-   * `Transaction`. While non-null, every `push(cmd)` diverts into this
-   * buffer instead of mutating the undo stack. `endCapture()` returns
-   * the collected commands and unsets this. Nested captures are not
-   * supported — a second `beginCapture()` while one is active throws.
-   */
   private _captureBuffer: EditCommand[] | null = null;
 
   constructor(options: EditHistoryOptions = {}) {
@@ -86,17 +73,10 @@ export class EditHistory {
    * boundary before this command is pushed. The command itself remains undoable.
    */
   push(cmd: EditCommand): void {
-    // Capture mode (Transaction): divert without touching undo / redo
-    // stacks. Merge / barrier / eviction logic is NOT applied here — the
-    // captured commands are folded into a single CompositeCommand on
-    // commit, which then goes through this method normally.
     if (this._captureBuffer) {
       this._captureBuffer.push(cmd);
       return;
     }
-    // Merge attempt comes BEFORE the barrier check so the merged command
-    // (still on top) keeps its non-stale status. A barrier never tries
-    // to merge — it's not a vertex/translate operation.
     const top = this._undoStack[this._undoStack.length - 1];
     if (top && !top.stale && top.merge && cmd.mergeable?.(top)) {
       top.merge(cmd);

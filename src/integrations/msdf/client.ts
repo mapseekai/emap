@@ -1,4 +1,9 @@
-import { packetByteLength, type WorkerRuntime, type WorkerSession } from '@mapseekai/tasklane';
+import {
+  packetByteLength,
+  type TaskHandle,
+  type WorkerRuntime,
+  type WorkerSession,
+} from '@mapseekai/tasklane';
 import {
   SessionOwner,
   taskValue,
@@ -14,7 +19,6 @@ import type {
   WorkerStats,
 } from './protocol';
 
-/** Session affinity preserves font handles and WASM heap ownership. */
 export class MsdfClient {
   private readonly owner: SessionOwner;
   stats: WorkerStats = { fontBytes: 0, fonts: 0, glyphsGenerated: 0, shapedRuns: 0, heapBytes: 0 };
@@ -47,7 +51,7 @@ export class MsdfClient {
         priority: 'interactive',
         executionTimeoutMs: 90_000,
         prepare: () => ({ payload: { type, requests } }),
-      });
+      }) as TaskHandle<{ stats: WorkerStats; result: ShapedText[] | GeneratedGlyph[] }>;
       return await taskValue(handle, (value) => {
         signal.throwIfAborted();
         if (!session || !this.owner.owns(session))

@@ -23,12 +23,10 @@ function makeArcs(): ArcCollection {
       yy = newYy;
     },
   };
-  // This focused command fixture implements only the ArcCollection methods it exercises.
   return arcs as unknown as ArcCollection;
 }
 
 describe('FeatureCreateCommand', () => {
-  // Capture mapshaper internals so we can verify which paths got invoked
   const originalAppendEmptyArc = Reflect.get(mapshaper.internal as object, 'appendEmptyArc');
   const originalAppendVertex = Reflect.get(mapshaper.internal as object, 'appendVertex');
 

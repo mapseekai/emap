@@ -8,19 +8,7 @@ import type { EmapHostInternal } from './emap-host';
 import type { TopologySource } from '../../domain/source/source';
 import type { ArcCollection, MapshaperLayer } from '../../shared/types/mapshaper-types';
 
-// `EditSessions` (692 lines) was 0%-tested. These tests cover the
-// surface-level entry points (`translateSelected` / `rotateSelected` /
-// `scaleSelected`) plus the live drag-session lifecycle
-// (`beginTranslateSession` / `beginAffineSession`). Heavy algorithmic
-// internals like `_buildSelectionBuckets` + split-shared-arcs are
-// exercised via `splitSharedArcs: false` to keep these tests focused
-// on session lifecycle correctness rather than topology mechanics.
-
-// ----- mock builders --------------------------------------------------------
-
-/** Tiny in-memory ArcCollection that supports translate's vertex math. */
 function makeArcs(arcCount: number) {
-  // 2 verts per arc, all at (0, 0). nn=[2,2,...].
   const xx = new Float64Array(arcCount * 2);
   const yy = new Float64Array(arcCount * 2);
   const nn = new Int32Array(arcCount).fill(2);
@@ -186,10 +174,6 @@ describe('splitSharedNode', () => {
   });
 });
 
-// ============================================================================
-// translateSelected — synchronous direct API (no session)
-// ============================================================================
-
 describe('translateSelected', () => {
   it('returns Err.validation when selection is empty', () => {
     const ctx = makeHost();
@@ -243,9 +227,47 @@ describe('translateSelected', () => {
     expect(top).toBeInstanceOf(CompositeCommand);
   });
 
+  it('restores both sources when a selected-source translation fails', () => {
+    const ctx = makeHost();
+    const states = [
+      [1, 2],
+      [6, 7],
+    ];
+    for (const [index, coord] of states.entries()) {
+      const sourceId = `s${index}`;
+      const layer = {
+        name: 'points',
+        geometry_type: 'point',
+        shapes: [[coord]],
+      } as MapshaperLayer;
+      const source = makeSource(sourceId, [layer], makeArcs(0));
+      if (index === 1) {
+        Object.assign(source, {
+          markDisplayArcsDirty: vi.fn().mockImplementationOnce(() => {
+            throw new Error('display update failed');
+          }),
+        });
+      }
+      ctx.sources.set(sourceId, source);
+      ctx.selection.apply([{ source: sourceId, layer: 'points', id: 0 }], 'add');
+    }
+    const previousSelection = ctx.selection.getAll();
+    const sessions = new EditSessions(ctx.host);
+
+    expect(sessions.translateSelected(2, 3)).toMatchObject({
+      ok: false,
+      error: { kind: 'mapshaper' },
+    });
+    expect(states).toEqual([
+      [1, 2],
+      [6, 7],
+    ]);
+    expect(ctx.selection.getAll()).toEqual(previousSelection);
+    expect(ctx.history.size()).toBe(0);
+  });
+
   it('Err.validation when selection refs no resolvable layer', () => {
     const ctx = makeHost();
-    // Source registered but layer missing.
     ctx.sources.set('s1', makeSource('s1', [], makeArcs(1)));
     ctx.selection.apply([{ source: 's1', layer: 'gone', id: 0 }], 'replace');
     const sessions = new EditSessions(ctx.host);
@@ -254,10 +276,6 @@ describe('translateSelected', () => {
     expect(ctx.history.size()).toBe(0);
   });
 });
-
-// ============================================================================
-// rotateSelected / scaleSelected
-// ============================================================================
 
 describe('rotateSelected / scaleSelected', () => {
   it('rotate 0 degrees is a no-op', () => {
@@ -294,6 +312,25 @@ describe('rotateSelected / scaleSelected', () => {
     expect(ctx.history.size()).toBe(1);
   });
 
+  it('rejects an irreversible scale before touching geometry or history', () => {
+    const ctx = makeHost();
+    const layer = {
+      name: 'points',
+      geometry_type: 'point',
+      shapes: [[[2, 3]]],
+    } satisfies MapshaperLayer;
+    ctx.sources.set('s1', makeSource('s1', [layer], makeArcs(0)));
+    ctx.selection.apply([{ source: 's1', layer: 'points', id: 0 }], 'replace');
+    const sessions = new EditSessions(ctx.host);
+
+    expect(sessions.scaleSelected(0, 2, [0, 0])).toMatchObject({
+      ok: false,
+      error: { kind: 'validation' },
+    });
+    expect(layer.shapes).toEqual([[[2, 3]]]);
+    expect(ctx.history.size()).toBe(0);
+  });
+
   it('happy path: scale pushes one history entry', () => {
     const ctx = makeHost();
     ctx.sources.set('s1', makeSource('s1', [makePolyLayer('parks', [[[0]]])], makeArcs(1)));
@@ -304,10 +341,6 @@ describe('rotateSelected / scaleSelected', () => {
     expect(ctx.history.size()).toBe(1);
   });
 });
-
-// ============================================================================
-// beginTranslateSession — drag lifecycle
-// ============================================================================
 
 describe('beginTranslateSession', () => {
   function setup() {
@@ -380,8 +413,8 @@ describe('beginTranslateSession', () => {
     session.commit();
     expect(ctx.history.size()).toBe(1);
     session.move(20, 20);
-    expect(session.commit()).toBe(false); // already closed
-    expect(ctx.history.size()).toBe(1); // unchanged
+    expect(session.commit()).toBe(false);
+    expect(ctx.history.size()).toBe(1);
   });
 
   it('after cancel(), further move()/commit() are no-ops', () => {
@@ -395,10 +428,6 @@ describe('beginTranslateSession', () => {
   });
 });
 
-// ============================================================================
-// beginAffineSession — rotate/scale lifecycle
-// ============================================================================
-
 describe('beginAffineSession', () => {
   function setup() {
     const ctx = makeHost();
@@ -407,8 +436,6 @@ describe('beginAffineSession', () => {
     return { ctx, sessions: new EditSessions(ctx.host) };
   }
 
-  // Pass an explicit origin so we skip `_computeSelectionCentroid`'s
-  // arc-walking path (which our minimal mock arcs don't support).
   const ORIGIN: [number, number] = [0, 0];
   const NO_SPLIT = { splitSharedArcs: false } as const;
 

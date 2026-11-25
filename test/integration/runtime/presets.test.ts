@@ -1,3 +1,5 @@
+import { VertexEditHandler } from '../../../src/engine/core/handlers/vertex-edit';
+import { createEditHandlerFixture } from '../../utils/edit-handler-host';
 import { inspectContext, inspectServices } from '../../../src/runtime/context/inspection';
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
@@ -14,6 +16,15 @@ describe('headless composition', () => {
     await map.dispose();
     expect(inspectServices(map.ctx)).toEqual([]);
   });
+  it('can enable and disable a standalone vertex handler without DOM globals', () => {
+    expect(typeof window).toBe('undefined');
+    const vertex = new VertexEditHandler(createEditHandlerFixture());
+    vertex.enable();
+    expect(vertex.isEnabled()).toBe(true);
+    vertex.disable();
+    expect(vertex.isEnabled()).toBe(false);
+  });
+
   it('isolates document and policy state across workspaces', async () => {
     const first = await Emap.create({ preset: 'headless' });
     const second = await Emap.create({ preset: 'headless' });

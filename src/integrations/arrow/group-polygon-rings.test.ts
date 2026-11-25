@@ -39,7 +39,6 @@ describe('groupPolygonRings', () => {
   });
 
   it('assigns each hole to the smallest enclosing shell (island-in-hole)', async () => {
-    // big shell with hole; island inside the hole; hole inside the island
     const dataset = await datasetFromGeoJSON({
       type: 'Feature',
       properties: {},
@@ -61,7 +60,6 @@ describe('groupPolygonRings', () => {
     expect(exported.pathData).toHaveLength(4);
     const groups = groupPolygonRings(exported.pathData, dataset.arcs!, adapter);
     expect(groups).toHaveLength(2);
-    // each shell got exactly its own hole, not the other's
     for (const group of groups) {
       expect(group).toHaveLength(2);
       const shellArea = group[0].area!;

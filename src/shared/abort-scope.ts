@@ -1,4 +1,3 @@
-/** Combine cancellation sources for one execution; always dispose after settlement. */
 export function createAbortScope(signals: readonly (AbortSignal | undefined)[]): {
   signal: AbortSignal;
   dispose: () => void;

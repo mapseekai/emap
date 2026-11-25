@@ -30,7 +30,6 @@ function parameterSchema(parameter: DuckDbToolParameter | DuckDbToolObjectProper
     ...('exclusiveMinimum' in parameter ? { exclusiveMinimum: parameter.exclusiveMinimum } : {}),
   };
 }
-/** Exposes every toolbox tool through source references, never model-supplied datasets. */
 export const duckDbCapabilityPlugins: readonly Plugin.Object[] = duckDbToolbox
   .list()
   .map((tool) => ({

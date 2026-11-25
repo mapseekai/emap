@@ -1,9 +1,7 @@
+import { digestFile, examplesPrefix as prefix, serveBenchmarkExamples } from './lib/benchmark-server.mjs';
 import { chromium } from '@playwright/test';
-import { createServer } from 'node:http';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { readFile, stat, mkdir, writeFile } from 'node:fs/promises';
-import { resolve, join, extname, sep } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const arg=(key,fallback)=>{const i=process.argv.indexOf(key);return i<0?fallback:process.argv[i+1];};
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
@@ -14,22 +12,12 @@ const apis=arg('--gpu','webgl,webgpu').split(',');
 if(files.some(f=>!['big.geojson','lucc.geojson','building.geojson','points.geojson','pppp.geojson'].includes(f))||apis.some(a=>!['webgl','webgpu'].includes(a)))throw Error('Invalid files or GPU APIs');
 const output=resolve(arg('--output','test-results/luma-zoom-out'));
 await mkdir(output,{recursive:true});
-const directoryDist=join(root,'packages/examples/dist'),prefix='/mapseekai/emap/examples/';
-const server=createServer(async(req,res)=>{try{
- const path=new URL(req.url,'http://localhost').pathname;
- if(!path.startsWith(prefix))throw Error('route');
- let f=resolve(directoryDist,decodeURIComponent(path.slice(prefix.length)));
- if(!f.startsWith(directoryDist+sep))throw Error('path');
- if((await stat(f)).isDirectory())f=join(f,'index.html');
- res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.svg':'image/svg+xml'})[extname(f)]??'application/octet-stream');
- res.end(await readFile(f));
- }catch{res.writeHead(404).end();}});
-await new Promise((ok,fail)=>{server.once('error',fail);server.listen(4195,'127.0.0.1',ok);});
+const directoryDist = join(root, 'packages/examples/dist');
+const server = await serveBenchmarkExamples(4195, () => directoryDist);
 const records=[];
-async function digest(path){const h=createHash('sha256');for await(const b of createReadStream(path))h.update(b);return h.digest('hex');}
 try{for(const gpu of apis)for(const file of files){
  const browser=await chromium.launch({channel:'chrome',headless:true});
- const r={file,gpu,errors:[],trials:[],sha256:await digest(join(directory,file))};
+ const r={file,gpu,errors:[],trials:[],sha256:await digestFile(join(directory,file))};
  try{
  const page=await browser.newPage({viewport:{width:1280,height:900},deviceScaleFactor:1});
  page.on('pageerror',e=>r.errors.push(e.message));page.on('console',e=>{if(e.type()==='error')r.errors.push(e.text());});
@@ -57,8 +45,6 @@ try{for(const gpu of apis)for(const file of files){
  const trace=after.trace.slice(before.trace);delete after.trace;
  const trial={steps,gestureMs:released-st,settleMs:elapsed,before,after,rawBuilds:trace.filter(t=>t.method==='build').length,lineBuilds:trace.filter(t=>t.method==='build'&&t.kind==='line').length,fillBuilds:trace.filter(t=>t.method==='build'&&t.kind==='fill').length,screenBuilds:trace.filter(t=>t.method==='buildScreenPaths').length,trace};
  r.trials.push(trial);
- // No warm helper is invoked during the transition. Verify the completed-frame snapshot coverage
- // first, then compare to the same-view explicit screen redraw with a warm raw cache.
  trial.pixels=await page.evaluate(async()=>{
   const a=window.lumaBenchmark,canvas=document.querySelector('.luma-nav-preview');
   async function pixels(){const bitmap=await createImageBitmap(canvas);const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;
@@ -75,7 +61,7 @@ try{for(const gpu of apis)for(const file of files){
  }
  await page.evaluate(()=>window.lumaBenchmark.dispose());
  await page.waitForTimeout(100);r.workers=page.workers().length;r.liveBufferBytes=await page.evaluate(()=>window.lumaBenchmark.gpuStats.liveBufferBytes);
- r.sourceUnchanged=r.sha256===await digest(join(directory,file));if(r.errors.length||r.workers||r.liveBufferBytes||!r.sourceUnchanged)throw Error('Error, source change or resource leak');r.status='passed';
+ r.sourceUnchanged=r.sha256===await digestFile(join(directory,file));if(r.errors.length||r.workers||r.liveBufferBytes||!r.sourceUnchanged)throw Error('Error, source change or resource leak');r.status='passed';
  }catch(e){r.status='failed';r.failure=String(e);console.error('ZOOM_FAIL',file,gpu,r.failure);}
  finally{await browser.close();records.push(r);await writeFile(join(output,'results.json'),JSON.stringify({measuredAt:new Date().toISOString(),scope:'real wheel from 16x to ~fit and far; full files; current screen filters; not warm-cache frame throughput',records},null,2));}
 }}finally{await new Promise(ok=>server.close(ok));}

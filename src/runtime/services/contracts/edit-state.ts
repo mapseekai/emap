@@ -2,7 +2,6 @@ import type { EditStateStore, EditMode } from '../../../engine/map/edit-state-st
 import type { EditVertexState } from '../../../engine/map/types';
 import type { DrawOverlayState, MeasurementOverlayState } from '../../../engine/rendering/painter';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface EditStateContract {
   /** @internal */
   _editState: EditStateStore;

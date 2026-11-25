@@ -1,3 +1,4 @@
+import { listenForPopupDismissal } from './popup-dismissal';
 import type {
   MapLibreBasemapService,
   MapLibreServiceErrorEvent,
@@ -114,13 +115,6 @@ export class BasemapControl implements Control {
   };
 
   private readonly _handleRadioKeydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      this._setOpen(false);
-      this._trigger?.focus();
-      return;
-    }
-
     const current = event.target;
     if (!(current instanceof HTMLInputElement) || current.type !== 'radio') return;
     const radios = this._getRadios();
@@ -153,11 +147,7 @@ export class BasemapControl implements Control {
     this._selectBasemap(next.value);
   };
 
-  private readonly _handleDocumentMouseDown = (event: MouseEvent): void => {
-    if (this._container && !this._container.contains(event.target as Node)) {
-      this._setOpen(false);
-    }
-  };
+  private _stopDismissal?: () => void;
 
   constructor(options: BasemapOptions = {}) {
     this._hasLegacyOptions =
@@ -182,7 +172,6 @@ export class BasemapControl implements Control {
     this._createDom();
     manager.on('change', this._handleManagerChange);
     manager.on('error', this._handleManagerError);
-    document.addEventListener('mousedown', this._handleDocumentMouseDown);
 
     if (registeredServices.length === 0) this._registerLegacyStyles();
     this._render();
@@ -202,7 +191,8 @@ export class BasemapControl implements Control {
   onRemove(): void {
     this._manager?.off('change', this._handleManagerChange);
     this._manager?.off('error', this._handleManagerError);
-    document.removeEventListener('mousedown', this._handleDocumentMouseDown);
+    this._stopDismissal?.();
+    this._stopDismissal = undefined;
     this._trigger?.removeEventListener('click', this._handleTriggerClick);
     this._radioGroup?.removeEventListener('change', this._handleRadioChange);
     this._radioGroup?.removeEventListener('keydown', this._handleRadioKeydown);
@@ -347,10 +337,20 @@ export class BasemapControl implements Control {
   }
 
   private _setOpen(open: boolean): void {
-    if (!this._panel || !this._trigger) return;
+    if (!this._container || !this._panel || !this._trigger) return;
+    this._stopDismissal?.();
+    this._stopDismissal = undefined;
     this._panel.hidden = !open;
     this._trigger.setAttribute('aria-expanded', String(open));
     if (open) {
+      this._stopDismissal = listenForPopupDismissal(
+        this._container,
+        this._panel,
+        (restoreFocus) => {
+          this._setOpen(false);
+          if (restoreFocus) this._trigger?.focus();
+        },
+      );
       this._render();
       const selected = this._getRadios().find((radio) => radio.checked);
       (selected ?? this._getRadios()[0])?.focus();

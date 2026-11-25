@@ -1,9 +1,3 @@
-// unionLayers — overlay two or more polygon layers from the same source
-// via mapshaper's `-union`. Output is one flat mosaic where every
-// intersection region is its own polygon, attributed by the union of
-// input fields. mapshaper's `-target` for `-union` is a comma-separated
-// layer list, so we join `targets` with commas inside one quoted arg.
-
 import { Err, type OpResult } from '../op-result';
 import type { UnionOptions } from '../types';
 import type { OpContext } from './_context';

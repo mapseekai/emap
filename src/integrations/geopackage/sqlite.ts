@@ -21,7 +21,6 @@ let ready:
   | Promise<typeof import('@ngageoint/geopackage/dist/lib/db/sqljsAdapter.js').SqljsAdapter>
   | undefined;
 
-/** The upstream compiled WASM module is reused, but every import owns a separate database. */
 export async function openGeoPackageSqlite(
   bytes: Uint8Array,
   options: ImportGeoPackageOptions,
@@ -29,7 +28,6 @@ export async function openGeoPackageSqlite(
   assertNotAborted(options.signal);
   ready ??= import('@ngageoint/geopackage/dist/lib/db/sqljsAdapter.js')
     .then(async ({ SqljsAdapter }) => {
-      // Explicit low-level import avoids the package's Canvas, wkx and GeoJSON APIs.
       SqljsAdapter.setSqljsWasmLocateFile(() => options.wasmUrl ?? 'sql-wasm.wasm');
       const probe = await new SqljsAdapter().initialize();
       probe.close();

@@ -1,6 +1,6 @@
 import type { HandlerResult, NormalizedPointerEvent } from '../handler';
 import type { DrawOverlaySnapKind } from '../../rendering/painter';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import type { EditHandlerHost } from './edit-handler-host';
 
 export interface SketchSnapTarget {

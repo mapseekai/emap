@@ -22,7 +22,6 @@ import {
 import { readPart, type Point } from './geometry';
 import type { CoordinatePatch } from './edit-patch';
 
-/** Picking in this editor intentionally queries authoritative geometry, never display arcs. */
 class OriginalGeometrySource extends TopologySource {
   override getDisplayArcs(): null {
     return null;
@@ -42,7 +41,6 @@ export interface VertexDraft {
   from: [number, number];
   to: [number, number];
 }
-/** Independent example session, reusing emap selection, query and reversible edit commands. */
 export class LumaEditSession extends EventDispatcher {
   readonly source = new OriginalGeometrySource('editor');
   readonly selection = new Selection();
@@ -203,7 +201,6 @@ export class LumaEditSession extends EventDispatcher {
     const to = this.transform.unproject(...point);
     if (to.every(Number.isFinite)) this.draft.to = to;
   }
-  /** Only adjacent original segments need a live preview; no per-pointer polygon triangulation. */
   previewPaths(): Point[][] {
     if (!this.draft) return [];
     const { target, from, to } = this.draft,
@@ -241,7 +238,6 @@ export class LumaEditSession extends EventDispatcher {
         arcs: this.dataset.arcs!,
         source: this.source,
       });
-      // One completed pointer drag is one undo entry (not time-window-merged).
       command = { label: native.label, do: () => native.do(), undo: () => native.undo() };
     } else {
       const p = target.points[0],

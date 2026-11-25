@@ -61,8 +61,6 @@ interface Page {
   version: number;
 }
 
-/** Instanced, batched atlas quads in the existing luma render pass. Labels have no
- * independent map layer or DOM element. Screen placements already use the active camera. */
 export class GpuTextRenderer {
   private shaders: Shader[] = [];
   private pipeline!: RenderPipeline;
@@ -230,7 +228,6 @@ export class GpuTextRenderer {
             page.texture.destroy();
             this.pages.delete(source);
           }
-        // Contiguous page runs preserve label and parent-layer compositing order.
         const runs: { labels: BitmapLabel[]; first: number }[] = [];
         let previous = -2;
         for (let index = 0; index < frame.labels.length; index++) {

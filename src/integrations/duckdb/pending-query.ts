@@ -1,7 +1,6 @@
 import { RecordBatchReader, Table } from 'apache-arrow';
 import type { AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 
-/** Own the polling loop so an abort cannot leave send() polling in the background. */
 export async function runPendingQuery(
   connection: Pick<AsyncDuckDBConnection, 'useUnsafe'>,
   sql: string,

@@ -14,8 +14,6 @@ interface CachedReader {
   targetBytes: number;
 }
 
-// Keep a conservative floor for directories, compressed pages and reader state.
-// Only the independently bounded decoded block cache participates in trimming.
 const READER_BYTES = GEOTIFF_READER_BYTES;
 function reportReader({ reader, resource }: CachedReader): void {
   const stats = reader.getTaskDiagnosticsSnapshot();
@@ -52,7 +50,6 @@ function retainReader(cache: ScopedCache, reader: GeoTIFFReader): CachedReader {
 
 serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
   raster: async (payload, ctx) => {
-    // Group dispatch may choose any ready replica. Attribute gauges to its actual Session.
     const respond = (value: object, transfer: Transferable[] = []) =>
       output({ ...value, sessionId: ctx.sessionId }, transfer);
     const data = payload as GeoTIFFWorkerCommand;
@@ -96,15 +93,12 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
         if (data.type === 'configure') {
           const resource = cached!.resource;
           const reserved = READER_BYTES + data.cacheBytes;
-          // Admit growth before allocating; return shrinking credits only after eviction.
           if (reserved > resource.bytes) resource.resize(reserved);
           reader.setBlockCacheLimit(data.cacheBytes);
           if (reserved < resource.bytes) resource.resize(reserved);
           cached!.targetBytes = data.cacheBytes;
           return respond({ id: 0, type: 'configured' });
         }
-        // Recovery is demand-driven. The main thread supplies the current pool
-        // target; native admission still checks the actual Worker capacity.
         const target = Math.min(cached!.targetBytes, data.cacheCapacityBytes ?? 0);
         if (target > reader.getTaskDiagnosticsSnapshot().blockCacheLimitBytes) {
           ctx.signal.throwIfAborted();
@@ -112,8 +106,6 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
             cached!.resource.resize(READER_BYTES + target);
             reader.setBlockCacheLimit(target);
           } catch (error) {
-            // A pool growth may have been refused; decoding with the smaller
-            // cache remains valid. Never turn a capacity hint into a read failure.
             if (!(error instanceof RuntimeError) || error.code !== 'BUDGET_EXCEEDED') throw error;
           }
         }

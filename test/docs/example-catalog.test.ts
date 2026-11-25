@@ -801,7 +801,6 @@ describe('example catalog metadata', () => {
         `${example.id} uses the canonical emap brand asset`,
       ).toBe('/mapseekai/emap/examples/emap.svg');
       if (example.id === 'plugin-install' || example.id === 'plugin-capability') {
-        // The inspector must start without implicitly mounting optional providers.
         expect(html).toContain('mountCordisRuntimeDemo');
         const inspector = await readFile(
           resolve('packages/examples/src/cordis-runtime-demo.ts'),
@@ -815,7 +814,6 @@ describe('example catalog metadata', () => {
         expect(parsed.querySelector('#mode')).not.toBeNull();
         expect(html).toContain('/src/luma-editor/main.ts');
       } else if (example.id === 'luma-raster') {
-        // Dynamic raster mounts the normal controls from its module entry point.
         expect(parsed.querySelector('#backend')).not.toBeNull();
         expect(parsed.querySelector('#file-input')).not.toBeNull();
         expect(html).toContain('/src/luma-raster/main.ts');
@@ -824,7 +822,6 @@ describe('example catalog metadata', () => {
         expect(entry).toContain('emap.Emap.create(');
         expect(entry).toContain('NativeRasterLayer');
       } else if (example.id === 'luma-25d') {
-        // This opt-in camera uses its own GPU canvases, not the default affine map UI.
         expect(parsed.querySelector('#stage #webgl')).not.toBeNull();
         expect(parsed.querySelector('#pitch')?.getAttribute('max')).toBe('60');
         expect(parsed.querySelector('#bearing')).not.toBeNull();
@@ -832,7 +829,6 @@ describe('example catalog metadata', () => {
         expect(parsed.querySelector('#raster-folder')).not.toBeNull();
         expect(html).toContain('/src/luma-25d/main.ts');
       } else if (example.id === 'luma-benchmark') {
-        // The isolated benchmark must not mount a basemap or the default Emap painter.
         expect(parsed.querySelector('#stage #canvas2d')).not.toBeNull();
         expect(parsed.querySelector('#stage #webgl')).not.toBeNull();
         expect(parsed.querySelector('#backend')).not.toBeNull();
@@ -844,7 +840,6 @@ describe('example catalog metadata', () => {
         ).toBe(true);
       }
       if (example.id === 'create-layer') {
-        // This example creates data from scratch instead of uploading a fixture.
         expect(parsed.querySelector('form#create-form')).not.toBeNull();
         expect(parsed.querySelector('#create')).not.toBeNull();
         expect(html).toContain('map.createLayer(');

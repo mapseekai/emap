@@ -1,28 +1,15 @@
-// CRS resolution for an imported mapshaper dataset.
-//
-// Why this lives in its own module: the resolver combines several
-// independent heuristics (mapshaper's parsed `info.crs` shape, a free-text
-// `crs_string`, the raw `.prj` / WKT body) and a fallback ladder. Each
-// stage is independently testable; pulling them out of `TopologySource`
-// keeps the source class focused on lifecycle / events / data loading.
-//
-// All inputs are tolerated even when missing — the resolver always returns
-// SOME canonical EPSG-like string, defaulting to `EPSG:4326` when nothing
-// matches. That matches the prior `TopologySource.getCRS()` behaviour.
-
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { EPSG_CODES_WITHOUT_PROJ4, EPSG_PROJ4_TABLE } from './epsg-proj4-data';
 import { lookupEpsgTsv } from './epsg-table';
-import { resolveMapshaperCrsSignature } from '../../integrations/mapshaper/adapter';
+import { proj4FromWkt1, resolveMapshaperCrsSignature } from '../../integrations/mapshaper/adapter';
 
-/** Default fallback when no metadata identifies a CRS. */
 export const DEFAULT_CRS = 'EPSG:4326';
 
 const EPSG_CODE_RE = /^(?:EPSG:)?(\d+)$/i;
 const EPSG_URN_RE = /^urn:ogc:def:crs:epsg(?::[^:]*)?:(\d+)$/i;
-const EPSG_HTTP_RE = /\/epsg\/(?:[^/]+\/)?(\d+)$/i;
+const EPSG_HTTP_RE = /^https?:\/\/[^/\s?#]+\/(?:[^/\s?#]+\/)*epsg\/(?:[^/\s?#]+\/)?(\d+)\/?$/i;
 const OGC_CRS84_URN_RE = /^urn:ogc:def:crs:ogc(?::[^:]*)?:crs84$/i;
-const OGC_CRS84_HTTP_RE = /\/ogc\/(?:[^/]+\/)?crs84$/i;
+const OGC_CRS84_HTTP_RE = /^https?:\/\/[^/\s?#]+\/(?:[^/\s?#]+\/)*ogc\/(?:[^/\s?#]+\/)?crs84\/?$/i;
 const WEB_MERCATOR_CODES = new Set(['3857', '900913', '102100']);
 
 /**
@@ -42,11 +29,6 @@ export function resolveDatasetCRS(dataset: MapshaperDataset | undefined): string
   return resolveDatasetCRSMetadata(dataset) ?? DEFAULT_CRS;
 }
 
-/**
- * Resolve only CRS metadata explicitly carried by the dataset. Unlike
- * {@link resolveDatasetCRS}, this does not invent the display fallback CRS.
- * Use it for file export metadata where unknown CRS must remain unknown.
- */
 export function resolveDatasetCRSMetadata(
   dataset: MapshaperDataset | undefined,
 ): string | undefined {
@@ -65,6 +47,13 @@ export function resolveDatasetCRSMetadata(
     const fromWkt1 = inferFromPrj(info.wkt1);
     if (fromWkt1) return fromWkt1;
   }
+
+  // Keep an explicit definition when its dialect has no supported conversion.
+  // Source admission can then report the unsupported CRS without assuming WGS84.
+  const explicitWkt = [info.prj, info.wkt1].find(
+    (value) => value && isWktCrsDefinition(value.trim()),
+  );
+  if (explicitWkt) return explicitWkt;
 
   if (info.crs) {
     if (info.crs.is_latlong) return 'EPSG:4326';
@@ -92,19 +81,19 @@ export function normalizeCrsString(str: string): string {
     return inferFromPrj(trimmed) ?? str;
   }
 
+  const epsgCode = parseEpsgCode(trimmed);
+  if (epsgCode) return formatEpsgCode(epsgCode);
   const lower = trimmed.toLowerCase();
   if (
     lower === 'wgs84' ||
     lower === 'ogc:crs84' ||
     lower === 'crs84' ||
     OGC_CRS84_URN_RE.test(trimmed) ||
-    OGC_CRS84_HTTP_RE.test(trimmed) ||
-    lower.includes('4326')
+    OGC_CRS84_HTTP_RE.test(trimmed)
   ) {
     return 'EPSG:4326';
   }
-  if (lower.includes('3857') || lower === 'webmercator') return 'EPSG:3857';
-  if (/^epsg:\d+$/i.test(trimmed)) return trimmed.toUpperCase();
+  if (lower === 'webmercator') return 'EPSG:3857';
   return str;
 }
 
@@ -124,11 +113,6 @@ export function normalizeProjectCrs(crs: string): string {
   return normalized;
 }
 
-/**
- * Canonical CRS identifier to persist after a successful projection.
- * This preserves user-facing EPSG authority codes even when
- * {@link resolveProjectCrs} must hand mapshaper a Proj.4 string.
- */
 export function normalizeProjectCrsMetadata(crs: string): string | undefined {
   const trimmed = crs.trim();
   if (!trimmed) return undefined;
@@ -179,11 +163,6 @@ function parseEpsgCode(crs: string): string | null {
   const httpMatch = trimmed.match(EPSG_HTTP_RE);
   return httpMatch ? httpMatch[1] : null;
 }
-/**
- * Whether the CRS label denotes Web Mercator — the `webmercator` mapshaper
- * alias or one of the EPSG codes (`3857`, `900913`, `102100`) that
- * {@link resolveProjectCrs} maps to it.
- */
 export function isWebMercatorCrs(crs: string): boolean {
   const trimmed = crs.trim().toLowerCase();
   if (trimmed === 'webmercator') return true;
@@ -294,13 +273,6 @@ export function isGeographicCrs(dataset: MapshaperDataset | undefined): boolean 
   return info.crs?.is_latlong === true;
 }
 
-/**
- * Resolve outbound projection input into a string mapshaper/mproj can consume.
- *
- * This keeps the existing browser-safe aliases for WGS84 and Web Mercator,
- * converts other standard EPSG codes through epsg-index's Proj.4 definitions,
- * and leaves custom Proj.4 strings / mapshaper aliases untouched.
- */
 export async function resolveProjectCrs(crs: string): Promise<string> {
   const normalized = normalizeCrsString(crs.trim());
   const code = parseEpsgCode(normalized);
@@ -343,9 +315,10 @@ export async function resolveProjectCrsDefinition(crs: string): Promise<Resolved
  * resolver stage.
  *
  * Recognised:
- *   - `AUTHORITY["EPSG", "<code>"]` anywhere in the body → `EPSG:<code>`.
+ *   - A top-level EPSG authority → `EPSG:<code>`.
  *   - Web-Mercator name fragments → `EPSG:3857`.
  *   - WGS_1984 datum + GEOGCS top-level → `EPSG:4326`.
+ *   - Other supported WKT1 definitions → Proj.4.
  */
 export function inferFromPrj(prj: string): string | null {
   const standaloneAuthority =
@@ -364,9 +337,10 @@ export function inferFromPrj(prj: string): string | null {
     return 'EPSG:3857';
   }
 
-  if (/DATUM\["(?:D_)?WGS_1984"/i.test(prj) && /GEOGCS/i.test(prj)) {
+  if (detectTopLevelWktGeographic(prj) === true && /DATUM\["(?:D_)?WGS_1984"/i.test(prj)) {
     return 'EPSG:4326';
   }
 
+  if (/^\s*(?:PROJCS|GEOGCS)\s*\[/i.test(prj)) return proj4FromWkt1(prj);
   return null;
 }

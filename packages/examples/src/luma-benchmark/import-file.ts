@@ -4,13 +4,17 @@ import {
   type WorkerRuntime,
   type RuntimeScope,
   type WorkerSession,
+  type TaskHandle,
 } from '@mapseekai/tasklane';
 import {
   standaloneRuntime,
   taskValue,
   IMPORT_BYTES,
 } from '../../../../src/integrations/tasklane/runtime';
-import { decodeWorkerData } from '../../../../src/integrations/mapshaper/binary';
+import {
+  decodeWorkerData,
+  type WorkerDataPacket,
+} from '../../../../src/integrations/mapshaper/binary';
 import { groundBounds } from '../../../../src/domain/geo/perspective-transform';
 import type {
   ScreenPathRequest,
@@ -115,8 +119,8 @@ export class BenchmarkFileWorker implements ChunkGeometryAccess {
         else this.progress(data.message ?? '构建显示缓存');
       },
       prepare: () => ({ payload: { type, ...args } }),
-    });
-    return taskValue(handle, async (bytes: Uint8Array) => {
+    }) as TaskHandle<WorkerDataPacket>;
+    return taskValue(handle, async (bytes) => {
       const data = await decodeWorkerData<Response>(bytes);
       this.workerBuildMs += data.buildMs ?? 0;
       if (data.triangulationStats) this.triangulationStats = data.triangulationStats;
@@ -175,7 +179,6 @@ export class BenchmarkFileWorker implements ChunkGeometryAccess {
     signal?.throwIfAborted();
     return changed.map((chunk) => this.chunks[chunk.id]);
   }
-  // The scene owns the Worker. Renderer cache resets (e.g. context restoration) only reset this index.
   dispose(): void {
     this.index = null;
     this.chunks.length = 0;

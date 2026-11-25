@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { toArrowTable, decodeWkb, WkbWriter } from '../../../src/integrations/arrow';
 import { importGeoPackage } from '../../../src/integrations/geopackage/import';
 import { geoPackagePlugin } from '../../../src/integrations/geopackage/plugin';
 import {
@@ -89,6 +90,35 @@ async function multiple() {
 const options = async () => ({ wasmUrl: await testGeoPackageWasmUrl() });
 
 describe('direct SQLite/WKB to one mapshaper dataset', () => {
+  it('imports Arrow WKB multipolygons and exports their shell and hole roles', async () => {
+    const rings = [shell, hole, shell.map(([x, y]) => [x + 10, y])].flat();
+    const writer = new WkbWriter();
+    writer.writePolygons(
+      Float64Array.from(rings.map(([x]) => x)),
+      Float64Array.from(rings.map(([, y]) => y)),
+      [
+        [
+          [0, 5],
+          [5, 10],
+        ],
+        [[10, 15]],
+      ],
+    );
+    writer.endRow();
+    const bytes = await fixtureGeoPackage([
+      { name: 'regions', type: 'MULTIPOLYGON', rows: [row(gpkg(writer.finish().bytes))] },
+    ]);
+
+    const dataset = await importGeoPackage(bytes, await options());
+    const table = toArrowTable(dataset, { encoding: 'wkb' });
+    const geometry = table.getChild('geometry')?.get(0);
+    if (!(geometry instanceof Uint8Array)) throw new Error('Expected an Arrow WKB geometry');
+    expect(decodeWkb(geometry)).toMatchObject({
+      type: 'polygon',
+      ringIsHole: [false, true, false],
+    });
+    expect(table.getChild('name')?.get(0)).toBe('sample');
+  });
   it('preserves all vector layers, null rows, full precision and attributes, excluding rasters', async () => {
     const bytes = await multiple();
     const adapter = getDefaultMapshaperAdapter();
@@ -112,7 +142,6 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
     expect(data.arcs?.getVertexData?.().xx).toBeInstanceOf(Float64Array);
     expect(data.arcs?.getVertexData?.().yy).toBeInstanceOf(Float64Array);
     const points = data.layers.find((layer) => layer.name === 'points')!;
-    // Stable primary-key order: ordinary ids precede the 64-bit id.
     expect(points.shapes).toEqual([null, null, [[120.1234567890123, 30.1234567890123]]]);
     expect(points.data?.getRecords?.()[2]).toMatchObject({
       fid: '9223372036854775807',
@@ -355,6 +384,27 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
       expect(source.getDataset()).toBeUndefined();
       await fiber.dispose();
       expect(map.formats.getFormatForExtension('gpkg')).toBeUndefined();
+    } finally {
+      await map.dispose();
+    }
+  });
+  it('cancels an in-flight source import with the caller signal reason', async () => {
+    const bytes = await multiple();
+    const map = await Emap.create({ preset: 'headless' });
+    const controller = new AbortController();
+    const reason = new Error('Caller cancelled the import');
+    try {
+      const fiber = map.ctx.plugin(
+        geoPackagePlugin({
+          ...(await options()),
+          signal: controller.signal,
+          onProgress: () => controller.abort(reason),
+        }),
+      );
+      await fiber.await();
+      const source = new TopologySource('cancelled', { formats: map.formats });
+      await expect(source.setData({ filename: 'multi.gpkg', content: bytes })).rejects.toBe(reason);
+      expect(source.getDataset()).toBeUndefined();
     } finally {
       await map.dispose();
     }

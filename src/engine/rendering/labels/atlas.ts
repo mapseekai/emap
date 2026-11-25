@@ -11,7 +11,6 @@ export interface LabelAtlasPage {
 }
 export interface LabelRaster {
   readonly page: LabelAtlasPage;
-  /** Pixel rectangle within the atlas. */
   readonly rect: readonly [number, number, number, number];
   readonly width: number;
   readonly height: number;
@@ -19,8 +18,6 @@ export interface LabelRaster {
 const SIZE = 1024,
   MAX_PAGES = 4;
 
-/** Bounded atlas of shaped text runs. Canvas is used only on cache misses to rasterize
- * fonts, not to draw the GPU map. Whole runs retain kerning, ligatures and CJK fallback. */
 export class LabelAtlas {
   private entries = new Map<string, LabelRaster>();
   private pages: LabelAtlasPage[] = [];
@@ -85,9 +82,8 @@ export class LabelAtlas {
     }
     if (!page) {
       page = this.pages.filter((p) => !this.pinned.has(p)).sort((a, b) => a.used - b.used)[0];
-      if (!page) return null; // Never overwrite a page already referenced by this layout.
+      if (!page) return null;
       for (const k of page.keys) this.entries.delete(k);
-      // A displayed/navigation frame may still own the old pixels.
       const canvas = this.document.createElement('canvas');
       canvas.width = canvas.height = SIZE;
       const replacement = {

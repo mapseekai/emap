@@ -1,48 +1,41 @@
-// Single contact surface for mapshaper's `internal.*` API.
-//
+import { copyDatasetForExport } from './export-snapshot';
 // Why this exists: the codebase reaches into `mapshaper.internal.*` from 13
 // production modules across 28 distinct symbols. Mapshaper has no stability
 // promise on these — they are versioned along with the public CLI but the
 // shapes shift between minor releases. Concentrating every call here lets a
 // future mapshaper upgrade fail (or be forwarded to a shim) in exactly one
 // file instead of thirteen.
-//
-// Phase 1 (PR-3) covered the topology-editing surface plus the command
-// runner. Phase 2 (PR-11, this version) folds in projection / display-arcs /
-// snapshot pack-unpack / intersection layers / segment-endpoint helpers, so
-// every main-thread `mapshaper.internal.*` reference now routes here. The
-// dedicated worker entry (`src/engine/worker/mapshaper-worker.ts`) intentionally
-// keeps direct calls — it IS the host that exposes mapshaper to the rest
-// of the bundle, not a consumer.
-//
-// Tests inject a mock adapter via the `adapter` option on each command and via
-// {@link setDefaultMapshaperAdapter} for shared/global paths. Production code
-// resolves a singleton via {@link getDefaultMapshaperAdapter} when no explicit
-// adapter is supplied.
 
+import { bindLayerFields, copyTableFieldOrder } from '../../domain/source/layer-fields';
+import { yieldToHost } from '../../shared/yield-to-host';
+import type {
+  PackedSession,
+  ParsedCommand,
+  RunnerInputFiles,
+} from '../../shared/types/mapshaper-commands';
 import {
-  bindLayerFields,
-  packLayerFields,
-  restoreLayerFields,
-  runWithLayerFields,
-} from '../../domain/source/layer-fields';
+  exportDatasetSession,
+  restoreDatasetSession,
+  runDatasetCommands,
+  runParsedCommands,
+} from './command-pipeline';
+
+export type {
+  PackedSession,
+  ParsedCommand,
+  RunnerInputFiles,
+} from '../../shared/types/mapshaper-commands';
 import {
   absArcId,
+  readDataTableRows,
   type ArcCollection,
   type ArcVertexData,
   type DataTable,
+  type DataTableRow,
   type MapshaperDataset,
   type MapshaperLayer,
   type PathShape,
 } from '../../shared/types/mapshaper-types';
-
-// -- Pack / snapshot serialisation ------------------------------------------
-// Mapshaper's pack format has no published TypeScript shape. Treat it as an
-// opaque structured-clone-friendly value here; only the adapter and worker
-// produce / consume it.
-
-/** Plain-object form produced by `exportDatasetsToPack` / consumed by `restoreSessionData`. */
-export type PackedSession = Record<string, unknown> & { datasets?: unknown[] };
 
 /** Single export-file output — `exportFileContent` / `exportPackedDatasets` shape. */
 export interface ExportedFile {
@@ -82,29 +75,6 @@ export interface ArcCutPoint {
   y: number;
   i: number;
 }
-
-/**
- * One entry in a parsed mapshaper command pipeline. Equivalent to what
- * `parseCommands('-clip source=mask')` returns: a `name` (kebab-case op
- * name like `'clip'`, `'rename-layers'`, `'filter-fields'`) plus an
- * `options` bag whose keys match mapshaper's snake_case internal naming
- * (e.g. `cap_style`, `gap_fill_area`, `no_replace`).
- *
- * Hand-built ParsedCommands skip mapshaper's CLI parser entirely, which
- * removes the quoting / escaping concern that drove PR-4 phase 1: option
- * values are typed JS values (`string`, `number`, `boolean`, `string[]`)
- * rather than tokens interpolated into a shell-like grammar.
- *
- * Op modules under `src/engine/map/ops/` build these directly via
- * `OpContext.runDatasetCommand(commands, ...)`.
- */
-export interface ParsedCommand {
-  name: string;
-  options: Record<string, unknown>;
-}
-
-/** Files injected onto a `-i` command's `input` option. */
-export type RunnerInputFiles = Record<string, Uint8Array | string>;
 
 /**
  * Handle over mapshaper's internal `PathImporter` — the same streaming
@@ -153,8 +123,12 @@ export interface AppendedArc {
  * default adapter implementation can stay a one-line delegation.
  */
 export interface MapshaperAdapter {
-  // -- Topology vertex editing -------------------------------------------
-
+  /**
+   * Rebuild an opaque mixed projection created by another Mapshaper distribution.
+   * Supply its original frames and return an independent projection with fresh native methods.
+   * The bundled Mapshaper records its frames automatically.
+   */
+  cloneProjectionForExport?(projection: MapshaperRuntimeCrs): MapshaperRuntimeCrs;
   /**
    * Move every vertex in `vertexIds` to `to`, preserving topology. Mapshaper
    * mutates the per-arc `xx`/`yy` slices in place and updates affected arc
@@ -163,21 +137,13 @@ export interface MapshaperAdapter {
   snapVertices(vertexIds: number[], to: [number, number], arcs: ArcCollection): void;
 
   /**
-   * Insert `point` immediately before the vertex at index `vertexIndex`,
-   * shifting the rest of the arc forward. Returns the index of the newly
-   * inserted vertex (== `vertexIndex` of the original arg).
-   *
-   * Note: the underlying mapshaper signature is `(arcs, i, point)` — there
-   * is no separate `arcId` parameter; mapshaper resolves the arc internally
-   * from the global vertex index. The tuple-based naming in the plan was
-   * inaccurate; this signature matches actual mapshaper.
+   * Insert `point` immediately before the global vertex index `vertexIndex`,
+   * shifting the rest of the arc forward.
    */
   insertVertex(arcs: ArcCollection, vertexIndex: number, point: [number, number]): void;
 
   /** Remove the vertex at the given global vertex index. */
   deleteVertex(arcs: ArcCollection, vertexIndex: number): void;
-
-  // -- Arc construction (used by FeatureCreateCommand) -------------------
 
   /** Append a new empty arc to the collection; subsequent `appendVertex`
    *  calls write into it. */
@@ -221,8 +187,6 @@ export interface MapshaperAdapter {
   /** Standalone-collection factory (canonical mapshaper constructor). */
   createArcCollection(arcsToAppend: AppendedArc[]): ArcCollection;
 
-  // -- Topology queries (used by VertexEditControl) ----------------------
-
   /**
    * Find every vertex id that shares the same topological node as the
    * vertex closest to `point` within the given `shape`. Returns an empty
@@ -264,8 +228,6 @@ export interface MapshaperAdapter {
     by: number,
     snapArg: number,
   ): [number, number];
-
-  // -- Geometry / topology repair ----------------------------------------
 
   /**
    * Pre-pass run by every overlay command (clip / dissolve / union / …):
@@ -328,8 +290,6 @@ export interface MapshaperAdapter {
     arcs: ArcCollection,
   ): MapshaperLayer;
 
-  // -- LOD / measurement -------------------------------------------------
-
   /**
    * Average segment length across the arc collection. Used by
    * `DisplayArcs` to pick a sensible per-frame simplification floor.
@@ -342,8 +302,6 @@ export interface MapshaperAdapter {
    * the renderer falls back to at zoomed-out scales.
    */
   simplifyArcsFast(arcs: ArcCollection, segLength: number): ArcCollection;
-
-  // -- Geometry predicates / measurements ---------------------------------
 
   distance2D(ax: number, ay: number, bx: number, by: number): number;
 
@@ -373,8 +331,6 @@ export interface MapshaperAdapter {
 
   /** Bounding box across every layer in the dataset. */
   getDatasetBounds(dataset: MapshaperDataset): MapshaperBBox;
-
-  // -- Snapshot / export -------------------------------------------------
 
   /**
    * Pack one or more datasets into a structured-clone-friendly object
@@ -412,10 +368,6 @@ export interface MapshaperAdapter {
     opts: { format: string; no_quantization?: boolean },
   ): ExportedFile[];
 
-  // -- Format-module bridge (GeoParquet / GeoArrow) -----------------------
-  // Used exclusively by src/integrations/arrow/* for direct (non-GeoJSON) conversion
-  // between Arrow tables and mapshaper datasets.
-
   /** New streaming dataset builder (mapshaper's internal `PathImporter`). */
   createPathImporter(opts?: Record<string, unknown>): PathImporterHandle;
 
@@ -449,8 +401,6 @@ export interface MapshaperAdapter {
    */
   testPointInRing(x: number, y: number, ids: number[], arcs: ArcCollection): number;
 
-  // -- Dataset cloning (used by dataset-replace ops) ---------------------
-
   /**
    * Deep copy of `dataset` — separate arc storage, separate per-layer shape
    * arrays. mapshaper's `_runDatasetCommand` snapshots this for undo before
@@ -464,8 +414,6 @@ export interface MapshaperAdapter {
     targetCrs: string,
     assertCurrent: () => void,
   ): Promise<MapshaperDataset | null>;
-
-  // -- Command runner ----------------------------------------------------
 
   /**
    * Run a CLI-style command string starting with `-i` (import) and resolve
@@ -504,17 +452,12 @@ export interface MapshaperAdapter {
   ): Promise<MapshaperDataset>;
 }
 
-/**
- * Default adapter implementation that delegates straight to
- * `mapshaper.internal.*`. Held in a module-level singleton; tests can swap
- * via {@link setDefaultMapshaperAdapter}. Each method is one line so that
- * any future mapshaper rename lands here visibly.
- */
 import mapshaper from 'mapshaper';
 import mproj from 'mproj';
 
 interface MapshaperProjectionInternals {
   parseCrsString(crs: string): unknown;
+  wkt1ToProj(wkt: string): string;
   getDatasetCRS(dataset: MapshaperDataset): unknown;
   isLatLngCRS(crs: unknown): boolean;
   crsAreEqual(source: unknown, destination: unknown): boolean;
@@ -569,11 +512,20 @@ const WGS84_PROJ4 = '+proj=longlat +datum=WGS84 +no_defs';
 const EARTH_SEMI_MAJOR_AXIS_TOLERANCE = 0.01;
 const EARTH_MAX_FLATTENING = 0.01;
 const PROJECTION_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const mixedProjectionRecipe = Symbol.for('@mapseekai/emap/mixed-projection/v1');
 
-/** Parse a CRS definition into Mapshaper's runtime projection representation. */
 export function parseMapshaperCrs(crs: string): MapshaperRuntimeCrs {
   const projectionApi = mapshaper.internal as unknown as MapshaperProjectionInternals;
   return projectionApi.parseCrsString(crs) as MapshaperRuntimeCrs;
+}
+
+export function proj4FromWkt1(wkt: string): string | null {
+  const api = mapshaper.internal as unknown as MapshaperProjectionInternals;
+  try {
+    return api.wkt1ToProj(wkt) || null;
+  } catch {
+    return null;
+  }
 }
 
 export function createGeographicCoordinateTransformer(
@@ -582,7 +534,6 @@ export function createGeographicCoordinateTransformer(
   return createCoordinateTransformer(definition);
 }
 
-/** Transform source-CRS coordinates to and from geographic WGS84. */
 export function createWgs84CoordinateTransformer(
   definition: string,
 ): GeographicCoordinateTransformer {
@@ -724,11 +675,66 @@ function createStandaloneArcCollection(arcsToAppend: AppendedArc[]): ArcCollecti
   return arcs;
 }
 
-/**
- * Restore simplification values after mapshaper divides known source arcs.
- * The returned source-to-destination map proves arc lineage; coordinate checks
- * only align vertices inside that lineage and never establish arc identity.
- */
+export function snapshotDatasetForExport(
+  source: MapshaperDataset,
+  adapter: MapshaperAdapter,
+  passthroughDbf: boolean,
+  nativeFormat?: string,
+): MapshaperDataset {
+  const fresh = projectionForExport(source.info, adapter, nativeFormat);
+  return copyDatasetForExport(source, adapter, passthroughDbf, mapshaper.internal, fresh);
+}
+
+function projectionForExport(
+  info: MapshaperDataset['info'],
+  adapter: MapshaperAdapter,
+  nativeFormat?: string,
+): MapshaperRuntimeCrs | 'metadata' | undefined {
+  const crs = info?.crs;
+  if (
+    !crs ||
+    !('params' in crs) ||
+    !crs.params ||
+    !Object.values(crs).some((value) => typeof value === 'function')
+  )
+    return;
+  if (!('__mixed_crs' in crs)) {
+    const api = mproj as unknown as { internal: MprojInternals };
+    return parseMapshaperCrs(api.internal.get_normalized_proj_defn(crs));
+  }
+
+  const recipe: unknown = Reflect.get(crs, mixedProjectionRecipe);
+  if (
+    recipe &&
+    typeof recipe === 'object' &&
+    'clone' in recipe &&
+    typeof recipe.clone === 'function'
+  )
+    return recipe.clone() as MapshaperRuntimeCrs;
+  if (adapter.cloneProjectionForExport) return adapter.cloneProjectionForExport(crs);
+  if (canSerializeOpaqueProjection(adapter, nativeFormat)) return 'metadata';
+  // A saved label cannot record later addFrame() calls on an opaque projection.
+  throw new Error(
+    'This exporter needs the original mixed projection. Supply cloneProjectionForExport on the adapter to rebuild its frames.',
+  );
+}
+
+// These writers serialize existing coordinates and CRS metadata without calling a transform.
+const metadataOnlyWriters = new Set(['geojson', 'topojson', 'shapefile', 'dbf', 'dsv', 'json']);
+function canSerializeOpaqueProjection(adapter: MapshaperAdapter, format?: string): boolean {
+  const native = DefaultMapshaperAdapter.prototype;
+  if (format === 'msx')
+    return (
+      adapter.exportPackedDatasets === native.exportPackedDatasets &&
+      adapter.cleanArcReferences === native.cleanArcReferences
+    );
+  return (
+    format !== undefined &&
+    metadataOnlyWriters.has(format) &&
+    adapter.exportFileContent === native.exportFileContent
+  );
+}
+
 function restoreCutPointThresholds(
   arcs: ArcCollection,
   before: ArcVertexData,
@@ -752,7 +758,6 @@ function restoreCutPointThresholds(
       const destStart = after.ii[destArcId]!;
       const destLength = after.nn[destArcId]!;
       for (let offset = 0; offset < destLength; offset++) {
-        // Every divided piece after the first repeats the inserted boundary.
         if (destArcId > firstDestArcId && offset === 0) continue;
         const destVertexId = destStart + offset;
         if (
@@ -830,8 +835,6 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     newXx.set(xx);
     newYy.set(yy);
 
-    // Mirror appendArc: appended vertices carry Infinity thresholds (always
-    // retained) when the collection keeps simplification data.
     const flat = arcs.isFlat?.() ?? zz === null;
     let newZz: Float64Array | null = null;
     if (!flat) {
@@ -1148,8 +1151,6 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
   }
 
   getLayerBounds(layer: MapshaperLayer, arcs?: ArcCollection): MapshaperBBox {
-    // mapshaper returns null for empty layers; surface that via NaN-bounds
-    // rather than mid-pipeline `null` so callers don't have to branch.
     const bb = mapshaper.internal.getLayerBounds(layer, arcs);
     if (!bb) return { xmin: NaN, ymin: NaN, xmax: NaN, ymax: NaN };
     return { xmin: bb.xmin, ymin: bb.ymin, xmax: bb.xmax, ymax: bb.ymax };
@@ -1160,24 +1161,15 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     return { xmin: bb.xmin, ymin: bb.ymin, xmax: bb.xmax, ymax: bb.ymax };
   }
 
-  async exportDatasetsToPack(
+  exportDatasetsToPack(
     datasets: MapshaperDataset[],
     opts?: { compact?: boolean },
   ): Promise<PackedSession> {
-    const packed = await mapshaper.internal.exportDatasetsToPack(datasets, opts ?? {});
-    packLayerFields(packed, datasets);
-    return packed;
+    return exportDatasetSession(mapshaper.internal, datasets, opts);
   }
 
-  async restoreSessionData(packed: PackedSession): Promise<{ datasets: MapshaperDataset[] }> {
-    // mapshaper's `.d.ts` insists `datasets` is required on the input; our
-    // public `PackedSession` keeps it optional so callers can spread `emap`
-    // metadata onto a fresh object. Cast on the way down.
-    const restored = await mapshaper.internal.restoreSessionData(
-      packed as { [k: string]: unknown; datasets: unknown[] },
-    );
-    restoreLayerFields(packed, restored.datasets);
-    return restored;
+  restoreSessionData(packed: PackedSession): Promise<{ datasets: MapshaperDataset[] }> {
+    return restoreDatasetSession(mapshaper.internal, packed);
   }
 
   pack(obj: PackedSession): Uint8Array {
@@ -1192,9 +1184,6 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     datasets: MapshaperDataset[],
     opts?: { compact?: boolean },
   ): Promise<ExportedFile[]> {
-    // mapshaper's `.d.ts` requires the opts object; our public signature
-    // keeps it optional. Default to `{}` so the exported shape stays
-    // forgiving.
     return mapshaper.internal.exportPackedDatasets(datasets, opts ?? {});
   }
 
@@ -1206,7 +1195,20 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
   }
 
   copyDataset(dataset: MapshaperDataset): MapshaperDataset {
-    return mapshaper.internal.copyDataset(dataset);
+    // Native copyLayer calls table.clone(). External table providers may only expose readers.
+    const layers = dataset.layers.map((layer) => {
+      const table = layer.data;
+      if (!table || ('clone' in table && typeof table.clone === 'function')) return layer;
+      const rows = readDataTableRows(table, layer.shapes?.length ?? 0);
+      return { ...layer, data: new mapshaper.internal.DataTable(rows) };
+    });
+    const result = mapshaper.internal.copyDataset({ ...dataset, layers } as MapshaperDataset);
+    result.layers.forEach((layer, i) => {
+      const source = dataset.layers[i].data;
+      if (source && layer.data && !layer.fields) copyTableFieldOrder(source, layer.data);
+      bindLayerFields(layer);
+    });
+    return result;
   }
 
   async prepareReprojectDataset(
@@ -1233,33 +1235,18 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     let slice = 0,
       work = 0;
     const yieldSlice = async () => {
-      // Timer nesting adds a 4ms delay per slice in browsers. A posted task
-      // yields to input/rendering without adding seconds to large projections.
-      await new Promise<void>((resolve) => {
-        if (typeof MessageChannel === 'undefined') {
-          setTimeout(resolve, 0);
-          return;
-        }
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-          channel.port1.close();
-          channel.port2.close();
-          resolve();
-        };
-        channel.port2.postMessage(null);
-      });
+      await yieldToHost({ timerTurn: slice === 0 });
       assertCurrent();
       slice = performance.now();
     };
     await yieldSlice();
-    const result: MapshaperDataset = {
+    const result: MapshaperDataset<DataTableRow> = {
       ...dataset,
       info: { ...dataset.info, crs: destination },
       layers: [],
     };
-    // Clone records/shapes once, with the same record semantics as DataTable.clone.
     for (const layer of dataset.layers) {
-      const copy: MapshaperLayer = { ...layer, shapes: layer.shapes ? [] : null };
+      const copy: MapshaperLayer<DataTableRow> = { ...layer, shapes: layer.shapes ? [] : null };
       if (layer.fields) copy.fields = layer.fields.map((field) => ({ ...field }));
       if (layer.shapes) {
         for (const shape of layer.shapes) {
@@ -1287,12 +1274,26 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
         }
       }
       if (layer.data) {
-        const records: Record<string, unknown>[] = [];
-        for (const record of layer.data.getRecords!()) {
-          records.push(projectionApi.copyRecord(record));
+        const table: DataTable<DataTableRow> = layer.data;
+        const sourceRows = table.getRecords?.();
+        const records = new Array<DataTableRow>(
+          sourceRows?.length ?? table.size?.() ?? layer.shapes?.length ?? 0,
+        );
+        let hasMissing = false;
+        for (let id = 0; id < records.length; id++) {
+          const row = sourceRows ? sourceRows[id] : table.getRecordAt?.(id);
+          if (row != null) {
+            records[id] = projectionApi.copyRecord(row);
+          } else {
+            hasMissing = true;
+            if (!sourceRows || Object.hasOwn(sourceRows, id)) records[id] = row;
+          }
           if ((++work & 1023) === 0 && performance.now() - slice >= 8) await yieldSlice();
         }
-        copy.data = this.createDataTable(records);
+        copy.data = hasMissing
+          ? new mapshaper.internal.DataTable(records)
+          : this.createDataTable(records as Record<string, unknown>[]);
+        if (!copy.fields) copyTableFieldOrder(table, copy.data);
       }
       bindLayerFields(copy);
       result.layers.push(copy);
@@ -1329,7 +1330,8 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
       });
     }
     assertCurrent();
-    return result;
+    // The adapter exposes Mapshaper's legacy row view.
+    return result as MapshaperDataset;
   }
 
   runImport(cmd: string, inputFiles: RunnerInputFiles): Promise<MapshaperDataset> {
@@ -1337,24 +1339,12 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     if (commands.length > 0 && commands[0].name === 'i') {
       commands[0].options.input = inputFiles;
     }
-    return new Promise<MapshaperDataset>((resolve, reject) => {
-      mapshaper.internal.runParsedCommands(
-        commands,
-        new mapshaper.internal.Job(),
-        (err: any, job: any) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          const targets = job.catalog.getDefaultTargets();
-          if (targets.length === 0) {
-            reject(new Error('No layers found in dataset'));
-            return;
-          }
-          resolve(targets[0].dataset);
-        },
-      );
-    });
+    return runParsedCommands(
+      mapshaper.internal,
+      commands,
+      new mapshaper.internal.Job(),
+      'No layers found in dataset',
+    );
   }
 
   runOnDataset(
@@ -1370,55 +1360,27 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     dataset: MapshaperDataset,
     inputFiles?: RunnerInputFiles,
   ): Promise<MapshaperDataset> {
-    const job = new mapshaper.internal.Job();
-    job.catalog.addDataset(dataset);
-    return runWithLayerFields(
-      dataset,
-      commands,
-      (steps) => this._runParsedCommands(steps, dataset, inputFiles, job),
-      (records) => this.createDataTable(records),
-      () => job.catalog.getDefaultTargets().flatMap((target) => target.layers),
-      (working, steps) => this._runParsedCommands(steps, working, inputFiles),
+    return runDatasetCommands(mapshaper.internal, dataset, commands, inputFiles, (records) =>
+      this.createDataTable(records),
     );
   }
+}
 
-  private _runParsedCommands(
-    commands: ParsedCommand[],
-    dataset: MapshaperDataset,
-    inputFiles?: RunnerInputFiles,
-    existingJob?: InstanceType<typeof mapshaper.internal.Job>,
-  ): Promise<MapshaperDataset> {
-    return new Promise((resolve, reject) => {
-      const job = existingJob ?? new mapshaper.internal.Job();
-      if (!existingJob) job.catalog.addDataset(dataset);
-      if (inputFiles) {
-        // mapshaper resolves filename references in command args via
-        // `cli.readFile(name, null, opts.input)`, so the cache must be present
-        // on every command's options. Cheap to set on all of them.
-        for (const command of commands) {
-          if (command.options) command.options.input = inputFiles;
-        }
-      }
-      mapshaper.internal.runParsedCommands(commands as any[], job, (err: any, finished: any) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        const targets = finished.catalog.getDefaultTargets();
-        if (targets.length === 0) {
-          // mapshaper completed without producing a default target — the
-          // command was effectively a no-op (e.g. `-target NAME` alone).
-          // The previous behaviour silently resolved with the input
-          // dataset reference, which let no-op commands pollute history
-          // with empty `DatasetReplaceCommand`s. Surface as an error so
-          // `_runDatasetCommand` records `Err.mapshaper` instead.
-          reject(new Error('mapshaper command completed but produced no default target'));
-          return;
-        }
-        resolve(targets[0].dataset);
-      });
-    });
-  }
+export function trimMapshaperQuotes(value: string): string {
+  return mapshaper.utils.trimQuotes(value);
+}
+
+function allRowsPresent(rows: DataTableRow[]): rows is Record<string, unknown>[] {
+  return !rows.includes(null) && !rows.includes(undefined);
+}
+
+export function createTableFromRows(
+  adapter: MapshaperAdapter,
+  rows: DataTableRow[],
+): DataTable<DataTableRow> {
+  return allRowsPresent(rows)
+    ? adapter.createDataTable(rows)
+    : new mapshaper.internal.DataTable(rows);
 }
 
 let _default: MapshaperAdapter | null = null;
@@ -1441,7 +1403,6 @@ export function setDefaultMapshaperAdapter(adapter: MapshaperAdapter | null): vo
   _default = adapter;
 }
 
-/** Incremental upstream parser; the resulting data remains a native mapshaper dataset. */
 export function createStreamingGeoJSONParser(): {
   parseObject(value: unknown): void;
   done(): MapshaperDataset;
@@ -1457,7 +1418,6 @@ export function createStreamingGeoJSONParser(): {
   return new internal.GeoJSONParser({});
 }
 
-/** Restore transferred raw arc storage without a GeoJSON round trip. */
 export function restoreTransferredArcs(
   data: Pick<ArcVertexData, 'nn' | 'xx' | 'yy'>,
 ): ArcCollection {

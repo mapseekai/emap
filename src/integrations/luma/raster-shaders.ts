@@ -1,5 +1,3 @@
-/** Integer textures keep UInt8/UInt16 source values exact. Bilinear interpolation
- * excludes NoData taps and normalizes the remaining weights, matching Canvas. */
 const glslUniforms = `layout(std140) uniform rasterUniforms {
  vec4 rect; vec4 coords; vec4 size; vec4 low; vec4 high; vec4 bands; vec4 options; vec4 frame; vec4 camera; vec4 screenRect;
 } raster;`;

@@ -56,18 +56,17 @@
   --emap-current-card-foreground: var(--card-foreground, var(--emap-card-foreground));
   --emap-current-popover: var(--popover, var(--emap-surface-bg));
   --emap-current-popover-foreground: var(--popover-foreground, var(--emap-popover-foreground));
-  --emap-current-primary: var(--primary, var(--emap-accent));
+  --emap-current-primary: var(--primary, var(--emap-primary, var(--emap-accent)));
   --emap-current-primary-foreground: var(--primary-foreground, var(--emap-primary-foreground));
   --emap-current-muted-foreground: var(--muted-foreground, var(--emap-muted-foreground));
   --emap-current-selection-bg: var(--selection-bg, var(--emap-selection-bg));
   --emap-current-border: var(--border, var(--emap-surface-border));
   --emap-current-input: var(--input, var(--emap-input));
   --emap-current-ring: var(--ring, var(--emap-ring));
-  --emap-current-destructive: var(--destructive, var(--emap-danger));
+  --emap-current-destructive: var(--destructive, var(--emap-destructive, var(--emap-danger)));
   --emap-current-hover-bg: var(--emap-hover-bg, color-mix(in oklch, var(--accent, var(--emap-interactive-accent)), transparent 50%));
 }
 
-/* Navigation and basemap controls */
 .emap-ctrl-group,
 .emap-basemap-ctrl {
   display: flex;
@@ -81,6 +80,15 @@
 }
 
 .emap-ctrl-group { flex-direction: column; }
+.emap-edit-toolbar > .emap-ctrl-group {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.emap-edit-toolbar > .emap-ctrl-group:not(:last-child) > button:last-child {
+  box-shadow: inset 0 -1px 0 var(--emap-current-border);
+}
+.emap-ctrl-auto-complete > svg { width: 20px; height: 20px; }
 .emap-basemap-ctrl { flex-direction: row; }
 
 .emap-ctrl-group > button {
@@ -150,7 +158,6 @@
   height: 1em;
 }
 
-/* Status controls */
 .emap-status-ctrl {
   display: flex;
   align-items: center;
@@ -179,7 +186,6 @@
 
 .emap-status-epsg { margin-right: 0; }
 
-/* Scale control */
 .emap-scale-ctrl {
   box-sizing: border-box;
   padding: 4px 8px;
@@ -224,7 +230,6 @@
 
 .emap-scale-bar-text { display: none; }
 
-/* Scale control style variants */
 .emap-scale-ctrl-line .emap-scale-bar {
   height: 7px;
   border: none;
@@ -288,7 +293,6 @@
 
 .emap-scale-ctrl-minimal .emap-scale-bar { display: none; }
 
-/* Shared MapLibre basemap and layer panels */
 .emap-panel-control {
   position: relative;
   display: flex;
@@ -301,7 +305,6 @@
   font: var(--emap-font);
 }
 
-/* Panel triggers are square icon buttons (zoom, undo, redo style) */
 .emap-panel-trigger {
   box-sizing: border-box;
   display: flex;
@@ -408,14 +411,12 @@
 .emap-maplibre.maplibregl-map { overflow: hidden; }
 .emap-maplibre .maplibregl-canvas { position: absolute; top: 0; left: 0; }
 
-/* Vertex edit, draw, box select, and lasso controls */
 .emap-ctrl-edit,
 .emap-ctrl-draw { font-size: 14px; }
 
 .emap-box-select,
 .emap-lasso-select { z-index: 5; }
 
-/* Simplify control */
 .emap-ctrl-simplify-wrap { position: relative; overflow: visible; }
 .emap-ctrl-simplify { font-size: 16px; }
 
@@ -473,7 +474,6 @@
 .emap-simplify-apply:disabled { cursor: not-allowed; opacity: 0.5; }
 .emap-simplify-status { color: var(--emap-current-muted-foreground); font-size: 11px; }
 
-/* Right-click context menu */
 .emap-ctx-menu { position: fixed; z-index: 9999; min-width: 120px; padding-block: 4px; }
 .emap-ctx-menu-item { padding: 6px 16px; color: var(--emap-current-destructive); cursor: pointer; }
 .emap-ctx-menu-item:hover { background: var(--emap-current-hover-bg); }

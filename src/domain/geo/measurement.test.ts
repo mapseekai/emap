@@ -1,7 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import * as adapter from '../../integrations/mapshaper/adapter';
+import { describe, expect, it, vi } from 'vitest';
 import { calculateSphericalArea, formatMeasurement, MeasurementCalculator } from './measurement';
 
 describe('MeasurementCalculator', () => {
+  it('retries construction for the same CRS after a transient adapter failure', async () => {
+    const calculator = new MeasurementCalculator();
+    const build = vi.spyOn(adapter, 'createWgs84CoordinateTransformer');
+    try {
+      build.mockImplementationOnce(() => {
+        throw new Error('projection temporarily unavailable');
+      });
+      const read = () => calculator.getContext('EPSG:4326');
+      expect(await read()).toBeNull();
+      expect(await read()).not.toBeNull();
+      expect(await read()).not.toBeNull();
+      expect(build).toHaveBeenCalledTimes(2);
+    } finally {
+      build.mockRestore();
+    }
+  });
   it('measures one degree at the equator using the WGS84 ellipsoid', async () => {
     const context = await new MeasurementCalculator().getContext('EPSG:4326');
 

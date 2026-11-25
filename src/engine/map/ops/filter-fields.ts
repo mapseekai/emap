@@ -1,7 +1,3 @@
-// filterFields — retain only the listed attribute fields via mapshaper's
-// `-filter-fields`. Pass `invert: true` to drop the listed fields and
-// keep the rest.
-
 import { Err } from '../op-result';
 import type { FilterFieldsOptions } from '../types';
 import { defineLayerOp } from './_define';

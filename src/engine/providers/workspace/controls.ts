@@ -15,7 +15,6 @@ interface ControlEntry {
   element?: HTMLElement;
 }
 
-/** Controls are native child plugins; Cordis owns their effects and teardown. */
 export class ControlServiceImpl {
   readonly _controls: Control[] = [];
   private readonly entries = new Map<Control, ControlEntry>();
@@ -128,6 +127,27 @@ export class ControlServiceImpl {
       Reflect.apply(base.off, base, args);
       return context;
     }) as ControlContext['off'];
+    context.watchMapLibreServices = (listener) => {
+      let active = true;
+      let initialized = false;
+      let current: Parameters<typeof listener>[0];
+      const publish = (manager: typeof current) => {
+        if (!active || (initialized && current === manager)) return;
+        initialized = true;
+        current = manager;
+        listener(manager);
+      };
+      const watchMapLibre = (provider: Context) => {
+        publish(provider.mapLibre);
+        return () => publish(undefined);
+      };
+      const fiber = ctx.inject(['mapLibre'], watchMapLibre);
+      if (!initialized) publish(ctx.get('mapLibre'));
+      return () => {
+        active = false;
+        void fiber.dispose();
+      };
+    };
     return context;
   }
 }

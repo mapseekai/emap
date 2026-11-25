@@ -4,9 +4,6 @@ import { AffineTransform } from '../../../domain/geo/transform';
 import type { PathDrawRange, PathRangeData, Rect } from '../../../integrations/luma/types';
 import type { Point } from './geometry';
 
-/** No geometry writes: each range describes the SAME instances in the existing GPU buffer.
- * Neighbor positions are included for conservative caps/joins, even at a range boundary.
- */
 export function buildPathRanges(
   paths: readonly (readonly Point[])[],
   count: number,
@@ -24,7 +21,7 @@ export function buildPathRanges(
     for (let i = 0; i + 1 < path.length; i++) {
       const a = path[i],
         b = path[i + 1];
-      if (a[0] === b[0] && a[1] === b[1]) continue; // Already an invalid GPU instance, not a size filter.
+      if (a[0] === b[0] && a[1] === b[1]) continue;
       const block = Math.floor((first + i) / blockSize),
         k = block * 4;
       segments[block]++;
@@ -90,7 +87,6 @@ export class PathRangeIndex {
   ): PathRangeSelection {
     return this.selectBounds(groundBounds(view, width, height, padding));
   }
-  /** A paint scope computes this viewport once for all its immutable meshes. */
   selectBounds(bounds: Rect): PathRangeSelection {
     const last = this.previousBounds;
     if (
@@ -104,7 +100,6 @@ export class PathRangeIndex {
       return this.selected;
     this.previousBounds = [...bounds];
     const [x0, y0, x1, y1] = bounds;
-    // All visible: retain a single draw and avoid traversing all source ranges.
     if (
       x0 <= this.extent[0] &&
       y0 <= this.extent[1] &&
@@ -129,9 +124,6 @@ export class PathRangeIndex {
         previous.count = end - previous.firstInstance;
       else ranges.push({ firstInstance, count: end - firstInstance });
     }
-    // Keep the largest offscreen gaps instead of abandoning all culling when a
-    // selection is fragmented. Merging introduces only conservative false positives,
-    // keeps instance order and caps submission overhead at eight draws per mesh.
     if (ranges.length > 8) {
       const cuts = new Set(
         ranges

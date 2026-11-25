@@ -37,7 +37,6 @@ function currentExample(root: Document): ExampleDefinition | undefined {
   }
 }
 
-/** Keeps the running map in one viewport while preserving its controls and listeners. */
 export function installExamplePresentation(root: Document = document): (() => void) | undefined {
   if (installations.has(root)) return installations.get(root);
   const example = currentExample(root);
@@ -212,7 +211,6 @@ export function installExamplePresentation(root: Document = document): (() => vo
     const syncStatus = () => {
       const message = runtimeStatus.textContent?.trim() ?? '';
       const state = runtimeStatus.dataset.state;
-      // Older examples report plain text; native examples already expose a state.
       runtimeStatus.dataset.exampleFeedback =
         state === 'error' || state === 'loading' || state === 'rendering'
           ? state

@@ -22,10 +22,13 @@ import type { GeometryResult } from '../../engine/rendering/luma/geometry-packet
 type RecycledInput = Pick<GeometryPacket, 'coordinates' | 'offsets' | 'features'> & {
   index: number;
 };
+interface GeometryWorkerResponse {
+  cache: GeometryWorker['triangulation'];
+  result?: GeometryResult;
+  results?: GeometryBatchItem[];
+  recycled?: RecycledInput[];
+}
 
-/** One lazy Worker per map, at most one bounded transferable batch in flight.
- * Cancellation terminates computation, rather than leaving a stale triangulation queued.
- */
 export class GeometryWorker {
   private readonly owner: SessionOwner;
   private pending: TaskHandle<unknown> | null = null;
@@ -70,7 +73,7 @@ export class GeometryWorker {
       const handle = session.enqueue('geometry', {
         budget: { inputBytes: packetByteLength(payload), scratchBytes: 0, outputBytes: 4096 },
         prepare: () => ({ payload }),
-      });
+      }) as TaskHandle<Pick<GeometryWorkerResponse, 'cache'>>;
       void taskValue(handle, (response) => {
         if (this.owner.owns(session)) Object.assign(this.triangulation, response.cache);
       })
@@ -92,7 +95,6 @@ export class GeometryWorker {
   }
   async build(packet: GeometryPacket, signal: AbortSignal): Promise<GeometryResult> {
     const response = await this.send({ packet }, signal);
-    // A reply may arrive before the awaiting continuation runs.
     signal.throwIfAborted();
     if (this.disposed) throw new DOMException('Geometry Worker disposed', 'AbortError');
     return response.result!;
@@ -100,7 +102,6 @@ export class GeometryWorker {
   async buildBatch(packets: GeometryPacket[], signal: AbortSignal): Promise<GeometryBatchItem[]> {
     validateGeometryBatch(packets);
     const response = await this.send({ packets }, signal);
-    // A reply may arrive before the awaiting continuation runs.
     signal.throwIfAborted();
     if (this.disposed) throw new DOMException('Geometry Worker disposed', 'AbortError');
     return response.results!;
@@ -145,7 +146,7 @@ export class GeometryWorker {
         priority: 'interactive',
         executionTimeoutMs: 120_000,
         prepare: () => ({ payload: message, transfer: collectTransferables(packets) }),
-      });
+      }) as TaskHandle<GeometryWorkerResponse>;
       this.pending = handle;
       this.stats.workers = 1;
       this.stats.messages++;
@@ -193,7 +194,6 @@ export class GeometryWorker {
             throw new Error('Invalid geometry Worker response');
           seen.add(input.index);
         }
-        // Validate the complete reply before restoring any borrowed input ownership.
         for (const input of recycled) {
           const packet = packets[input.index];
           packet.coordinates = input.coordinates;
@@ -208,7 +208,6 @@ export class GeometryWorker {
         return response;
       });
     } catch (error) {
-      // A terminated Session cannot be rebound; the next build gets a fresh generation.
       if (session && this.owner.owns(session))
         await this.owner.close().catch(reportWorkerCleanupFailure);
       this.stats.workers = 0;

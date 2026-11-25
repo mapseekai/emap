@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { FeatureAppendCommand } from './feature-append';
 import type { TopologySource } from '../../source/source';
 
-// Same minimal stub style as feature-create.test.ts: markSourceChanged only
-// touches optional methods (markDisplayArcsDirty?. / getDataset?.()).
 function makeSource(): TopologySource {
   return { fire: vi.fn() } as unknown as TopologySource;
 }
@@ -28,7 +26,7 @@ describe('FeatureAppendCommand', () => {
 
     cmd.do();
     expect(layer.shapes).toHaveLength(2);
-    expect(layer.shapes[1]).toBe(appendedShape); // same reference
+    expect(layer.shapes[1]).toBe(appendedShape);
     expect(records).toEqual([{ name: 'host' }, {}]);
 
     cmd.undo();
@@ -46,7 +44,7 @@ describe('FeatureAppendCommand', () => {
       layer: layer as any,
       source: makeSource(),
       appendedShape: [[3]],
-      appendedRecord: null, // layer without data table
+      appendedRecord: null,
     });
     cmd.do();
     cmd.undo();

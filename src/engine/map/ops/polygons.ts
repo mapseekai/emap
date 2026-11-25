@@ -1,8 +1,3 @@
-// polygonsLayer — convert a polyline target into a polygon layer via
-// mapshaper's `-polygons`. Inverse of {@link linesLayer}. Default path
-// snaps gaps and reconstructs faces; `fromRings` skips that step when
-// the input is known to be a layer of closed paths.
-
 import type { PolygonsOptions } from '../types';
 import { defineLayerOp } from './_define';
 

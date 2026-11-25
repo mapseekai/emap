@@ -23,7 +23,6 @@ function makeSource(dataset: MapshaperDataset): TopologySource {
     markDisplayArcsDirty: () => {},
     fire: () => {},
   };
-  // The command only consumes this tested TopologySource surface.
   return source as unknown as TopologySource;
 }
 
@@ -32,7 +31,6 @@ function makeLayer(records: Record<string, unknown>[]): MapshaperLayer {
     shapes: [[[0]], [[1]]],
     data: { getRecords: () => records },
   };
-  // The command only reads shapes and data.getRecords from this test double.
   return layer as unknown as MapshaperLayer;
 }
 

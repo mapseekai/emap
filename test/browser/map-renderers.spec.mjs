@@ -134,7 +134,6 @@ for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: formal E
   await page.evaluate(()=>formalMap.setFilter('poi',null));
   await page.evaluate(()=>formalMap.setLayerVisibility('area','none'));await page.evaluate(()=>flushFormal());
   expect((await page.evaluate(()=>mapPixel(2,-2)))[3]).toBe(0);
-  // Drive the real formal edit/history APIs, then the actual vertex-edit pointer handler.
   await page.evaluate(async()=>{
     const map=formalMap,feature=map.queryFeatures(map.getTransform().project(0,0))[0];
     if(!feature)throw new Error('Point picking failed');
@@ -146,15 +145,13 @@ for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: formal E
   await page.evaluate(async()=>{if(!formalMap.undo())throw new Error('Undo failed');await flushFormal();});
   expect((await page.evaluate(()=>mapPixel(0,0)))[0]).toBeGreaterThan(180);
   await page.evaluate(async()=>{if(!formalMap.redo())throw new Error('Redo failed');formalMap.undo();await flushFormal();formalMap.vertexEdit.enable();});
-  // The formal VertexEditHandler edits topological line/polygon nodes; points use
-  // editSession.translateSelected (exercised above), not the path-vertex handler.
   const node=await page.evaluate(()=>{
     const d=formalMap.getSource('road').getArcs().getVertexData();
     return {pixel:formalMap.getTransform().project(d.xx[1],d.yy[1]),before:[...d.xx,...d.yy]};
   });
   await page.mouse.move(...node.pixel);await page.mouse.down();await page.mouse.move(node.pixel[0]+24,node.pixel[1]+32,{steps:5});
   const live=await page.evaluate(async()=>{const d=formalMap.getSource('road').getArcs().getVertexData();return mapPixel(d.xx[1],d.yy[1]);});
-  expect(live[1]).toBeGreaterThan(140); // Main geometry, not only the Canvas edit preview, follows a live drag.
+  expect(live[1]).toBeGreaterThan(140);
   await page.mouse.up();
   await expect.poll(()=>page.evaluate(()=>{const d=formalMap.getSource('road').getArcs().getVertexData();return [...d.xx,...d.yy];})).not.toEqual(node.before);
   await page.evaluate(()=>{formalMap.vertexEdit.disable();formalMap.undo();});await page.evaluate(()=>flushFormal());
@@ -338,8 +335,6 @@ for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: formal G
 });
 test('published ESM default backend and sibling MSDF resources work without experimental imports',async({page})=>{
   const root=resolve('dist'),errors=[];page.on('pageerror',e=>errors.push(e.stack??e.message));
-  // Published ESM intentionally keeps Cordis as an npm dependency. Resolve just
-  // that dependency via import map, keeping emap chunks/worker URLs untouched.
   const dependency=await build({stdin:{contents:'export * from "cordis";',resolveDir:resolve('.')},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
   await page.route('**/__emap_deps/cordis.mjs',route=>route.fulfill({body:Buffer.from(dependency.outputFiles[0].contents),contentType:'text/javascript'}));
   await page.route('**/__emap_esm_test/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><script type="importmap">{"imports":{"cordis":"/__emap_deps/cordis.mjs"}}</script></head><body></body></html>'}));
@@ -361,7 +356,6 @@ test('published ESM default backend and sibling MSDF resources work without expe
   expect(await page.evaluate(()=>esmMap.getRenderer())).toBe('webgl2');
   await expect.poll(()=>page.evaluate(async()=>{esmMap.render();await esmMap.ctx.render._labels?.settled();esmMap.render();return esmMap.ctx.render._labels?.stats.placed??0;})).toBe(1);
   expect(page.workers().some(w=>w.url().includes('/__emap_dist/emap-msdf-worker.js'))).toBe(true);
-  // Published relative geometry Worker must work without experimental source imports.
   await page.evaluate(async()=>{
     const emap=await import('/__emap_dist/emap.mjs'),source=new emap.TopologySource('esm-lines');
     await source.setData({filename:'line.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:Array.from({length:100100},(_,i)=>[i/100100-.5,.2+Math.sin(i/5000)*.1])}}]}))});
@@ -374,8 +368,6 @@ test('published ESM default backend and sibling MSDF resources work without expe
 
 
 async function composedPointPixel(page, point = [0, 0]) {
-  // Read the compositor, not a new GPU frame. Calling map.render() here would
-  // hide a broken snapshot/navigation path, especially on WebGPU.
   const image = await page.screenshot({ clip: { x: 0, y: 0, width: 800, height: 600 } });
   return page.evaluate(async ({ data, point }) => {
     const image = new Image(); image.src = 'data:image/png;base64,' + data; await image.decode();
@@ -395,8 +387,6 @@ for (const renderer of ['webgl2','webgpu']) {
     const errors=[];page.on('pageerror',e=>errors.push(e.stack??e.message));
     await runtime(page);await create(page,renderer);await settleRequests(page);
     await page.evaluate(()=>{
-      // Exercise the fast-device branch deterministically, just as the slow-device
-      // test below fixes its timing input. GPU submissions and pixels remain real.
       const r=formalMap.ctx.render;
       Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
       Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:0});
@@ -413,7 +403,6 @@ for (const renderer of ['webgl2','webgpu']) {
     await page.mouse.up();await expect.poll(()=>page.evaluate(()=>formalMap.ctx.render._scheduler.fastActive)).toBe(false);await settleRequests(page);
     expect(await page.evaluate(()=>formalMap.ctx.render._painter.stats.presentation.complete)).toBeGreaterThan(before.presentation.complete);
     expect(await page.evaluate(()=>formalMap.ctx.render._canvas.style.transform)).toBe('');
-    // Wheel zoom uses the same policy, with a delayed interaction end.
     const wheel=await page.evaluate(()=>({...formalMap.ctx.render._painter.stats}));
     await page.mouse.move(500,300);
     for(let i=0;i<5;i++){await page.mouse.wheel(0,-30);await page.waitForTimeout(25);}
@@ -440,7 +429,6 @@ for (const renderer of ['webgl2','webgpu']) {
     await settleRequests(page);
     await page.evaluate(() => {
       const r = formalMap.ctx.render;
-      // Even a slow initial upload is not the cost of redrawing this four-arc polygon.
       r._scheduler.recordFrame(40, r._captureRenderSnapshot());
       Object.defineProperty(r._painter, 'navigationFrameMs', { configurable: true, value: 0 });
       r.beginNavigation(); r.deps.view._viewport.transform.scale(.3,400,300); r.updateNavigation();
@@ -464,12 +452,10 @@ for (const renderer of ['webgl2','webgpu']) {
     for (const refresh of [false, true]) {
       const fresh=await page.evaluate(()=>({...formalMap.ctx.render._painter.stats,point:formalMap.getTransform().project(0,0),transform:formalMap.ctx.render._canvas.style.transform}));
       if (refresh) {
-        // Reproduce the 80 ms navigation refresh racing with a new pan in one frame.
         await page.evaluate(()=>{const r=formalMap.ctx.render;r._scheduleRender('redraw');formalMap.ctx.view._viewport.pan(20,5);r.updateNavigation();});
       } else await page.mouse.move(740,555,{steps:4});
       await settleRequests(page);
       const moved=await page.evaluate(()=>({...formalMap.ctx.render._painter.stats,point:formalMap.getTransform().project(0,0),transform:formalMap.ctx.render._canvas.style.transform}));
-      // A queued complete refresh can consume navigation before either fast path.
       expect(moved.presentation.replays>fresh.presentation.replays || moved.presentation.complete>fresh.presentation.complete || (moved.transform!=='' && moved.transform!==fresh.transform)).toBe(true);
       expect(moved.point[0]-fresh.point[0]).toBeCloseTo(20,0);
       expect(moved.point[1]-fresh.point[1]).toBeCloseTo(5,0);
@@ -492,7 +478,6 @@ for (const renderer of ['webgl2','webgpu']) {
 for(const renderer of ['webgl2','webgpu'])test(`${renderer}: consecutive gestures before settle retain the painted camera reference`,async({page})=>{
   await runtime(page);await create(page,renderer);await settleRequests(page);
   await page.evaluate(()=>{
-    // Exercise consecutive native replays independently of the small fixture's redraw policy.
     const r=formalMap.ctx.render;
     Object.defineProperty(r._painter,'prefersFastNavigation',{configurable:true,value:()=>true});
     Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
@@ -503,7 +488,6 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: consecutive gesture
     const r=formalMap.ctx.render;r.beginNavigation();formalMap.ctx.view._viewport.pan(40,0);r.updateNavigation();
   });await settleRequests(page);
   await page.evaluate(()=>{
-    // Intentionally end and begin in one task, before the queued settle RAF.
     const r=formalMap.ctx.render;r.endNavigation();r.beginNavigation();formalMap.ctx.view._viewport.pan(20,0);r.updateNavigation();
   });await settleRequests(page);
   expect(await page.evaluate(()=>formalMap.ctx.render._painter.stats.presentation.replays)).toBeGreaterThanOrEqual(before.presentation.replays+2);
@@ -520,7 +504,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: slow GPU navigat
   await runtime(page); await create(page, renderer); await settleRequests(page);
   await page.evaluate(() => formalMap.setLayerSymbol('poi', {
     images: {marker: {url: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#ee2222"/></svg>'), size: [20, 20]}},
-    // Keep the marker-center sample clear of the fixed-above-point label.
     layout: {'icon-image': 'marker', 'text-field': ['get', 'name'], 'text-offset': [0, 0]},
   }));
   await expect.poll(() => page.evaluate(async () => { await flushFormal(); return formalMap.ctx.render._icons?.stats.images; })).toBe(1);
@@ -528,9 +511,7 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: slow GPU navigat
   await settleRequests(page);
   const before = await page.evaluate(async () => {
     const r = formalMap.ctx.render;
-    // Deterministic slow-device policy boundary; real GPU pixels and frame submissions below.
     Object.defineProperty(r._scheduler, 'lastFrameMs', {configurable: true, value: 50});
-    // The first live step measures the warm scene; the next must use the snapshot.
     r.beginNavigation(); formalMap.ctx.view._viewport.pan(5, 0); r.updateNavigation();
     await new Promise(requestAnimationFrame);
     const stats = {...r._painter.stats};
@@ -540,9 +521,7 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: slow GPU navigat
   await expect.poll(() => page.evaluate(() => formalMap.ctx.render._canvas.style.transform)).not.toBe('');
   expect(await page.evaluate(() => formalMap.ctx.render._painter.stats.frames)).toBe(before.frames);
   expect((await composedPointPixel(page))[0]).toBeGreaterThan(180);
-  // Background geometry becoming ready must not resubmit a dense frame mid-gesture.
   await page.evaluate(() => formalMap.ctx.render._painter.chunks.options.invalidate());
-  // No 80 ms geometry refresh should turn a bitmap-only gesture back into a dense redraw.
   await page.evaluate(async () => { const start = performance.now(); while (performance.now() - start < 200) await new Promise(requestAnimationFrame); });
   expect(await page.evaluate(() => formalMap.ctx.render._painter.stats.frames)).toBe(before.frames);
   for (const owner of ['_icons', '_labels']) {
@@ -550,7 +529,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: slow GPU navigat
     await settleRequests(page);
     expect(await page.evaluate(() => formalMap.ctx.render._painter.stats.frames), owner).toBe(before.frames);
   }
-  // Untagged invalidations (including device recovery) still redraw immediately.
   await page.evaluate(() => formalMap.ctx.render._painter.options.invalidate());
   await settleRequests(page);
   expect(await page.evaluate(() => formalMap.ctx.render._painter.stats.frames)).toBeGreaterThan(before.frames);
@@ -577,7 +555,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: slow GPU navigat
   const settledUploads = await page.evaluate(() => formalMap.ctx.render._painter.stats.uploads);
   const settledFrames = await page.evaluate(() => {
     const painter = formalMap.ctx.render._painter;
-    // Replace a real GPU mesh so the idle prepared callback has new content to present.
     painter.cache.clear({sourceId: 'road'});
     painter.chunks.options.invalidate();
     return painter.stats.frames;
@@ -620,16 +597,13 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: came
   await runtime(page); await create(page,renderer); await settleRequests(page);
   const scale=await page.evaluate(() => {
     const map=formalMap,r=map.ctx.render;
-    // Keep navigation over budget after the first GPU camera frame as well.
     Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:100});
     const scale=Math.abs(map.getTransform().mx);
-    // Keep the animation active until a real navigation frame is observed.
     map.easeTo({scale:scale*1.5,duration:10_000});
     return scale;
   });
   await page.waitForFunction(()=>{const r=formalMap.ctx.render;return r._navSnapshotTransform!==null && r._scheduler.fastActive;});
   await page.evaluate(async (scale) => {
-    // Supersede the first animation, then invalidate the resident presentation.
     formalMap.easeTo({scale:scale*2,duration:180});
     formalMap.setPaintProperty('poi','circle-color','#22dd44');
     await new Promise(resolve=>formalMap.once('moveend',resolve));
@@ -639,7 +613,6 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: came
   expect(await page.evaluate(()=>formalMap.ctx.render._canvas.style.transform)).toBe('');
   expect(await page.evaluate(()=>Math.abs(formalMap.getTransform().mx))).toBeCloseTo(scale*2,8);
   const pixel=await page.evaluate(()=>mapPixel(0,0));expect(pixel[1]).toBeGreaterThan(180);expect(pixel[0]).toBeLessThan(90);
-  // A synchronous jump also ends navigation and renders its final camera.
   await page.evaluate(scale=>formalMap.jumpTo({scale}),scale); await settleRequests(page);
   expect(await page.evaluate(()=>formalMap.ctx.render._navSnapshotTransform)).toBeNull();
   expect(await page.evaluate(()=>renderErrors)).toEqual([]);
@@ -660,8 +633,6 @@ for (const backend of ['webgl2', 'webgpu']) test(`${backend}: device recovery re
     window.recoverySymbol={images:{marker:{url,size:[32,32]}},layout:{'icon-image':'marker','text-field':['get','name'],'text-size':18,'text-offset':[0,1.2]},paint:{'text-color':'#dd1177'}};
     formalMap.setLayerSymbol('poi',{...recoverySymbol,layout:{'icon-image':'marker'}});
   });
-  // Fix the icon's avoidance radius before starting a font layout. Superseding
-  // that layout during setup legitimately aborts its Worker font request.
   await expect.poll(()=>page.evaluate(async()=>{
     await flushFormal();return formalMap.ctx.render._icons?.stats.images;
   })).toBe(1);

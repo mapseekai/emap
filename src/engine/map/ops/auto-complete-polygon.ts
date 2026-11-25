@@ -13,6 +13,7 @@ import { Err, type OpResult } from '../op-result';
 import type { AutoCompletePolygonOptions, AutoCompletePolygonResult } from '../types';
 import { getLayerId } from '../../../domain/source/layer-utils';
 import type { OpContext } from './_context';
+import { runFirstPreparedEditCommand } from './_runner';
 import { SplitFeaturesCommand } from '../../../domain/edit/commands/split-features';
 import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset, translateShapeFromMini } from './_mini-translate';
@@ -24,9 +25,6 @@ import {
   type Coordinate,
 } from './geometry-2d';
 
-/** Append faces enclosed by a sketch and existing boundaries, without overlapping existing faces.
- * The first polygon layer that completes a face receives the new features; no selection is required.
- */
 export async function autoCompletePolygon(
   ctx: OpContext,
   options: AutoCompletePolygonOptions,
@@ -52,149 +50,132 @@ export async function autoCompletePolygon(
   )
     return Err.validation('line', 'line self-intersects');
   const adapter = getDefaultMapshaperAdapter();
-  for (const [sourceId, source] of ctx.host._sources) {
-    const dataset = source.getDataset();
-    if (!dataset?.arcs || !dataset.layers.some((layer) => layer.geometry_type === 'polygon'))
-      continue;
-    const result = await ctx.runPreparedEditCommand<AutoCompletePolygonResult>(
-      sourceId,
-      'Auto-complete polygon',
-      (original, mutableSource) => {
-        const { candidates, region } = collectCandidates(original, line);
-        if (candidates.size === 0)
-          return Err.validation('line', 'line and existing boundaries do not enclose a new face');
-        // A chain of boundaries can close a face beyond the local envelope.
-        // Retry with all paths when the local mosaic cannot complete a face.
-        for (let attempt = 0; attempt < 2; attempt++) {
-          if (attempt === 1) {
-            for (let i = 0; i < original.layers.length; i++) {
-              const layer = original.layers[i]!;
-              if (!isPathLayer(layer) || !layer.shapes) continue;
-              candidates.set(i, new Set(layer.shapes.flatMap((shape, id) => (shape ? [id] : []))));
-            }
-          }
-          const mini = buildMiniDataset({ dataset: original, candidates, adapter });
-          materializeRetainedMiniArcs(mini);
-          const working = mini.dataset;
-          const arcs = working.arcs!;
-          const sketchId = adapter.appendArc(arcs, line);
-          const sketchLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[sketchId]]] };
-          working.layers.push(sketchLayer);
-          // Cut only the local scratch geometry; sentinels retain arc provenance
-          // so shared boundaries can be spliced back into all live referencers.
-          adapter.addIntersectionCuts(working, { no_snap: true, rebuild_topology: true });
-          mini.arcs = working.arcs!;
-          const sketchIds = new Set(
-            (sketchLayer.shapes![0] as PathShape).flat().map(unsignedArcId),
-          );
-          working.layers.pop();
-          for (let layerIndex = 0; layerIndex < original.layers.length; layerIndex++) {
-            const layer = working.layers[layerIndex]!;
-            if (!isPathLayer(layer) || layer.geometry_type !== 'polygon' || !layer.shapes) continue;
-            const shapes = layer.shapes.filter((shape): shape is PathShape => !!shape?.length);
-            if (shapes.length === 0) continue;
-            const boundaryIds = new Set(shapes.flat(2).map(unsignedArcId));
-            const tiles = adapter
-              .buildPolygonMosaic(arcs, new Set([...boundaryIds, ...sketchIds]))
-              .filter((tile) => {
-                const ids = tile.flat().map(unsignedArcId);
-                if (
-                  !ids.some((id) => sketchIds.has(id) && !boundaryIds.has(id)) ||
-                  !ids.some((id) => boundaryIds.has(id))
-                )
-                  return false;
-                const anchor = adapter.getShapeAnchor(tile, arcs);
-                return (
-                  anchor !== null &&
-                  adapter.getShapeArea(tile, arcs) > 0 &&
-                  !shapes.some((shape) =>
-                    adapter.testPointInPolygon(anchor[0], anchor[1], shape, arcs),
-                  )
-                );
-              });
-            const partial =
-              (candidates.get(layerIndex)?.size ?? 0) < original.layers[layerIndex]!.shapes!.length;
-            if (!tiles.length) {
-              // Resolve earlier layers completely before considering later ones.
-              if (attempt === 0 && partial) break;
-              continue;
-            }
-            if (attempt === 0 && partial) {
-              const bounds = arcs.getVertexData!().bb;
-              const outside =
-                !bounds ||
-                tiles.some((tile) =>
-                  tile.some((part) =>
-                    part.some((ref) => {
-                      const offset = unsignedArcId(ref) * 4;
-                      return (
-                        bounds[offset]! < region.minX ||
-                        bounds[offset + 1]! < region.minY ||
-                        bounds[offset + 2]! > region.maxX ||
-                        bounds[offset + 3]! > region.maxY
-                      );
-                    }),
-                  ),
-                );
-              if (
-                outside ||
-                hasUnenclosedSketch(arcs, sketchIds, boundaryIds, tiles, shapes, adapter)
-              )
-                break;
-            }
-            const translation = translateMiniDataset({
-              mini,
-              liveDataset: original,
-              liveArcCount: original.arcs!.size(),
-              liveLayers: original.layers,
-              extraShapes: tiles,
-            });
-            if (!translation)
-              return Err.validation('geometry', 'auto-complete result translation failed');
-            const liveLayer = original.layers[layerIndex]!;
-            const firstId = liveLayer.shapes!.length;
-            const selection = ctx.host._selection;
-            return {
-              affectedSourceIds: [sourceId],
-              value: {
-                createdCount: tiles.length,
-                features: tiles.map((_, index) => ({
-                  source: sourceId,
-                  layer: getLayerId(liveLayer, layerIndex),
-                  id: firstId + index,
-                })),
-              },
-              command: new SplitFeaturesCommand({
-                source: mutableSource,
-                shapePatches: translation.shapePatches,
-                originalArcCount: original.arcs!.size(),
-                appendedArcs: translation.appendedArcs,
-                layer: liveLayer,
-                originalFeatureCount: firstId,
-                appendedShapes: tiles.map((tile) => translateShapeFromMini(translation, tile)),
-                appendedRecords: tiles.map(() => ({})),
-                selection,
-                beforeSelection: selection.snapshot(),
-                afterSelection: selection.getAll(),
-                publishSelection: (diff) => ctx.host._fireSelectionChange(diff),
-                label: 'Auto-complete polygon',
-                adapter,
-              }),
-            };
+  return runFirstPreparedEditCommand<AutoCompletePolygonResult>(
+    ctx,
+    'Auto-complete polygon',
+    (sourceId, original, mutableSource) => {
+      if (!original.arcs || !original.layers.some((layer) => layer.geometry_type === 'polygon'))
+        return null;
+      const { candidates, region } = collectCandidates(original, line);
+      if (candidates.size === 0) return null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt === 1) {
+          for (let i = 0; i < original.layers.length; i++) {
+            const layer = original.layers[i]!;
+            if (!isPathLayer(layer) || !layer.shapes) continue;
+            candidates.set(i, new Set(layer.shapes.flatMap((shape, id) => (shape ? [id] : []))));
           }
         }
-        return Err.validation('line', 'line and existing boundaries do not enclose a new face');
-      },
-    );
-    if (result.ok || result.error.kind !== 'validation') return result;
-  }
-  return Err.validation('line', 'line and existing boundaries do not enclose a new face');
+        const mini = buildMiniDataset({ dataset: original, candidates, adapter });
+        materializeRetainedMiniArcs(mini);
+        const working = mini.dataset;
+        const arcs = working.arcs!;
+        const sketchId = adapter.appendArc(arcs, line);
+        const sketchLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[sketchId]]] };
+        working.layers.push(sketchLayer);
+        adapter.addIntersectionCuts(working, { no_snap: true, rebuild_topology: true });
+        mini.arcs = working.arcs!;
+        const sketchIds = new Set((sketchLayer.shapes![0] as PathShape).flat().map(unsignedArcId));
+        working.layers.pop();
+        for (let layerIndex = 0; layerIndex < original.layers.length; layerIndex++) {
+          const layer = working.layers[layerIndex]!;
+          if (!isPathLayer(layer) || layer.geometry_type !== 'polygon' || !layer.shapes) continue;
+          const shapes = layer.shapes.filter((shape): shape is PathShape => !!shape?.length);
+          if (shapes.length === 0) continue;
+          const boundaryIds = new Set(shapes.flat(2).map(unsignedArcId));
+          const tiles = adapter
+            .buildPolygonMosaic(arcs, new Set([...boundaryIds, ...sketchIds]))
+            .filter((tile) => {
+              const ids = tile.flat().map(unsignedArcId);
+              if (
+                !ids.some((id) => sketchIds.has(id) && !boundaryIds.has(id)) ||
+                !ids.some((id) => boundaryIds.has(id))
+              )
+                return false;
+              const anchor = adapter.getShapeAnchor(tile, arcs);
+              return (
+                anchor !== null &&
+                adapter.getShapeArea(tile, arcs) > 0 &&
+                !shapes.some((shape) =>
+                  adapter.testPointInPolygon(anchor[0], anchor[1], shape, arcs),
+                )
+              );
+            });
+          const partial =
+            (candidates.get(layerIndex)?.size ?? 0) < original.layers[layerIndex]!.shapes!.length;
+          if (!tiles.length) {
+            if (attempt === 0 && partial) break;
+            continue;
+          }
+          if (attempt === 0 && partial) {
+            const bounds = arcs.getVertexData!().bb;
+            const outside =
+              !bounds ||
+              tiles.some((tile) =>
+                tile.some((part) =>
+                  part.some((ref) => {
+                    const offset = unsignedArcId(ref) * 4;
+                    return (
+                      bounds[offset]! < region.minX ||
+                      bounds[offset + 1]! < region.minY ||
+                      bounds[offset + 2]! > region.maxX ||
+                      bounds[offset + 3]! > region.maxY
+                    );
+                  }),
+                ),
+              );
+            if (
+              outside ||
+              hasUnenclosedSketch(arcs, sketchIds, boundaryIds, tiles, shapes, adapter)
+            )
+              break;
+          }
+          const translation = translateMiniDataset({
+            mini,
+            liveDataset: original,
+            liveArcCount: original.arcs!.size(),
+            liveLayers: original.layers,
+            extraShapes: tiles,
+          });
+          if (!translation) return null;
+          const liveLayer = original.layers[layerIndex]!;
+          const firstId = liveLayer.shapes!.length;
+          const selection = ctx.host._selection;
+          return {
+            affectedSourceIds: [sourceId],
+            value: {
+              createdCount: tiles.length,
+              features: tiles.map((_, index) => ({
+                source: sourceId,
+                layer: getLayerId(liveLayer, layerIndex),
+                id: firstId + index,
+              })),
+            },
+            command: new SplitFeaturesCommand({
+              source: mutableSource,
+              shapePatches: translation.shapePatches,
+              originalArcCount: original.arcs!.size(),
+              appendedArcs: translation.appendedArcs,
+              layer: liveLayer,
+              originalFeatureCount: firstId,
+              appendedShapes: tiles.map((tile) => translateShapeFromMini(translation, tile)),
+              appendedRecords: tiles.map(() => ({})),
+              selection,
+              beforeSelection: selection.snapshot(),
+              afterSelection: selection.getAll(),
+              publishSelection: (diff) => ctx.host._fireSelectionChange(diff),
+              label: 'Auto-complete polygon',
+              adapter,
+            }),
+          };
+        }
+      }
+      return null;
+    },
+    () => Err.validation('line', 'line and existing boundaries do not enclose a new face'),
+  );
 }
 
-/** Include entire contacted polygons and everything in the possible enclosed area.
- * Whole-shape bounds also retain containing faces and islands, even when none
- * of their boundary segments crosses the sketch's own bounding box.
- */
 function collectCandidates(dataset: MapshaperDataset, line: readonly Coordinate[]) {
   const data = dataset.arcs!.getVertexData!();
   const sketchBounds = reshapeLineBounds(line);
@@ -253,9 +234,6 @@ function collectCandidates(dataset: MapshaperDataset, line: readonly Coordinate[
   return { candidates, region };
 }
 
-/** An exterior sketch interval absent from the local faces may close against
- * boundaries outside the envelope. Never commit only the local subset.
- */
 function hasUnenclosedSketch(
   arcs: ArcCollection,
   sketchIds: ReadonlySet<number>,

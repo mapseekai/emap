@@ -1,7 +1,6 @@
 import { describe, expect, it, beforeEach, vi, afterEach } from 'vitest';
 import { decodeWkb, resetWkbWarnings, WkbWriter } from './wkb';
 
-/** Hand-build a little-endian WKB Point for byte-level comparisons. */
 function wkbPointLE(x: number, y: number): Uint8Array {
   const buf = new Uint8Array(21);
   const view = new DataView(buf.buffer);
@@ -12,7 +11,6 @@ function wkbPointLE(x: number, y: number): Uint8Array {
   return buf;
 }
 
-/** Same point in big-endian form. */
 function wkbPointBE(x: number, y: number): Uint8Array {
   const buf = new Uint8Array(21);
   const view = new DataView(buf.buffer);
@@ -108,7 +106,6 @@ describe('decodeWkb', () => {
   });
 
   it('round-trips a polygon with a hole (single polygon → WKB Polygon)', () => {
-    // shell CW-ish square 0..10, hole 2..4
     const xs = Float64Array.from([0, 0, 10, 10, 0, 2, 4, 4, 2, 2]);
     const ys = Float64Array.from([0, 10, 10, 0, 0, 2, 2, 4, 4, 2]);
     const w = new WkbWriter();
@@ -129,7 +126,6 @@ describe('decodeWkb', () => {
   });
 
   it('round-trips a multipolygon preserving per-polygon ring roles', () => {
-    // two squares; second has a hole
     const xs = Float64Array.from([0, 0, 1, 1, 0, 5, 5, 9, 9, 5, 6, 8, 8, 6, 6]);
     const ys = Float64Array.from([0, 1, 1, 0, 0, 5, 9, 9, 5, 5, 6, 6, 8, 8, 6]);
     const w = new WkbWriter();
@@ -152,7 +148,7 @@ describe('decodeWkb', () => {
     const w = new WkbWriter();
     w.writePoint(1, 1);
     w.endRow();
-    w.endRow(); // empty (null) row
+    w.endRow();
     w.writePoint(2, 2);
     w.endRow();
     const { bytes, valueOffsets } = w.finish();
@@ -169,10 +165,10 @@ describe('decodeWkb', () => {
     const buf = new Uint8Array(29);
     const view = new DataView(buf.buffer);
     view.setUint8(0, 1);
-    view.setUint32(1, 1001, true); // PointZ
+    view.setUint32(1, 1001, true);
     view.setFloat64(5, 1, true);
     view.setFloat64(13, 2, true);
-    view.setFloat64(21, 99, true); // z
+    view.setFloat64(21, 99, true);
     expect(decodeWkb(buf)).toEqual({ type: 'point', points: [[1, 2]] });
     expect(decodeWkb(buf)).toEqual({ type: 'point', points: [[1, 2]] });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -182,7 +178,7 @@ describe('decodeWkb', () => {
     const buf = new Uint8Array(29);
     const view = new DataView(buf.buffer);
     view.setUint8(0, 1);
-    view.setUint32(1, 0x80000001, true); // EWKB PointZ
+    view.setUint32(1, 0x80000001, true);
     view.setFloat64(5, 3, true);
     view.setFloat64(13, 4, true);
     view.setFloat64(21, 99, true);
@@ -194,7 +190,7 @@ describe('decodeWkb', () => {
     const buf = new Uint8Array(25);
     const view = new DataView(buf.buffer);
     view.setUint8(0, 1);
-    view.setUint32(1, 0x20000001, true); // EWKB Point with SRID
+    view.setUint32(1, 0x20000001, true);
     view.setUint32(5, 4326, true);
     view.setFloat64(9, 5, true);
     view.setFloat64(17, 6, true);
@@ -205,7 +201,7 @@ describe('decodeWkb', () => {
     const m = new Uint8Array(21);
     const mv = new DataView(m.buffer);
     mv.setUint8(0, 1);
-    mv.setUint32(1, 2001, true); // PointM
+    mv.setUint32(1, 2001, true);
     expect(() => decodeWkb(m)).toThrow(/M coordinates/);
 
     const bad = wkbPointLE(0, 0);

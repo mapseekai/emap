@@ -140,7 +140,6 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
       ctx.progress({ type: 'stage', message: '构建原生 mapshaper 拓扑…' });
       if (dataset.arcs) getDefaultMapshaperAdapter().buildTopology(dataset);
       const vertices = dataset.arcs?.getVertexData?.();
-      // Main thread owns the authoritative dataset; the worker keeps a render-only copy.
       const arcs = vertices ? { nn: vertices.nn, xx: vertices.xx, yy: vertices.yy } : undefined;
       const layers = dataset.layers.map((layer) => ({
         name: layer.name,

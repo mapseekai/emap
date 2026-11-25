@@ -154,7 +154,6 @@ export function diagnostics(
   };
 }
 
-/** Storage-aware row batching: one union source read is shared by sibling display tiles. */
 export async function renderRasterBatch(
   source: GeoTIFFReader,
   requests: readonly RasterRenderRequest[],
@@ -246,14 +245,11 @@ export async function renderRasterBatch(
     width: request.width,
     height: request.height,
     rgba: outputs[index],
-    // Without a source alpha band the colorizer writes only opaque valid pixels
-    // into initially zero outputs, including NoData/warp gaps. No extra scan.
     ...(source.metadata.alphaBand === null ? { canonicalBinaryAlpha: true as const } : {}),
     ...(index === 0 ? { diagnostics: taskDiagnostics } : {}),
   }));
 }
 
-/** Runs in the GeoTIFF Worker. Raw samples never cross the UI boundary for display. */
 export async function renderRasterWindow(
   source: GeoTIFFReader,
   request: RasterRenderRequest,

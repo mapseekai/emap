@@ -1,8 +1,139 @@
 diff --git a/mapshaper.js b/mapshaper.js
-index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..92dfd8505fa3d784bdc4bfeea8941fccb6214afa 100644
+index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..f9a15907cdf1d89c1b8c1dc55fe42d0ed9b09bc4 100644
 --- a/mapshaper.js
 +++ b/mapshaper.js
-@@ -11207,17 +11207,33 @@
+@@ -4270,7 +4270,7 @@
+     var index = {};
+     var values = [];
+     records.forEach(function(rec) {
+-      var val = rec[field];
++      var val = rec ? rec[field] : undefined;
+       if (val in index === false) {
+         index[val] = true;
+         values.push(val);
+@@ -4477,9 +4477,10 @@
+       return this.getFields().length === 0 || this.size() === 0;
+     },
+ 
+-    update: function(f) {
++    update: function(f, skipMissing) {
+       var records = this.getRecords();
+       for (var i=0, n=records.length; i<n; i++) {
++        if (skipMissing && records[i] == null) continue;
+         records[i] = f(records[i], i);
+       }
+     },
+@@ -4487,7 +4488,9 @@
+     clone: function() {
+       // TODO: this could be sped up using a record constructor function
+       // (see getRecordConstructor() in DbfReader)
+-      var records2 = this.getRecords().map(copyRecord);
++      var records2 = this.getRecords().map(function(rec) {
++        return rec == null ? rec : copyRecord(rec);
++      });
+       return new DataTable(records2);
+     },
+ 
+@@ -4923,7 +4926,45 @@
+   //    bbox: lat-lon bounding box
+   // Returns a mproj CRS object for the main CRS with the CRS objects of the
+   //    embedded projections attached.
+-  function MixedProjection(mainParams, options) {
++  var mixedProjectionRecipe = Symbol.for('@mapseekai/emap/mixed-projection/v1');
++
++  function copyFrameDefinition(params) {
++    var frame = {proj: params.proj, bbox: Array.from(params.bbox)};
++    ['origin', 'placement'].forEach(function(key) {
++      if (params[key]) frame[key] = Array.from(params[key]);
++    });
++    ['name', 'dx', 'dy', 'scale', 'rotation'].forEach(function(key) {
++      if (params[key] != null) frame[key] = params[key];
++    });
++    return frame;
++  }
++
++  // mproj closes over these exact objects. Restore their native data fields
++  // in place after constructing the frames, including mutable scale and offsets.
++  function projectionData(P, keys) {
++    var state = {};
++    keys.forEach(function(key) {
++      if (typeof P[key] != 'function' && key != '__mixed_crs') state[key] = structuredClone(P[key]);
++    });
++    return state;
++  }
++
++  function restoreProjectionData(P, state) {
++    Object.keys(P).forEach(function(key) {
++      if (typeof P[key] != 'function' && key != '__mixed_crs' && Object.hasOwn(state, key)) {
++        P[key] = structuredClone(state[key]);
++      }
++    });
++  }
++
++  function restoreMixedProjection(recipe) {
++    var P = new MixedProjection(recipe.main, recipe.options, recipe.frames);
++    restoreProjectionData(P, recipe.mainState);
++    restoreProjectionData(P.__mixed_crs, recipe.mixedState);
++    return P;
++  }
++
++  function MixedProjection(mainParams, options, resolvedFrames) {
+     var mainFrame = initFrame(mainParams);
+     var mainP = mainFrame.crs;
+     var frames = [mainFrame];
+@@ -4931,7 +4972,25 @@
+ 
+     // This CRS masquerades as the main projection... the version with
+     // custom insets is exposed to savvy users
++    var mainKeys = Object.keys(mainP);
++    var mixedKeys = Object.keys(mixedP);
+     mainP.__mixed_crs = mixedP;
++    var mainDefinition = copyFrameDefinition(mainParams);
++    var frameDefinitions = [];
++    Object.defineProperty(mainP, mixedProjectionRecipe, {value: {
++      clone: function() {
++        return new MixedProjection(mainDefinition, structuredClone(options), frameDefinitions);
++      },
++      read: function() {
++        return {
++          main: structuredClone(mainDefinition),
++          options: structuredClone(options),
++          frames: structuredClone(frameDefinitions),
++          mainState: projectionData(mainP, mainKeys),
++          mixedState: projectionData(mixedP, mixedKeys)
++        };
++      }
++    }});
+ 
+     // required opts:
+     //    origin: [lng, lat] origin of frame (unprojected)
+@@ -4946,7 +5005,11 @@
+     //    rotation: rotation in degrees (0 = no rotation)
+     //
+     mainP.addFrame = function(paramsArg) {
+-      var params = getFrameParams(paramsArg, options); // apply defaults and overrides
++      appendFrame(getFrameParams(paramsArg, options));
++      return this;
++    };
++
++    function appendFrame(params) {
+       var frame = initFrame(params);
+       var m = new Matrix2D();
+       //  originXY: the projected coordinates of the frame origin
+@@ -4965,8 +5028,10 @@
+ 
+       frame.matrix = m;
+       frames.push(frame);
+-      return this;
+-    };
++      frameDefinitions.push(copyFrameDefinition(params));
++    }
++
++    if (resolvedFrames) resolvedFrames.forEach(appendFrame);
+ 
+     function initFrame(params) {
+       return {
+@@ -11207,17 +11272,33 @@
    }
    // skip local zip header
    var slzh = function (d, b) { return b + 30 + b2(d, b + 26) + b2(d, b + 28); };
@@ -45,3 +176,241 @@ index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..92dfd8505fa3d784bdc4bfeea8941fcc
    };
    // extra field length
    var exfl = function (ex) {
+@@ -11638,12 +11719,16 @@
+       types.push(type);
+       return exportColumn(name, type, records);
+     }));
+-    return ({
+-      fields: fields,
+-      types: types,
+-      data: columns,
+-      size: records.length
+-    });
++    var packed = {fields: fields, types: types, data: columns, size: records.length};
++    // A column of field values cannot distinguish an absent row from a blank record.
++    for (var i=0; i<records.length; i++) {
++      if (records[i] != null) continue;
++      var slots = packed.emap_row_slots_v1 || (packed.emap_row_slots_v1 = {holes: [], nulls: [], undefined: []});
++      if (!Object.hasOwn(records, i)) slots.holes.push(i);
++      else if (records[i] === null) slots.nulls.push(i);
++      else slots.undefined.push(i);
++    }
++    return packed;
+   }
+ 
+   // Returns array of records
+@@ -11677,6 +11762,16 @@
+       importColumn(obj.fields[j], obj.types[j], obj.data[j], records);
+       obj.data[j] = null;
+     }
++    var slots = obj.emap_row_slots_v1;
++    if (slots) {
++      ['holes', 'nulls', 'undefined'].forEach(function(kind) {
++        slots[kind].forEach(function(i) {
++          if (!Number.isInteger(i) || i < 0 || i >= n) throw new Error('Invalid packed table row index');
++          if (kind == 'holes') delete records[i];
++          else records[i] = kind == 'nulls' ? null : undefined;
++        });
++      });
++    }
+     return records;
+   }
+ 
+@@ -11856,6 +11951,7 @@
+       name: lyr.name || null,
+       geometry_type: lyr.geometry_type || null,
+       shapes: lyr.shapes || null,
++      ...(lyr.fields ? {fields: lyr.fields} : {}),
+       data: data,
+       menu_order: lyr.menu_order || null,
+       pinned: lyr.pinned || opts.show_all || false,
+@@ -11865,6 +11961,9 @@
+ 
+   function exportInfo(info) {
+     info = Object.assign({}, info);
++    if (info.crs && info.crs[mixedProjectionRecipe]) {
++      info.emap_mixed_crs_v1 = info.crs[mixedProjectionRecipe].read();
++    }
+     if (info.crs && !info.crs_string && !info.wkt1) {
+       info.crs_string = crsToProj4(info.crs);
+     }
+@@ -19169,6 +19268,7 @@
+     records = table.getRecords();
+     if (idField == GeoJSON.ID_FIELD) {// delete default id field, not user-set fields
+       properties = records.map(function(rec) {
++        if (!rec) return rec;
+         rec = utils.extend({}, rec); // copy rec;
+         delete rec[idField];
+         return rec;
+@@ -19200,6 +19300,7 @@
+         idField = getIdField(fields, opts);
+     if (!idField) return null;
+     return table.getRecords().map(function(rec) {
++      if (!rec) return undefined;
+       return idField in rec ? rec[idField] : null;
+     });
+   }
+@@ -21594,15 +21695,24 @@ ${svg}
+ 
+   var bufferPool = new BufferPool();
+ 
+-  function exportRecords(records, encoding, fieldOrder) {
++  function exportRecords(records, encoding, fieldOrder, tableFields, fieldDefinitions) {
+     var rows = records.length;
+-    var fields = findFieldNames(records, fieldOrder);
++    var fields = tableFields ? applyFieldOrder(tableFields.slice(), fieldOrder) : findFieldNames(records, fieldOrder);
++    for (var i=0; i<rows; i++) {
++      if (!records[i]) {
++        // DBF needs one record per feature. Encode absent rows with blank field values.
++        records = Array.from(records, function(rec) {return rec || {};});
++        break;
++      }
++    }
+     var dataEncoding = encoding || 'utf8';
+     var headerEncoding = stringIsAscii(fields.join('')) ? 'ascii' : dataEncoding;
+     var fieldNames = convertFieldNames(fields, headerEncoding);
+     var fieldBuffers = encodeFieldNames(fieldNames, headerEncoding); // array of 11-byte buffers
++    var types = new Map();
++    (fieldDefinitions || []).forEach(function(field) {types.set(field.name, field.type);});
+     var fieldData = fields.map(function(name, i) {
+-      var info = getFieldInfo(records, name, dataEncoding);
++      var info = getFieldInfo(records, name, dataEncoding, types.get(name));
+       if (info.warning) {
+         message('[' + name + '] ' + info.warning);
+       }
+@@ -21801,8 +21911,9 @@ ${svg}
+     return name.replace(/[-\s]+/g, '_');
+   }
+ 
+-  function getFieldInfo(arr, name, encoding) {
+-    var type = discoverFieldType(arr, name),
++  function getFieldInfo(arr, name, encoding, declaredType) {
++    var emptyType = declaredType == 'string' ? 'C' : declaredType == 'boolean' ? 'L' : 'N';
++    var type = discoverFieldType(arr, name) || emptyType,
+         info = {
+           type: type,
+           decimals: 0
+@@ -21816,14 +21927,13 @@ ${svg}
+     } else if (type == 'D') {
+       initDateField(info, arr, name);
+     } else {
+-      // Treat null fields as empty numeric fields; this way, they will be imported
+-      // again as nulls.
+-      info.size = 0;
++      // Unknown data types are represented by a blank numeric field in dBASE.
++      info.size = 1;
+       info.type = 'N';
+       if (type) {
+         info.warning = 'Unable to export ' + type + '-type data, writing null values';
+       }
+-      info.write = function() {};
++      info.write = function(i, bin) {bin.writeUint8(32);};
+     }
+     return info;
+   }
+@@ -21958,13 +22068,15 @@ ${svg}
+       data = new DataTable(lyr.shapes ? lyr.shapes.length : 0);
+     }
+     // dbfs should have at least one column; add id field if none
+-    if (data.isEmpty()) {
++    if (!data.getFields().length) {
++      data = new DataTable(data.size());
+       data.addIdField();
++      if (!data.size()) data.getFields = function() {return ['FID'];};
+     }
+     if (data.exportAsDbf) {
+       buf = data.exportAsDbf(opts);
+     } else {
+-      buf = Dbf.exportRecords(data.getRecords(), opts.encoding, opts.field_order);
++      buf = Dbf.exportRecords(data.getRecords(), opts.encoding, opts.field_order, data.getFields(), lyr.fields);
+     }
+     if (utils.isInteger(opts.ldid)) {
+       new Uint8Array(buf)[29] = opts.ldid; // set language driver id
+@@ -21996,7 +22108,7 @@ ${svg}
+         i, val;
+     arr.push(field);
+     for (i=0; i<n; i++) {
+-      val = formatFixedWidthValue(records[i][field], opts);
++      val = formatFixedWidthValue(records[i] && records[i][field], opts);
+       maxLen = Math.max(maxLen, val.length);
+       arr.push(val);
+     }
+@@ -22129,7 +22241,7 @@ ${svg}
+     var opts = optsArg || {};
+     var encoding = opts.encoding || 'utf8';
+     var records = lyr.data.getRecords();
+-    var fields = findFieldNames(records, opts.field_order);
++    var fields = applyFieldOrder(lyr.data.getFields().slice(), opts.field_order);
+     if (delim == ' ') {
+       return exportRecordsAsFixedWidthString(fields, records, opts);
+     }
+@@ -22147,7 +22259,7 @@ ${svg}
+   function exportRecordsAsString(fields, records, formatRow) {
+     var header = formatHeader(fields, formatRow);
+     if (!records.length) return header;
+-    return header + '\n' + records.map(formatRow).join('\n');
++    return header + '\n' + Array.from(records, formatRow).join('\n');
+   }
+ 
+   function exportRecordsAsBuffer(fields, records, formatRow, encoding) {
+@@ -22180,7 +22292,7 @@ ${svg}
+     var formatValue = getDelimValueFormatter(delim, opts);
+     return function(rec) {
+       return fields.map(function(f) {
+-        return formatValue(rec[f]);
++        return formatValue(rec && rec[f]);
+       }).join(delim);
+     };
+   }
+@@ -33414,7 +33526,10 @@ ${svg}
+   }
+ 
+   async function importInfo(o) {
+-    if (o.crs_string) {
++    if (o.emap_mixed_crs_v1) {
++      o.crs = restoreMixedProjection(o.emap_mixed_crs_v1);
++      delete o.emap_mixed_crs_v1;
++    } else if (o.crs_string) {
+       // load external files (e.g. epsg definitions) if needed in GUI
+       await initProjLibrary({crs: o.crs_string});
+       o.crs = parseCrsString$1(o.crs_string);
+@@ -39930,9 +40045,11 @@ ${svg}
+       // message('Use save-as=<field> to save to a different field');
+     }
+ 
+-    records.forEach(function(d, i) {
+-      d[outputField] = classifyByRecordId(i);
+-    });
++    for (var i=0; i<records.length; i++) {
++      var value = classifyByRecordId(i);
++      if (records[i] == null) records[i] = {};
++      records[i][outputField] = value;
++    }
+   };
+ 
+   function formatValuesForLogging(arr) {
+@@ -44165,14 +44282,14 @@ ${svg}
+     if (opts.invert) {
+       map = invertFieldMap(map, table.getFields());
+     }
+-    lyr.data.update(getRecordMapper(map));
++    lyr.data.update(getRecordMapper(map), true);
+   };
+ 
+   cmd.renameFields = function(lyr, names) {
+     var map = mapFieldNames(names);
+     requireDataFields(lyr.data, Object.keys(map));
+     utils.defaults(map, mapFieldNames(lyr.data.getFields()));
+-    lyr.data.update(getRecordMapper(map));
++    lyr.data.update(getRecordMapper(map), true);
+   };
+ 
+   function invertFieldMap(map, fields) {
+@@ -44198,6 +44315,7 @@ ${svg}
+   function getRecordMapper(map) {
+     var fields = Object.keys(map);
+     return function(src) {
++      if (src == null) return src;
+       var dest = {}, key;
+       for (var i=0, n=fields.length; i<n; i++) {
+         key = fields[i];

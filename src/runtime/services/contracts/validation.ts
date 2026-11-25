@@ -1,6 +1,5 @@
-import type { ValidatorRegistry } from '../../../domain/validation/registry';
+import type { ValidatorRegistry } from '../../../engine/map/validation/registry';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface ValidationContract {
   readonly validators: ValidatorRegistry;
   /** @internal */

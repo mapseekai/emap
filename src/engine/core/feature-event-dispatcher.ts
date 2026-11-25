@@ -23,7 +23,6 @@ export interface FeatureEvent {
 type Cb = (e: FeatureEvent) => void;
 type Entry = { filter?: FeatureEventFilter; cb: Cb; once?: boolean };
 
-/** Minimal surface the dispatcher needs from Emap (keeps it unit-testable). */
 export interface FeatureEventMapHost {
   queryFeatures(
     geom: [number, number],
@@ -46,12 +45,6 @@ function matches(filter: FeatureEventFilter | undefined, ref: FeatureRef): boole
   return true;
 }
 
-/**
- * Delegated feature-event registry + enter/leave/hover state machine.
- * Fed normalized pointer events by `HandlerManager`'s sink (click + non-
- * gesture move). Reuses `host.queryFeatures` (existing FeatureQuery/LOD
- * path) — no new hit-test. Decoupled from selection.
- */
 export class FeatureEventDispatcher {
   private _reg: Record<FType, Entry[]> = {
     'feature:click': [],
@@ -64,7 +57,6 @@ export class FeatureEventDispatcher {
 
   constructor(private _host: FeatureEventMapHost) {}
 
-  /** Install a callback invoked whenever the registry changes (on/off/once auto-fire). */
   setOnChange(fn: () => void): void {
     this._onChange = fn;
   }
@@ -73,14 +65,12 @@ export class FeatureEventDispatcher {
     return TYPES.some((t) => this._reg[t].length > 0);
   }
 
-  /** `on(type, filter, cb)` or `on(type, cb)`. Non-feature types are rejected (Emap routes them). */
   on(type: string, filter: FeatureEventFilter | undefined, cb: Cb): void {
     if (!isFeatureType(type)) return;
     this._reg[type].push({ filter, cb });
     this._onChange?.();
   }
 
-  /** Register a one-time listener. Cancellable via `off(type, cb)` using the original `cb`. */
   once(type: string, filter: FeatureEventFilter | undefined, cb: Cb): void {
     if (!isFeatureType(type)) return;
     this._reg[type].push({ filter, cb, once: true });
@@ -98,7 +88,6 @@ export class FeatureEventDispatcher {
     this._lastRef = null;
   }
 
-  /** Topmost hit at a point, restricted to the union of all registered filters' layers. */
   private _hit(x: number, y: number, types: readonly FType[]): FeatureRef | null {
     const entries = types.flatMap((type) => this._reg[type]);
     let layers: string[] | undefined = [];

@@ -40,7 +40,6 @@ type HostFixture = Partial<
   >;
 };
 
-/** Complete a focused unit fixture with real services and checked source/arc contracts. */
 export function createEditHandlerFixture(input: HostFixture = {}): EditHandlerHost {
   const { host } = makeStubCtx().ctx;
   const events = new EventDispatcher();
@@ -102,6 +101,8 @@ export function createEditHandlerFixture(input: HostFixture = {}): EditHandlerHo
   };
   return {
     ...input,
+    _selection: input._selection ?? host._selection,
+    _fireSelectionChange: input._fireSelectionChange ?? (() => {}),
     layers: Object.assign(host.layers, input.layers),
     editSession: Object.assign(new EditSessions(host), input.editSession),
     ops: input.ops ?? new MapshaperOps(host),

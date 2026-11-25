@@ -3123,6 +3123,15 @@ describe('MapLibreServiceManager overlay rendering', () => {
     await first;
     await manager.setOverlayVisibility('labels', true);
 
+    const source = map.getSource('roads');
+    const layer = map.getLayer('roads-line');
+    expect(source).toBeDefined();
+    expect(layer).toBeDefined();
+    await manager.updateService('roads', structuredClone(roads));
+    expect(manager.getMapLibreMap()).toBe(map);
+    expect(map.getSource('roads')).toBe(source);
+    expect(map.getLayer('roads-line')).toBe(layer);
+
     await manager.setOverlayVisibility('roads', false);
     await manager.setOverlayVisibility('roads', true);
     expect(map.layerOrder).toEqual(['roads-line', 'labels-symbol']);
@@ -3192,6 +3201,60 @@ describe('MapLibreServiceManager overlay rendering', () => {
       'status:ready',
     ]);
     expect(errors).toEqual([{ phase: 'layer', message: 'replacement layer failed' }]);
+  });
+
+  it.each([
+    'source',
+    'layer',
+  ] as const)('cleans up and can reshow an overlay hidden during native %s insertion', async (kind) => {
+    const { manager } = createManager([base, traffic], { defaultBasemap: 'light' });
+    const initialization = manager.initialize();
+    const map = await waitForFakeMap();
+    map.emit('style.load');
+    await initialization;
+
+    let hide: Promise<unknown> | undefined;
+    const hideDuringInstallation = (): void => {
+      hide ??= manager.setOverlayVisibility('traffic', false).catch((error: unknown) => error);
+    };
+    const removeSource = map.removeSource.bind(map);
+    vi.spyOn(map, 'removeSource').mockImplementation((id) => {
+      if (id === 'traffic' && traffic.layers.some((layer) => map.getLayer(layer.id))) {
+        map.emit('error', { error: new Error('Cannot remove a source used by a layer') });
+        return;
+      }
+      removeSource(id);
+    });
+    if (kind === 'source') {
+      const addSource = map.addSource.bind(map);
+      vi.spyOn(map, 'addSource').mockImplementation((id, source) => {
+        addSource(id, source);
+        if (id === 'traffic') hideDuringInstallation();
+      });
+    } else {
+      const addLayer = map.addLayer.bind(map);
+      vi.spyOn(map, 'addLayer').mockImplementation((layer, beforeId) => {
+        addLayer(layer, beforeId);
+        if (layer.id === 'traffic-casing') hideDuringInstallation();
+      });
+    }
+
+    await expect(manager.setOverlayVisibility('traffic', true)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(hide).toBeDefined();
+    await expect(hide).resolves.toBeUndefined();
+    expect(manager.getServiceState('traffic')).toMatchObject({ active: false, status: 'ready' });
+    expect(map.getSource('traffic')).toBeUndefined();
+    expect(map.layerOrder).toEqual([]);
+
+    await manager.setOverlayVisibility('traffic', true);
+    expect(manager.getServiceState('traffic')).toMatchObject({ active: true, status: 'ready' });
+    expect(map.getSource('traffic')).toBeDefined();
+    expect(map.layerOrder).toEqual(['traffic-casing', 'traffic-line']);
+    await manager.setOverlayVisibility('traffic', false);
+    expect(map.getSource('traffic')).toBeUndefined();
+    expect(map.layerOrder).toEqual([]);
   });
 
   it('retains ownership when partial-install rollback cannot remove a resource', async () => {
@@ -4319,10 +4382,12 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(manager.getServiceState('bright')).toMatchObject({ active: false, status: 'error' });
   });
 
-  it('does not let a transformed stale committed resource error change the current overlay state', async () => {
-    const transformRequest = vi.fn((url: string) => ({
-      url: `https://proxy.example.test/?url=${encodeURIComponent(String(url))}`,
-    }));
+  it.each([
+    'before',
+    'after',
+  ] as const)('ignores a transformed stale committed resource error requested %s the replacement style', async (start) => {
+    const transform = deferred<{ url: string }>();
+    const transformRequest = vi.fn(() => transform.promise);
     const oldStyle = {
       ...brightStyle,
       sources: { old: { type: 'vector' as const, url: 'https://old.example.test/tiles.json' } },
@@ -4336,7 +4401,7 @@ describe('MapLibreServiceManager overlay rendering', () => {
       layers: [{ id: 'current', type: 'fill' as const, source: 'current' }],
     } as const satisfies maplibregl.StyleSpecification;
     const { manager } = createManager([objectBasemap], {
-      mapOptions: { transformRequest: transformRequest as never },
+      mapOptions: { transformRequest },
     });
     const basemap = manager.setBasemap('light');
     const map = await waitForFakeMap();
@@ -4352,6 +4417,9 @@ describe('MapLibreServiceManager overlay rendering', () => {
     await waitForCondition(() => map.setStyleCalls.length === 1, 'old style was not composed');
     map.emit('style.load');
     await addition;
+    const requestOldSource = () =>
+      map.options.transformRequest?.(oldStyle.sources.old.url, SOURCE_RESOURCE);
+    const pendingTransform = start === 'before' ? requestOldSource() : undefined;
     const update = manager.updateService('bright', {
       id: 'bright',
       name: 'Bright',
@@ -4365,12 +4433,14 @@ describe('MapLibreServiceManager overlay rendering', () => {
 
     const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
     manager.on('error', (event) => errors.push(event));
-    const rewrittenOldSource = (
-      await map.options.transformRequest?.(oldStyle.sources.old.url, SOURCE_RESOURCE)
-    )?.url;
+    const result = pendingTransform ?? requestOldSource();
+    const rewrittenOldSource = 'https://proxy.example.test/stale-source';
+    transform.resolve({ url: rewrittenOldSource });
+    await expect(result).resolves.toEqual({ url: rewrittenOldSource });
     map.emit('error', { error: new Error('stale source failed'), url: rewrittenOldSource });
 
-    expect(errors.filter((event) => event.fatal)).toEqual([]);
+    expect(errors).toMatchObject([{ phase: 'lifecycle', fatal: false }]);
+    expect(errors[0].serviceId).toBeUndefined();
     expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
   });
 
@@ -5250,20 +5320,16 @@ describe('MapLibreServiceManager overlay rendering', () => {
       expect(map.getSource(id)).toBeDefined();
       expect(map.getLayer(id)).toBeDefined();
     }
-    const records = Reflect.get(manager, '_registry') as Map<
-      string,
-      {
-        ownedSources: Map<string, { handle: unknown }>;
-        ownedLayers: Map<string, { handle: unknown }>;
-      }
-    >;
-    for (const [serviceId, sourceId, layerId] of [
-      ['one', 'emap-overlay:one:land', 'emap-overlay:one:land'],
-      ['two', 'emap-overlay:two:second', 'emap-overlay:two:second'],
+    for (const [serviceId, layerId] of [
+      ['one', 'emap-overlay:one:land'],
+      ['two', 'emap-overlay:two:second'],
     ] as const) {
-      const record = records.get(serviceId);
-      expect(record?.ownedSources.get(sourceId)?.handle).toBe(map.getSource(sourceId));
-      expect(record?.ownedLayers.get(layerId)?.handle).toBe(map.getLayer(layerId));
+      const layer = map.getLayer(layerId);
+      const hide = manager.setOverlayVisibility(serviceId, false);
+      expect(map.getLayer(layerId)).toBe(layer);
+      expect(layer).toMatchObject({ specification: { layout: { visibility: 'none' } } });
+      await hide;
+      await manager.setOverlayVisibility(serviceId, true);
     }
     expect(manager.getServiceState('one')).toMatchObject({ active: true, status: 'ready' });
     expect(manager.getServiceState('two')).toMatchObject({ active: true, status: 'ready' });

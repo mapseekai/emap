@@ -37,6 +37,9 @@ function makeMap() {
     on: vi.fn((type: string, cb: (e: { mode: string }) => void) => {
       if (type === 'editmodechange') editModeCb = cb;
     }),
+    off: vi.fn((type: string, cb: (e: { mode: string }) => void) => {
+      if (type === 'editmodechange' && editModeCb === cb) editModeCb = null;
+    }),
     editSession: {
       beginTranslateSession: vi.fn(() => translateStub),
       beginAffineSession: vi.fn(() => affineStub),
@@ -51,8 +54,6 @@ function makeMap() {
 }
 
 describe('TransformFeatureHandler', () => {
-  // Node test env has no `window`; stub it and capture the keydown handler so
-  // tests can drive Escape directly through the registered listener.
   let keydownListener: ((e: KeyboardEvent) => void) | null;
   let addSpy: ReturnType<typeof vi.fn>;
   let removeSpy: ReturnType<typeof vi.fn>;
@@ -112,7 +113,6 @@ describe('TransformFeatureHandler', () => {
 
   it("down on an UNSELECTED hit passes through — no session, no select (selection is clickSelect's job)", () => {
     const { map, translateStub } = makeMap();
-    // isSelected default false → not already selected.
     const h = new TransformFeatureHandler(map as any);
     h.enable();
     const r = h.handlePointer(pointer('down', 30, 40));
@@ -198,9 +198,7 @@ describe('TransformFeatureHandler', () => {
     map.isSelected.mockReturnValue(true);
     const h = new TransformFeatureHandler(map as any);
     h.enable();
-    // unproject(x,y) = [x/10, y/10]. down at (100,100) → last = [10,10].
     h.handlePointer(pointer('down', 100, 100));
-    // move to (150, 130) → cur = [15, 13]; dx=5, dy=3.
     const r = h.handlePointer(pointer('move', 150, 130));
     expect(translateStub.move).toHaveBeenCalledWith(5, 3);
     expect(r).toBe('exclusive');
@@ -236,9 +234,7 @@ describe('TransformFeatureHandler', () => {
     const h = new TransformFeatureHandler(map as any);
     h.setOptions({ mode: 'scale' });
     h.enable();
-    // origin [0,0]; down at (100,0) → cur [10,0], prevDist=10.
     h.handlePointer(pointer('down', 100, 0));
-    // move to (200,0) → cur [20,0], dist=20, factor=2 ≠ 1.
     h.handlePointer(pointer('move', 200, 0));
     expect(affineStub.applyDelta).toHaveBeenCalled();
   });

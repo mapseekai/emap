@@ -31,7 +31,6 @@ const parsers = {
 const sharedHostFiles = new Set(['src/example-runtime.ts', 'src/renderer-choice.ts']);
 const slash = (path: string) => path.split(sep).join('/');
 
-/** Build-only formatting and highlighting. No parser or highlighter ships to the map. */
 export function createExampleSourceBuilder(root: string) {
   let highlighter: ReturnType<typeof createHighlighter> | undefined;
   let disposed = false;

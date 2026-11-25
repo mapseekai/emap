@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mapshaper from 'mapshaper';
 import { VertexEditHandler } from './vertex-edit';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import type { NormalizedPointerEvent } from '../handler';
+import type { VertexContextMenuRequest } from './edit-handler-host';
 import { AffineTransform } from '../../../domain/geo/transform';
+import { EditHistory } from '../../../domain/edit/edit-history';
+import { Selection } from '../../map/selection';
 
 const originalFindNearestVertices = Reflect.get(
   mapshaper.internal as object,
@@ -213,7 +216,6 @@ describe('VertexEditHandler', () => {
       geometryType: 'polyline',
     });
 
-    // clientX:100, clientY:120, rect left:10, top:20 → px=90, py=100
     callPrivate(handler, '_handleDrag', 90, 100);
 
     expect(snapSpy).toHaveBeenCalledWith([4, 9, 11], [11, 22], expect.any(Object));
@@ -777,7 +779,6 @@ describe('VertexEditHandler', () => {
       geometryType: 'polyline',
     });
 
-    // clientX:1, clientY:2, rect left:0, top:0 → px=1, py=2
     callPrivate(handler, '_finishDrag', 1, 2);
 
     expect(transformPoints).not.toHaveBeenCalled();
@@ -1069,10 +1070,21 @@ describe('VertexEditHandler', () => {
   });
 });
 
-describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
+describe('VertexEditHandler context menu requests', () => {
+  function openMenu(handler: VertexEditHandler, fire: ReturnType<typeof vi.fn>) {
+    callPrivate(
+      handler,
+      '_onContextMenu',
+      new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
+    );
+    const calls = fire.mock.calls.filter(([type]) => type === 'vertex_contextmenu');
+    expect(calls.at(-1)?.[1]).toMatchObject({ clientX: 10, clientY: 20 });
+    return calls.at(-1)![1] as VertexContextMenuRequest;
+  }
+
   it('allows deleting a non-shared arc endpoint', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
-    const handler = new VertexEditHandler({} as any);
+    const fire = vi.fn();
+    const handler = new VertexEditHandler(createEditHandlerFixture({ fire }));
     const deleteSpy = vi.fn();
     const hoveredFeature = { arcs: {} };
     setPrivate(handler, '_hoverType', 'vertex');
@@ -1080,23 +1092,16 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
     setPrivate(handler, '_hoveredFeature', hoveredFeature);
     setPrivate(handler, '_deleteHoveredVertex', deleteSpy);
 
-    callPrivate(
-      handler,
-      '_onContextMenu',
-      new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
-    );
-    const item = document.querySelector('#emap-ctx-menu > div') as HTMLDivElement;
-    expect(item.textContent).toBe('删除节点');
-    expect(item.getAttribute('aria-disabled')).toBeNull();
+    const request = openMenu(handler, fire);
+    expect(request.deleteNode).toBeTypeOf('function');
+    expect(request.splitNode).toBeUndefined();
     setPrivate(handler, '_hoverVertexIds', []);
     setPrivate(handler, '_hoveredFeature', null);
-    item.click();
+    request.deleteNode!();
     expect(deleteSpy).toHaveBeenCalledWith(hoveredFeature, [4]);
-    document.getElementById('emap-ctx-menu')?.remove();
   });
 
   it('allows deleting a shared topology node and keeps split available', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
     const layer = {
       geometry_type: 'polyline',
       shapes: [[[0]], [[0]]],
@@ -1114,8 +1119,10 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
       getArcs: () => arcs,
       getLayers: () => [layer],
     };
+    const fire = vi.fn();
     const handler = new VertexEditHandler(
       createEditHandlerFixture({
+        fire,
         getSource: () => source,
         layers: { resolve: () => layer },
       }),
@@ -1136,23 +1143,15 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
     setPrivate(handler, '_deleteHoveredVertex', deleteSpy);
     setPrivate(handler, '_splitHoveredNode', splitSpy);
 
-    callPrivate(
-      handler,
-      '_onContextMenu',
-      new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
-    );
-    const items = document.querySelectorAll<HTMLDivElement>('#emap-ctx-menu > div');
-    expect(items).toHaveLength(2);
-    items[0].click();
+    const request = openMenu(handler, fire);
+    expect(request.splitNode).toBeTypeOf('function');
+    request.deleteNode!();
     expect(deleteSpy).toHaveBeenCalledWith(hoveredFeature, [1]);
-    expect(items[1].textContent).toBe('分离共享节点');
-    items[1].click();
+    openMenu(handler, fire).splitNode!();
     expect(splitSpy).toHaveBeenCalledWith(hoveredFeature, 1, [1, 0]);
-    document.getElementById('emap-ctx-menu')?.remove();
   });
 
   it('uses a vertex owned by the hovered feature when classifying and splitting', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
     const targetShape = [[1]];
     const layer = {
       geometry_type: 'polyline',
@@ -1171,8 +1170,10 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
       getArcs: () => arcs,
       getLayers: () => [layer],
     };
+    const fire = vi.fn();
     const handler = new VertexEditHandler(
       createEditHandlerFixture({
+        fire,
         getSource: () => source,
         layers: { resolve: () => layer },
       }),
@@ -1193,20 +1194,12 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
     setPrivate(handler, '_hoveredFeature', hoveredFeature);
     setPrivate(handler, '_splitHoveredNode', splitSpy);
 
-    callPrivate(
-      handler,
-      '_onContextMenu',
-      new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
-    );
-    const items = document.querySelectorAll<HTMLDivElement>('#emap-ctx-menu > div');
-    expect(items).toHaveLength(2);
-    items[1].click();
+    const request = openMenu(handler, fire);
+    request.splitNode!();
     expect(splitSpy).toHaveBeenCalledWith(hoveredFeature, 2, [0, 0]);
-    document.getElementById('emap-ctx-menu')?.remove();
   });
 
   it('restores the split node after pointer movement clears hover while the menu is open', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
     const shape = [[0]];
     const layer = {
       geometry_type: 'polyline',
@@ -1226,7 +1219,9 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
       getLayers: () => [layer],
     };
     const splitSharedNode = vi.fn(() => [1]);
+    const fire = vi.fn();
     const mapMock = {
+      fire,
       editSession: { splitSharedNode },
       getSource: () => source,
       layers: { resolve: () => layer },
@@ -1248,17 +1243,12 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
     setPrivate(handler, '_hoverVertexIds', [1]);
     setPrivate(handler, '_hoveredFeature', hoveredFeature);
 
-    callPrivate(
-      handler,
-      '_onContextMenu',
-      new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
-    );
+    const request = openMenu(handler, fire);
     setPrivate(handler, '_hoveredFeature', null);
     setPrivate(handler, '_hoverVertexCoords', null);
     setPrivate(handler, '_hoverVertexIds', []);
     setPrivate(handler, '_hoverType', null);
-    const items = document.querySelectorAll<HTMLDivElement>('#emap-ctx-menu > div');
-    items[1].click();
+    request.splitNode!();
 
     expect(splitSharedNode).toHaveBeenCalledWith({ source: 'src-a', layer: 'roads', id: 0 }, 1);
     expect(Reflect.get(handler, '_hoveredFeature')).toBe(hoveredFeature);
@@ -1271,11 +1261,9 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
       coords: [1, 0],
       vertexIds: [1],
     });
-    document.getElementById('emap-ctx-menu')?.remove();
   });
 
   it('does not classify repeated nodes inside one feature as shared', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
     const layer = {
       geometry_type: 'polyline',
       shapes: [[[0, 1]]],
@@ -1293,8 +1281,10 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
       getArcs: () => arcs,
       getLayers: () => [layer],
     };
+    const fire = vi.fn();
     const handler = new VertexEditHandler(
       createEditHandlerFixture({
+        fire,
         getSource: () => source,
         layers: { resolve: () => layer },
       }),
@@ -1314,99 +1304,36 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
     setPrivate(handler, '_deleteHoveredVertex', deleteSpy);
     setPrivate(handler, '_splitHoveredNode', splitSpy);
 
-    callPrivate(
-      handler,
-      '_onContextMenu',
-      new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
-    );
-    const items = document.querySelectorAll<HTMLDivElement>('#emap-ctx-menu > div');
-    expect(items).toHaveLength(1);
-    items[0].click();
+    const request = openMenu(handler, fire);
+    expect(request.splitNode).toBeUndefined();
+    request.deleteNode!();
     expect(deleteSpy).toHaveBeenCalledWith(hoveredFeature, [1, 2]);
     expect(splitSpy).not.toHaveBeenCalled();
-    document.getElementById('emap-ctx-menu')?.remove();
   });
 
-  it('_showContextMenu sets class-based DOM and only dynamic position inline', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
-    const themeHost = document.createElement('div');
-    themeHost.style.setProperty('--emap-surface-bg', 'rgb(10, 20, 30)');
-    themeHost.style.setProperty('--emap-danger', 'rgb(40, 50, 60)');
-    document.body.append(themeHost);
-    const mapMock = {
-      setEditMode: () => {},
-      on: () => {},
-      off: () => {},
-      render: () => {},
-      clearEditVertexState: () => {},
-      getCanvasContainer: () => themeHost,
-    } as any;
-    const handler = new VertexEditHandler(mapMock);
-    Reflect.get(handler, '_showContextMenu').call(handler, 123, 456, () => {});
+  it('discards a menu action after the source geometry changes', () => {
+    const fire = vi.fn();
+    const dataset = { editVersion: 0 };
+    const arcs = {};
+    const source = { getArcs: () => arcs, getDataset: () => dataset };
+    const handler = new VertexEditHandler(
+      createEditHandlerFixture({ fire, getSource: () => source }),
+    );
+    const deleteSpy = vi.fn();
+    setPrivate(handler, '_hoverType', 'vertex');
+    setPrivate(handler, '_hoverVertexIds', [4]);
+    setPrivate(handler, '_hoveredFeature', { source: 'source', arcs });
+    setPrivate(handler, '_deleteHoveredVertex', deleteSpy);
 
-    const menu = document.getElementById('emap-ctx-menu') as HTMLDivElement;
-    expect(menu).toBeTruthy();
-    expect(menu.className).toBe('emap-ctx-menu');
-    expect(menu.style.left).toBe('123px');
-    expect(menu.style.top).toBe('456px');
-    expect(menu.style.background).toBe('');
-    expect(menu.style.boxShadow).toBe('');
-    expect(menu.style.font).toBe('');
-    expect(menu.getAttribute('role')).toBe('menu');
-    expect(menu.style.getPropertyValue('--emap-surface-bg')).toBe('rgb(10, 20, 30)');
-    expect(menu.style.getPropertyValue('--emap-danger')).toBe('rgb(40, 50, 60)');
+    const request = openMenu(handler, fire);
+    dataset.editVersion++;
+    request.deleteNode!();
 
-    const item = menu.firstElementChild as HTMLDivElement;
-    expect(item).toBeTruthy();
-    expect(item.className).toBe('emap-ctx-menu-item');
-    expect(item.textContent).toBe('删除节点');
-    expect(item.getAttribute('role')).toBe('menuitem');
-    expect(item.tabIndex).toBe(0);
-    item.dispatchEvent(new Event('mouseenter', { bubbles: true }));
-    expect(item.style.background).toBe('');
-
-    menu.remove();
-    themeHost.remove();
+    expect(deleteSpy).not.toHaveBeenCalled();
   });
+});
 
-  it('_showContextMenu click handler invokes onDelete and removes the menu', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
-    const mapMock = {
-      setEditMode: () => {},
-      on: () => {},
-      off: () => {},
-      render: () => {},
-      clearEditVertexState: () => {},
-    } as any;
-    const handler = new VertexEditHandler(mapMock);
-    let called = 0;
-    Reflect.get(handler, '_showContextMenu').call(handler, 10, 20, () => {
-      called++;
-    });
-    const item = document.querySelector('#emap-ctx-menu > div') as HTMLDivElement;
-    item.click();
-    expect(called).toBe(1);
-    expect(document.getElementById('emap-ctx-menu')).toBeNull();
-  });
-
-  it('_showContextMenu supports keyboard activation and skips disabled items', () => {
-    document.getElementById('emap-ctx-menu')?.remove();
-    const handler = new VertexEditHandler({} as any);
-    const onDelete = vi.fn();
-    Reflect.get(handler, '_showContextMenu').call(handler, 10, 20, onDelete);
-    const enabled = document.querySelector('#emap-ctx-menu > div') as HTMLDivElement;
-
-    enabled.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    expect(onDelete).toHaveBeenCalledOnce();
-    expect(document.getElementById('emap-ctx-menu')).toBeNull();
-
-    Reflect.get(handler, '_showContextMenu').call(handler, 10, 20, null);
-    const disabled = document.querySelector('#emap-ctx-menu > div') as HTMLDivElement;
-    expect(disabled.getAttribute('role')).toBe('menuitem');
-    expect(disabled.tabIndex).toBe(-1);
-    document.getElementById('emap-ctx-menu')?.remove();
-  });
-
+describe('VertexEditHandler selection and drag', () => {
   describe('VertexEditHandler batch vertex selection', () => {
     function pointer(
       kind: NormalizedPointerEvent['kind'],
@@ -1437,6 +1364,133 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
         expect.objectContaining({ band: { x0: 10, y0: 20, x1: 30, y1: 50 } }),
       );
     });
+    it.each([
+      'hovered',
+      'selected',
+    ])('remaps %s deletion selection and publishes after history', (mode) => {
+      const arcs = getDefaultMapshaperAdapter().createArcCollection([
+        { xx: Float64Array.of(0, 1), yy: Float64Array.of(0, 0), zz: null },
+        { xx: Float64Array.of(3, 4), yy: Float64Array.of(0, 0), zz: null },
+      ]);
+      const layer = { geometry_type: 'polyline', shapes: [[[0]], [[1]]] } satisfies MapshaperLayer;
+      const dataset = { arcs, layers: [layer], editVersion: 0, attributeVersion: 0 };
+      const selection = new Selection();
+      const refs = [
+        { source: 's', layer: 'lines', id: 0 },
+        { source: 's', layer: 'lines', id: 1 },
+        { source: 'other', layer: 'points', id: 3 },
+      ];
+      selection.apply(refs, 'replace');
+      const history = new EditHistory();
+      const fire = vi.fn();
+      const source = {
+        getArcs: () => arcs,
+        getLayers: () => [layer],
+        getDataset: () => dataset,
+      };
+      const selectionChange = vi.fn();
+      const host = createEditHandlerFixture({
+        _selection: selection,
+        _fireSelectionChange: selectionChange,
+        layers: { resolve: () => layer },
+        getSource: () => source,
+        pushCommand: (command) => history.push(command),
+      });
+      host.getSource('s')!.on('data', (event: { reason: string }) => {
+        expect(history.canUndo() || history.canRedo()).toBe(true);
+        fire('data', { reason: event.reason });
+      });
+      const handler = new VertexEditHandler(host);
+      const node = { source: 's', layer: 'lines', vertexIds: [1], coords: [1, 0] };
+      if (mode === 'selected') {
+        setPrivate(handler, '_selectedNodes', [node]);
+      } else {
+        setPrivate(handler, '_hoveredFeature', { ...node, arcs });
+        setPrivate(handler, '_hoverVertexIds', node.vertexIds);
+      }
+
+      callPrivate(handler, '_onKeyDown', new KeyboardEvent('keydown', { key: 'Delete' }));
+
+      expect(layer.shapes).toEqual([[[1]]]);
+      expect(dataset.editVersion).toBe(2);
+      expect(dataset.attributeVersion).toBe(1);
+      expect(selection.getAll()).toEqual([refs[0], refs[2]]);
+      expect(fire).toHaveBeenCalledExactlyOnceWith('data', { reason: 'edit' });
+      expect(selectionChange).toHaveBeenCalledOnce();
+      history.undo()?.publish?.();
+      expect(selection.getAll()).toEqual(refs);
+      expect(layer.shapes).toEqual([[[0]], [[1]]]);
+      history.redo()?.publish?.();
+      expect(selection.getAll()).toEqual([refs[0], refs[2]]);
+      expect(fire).toHaveBeenCalledTimes(3);
+    });
+
+    it('leaves the map unchanged while Delete bubbles from a text input', () => {
+      const getSource = vi.fn();
+      const handler = new VertexEditHandler(createEditHandlerFixture({ getSource }));
+      handler.enable();
+      const input = document.createElement('input');
+      document.body.append(input);
+      setPrivate(handler, '_selectedNodes', [
+        { source: 's', layer: 'lines', vertexIds: [1], coords: [1, 0] },
+      ]);
+      try {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+        expect(getSource).not.toHaveBeenCalled();
+      } finally {
+        handler.disable();
+        input.remove();
+      }
+    });
+
+    it('restores a successful source when deletion in the next source fails', () => {
+      const sources = ['first', 'second'].map((id) => {
+        const arcs = getDefaultMapshaperAdapter().createArcCollection([
+          { xx: Float64Array.of(0, 1, 2), yy: Float64Array.of(0, 0, 0), zz: null },
+        ]);
+        const layer = { geometry_type: 'polyline', shapes: [[[0]]] } satisfies MapshaperLayer;
+        const source = {
+          getArcs: () => arcs,
+          getLayers: () => [layer],
+          getDataset: () => ({ arcs, layers: [layer] }),
+          fire: vi.fn(),
+        };
+        return { id, arcs, source };
+      });
+      const failure = new Error('arc update failed');
+      vi.spyOn(sources[1]!.arcs, 'updateVertexData').mockImplementationOnce(() => {
+        throw failure;
+      });
+      const fire = vi.fn();
+      const pushCommand = vi.fn();
+      const handler = new VertexEditHandler(
+        createEditHandlerFixture({
+          getSource: (id) => sources.find((source) => source.id === id)?.source,
+          pushCommand,
+          fire,
+        }),
+      );
+      setPrivate(
+        handler,
+        '_selectedNodes',
+        sources.map(({ id }) => ({
+          source: id,
+          layer: 'lines',
+          vertexIds: [1],
+          coords: [1, 0],
+        })),
+      );
+
+      callPrivate(handler, '_onKeyDown', new KeyboardEvent('keydown', { key: 'Delete' }));
+
+      for (const { arcs, source } of sources) {
+        expect(Array.from(arcs.getVertexData!().xx)).toEqual([0, 1, 2]);
+        expect(source.fire).not.toHaveBeenCalled();
+      }
+      expect(pushCommand).not.toHaveBeenCalled();
+      expect(fire).toHaveBeenCalledWith('error', { error: failure });
+    });
+
     it('deletes two selected nodes in one source atomically and undo restores both', () => {
       let nn: Int32Array = Int32Array.from([3, 3]);
       let xx: Float64Array = Float64Array.from([0, 1, 2, 3, 4, 5]);
@@ -1532,7 +1586,6 @@ describe('VertexEditHandler context-menu CSS-token migration (DX P4)', () => {
 
       callPrivate(handler, '_onKeyDown', new KeyboardEvent('keydown', { key: 'Delete' }));
 
-      // Endpoint (1,0) bridges arc 0 and arc 1; interior vertex 5 drops from arc 2.
       expect(Array.from(nn)).toEqual([1, 1, 2, 2]);
       expect(Array.from(xx)).toEqual([0, 2, 10, 12, 0, 2]);
       expect(layer.shapes).toEqual([[[0, 3, 1]], [[~1, ~3, ~0]], [[2]]]);

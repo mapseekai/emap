@@ -1,3 +1,4 @@
+import { sampleCanvasColor } from '../../../shared/canvas-color';
 import { iconMetrics, type IconOptions } from '../../map/icon';
 export interface IconAsset {
   image: CanvasImageSource;
@@ -8,14 +9,12 @@ export interface IconAsset {
 }
 export interface PointIcon extends ReturnType<typeof iconMetrics> {
   asset: IconAsset;
-  /** Straight RGBA; alpha includes icon.opacity and the optional tint alpha. */
   color: [number, number, number, number];
   tint?: string;
 }
 const MAX_BYTES = 32 * 1024 ** 2,
   MAX_IMAGES = 32,
   MAX_FILE_BYTES = 8 * 1024 ** 2;
-/** Decode SVG as an image, never insert untrusted markup in the document. */
 export async function loadIconImage(url: string, signal: AbortSignal): Promise<IconAsset> {
   const response = await fetch(url, { signal, mode: 'cors', credentials: 'same-origin' });
   if (!response.ok) {
@@ -95,7 +94,6 @@ type Entry = {
   asset?: IconAsset;
   error?: string;
 };
-/** Per-map, reference-retained image cache. Camera/style changes do not re-fetch images. */
 export class PointIconImages {
   private entries = new Map<string, Entry>();
   private symbols = new Map<string, PointIcon>();
@@ -236,13 +234,9 @@ export class PointIconImages {
           this.parser = canvas.getContext('2d', { willReadFrequently: true });
         }
         if (!this.parser) throw new Error('Icon color parser is unavailable.');
-        const ctx = this.parser;
-        ctx.clearRect(0, 0, 1, 1);
-        ctx.fillStyle = '#000';
-        ctx.fillStyle = options.tint;
-        ctx.fillRect(0, 0, 1, 1);
-        const c = ctx.getImageData(0, 0, 1, 1).data;
-        color = [c[0] / 255, c[1] / 255, c[2] / 255, (c[3] / 255) * (options.opacity ?? 1)];
+        const rgba = sampleCanvasColor(this.parser, options.tint, '#000');
+        rgba[3] *= options.opacity ?? 1;
+        color = rgba;
       }
       const result = { ...metrics, asset: entry.asset, color, tint: options.tint };
       if (this.symbols.size >= 128) this.symbols.delete(this.symbols.keys().next().value!);

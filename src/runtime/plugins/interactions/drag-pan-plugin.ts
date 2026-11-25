@@ -3,7 +3,7 @@ import type { Plugin } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 export const dragPanPlugin: Plugin.Object = {
   name: 'feature.interaction.drag-pan',
-  inject: ['interaction', 'view', 'surface', 'options', 'render', 'query', 'mapEvents'],
+  inject: ['interaction', 'view', 'options', 'render', 'query', 'mapEvents'],
   provide: ['dragPan'],
   apply(ctx) {
     ctx.effect(function* () {

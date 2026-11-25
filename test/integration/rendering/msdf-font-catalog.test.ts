@@ -49,7 +49,7 @@ it('builds a project font without labels, then serves a new ligature and both ha
     expect(requests[0].font.url).toMatch(/^https:\/\/fonts\.test\/site\/font-\w+\.woff$/);
     const shape = await engine.shape(requests[0], signal);
     expect(shape.missing).toBe(0);
-    expect(shape.glyphs.length).toBeLessThan('OfficeP3'.length); // The font substitutes ffi.
+    expect(shape.glyphs.length).toBeLessThan('OfficeP3'.length);
     expect(shape.glyphs.every((g) => g.font === requests[0].font.url)).toBe(true);
     const glyphs = [32, 64].flatMap((range) =>
       shape.glyphs.map((g) => ({ ...g, range, key: JSON.stringify([g.font, g.id, range]) })),

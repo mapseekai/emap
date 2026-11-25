@@ -99,9 +99,6 @@ const status = document.getElementById('status');
 function currentMode() {
     return document.querySelector('input[name="mode"]:checked').value;
 }
-// Re-issue the layer spec from current UI state. We always replace
-// (remove → add) rather than mutating in place, since `type` itself
-// changes between line and fill modes.
 function applyLayer() {
     const target = targetSel.value;
     if (!target) {
@@ -120,9 +117,6 @@ function applyLayer() {
     if (dash.length > 0)
         paint['line-dasharray'] = dash;
     if (mode === 'fill') {
-        // `fill-color` is a plain hex; `fill-opacity` multiplies on top —
-        // matches MapLibre semantics, lets the user tune transparency
-        // without mangling the colour string.
         paint['fill-color'] = fillColor.value;
         paint['fill-opacity'] = Number(fillAlpha.value) / 100;
     }
@@ -159,7 +153,6 @@ document.getElementById('file-input').addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);
@@ -174,7 +167,6 @@ document.getElementById('file-input').addEventListener('change', (e) => {
     };
     reader.readAsArrayBuffer(file);
 });
-// Wire every control to re-apply the layer.
 targetSel.addEventListener('change', applyLayer);
 document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', applyLayer));
 fillColor.addEventListener('input', applyLayer);

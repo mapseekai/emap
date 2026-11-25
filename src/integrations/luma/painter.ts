@@ -104,7 +104,6 @@ function copyIcon(icon: PointIcon): PointIcon {
 function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 }
-/** Only draw state and resource identities: never source geometry or fresh selection closures. */
 function commandState(command: DrawCommand): unknown[] | null {
   const numbers = (values?: readonly number[]) => [values?.length, ...(values ?? [])];
   const mesh = (value: MeshDraw['mesh']) => [
@@ -181,9 +180,6 @@ function commandState(command: DrawCommand): unknown[] | null {
       return null;
   }
 }
-/** Main map geometry is drawn directly by luma. The existing map owns selection,
- * filter/style resolution, source order and editing; this adapter owns GPU resources only.
- */
 export class LumaPainter implements EditPainter {
   readonly retainedVectorChunks = true;
   private transform = new AffineTransform();
@@ -240,7 +236,6 @@ export class LumaPainter implements EditPainter {
   private context:
     | (GeometryOwner & { bounds?: Rect; content?: string; geometryLod?: boolean })
     | null = null;
-  /** Semantic frame identity; camera transforms are compared by resident commands. */
   private paintedContent: readonly unknown[] | null = null;
   private frameContent: unknown[] = [];
   private frameVersioned: boolean | undefined;
@@ -316,7 +311,7 @@ export class LumaPainter implements EditPainter {
       navigationFrameMs: this.navigationFrameMs,
       navigationTiming: {
         cpuMs: this.navigationCpuMs,
-        gpuMs: null, // Independent GPU duration is available only through timestamp diagnostics.
+        gpuMs: null,
         completionMs: this.completionMs,
         queueBusyMs: this.queueBusyMs,
         pending: this.completionSample !== null,
@@ -330,7 +325,6 @@ export class LumaPainter implements EditPainter {
     const cost = this.navigationFrameMs;
     if (chunked)
       return lastFrameMs > SLOW_FRAME_MS || cost > SLOW_FRAME_MS || !this.hasViewportPolygon;
-    // One cold upload or a single long frame does not make a small scene slow to navigate.
     const slow = lastFrameMs > SLOW_FRAME_MS;
     const consistentlySlow = slow && this.previousNavigationSlow;
     this.previousNavigationSlow = slow;
@@ -340,7 +334,6 @@ export class LumaPainter implements EditPainter {
     );
   }
   get navigationPending(): boolean {
-    // Poll the fence now; its most recent observation may predate this recovery timer.
     void this.navigationFrameMs;
     return this.completionSample !== null;
   }
@@ -351,7 +344,6 @@ export class LumaPainter implements EditPainter {
     if (sample) {
       const status = sample.probe.poll();
       if (status === 'pending') {
-        // A nonblocking poll actually observed unfinished work at this instant.
         this.queueBusyMs = now - this.completionSampleAt;
       } else {
         this.completionMs = status === 'complete' ? now - sample.start : null;
@@ -360,12 +352,9 @@ export class LumaPainter implements EditPainter {
         this.completionSample = null;
       }
     }
-    // Expired/unavailable samples require a fresh settled frame, never a zero-cost GPU claim.
     if (!this.completionSample && now - this.completionSampleAt > 1000) return Infinity;
     return Math.max(this.navigationCpuMs, this.queueBusyMs ?? Infinity);
   }
-  /** One outstanding fence, at most every 250 ms during camera-only replay.
-   * A changed full presentation starts a new sample generation. */
   private measureCompletion(start: number): void {
     const submitted = performance.now();
     this.navigationCpuMs = submitted - start;
@@ -373,7 +362,6 @@ export class LumaPainter implements EditPainter {
     this.completionSample = { start, probe: this.gpu.probeCompletion() };
     this.completionSampleAt = submitted;
     this.completionMs = null;
-    // Zero is the observed lower bound of queue pressure, NOT a GPU duration.
     this.queueBusyMs = 0;
   }
   private resetNavigationTiming(): void {
@@ -482,7 +470,6 @@ export class LumaPainter implements EditPainter {
     this.context = null;
     this.frameContent = [];
     this.frameVersioned = undefined;
-    // Record an ordered frame before clearing the last complete GPU image.
     this.active = true;
     this.frameComplete = false;
     this.framePresented = false;
@@ -511,9 +498,6 @@ export class LumaPainter implements EditPainter {
                   compactStrokeCompatible(this.transform, entry.screenView)),
             )),
       );
-      // Keep unchanged pixels only when resident compatible geometry cannot
-      // reconstruct them. Content edits must invalidate the old image, while
-      // camera-only replacement work can continue reprojecting surviving meshes.
       if (
         pending &&
         this.paintedContent !== null &&
@@ -533,7 +517,6 @@ export class LumaPainter implements EditPainter {
       this.bitmapRetained = false;
       this.drawnEntries.clear();
       this.selected = [];
-      // Resolve polygon publications and camera-dependent ranges before opening a GPU pass.
       for (const command of this.commands) command();
       const camera = [
         this.width,
@@ -585,12 +568,9 @@ export class LumaPainter implements EditPainter {
       );
       this.frameComplete =
         !pending && this.polygonFrames.every((polygon) => polygon.presentation.complete);
-      // An empty loading frame must not become a navigation snapshot that blocks first paint.
       this.framePresented = this.frameComplete || this.paintedVisible;
       this.paintedCommands = this.commands;
       this.paintedContent = this.frameContent.slice();
-      // Replaying every command of a proven complete image preserves its provenance;
-      // replacement work still controls frameComplete and terminal requests cannot retain it.
       this.paintedComplete = this.frameComplete || completeReplay;
       this.paintedDimensions = dimensions;
       if (!unchanged) {
@@ -627,10 +607,6 @@ export class LumaPainter implements EditPainter {
       this.lastImages = new Set(this.images);
     }
   }
-  /** Immediate camera-only replay. Existing GPU buffers are projected afresh, so
-   * line/icon/text sizes stay in CSS pixels. New viewport planning is rate-limited
-   * by the render service; ready Worker blocks may join this replay without waiting
-   * for the gesture to end. No synchronous geometry preparation runs here. */
   renderNavigation(view: AffineTransform, labels: LabelFrame = { key: '', labels: [] }): boolean {
     const start = performance.now();
     if (
@@ -749,8 +725,6 @@ export class LumaPainter implements EditPainter {
       try {
         entry = resolve();
         if (owner?.content === undefined) {
-          // Custom draws have no semantic layer version. Reuse only the exact
-          // prepared selection; changed or unowned geometry must replace old pixels.
           this.frameContent.push('geometry', entry.key);
           this.frameVersioned = false;
         }
@@ -763,7 +737,6 @@ export class LumaPainter implements EditPainter {
         this.cache.contextFor(this.context);
       }
     });
-    // Navigation reads the resolved entry without touching cache slots or allocating.
     return () => entry;
   }
   private prepareAtInterval(
@@ -781,8 +754,6 @@ export class LumaPainter implements EditPainter {
       }
     });
   }
-  /** Large owner-bound draws use bounded packets. Tiny layers and immediate editor
-   * highlights retain their existing synchronous implementation. */
   private screenPath(paint: MeshPaint): ScreenPathRequest | undefined {
     if (!this.screenPathFiltering || paint.color[3] !== 1 || paint.dash?.length || paint.arrow)
       return;
@@ -822,8 +793,6 @@ export class LumaPainter implements EditPainter {
     const valid = this.passGuard();
     const view = this.transform;
     const sourcePath = input.kind === 'path' && owner.sourceSelection;
-    // Forward outlines keep the legacy viewport partitions and member order in
-    // both the polygon command and its primitive fallback.
     const wholeLayer = sourcePath && !input.forward;
     const visibility = input.arcs && arcVisibilityKey(input.arcs, input.filter);
     const bounds = owner.bounds ?? ([-180, -90, 180, 90] as const);
@@ -870,7 +839,6 @@ export class LumaPainter implements EditPainter {
           paint.radius,
           paint.filled,
           paint.marker,
-          // Stroke widths/dashes scale together at extreme camera zoom levels.
           paint.dash?.map((length) => Number((length / (paint.width || 1)).toPrecision(12))),
           paint.arrow,
           icon && { ...icon, asset: this.chunks.identity(icon.asset.image) },
@@ -963,8 +931,6 @@ export class LumaPainter implements EditPainter {
       }
       flush();
     };
-    // Source-owned line layers still publish atomically when their forward
-    // outline geometry uses viewport preparation.
     if (sourcePath && !this.polygonScope) {
       const key = JSON.stringify(['stroke', owner.sourceId, owner.id]);
       let scope = this.strokeScopes.get(key);
@@ -1023,7 +989,6 @@ export class LumaPainter implements EditPainter {
         request,
         draw: (entries, members) => {
           if (!valid()) return;
-          // Empty (offscreen/degenerate) meshes still participate in readiness.
           for (const entry of entries) this.drawnEntries.add(entry);
           drawEntries(entries, members);
         },
@@ -1143,9 +1108,7 @@ export class LumaPainter implements EditPainter {
       if (mesh) this.selected.push({ kind: 'icon', mesh, icon });
     });
   }
-  clearIcons(): void {
-    /* Images are shared and released by their owner through forgetImage. */
-  }
+  clearIcons(): void {}
   forgetImage(image: CanvasImageSource | ImageData): void {
     this.lastPresentation = null;
     this.gpu.forgetImage(image);
@@ -1216,8 +1179,6 @@ export class LumaPainter implements EditPainter {
       },
       () => {
         const ordered = arcIdsFromShapes(shapes, ids);
-        // Default outlines historically discard arc direction; bucketed drawPaths
-        // preserves it. Keep that distinction so dash phases do not change.
         if (forward) for (let i = 0; i < ordered.length; i++) ordered[i] = absArcId(ordered[i]);
         const prepared = this.arcJob(arcs, style, filter, ordered, undefined, screen);
         prepared.key = { ...prepared.key, values: [...prepared.key.values, revision] };
@@ -1281,8 +1242,6 @@ export class LumaPainter implements EditPainter {
   ): () => CachedGeometry | undefined {
     const interval = arcs.getRetainedInterval?.() ?? 0;
     const visibility = arcVisibilityKey(arcs, filter);
-    // Only predicates created by Viewport have a trustworthy semantic key.
-    // Re-evaluate arbitrary closures, even if their function identity is stable.
     if (filter && !visibility) {
       const prepared = prepare();
       return this.prepareAtInterval(arcs, interval, () =>
@@ -1433,7 +1392,6 @@ export class LumaPainter implements EditPainter {
     }
     if (!scope) return;
     const completeCall = this.passGuard();
-    // Fills keep whole rings, but their outlines can omit arcs outside the prepared view.
     if (options.strokeFilter || options.shapeIndices || options.viewBBox || scope.channels.length) {
       this.preparations.push(() => {
         if (completeCall()) this.hasViewportPolygon = true;
@@ -1442,8 +1400,6 @@ export class LumaPainter implements EditPainter {
     if (!scope.channels.length) return;
     const commands = this.commands.splice(start);
     if (scope.channels.length !== commands.length || !this.context) {
-      // A custom non-cacheable filter can mix immediate and chunked primitives.
-      // Keep that uncommon combination atomic without changing its geometry.
       this.record(() => {
         if (
           !completeCall() ||
@@ -1458,8 +1414,6 @@ export class LumaPainter implements EditPainter {
     const slot = this.polygonSlots.get(family) ?? 0;
     this.polygonSlots.set(family, slot + 1);
     const key = family + ':' + slot;
-    // Formal source selections have stable feature/arc provenance for dependency
-    // groups. Unclassified/custom callers retain the conservative atomic path.
     const atomic = !scope.channels.every(
       (channel) => channel.request.input.sourceSelection === true,
     );
@@ -1521,8 +1475,6 @@ export class LumaPainter implements EditPainter {
       if (this.chunked({ kind: 'fill', shapes, arcs, ids }, { color: chunkColor })) return;
       ids = ids?.slice();
       const interval = arcs.getRetainedInterval?.() ?? 0;
-      // Culling removes whole features only. Always retain all their rings so offscreen
-      // shells/holes enclosing the viewport cannot disappear during a deep zoom.
       const features = function* (): Generator<readonly (readonly Point[])[]> {
         for (let k = 0, n = ids?.length ?? shapes.length; k < n; k++) {
           const shape = shapes[ids?.[k] ?? k] as PathShape | null | undefined;
@@ -1604,8 +1556,6 @@ export class LumaPainter implements EditPainter {
       }),
     );
   }
-  /** Compatibility for custom render passes drawing editor decorations on the main
-   * painter. Normal edit handlers use the map's independent Canvas2D overlay instead. */
   private decorate(draw: (painter: CanvasPainter) => void): void {
     if (!this.active) return;
     this.frameContent.push(Symbol());
@@ -1647,7 +1597,6 @@ export class LumaPainter implements EditPainter {
       this.chunks.dispose();
       return;
     }
-    // Teardown must not render or depend on a successful final GPU submission.
     this.disposed = true;
     this.resetNavigationTiming();
     this.active = false;

@@ -1,3 +1,5 @@
+import { WKB_HEADER_BYTES, WkbCursor, type WkbHeader } from '../../shared/wkb-reader';
+
 /**
  * Minimal 2D WKB (Well-Known Binary, ISO/OGC Simple Features) codec for the
  * Arrow module's GeoParquet / GeoArrow support.
@@ -24,153 +26,98 @@ export type WkbGeometry =
       ringIsHole: boolean[];
     };
 
-const EWKB_Z_FLAG = 0x80000000;
-const EWKB_M_FLAG = 0x40000000;
-const EWKB_SRID_FLAG = 0x20000000;
-
 let warnedZ = false;
 
-/** Test seam: reset the one-time Z warning. */
 export function resetWkbWarnings(): void {
   warnedZ = false;
 }
 
-class WkbReader {
-  private _view: DataView;
-  private _pos = 0;
+class WkbReader extends WkbCursor {
   sawZ = false;
   sawSrid = false;
   sawSingletonMulti = false;
 
-  constructor(bytes: Uint8Array) {
-    this._view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-
-  /** Parse one geometry record (advances past it, recursing into Multi*). */
   readGeometry(): WkbGeometry {
-    const littleEndian = this._readByteOrder();
-    const typeWord = this._u32(littleEndian);
-    const { geomType, dims } = this._parseTypeWord(typeWord);
-
-    switch (geomType) {
+    const header = this.readArrowHeader();
+    switch (header.type) {
       case 1:
-        return { type: 'point', points: [this._coord(littleEndian, dims)] };
-      case 2:
-        return {
-          type: 'polyline',
-          paths: [this._coordSeq(littleEndian, dims)],
-        };
-      case 3: {
-        const rings = this._rings(littleEndian, dims);
-        return {
-          type: 'polygon',
-          rings,
-          ringIsHole: rings.map((_, i) => i > 0),
-        };
-      }
       case 4: {
-        const n = this._u32(littleEndian);
-        if (n === 1) this.sawSingletonMulti = true;
         const points: Array<[number, number]> = [];
-        for (let i = 0; i < n; i++) {
-          const child = this.readGeometry();
-          if (child.type !== 'point') throw new Error('Malformed WKB MultiPoint');
-          points.push(...child.points);
-        }
+        this.readParts(header, 1, (part) => {
+          this.requireBytes(part.dimensions * 8);
+          points.push(this.readCoordinate(part));
+        });
         return { type: 'point', points };
       }
+      case 2:
       case 5: {
-        const n = this._u32(littleEndian);
-        if (n === 1) this.sawSingletonMulti = true;
         const paths: Array<Array<[number, number]>> = [];
-        for (let i = 0; i < n; i++) {
-          const child = this.readGeometry();
-          if (child.type !== 'polyline') throw new Error('Malformed WKB MultiLineString');
-          paths.push(...child.paths);
-        }
+        this.readParts(header, 2, (part) => paths.push(this.readPath(part)));
         return { type: 'polyline', paths };
       }
+      case 3:
       case 6: {
-        const n = this._u32(littleEndian);
-        if (n === 1) this.sawSingletonMulti = true;
         const rings: Array<Array<[number, number]>> = [];
         const ringIsHole: boolean[] = [];
-        for (let i = 0; i < n; i++) {
-          const child = this.readGeometry();
-          if (child.type !== 'polygon') throw new Error('Malformed WKB MultiPolygon');
-          rings.push(...child.rings);
-          ringIsHole.push(...child.ringIsHole);
-        }
+        this.readParts(header, 3, (part) => {
+          const count = this.readUint32(part.little);
+          this.requireBytes(count * 4);
+          for (let i = 0; i < count; i++) {
+            rings.push(this.readPath(part));
+            ringIsHole.push(i > 0);
+          }
+        });
         return { type: 'polygon', rings, ringIsHole };
       }
       default:
-        throw new Error(`Unsupported WKB geometry type: ${geomType}`);
+        throw new Error(`Unsupported WKB geometry type: ${header.type}`);
     }
   }
 
-  private _parseTypeWord(typeWord: number): { geomType: number; dims: number } {
-    let t = typeWord;
-    let hasZ = false;
-    if (t & EWKB_SRID_FLAG) {
-      // Skip embedded SRID (EWKB); CRS comes from file metadata instead.
-      this.sawSrid = true;
-      this._pos += 4;
-      t &= ~EWKB_SRID_FLAG;
-    }
-    if (t & EWKB_Z_FLAG) {
-      hasZ = true;
-      t &= ~EWKB_Z_FLAG;
-    }
-    // EWKB M flag, or ISO offsets 2000 (M) / 3000 (ZM)
-    if (t & EWKB_M_FLAG || t >= 2000) {
-      throw new Error('WKB geometries with M coordinates are not supported');
-    }
-    if (t >= 1000) {
-      hasZ = true;
-      t -= 1000;
-    }
-    if (hasZ) this.sawZ = true;
-    return { geomType: t, dims: hasZ ? 3 : 2 };
+  private readArrowHeader(): WkbHeader {
+    const header = this.readHeader();
+    if (header.hasM) throw new Error('WKB geometries with M coordinates are not supported');
+    this.sawZ ||= header.hasZ;
+    this.sawSrid ||= header.srid !== undefined;
+    return header;
   }
 
-  private _readByteOrder(): boolean {
-    const byte = this._view.getUint8(this._pos);
-    this._pos += 1;
-    if (byte !== 0 && byte !== 1) {
-      throw new Error(`Invalid WKB byte order marker: ${byte}`);
+  private readParts(
+    header: WkbHeader,
+    childType: 1 | 2 | 3,
+    append: (part: WkbHeader) => void,
+  ): void {
+    if (header.type === childType) {
+      append(header);
+      return;
     }
-    return byte === 1;
+
+    const count = this.readUint32(header.little);
+    this.requireBytes(count * WKB_HEADER_BYTES);
+    this.sawSingletonMulti = count === 1;
+    for (let i = 0; i < count; i++) {
+      const child = this.readArrowHeader();
+      if (child.type !== childType) {
+        const name = ['MultiPoint', 'MultiLineString', 'MultiPolygon'][childType - 1];
+        throw new Error(`Malformed WKB ${name}`);
+      }
+      append(child);
+    }
   }
 
-  private _u32(littleEndian: boolean): number {
-    const v = this._view.getUint32(this._pos, littleEndian);
-    this._pos += 4;
-    return v;
-  }
-
-  private _coord(littleEndian: boolean, dims: number): [number, number] {
-    const x = this._view.getFloat64(this._pos, littleEndian);
-    const y = this._view.getFloat64(this._pos + 8, littleEndian);
-    this._pos += 8 * dims; // skips Z when present
+  private readCoordinate({ little, dimensions }: WkbHeader): [number, number] {
+    const x = this.view.getFloat64(this.offset, little);
+    const y = this.view.getFloat64(this.offset + 8, little);
+    this.offset += dimensions * 8;
     return [x, y];
   }
 
-  private _coordSeq(littleEndian: boolean, dims: number): Array<[number, number]> {
-    const n = this._u32(littleEndian);
-    const out: Array<[number, number]> = new Array<[number, number]>(n);
-    for (let i = 0; i < n; i++) {
-      out[i] = this._coord(littleEndian, dims);
-    }
-    return out;
-  }
-
-  private _rings(littleEndian: boolean, dims: number): Array<Array<[number, number]>> {
-    const n = this._u32(littleEndian);
-    const rings: Array<Array<[number, number]>> = new Array<[number, number][]>(n);
-    for (let i = 0; i < n; i++) {
-      rings[i] = this._coordSeq(littleEndian, dims);
-    }
-    return rings;
+  private readPath(header: WkbHeader): Array<[number, number]> {
+    const count = this.readUint32(header.little);
+    this.requireBytes(count * header.dimensions * 8);
+    const points = new Array<[number, number]>(count);
+    for (let i = 0; i < count; i++) points[i] = this.readCoordinate(header);
+    return points;
   }
 }
 
@@ -180,7 +127,6 @@ export function decodeWkb(bytes: Uint8Array): WkbGeometry | null {
   return decodeWkbForImport(bytes).geometry;
 }
 
-/** Dropped dimensions or embedded CRS must not seed the original representation. */
 export function decodeWkbForImport(bytes: Uint8Array): {
   geometry: WkbGeometry;
   hasZ: boolean;
@@ -312,7 +258,7 @@ export class WkbWriter {
   }
 
   private _header(type: number): void {
-    this._view.setUint8(this._pos, 1); // little-endian
+    this._view.setUint8(this._pos, 1);
     this._view.setUint32(this._pos + 1, type, true);
     this._pos += 5;
   }

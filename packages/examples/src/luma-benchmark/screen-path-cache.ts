@@ -22,9 +22,6 @@ type Job = {
   reuse?: ReadonlyMap<number, ScreenPathEntry>;
 };
 const CACHE_BYTES = 128 * 1024 ** 2;
-/** One coalesced view job. Never upload stale-view coordinates or build inside pointermove.
- * Screen-space snapping is translation- and DPR-dependent: exact view keys, no LOD buckets.
- */
 export class ScreenPathCache {
   private entries = new Map<number, ScreenPathEntry>();
   private key = '';
@@ -97,8 +94,6 @@ export class ScreenPathCache {
       signal.throwIfAborted();
     }
   }
-  /** Keep unaffected same-view packets across a coordinate-only revision. A complete
-   * replacement is staged first; never expose a mixture of old and new packets. */
   async warmChanged(
     request: ScreenPathRequest,
     chunks: readonly SpatialChunk[],
@@ -187,7 +182,6 @@ export class ScreenPathCache {
             this.stats.uploads++;
             packet.geometry.vertices = new Float32Array(0);
           }
-          // No viewport-range index on CSS-space geometry; filtering was done before packing.
           delete packet.geometry.pathRanges;
         }
         stage.set(chunk.id, { packet, mesh });
@@ -239,7 +233,6 @@ export class ScreenPathCache {
     this.clear();
   }
 }
-/** Replays already-filtered Canvas commands without a second round of floating-point snapping. */
 export function drawScreenPaths(
   ctx: CanvasRenderingContext2D,
   packet: ScreenPathPacket,

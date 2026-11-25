@@ -7,7 +7,6 @@ import type {
   DuckDbSpatialSummaryJoinLayerOptions,
 } from '../../../src/integrations/duckdb/index';
 
-// This file is checked by tsc, not executed by Vitest.
 const knownTools: DuckDbToolId[] = [
   'buffer',
   'x',

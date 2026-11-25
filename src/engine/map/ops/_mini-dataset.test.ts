@@ -8,8 +8,6 @@ import type {
 } from '../../../shared/types/mapshaper-types';
 import { buildMiniDataset } from './_mini-dataset';
 
-// Fixtures build ArcCollection through the adapter — ops tests never import
-// mapshaper directly (AGENTS.md hard rule).
 function arcsFrom(pointsPerArc: [number, number][][]): ArcCollection {
   return getDefaultMapshaperAdapter().createArcCollection!(
     pointsPerArc.map((pts) => ({
@@ -21,8 +19,6 @@ function arcsFrom(pointsPerArc: [number, number][][]): ArcCollection {
 }
 
 function liveDataset(): MapshaperDataset {
-  // f0 references arcs 0,1; f1 references arc 1 (twice: reversed + forward);
-  // f2 references arc 0; arc 2 is unreferenced.
   const arcs = arcsFrom([
     [
       [0, 0],
@@ -51,14 +47,14 @@ describe('buildMiniDataset', () => {
     const live = liveDataset();
     const mini = buildMiniDataset({
       dataset: live,
-      candidates: new Map([[0, new Set([2])]]), // f2 references arc 0 only
+      candidates: new Map([[0, new Set([2])]]),
       adapter,
     });
-    expect(mini.miniToLiveArc).toEqual([0]); // arc 1 (not referenced by f2) NOT copied
+    expect(mini.miniToLiveArc).toEqual([0]);
     expect(mini.candidates.get(0)).toEqual(new Set([2]));
     expect(mini.arcs.size()).toBe(1);
     const shapes = (mini.dataset.layers[0] as PathLayer).shapes!;
-    expect(shapes.length).toBe(3); // live-aligned sparse array
+    expect(shapes.length).toBe(3);
     expect(shapes[0]).toBeNull();
     expect(shapes[1]).toBeNull();
     expect(shapes[2]).toEqual([[0]]);
@@ -68,10 +64,10 @@ describe('buildMiniDataset', () => {
     const live = liveDataset();
     const mini = buildMiniDataset({
       dataset: live,
-      candidates: new Map([[0, new Set([0])]]), // f0 references arcs 0,1
+      candidates: new Map([[0, new Set([0])]]),
       adapter,
     });
-    expect(mini.miniToLiveArc).toEqual([0, 1]); // arc 2 unreferenced → not copied
+    expect(mini.miniToLiveArc).toEqual([0, 1]);
     expect(mini.referencers.get(0)).toEqual([
       { layerIndex: 0, featureId: 0 },
       { layerIndex: 0, featureId: 2 },
@@ -80,10 +76,9 @@ describe('buildMiniDataset', () => {
       { layerIndex: 0, featureId: 0 },
       { layerIndex: 0, featureId: 1 },
     ]);
-    // Neighbor features do NOT enter the mini: only candidate shapes are present.
     const shapes = (mini.dataset.layers[0] as PathLayer).shapes!;
     expect(shapes[0]).toEqual([[0, 1]]);
-    expect(shapes[1]).toBeNull(); // f1 references arc 1 but is NOT a candidate
+    expect(shapes[1]).toBeNull();
     expect(shapes[2]).toBeNull();
   });
 
@@ -94,7 +89,7 @@ describe('buildMiniDataset', () => {
       candidates: new Map([[0, new Set([0])]]),
       adapter,
     });
-    expect(mini.sentinelLayerIndex).toBe(1); // live had 1 layer
+    expect(mini.sentinelLayerIndex).toBe(1);
     const sentinel = mini.dataset.layers[1] as PathLayer;
     expect(sentinel.geometry_type).toBe('polyline');
     expect(sentinel.shapes).toEqual([[[0]], [[1]]]);
@@ -148,9 +143,6 @@ describe('buildMiniDataset', () => {
   });
 
   it('keeps legacy geometry functions away from the sentinel layer', () => {
-    // Sentinel layer is only reachable by explicit index; the path-layer loops
-    // in reshape/split receive candidate ids and never target it. This test
-    // pins the contract: sentinel index === live layers.length (trailing).
     const live = liveDataset();
     const mini = buildMiniDataset({
       dataset: live,
@@ -164,9 +156,6 @@ describe('buildMiniDataset', () => {
   });
 
   it('never aliases a no-candidate path layer; live layers survive a mini rebuild', () => {
-    // layer 0 holds the candidate (references arc 0); layer 1 has NO
-    // candidates and its shapes reference live arc ids that are OUT OF RANGE
-    // in the mini arc table (mini copies arc 0 only).
     const arcs = arcsFrom([
       [
         [0, 0],

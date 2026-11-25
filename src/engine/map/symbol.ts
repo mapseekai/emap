@@ -1,4 +1,9 @@
-import { cloneIconOptions, type IconOptions } from './icon';
+import {
+  cloneIconOptions,
+  type IconOptions,
+  validateIconAppearance,
+  validateIconOptions,
+} from './icon';
 import { cloneLabelOptions, type LabelOptions } from './label';
 import type { StyleExpression } from './style-expression';
 
@@ -203,7 +208,6 @@ function font(layout: SymbolLayout, labeling: SymbolLabeling): Partial<LabelOpti
     };
   return { fontFamily: name };
 }
-/** Checks every supplied value, even if its associated text/icon is disabled. */
 function validate(style: SymbolStyle): void {
   record(style, 'symbol');
   keys(style, new Set(['layout', 'paint', 'images', 'labeling', 'icon']), 'symbol');
@@ -270,16 +274,14 @@ function validate(style: SymbolStyle): void {
       keys(image, new Set(['url', 'size', 'rect']), `symbol.images.${id}`);
       if (image.size === undefined)
         throw new Error(`symbol.images.${id}.size requires a reference CSS-pixel size.`);
-      cloneIconOptions(image);
+      validateIconOptions(image);
       urlBytes += image.url.length;
     }
     if (urlBytes > 8 * 1024 ** 2)
       throw new Error('Symbol image URL data exceeds the style budget.');
   }
-  // Reuse the native validators and their expression complexity/range checks.
   nativeLabel(style);
-  cloneIconOptions({
-    url: '/validation-only.png',
+  validateIconAppearance({
     rotation: layout['icon-rotate'],
     offset: layout['icon-offset'],
     anchor: iconSettings.anchor,
@@ -320,7 +322,6 @@ function nativeLabel(style: SymbolStyle): LabelOptions {
     enabled: l.visibility !== 'none' && labeling.enabled !== false,
   });
 }
-/** Pure setting-time mapping. No source geometry, worker, image decode or GPU is touched. */
 export function compileSymbolStyle(
   style: SymbolStyle,
   parentType: 'circle' | 'line' | 'fill',
@@ -367,7 +368,6 @@ export function compileSymbolStyle(
   }
   return result;
 }
-/** Serializable deep clone; rejects cyclic, executable and prototype-bearing settings. */
 export function cloneSymbolStyle(style: SymbolStyle): SymbolStyle {
   let nodes = 0;
   const copy = (value: unknown, depth: number): unknown => {
@@ -397,7 +397,6 @@ export function cloneSymbolStyle(style: SymbolStyle): SymbolStyle {
   validate(result);
   return result;
 }
-/** null/undefined removes one property (restores its default), not the entire symbol. */
 export function updateSymbolProperty(
   style: SymbolStyle,
   section: 'layout' | 'paint',
@@ -406,9 +405,10 @@ export function updateSymbolProperty(
 ): SymbolStyle {
   const allowed = section === 'layout' ? layoutKeys : paintKeys;
   keys({ [name]: value }, allowed, `symbol.${section}`);
-  const next = cloneSymbolStyle(style),
-    properties: Record<string, unknown> = { ...next[section] };
+  record(style, 'symbol');
+  if (style[section] !== undefined) record(style[section], `symbol.${section}`);
+  const properties: Record<string, unknown> = { ...style[section] };
   if (value === null || value === undefined) delete properties[name];
   else properties[name] = value;
-  return cloneSymbolStyle({ ...next, [section]: properties });
+  return cloneSymbolStyle({ ...style, [section]: properties });
 }

@@ -1,7 +1,6 @@
 import type { MapshaperWorkerPool } from '../../../engine/core/mapshaper-worker-pool';
 import type { MapOptions } from '../../../engine/map/types';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface ExecutionContract {
   /** @internal */
   _workerPool: MapshaperWorkerPool | null;

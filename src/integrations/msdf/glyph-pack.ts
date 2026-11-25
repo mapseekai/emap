@@ -149,7 +149,6 @@ interface Transfer {
   waiters: number;
 }
 
-/** The atlas owns transfers. Layouts share active reads and release them when their last waiter leaves. */
 export class ProjectGlyphPack {
   private url?: URL;
   private catalog?: GlyphCatalog;
@@ -328,7 +327,6 @@ export class ProjectGlyphPack {
           if (--flight.waiters === 0 && signal.aborted) flight.controller.abort();
         }
       }
-      // Aborted transports still occupy a slot until their fetch actually settles.
       await awaitWithSignal(
         Promise.race(Array.from(this.pending.values(), (f) => f.promise)),
         signal,
@@ -375,7 +373,6 @@ export class ProjectGlyphPack {
       }
     }
     if (!groups.size) return result;
-    // Share the layout's network budget without charging CPU work between batches.
     let budget = this.budgets.get(signal);
     if (!budget) {
       budget = { remaining: LAYOUT_SHARD_WAIT_MS, deadline: 0, waiters: 0 };

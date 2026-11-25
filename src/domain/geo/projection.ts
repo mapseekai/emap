@@ -3,14 +3,10 @@ import type { MutableTopologySource } from '../source/source';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { isWebMercatorCrs } from './crs-resolver';
+import { webMercatorLatitude, webMercatorLongitude } from './web-mercator';
 
-/** WGS84 semi-major axis (Earth radius in meters) */
-const WGS84_SEMI_MAJOR_AXIS = 6378137;
-
-/** Earth circumference in Web Mercator projection */
 const EARTH_CIRCUMFERENCE_WEB_MERCATOR = 40075016.6855;
 
-/** Padding factor for initial extent after reprojection */
 const INITIAL_EXTENT_PADDING = 1.07;
 
 export interface ReprojectedSource {
@@ -49,7 +45,7 @@ export class Projection {
    */
   getCenter(cx: number, cy: number): [number, number] {
     if (isWebMercatorCrs(this._crs)) {
-      return this._webMercatorToLatLng(cx, cy);
+      return [webMercatorLongitude(cx), webMercatorLatitude(cy)];
     }
     return [cx, cy];
   }
@@ -117,12 +113,5 @@ export class Projection {
     }
     if (extent.hasBounds()) extent.scale(INITIAL_EXTENT_PADDING);
     return { replacements, extent };
-  }
-
-  private _webMercatorToLatLng(x: number, y: number): [number, number] {
-    const R2D = 180 / Math.PI;
-    const lon = (x / WGS84_SEMI_MAJOR_AXIS) * R2D;
-    const lat = R2D * (Math.PI * 0.5 - 2 * Math.atan(Math.exp(-y / WGS84_SEMI_MAJOR_AXIS)));
-    return [lon, lat];
   }
 }

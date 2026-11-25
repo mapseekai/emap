@@ -17,7 +17,7 @@ describe('Handler contract', () => {
     expect(isHandler(ok)).toBe(true);
     expect(isHandler({ name: 'bad' })).toBe(false);
     expect(isHandler(null)).toBe(false);
-    expect(isHandler('not an object')).toBe(false); // primitive branch
-    expect(isHandler({ ...ok, handlePointer: 42 })).toBe(false); // wrong member type
+    expect(isHandler('not an object')).toBe(false);
+    expect(isHandler({ ...ok, handlePointer: 42 })).toBe(false);
   });
 });

@@ -1,7 +1,3 @@
-// uniqueFeatures — drop duplicate features by an id expression via
-// mapshaper's `-uniq`. Pass `'JSON.stringify(this.properties)'` for
-// full-record dedupe.
-
 import { Err } from '../op-result';
 import type { UniqueFeaturesOptions } from '../types';
 import { defineLayerOp } from './_define';

@@ -1,7 +1,3 @@
-/**
- * Look up `code`'s row value in a bundled `code\tvalue\n` TSV table.
- * Returns `null` when the code is absent.
- */
 export function lookupEpsgTsv(table: string, code: string): string | null {
   const firstNeedle = `${code}\t`;
   let start = table.startsWith(firstNeedle) ? 0 : -1;

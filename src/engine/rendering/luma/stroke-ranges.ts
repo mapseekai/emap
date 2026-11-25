@@ -1,7 +1,4 @@
 import type { GeometryBuffer } from '../../../integrations/luma/types';
-/** Conservative contiguous stroke envelopes. Preserve record order: Morton
- * sorting regressed measured full-view WebGPU throughput. Extreme
- * miters remain drawable unconditionally instead of assuming a narrow footprint. */
 export function spatialStrokeGeometry(g: GeometryBuffer, rawScreen = false): GeometryBuffer {
   if (g.kind !== 'path') return g;
   if (!g.compactStroke) return rawScreen ? rawStrokeRanges(g) : g;
@@ -39,8 +36,6 @@ export function spatialStrokeGeometry(g: GeometryBuffer, rawScreen = false): Geo
   return { ...g, pathRanges: { blockSize, bounds, segments, uncullable, envelopeHalfWidths: 8 } };
 }
 
-/** Long strokes retain their shared-neighbor GPU ABI. Only add conservative
- * envelope metadata; unlike compact segments their source order is untouched. */
 function rawStrokeRanges(g: GeometryBuffer): GeometryBuffer {
   const ranges = g.pathRanges;
   if (!ranges || !g.count) return g;
@@ -64,10 +59,9 @@ function rawStrokeRanges(g: GeometryBuffer): GeometryBuffer {
     const tx = ax + bx,
       ty = ay + by,
       len = Math.hypot(tx, ty);
-    // Near a reversal arithmetic is ill-conditioned: preserve the whole range.
     if (len < 1e-5) return false;
     const sine = Math.abs((-ty * (end ? -ay : -by) + tx * (end ? ax : bx)) / len);
-    return sine > 0.126; // margin beyond the exact 1/8 envelope threshold
+    return sine > 0.126;
   };
   for (let i = 0; i < g.count; i++) {
     const flags = v[(i + 2) * stride - 1],

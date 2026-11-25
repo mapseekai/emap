@@ -85,7 +85,6 @@ const forceInput = document.getElementById('force');
 const flattenInput = document.getElementById('flatten');
 const btn = document.getElementById('btn');
 const status = document.getElementById('status');
-/** filename -> Uint8Array (累计) */
 const uploaded = new Map();
 function readFile(file) {
     return new Promise((resolve, reject) => {
@@ -136,7 +135,6 @@ async function reimportAll() {
     const source = new TopologySource(SOURCE_ID);
     if (map.getSource(SOURCE_ID))
         map.removeSource(SOURCE_ID);
-    // Load initial data before registration: await setData, then addSource and setExtent.
     try {
         await source.setData(entries);
         await map.addSource(SOURCE_ID, source);

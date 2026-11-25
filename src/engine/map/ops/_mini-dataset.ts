@@ -14,17 +14,11 @@ export interface FeatureAt {
 }
 
 export interface MiniDataset {
-  /** Scratch dataset: mini arcs + live-aligned candidate-only layers + trailing sentinel layer. */
   dataset: MapshaperDataset;
-  /** Same object as dataset.arcs — convenience. */
   arcs: ArcCollection;
-  /** miniArcId → liveArcId for every arc present at build time (provenance). */
   miniToLiveArc: readonly number[];
-  /** Echo of the input candidates (layerIndex → featureIds). */
   candidates: ReadonlyMap<number, ReadonlySet<number>>;
-  /** liveArcId → every live feature referencing it (copied arcs only; for splice translation). */
   referencers: ReadonlyMap<number, readonly FeatureAt[]>;
-  /** Index of the sentinel layer in dataset.layers (= live layers.length). */
   sentinelLayerIndex: number;
 }
 
@@ -51,7 +45,6 @@ function validateArcId(arcId: number, arcCount: number, label: string): number {
   return unsignedId;
 }
 
-/** Copy arc coordinates out of a live ArcCollection as an AppendedArc. */
 export function snapshotLiveArc(arcs: ArcCollection, arcId: number): AppendedArc {
   const data = arcs.getVertexData!();
   const liveArcId = validateArcId(arcId, arcs.size(), 'snapshotLiveArc: arc id');

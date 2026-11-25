@@ -1,8 +1,6 @@
 import { RasterError, validateRasterWindow } from './policy';
 import type { RasterLevel, RasterReadRequest } from './types';
 
-/** Preserve raw UInt8/UInt16 channels; account for the packed output in addition
- * to the ordinary conservative decode reservation. No change to readWindow(). */
 export function validateRasterTextureRead(level: RasterLevel, request: RasterReadRequest): number {
   const bits = level.bits[0];
   if (

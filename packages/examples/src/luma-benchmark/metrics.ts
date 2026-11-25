@@ -21,7 +21,6 @@ export function summarize(samples: Samples) {
     framesOver33ms: frame.filter((v) => v > 1000 / 30).length,
   };
 }
-/** Identical frame-indexed trajectory for both backends, independent of measured speed. */
 export function navigationFrame(
   base: AffineTransform,
   index: number,

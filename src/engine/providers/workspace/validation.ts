@@ -1,6 +1,6 @@
 import { EventDispatcher } from '../../core/events';
 import type { EmapHostInternal } from '../../map/emap-host';
-import { ValidatorRegistry } from '../../../domain/validation/registry';
+import { ValidatorRegistry } from '../../map/validation/registry';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 
 interface Dependencies {
@@ -10,12 +10,10 @@ interface Dependencies {
   signal: AbortSignal;
 }
 
-/** validation implementation, wired through explicit service dependencies. */
 export class ValidationServiceImpl {
   readonly validators: ValidatorRegistry = new ValidatorRegistry();
 
   _runAfterCommitValidators(): void {
-    // A capture-state notification updates history controls, not committed data.
     if (this.validators.size === 0 || this.deps.document._history.isCapturing()) return;
     const top = this.deps.document._history.snapshot();
     const change = { label: top.label ?? '' };

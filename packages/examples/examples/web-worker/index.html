@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Emap 示例 - Web Worker 卸载重命令</title>
   <style>
-    /* Main-thread heartbeat. Pauses when blocked. */
     #freeze-dot {
       width: 12px; height: 12px; border-radius: 50%;
       background: var(--emap-example-error);
@@ -118,7 +117,6 @@ const clearLogBtn = document.getElementById('clear-log-btn');
 const stats = document.getElementById('stats');
 const eventLog = document.getElementById('event-log');
 const allOpsBtns = [dissolveBtn, simplifyBtn, unionBtn, cleanBtn];
-// Track in-flight start times so we can show "+xxx ms" on each end event.
 const inFlightStart = new Map();
 function logEvent(html, klass) {
     const line = document.createElement('div');
@@ -192,7 +190,6 @@ async function reloadCurrentFile() {
     const source = new TopologySource(SOURCE_ID);
     if (map.getSource(SOURCE_ID))
         map.removeSource(SOURCE_ID);
-    // Load initial data before registration: await setData, then addSource and setExtent.
     try {
         await source.setData({ filename: lastFile.name, content: lastFileBytes });
         await map.addSource(SOURCE_ID, source);

@@ -1,10 +1,3 @@
-// filterSlivers — drop sliver polygons (the tiny artifacts left over
-// after clip / erase / dissolve) via mapshaper's `-filter-slivers`.
-//
-// Distinct from `filterIslands`: islands are entire disconnected
-// polygon parts; slivers are whole features whose total area is
-// below threshold.
-
 import { Err } from '../op-result';
 import type { FilterSliversOptions } from '../types';
 import { defineLayerOp } from './_define';

@@ -1,6 +1,5 @@
 import { GeoTIFFImage } from 'geotiff';
 
-/** All IFDs/overviews in one source share a small, explicitly bounded cache. */
 export class RasterBlockCache {
   private readonly entries = new Map<string, ArrayBufferLike>();
   private retainedBytes = 0;
@@ -45,8 +44,6 @@ export class RasterBlockCache {
       limitBytes: this.limit,
     };
   }
-  /** Bounded recent residency, not an accumulating history of decoded blocks.
-   * Samples share a spatial affinity key; residency is a scheduling hint only. */
   getFootprintKeys(): string[] {
     return [
       ...new Set(

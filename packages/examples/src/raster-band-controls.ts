@@ -6,7 +6,6 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-/** Example UI only: bands remain the engine's source of truth for rendering mode. */
 export function attachRasterBandControls(apply: (style: RasterStyle) => void): {
   setSource(metadata: RasterMetadata | null): void;
   dispose(): void;

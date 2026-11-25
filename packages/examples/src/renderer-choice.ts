@@ -18,7 +18,6 @@ function experiment(url: URL): string | undefined {
 function gpuOnly(url: URL): boolean {
   return ['luma-25d', 'luma-vertex-editing'].includes(experiment(url) ?? '');
 }
-/** URL settings belong to the example host, never to the library or a global Emap patch. */
 export function resolveExampleRenderer(url: URL = currentUrl()): RendererBackend {
   const requested = url.searchParams.get('renderer');
   if (requested && backends.includes(requested as RendererBackend))
@@ -42,11 +41,9 @@ export function getExampleRenderer(): RendererBackend {
     );
   return renderer;
 }
-/** Match the main Emap canvas: use the device ratio without a per-example cap. */
 export function getExamplePixelRatio(view: Pick<Window, 'devicePixelRatio'> = window): number {
   return view.devicePixelRatio || 1;
 }
-/** Native vector examples draw original points unless the grid is requested. */
 export function getExamplePointLodEnabled(url: URL = currentUrl()): boolean {
   return url.searchParams.get('pointLod') === 'on';
 }
@@ -59,10 +56,8 @@ export function getExampleScreenFilters(url: URL = currentUrl()): [boolean, bool
 export function getExampleFastNavigationEnabled(url: URL = currentUrl()): boolean {
   return url.searchParams.get('nav') !== 'off';
 }
-/** The experimental adapters call WebGL2 "webgl" internally; no rendering change is made here. */
 export function getExampleGpuBackend(): 'webgl' | 'webgpu' {
   const renderer = getExampleRenderer();
-  // A/B mode still prepares the requested GPU even while the Canvas comparison is visible.
   if (renderer === 'canvas2d' && experiment(currentUrl()) === 'luma-benchmark')
     return currentUrl().searchParams.get('gpu') === 'webgpu' ? 'webgpu' : 'webgl';
   return renderer === 'webgpu' ? 'webgpu' : 'webgl';
@@ -81,7 +76,6 @@ export function exampleRendererUrl(renderer: RendererBackend, url: URL = current
 export function navigateExampleRenderer(renderer: RendererBackend): void {
   globalThis.location.assign(exampleRendererUrl(renderer));
 }
-/** Carry an explicit renderer through example navigation, including the gallery. */
 export function exampleNavigationUrl(href: string, url: URL = currentUrl()): string {
   let next: URL;
   try {
@@ -101,14 +95,12 @@ export function exampleNavigationUrl(href: string, url: URL = currentUrl()): str
   } catch {
     return href;
   }
-  // A Canvas2D example can link to the dedicated GPU camera/editor without an invalid URL.
   if (renderer === 'canvas2d' && gpuOnly(next)) renderer = 'webgl2';
   if (renderer === 'canvas2d' && experiment(next) === 'luma-benchmark')
     next.searchParams.set('gpu', url.searchParams.get('gpu') === 'webgpu' ? 'webgpu' : 'webgl');
   next = new URL(exampleRendererUrl(renderer, next));
   return next.pathname + next.search + next.hash;
 }
-/** Shared header shell survives map re-creation, initialization failures and inspector-only pages. */
 export function installExampleRendererToolbar(root: Document = document): HTMLElement | null {
   const header = root.querySelector<HTMLElement>('#header');
   if (!header) return null;
@@ -131,9 +123,7 @@ export function installExampleRendererToolbar(root: Document = document): HTMLEl
     ) {
       docsHref = target.pathname + target.search + target.hash;
     }
-  } catch {
-    // Invalid return URLs fall back to the documentation home.
-  }
+  } catch {}
   const docsLink = root.createElement('a');
   docsLink.className = 'emap-example-docs-link';
   docsLink.href = docsHref;
@@ -142,9 +132,7 @@ export function installExampleRendererToolbar(root: Document = document): HTMLEl
   let selected: RendererBackend | null = null;
   try {
     selected = resolveExampleRenderer(url);
-  } catch {
-    /* Keep recovery buttons usable for bad URL settings. */
-  }
+  } catch {}
   const group = root.createElement('div');
   group.className = 'emap-example-renderer-tools';
   group.setAttribute('role', 'group');
@@ -183,7 +171,6 @@ export function installExampleRendererToolbar(root: Document = document): HTMLEl
   note.title = gpuOnly(url) ? '此专用实验不支持 Canvas2D。' + reloadHint : reloadHint;
   group.append(note);
   tools.prepend(group);
-  // Floating-header examples derive their map/panel offsets from the actual wrapped toolbar height.
   const view = root.defaultView;
   if (view?.ResizeObserver) {
     let frame = 0;
@@ -210,7 +197,6 @@ export function installExampleRendererToolbar(root: Document = document): HTMLEl
   }
   return tools;
 }
-/** Live A/B controls keep the shared header truthful without reloading their prepared dataset. */
 export function syncExampleRendererToolbar(
   renderer: RendererBackend,
   root: Document = document,

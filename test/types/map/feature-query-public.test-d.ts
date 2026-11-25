@@ -1,5 +1,3 @@
-// Public FeatureQuery visibility-boundary contract. Checked by `tsc --noEmit`;
-// Vitest does not execute *.test-d.ts files.
 import type { FeatureQuery, HighlightManager, VisibleLayerLookup } from '../../../src/index';
 
 declare const query: FeatureQuery;

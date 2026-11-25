@@ -24,14 +24,12 @@ export default defineConfig({
         browserName: 'firefox',
         headless: process.platform !== 'darwin',
         launchOptions: {
-          // Keep rendering when the test browser loses focus.
           firefoxUserPrefs: {
             'layout.testing.top-level-always-active': true,
           },
         },
       },
     },
-    // Release scope: Safari/WebGPU is deferred; retain Canvas2D and WebGL2 coverage.
     { name: 'webkit', use: { browserName: 'webkit' }, grepInvert: /\bwebgpu\b/i },
   ],
   webServer: {

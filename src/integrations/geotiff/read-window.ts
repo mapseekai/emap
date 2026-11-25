@@ -17,7 +17,6 @@ export function getReadWindowDiagnostics() {
   return { deinterleaveMs: deinterleaveMs + direct.assemblyMs, directReadMs: direct.directReadMs };
 }
 
-/** True only when readNumericWindow uses the explicitly bounded four-block pipeline. */
 export function supportsBoundedNumericWindow(image: GeoTIFFImage): boolean {
   const bits = image.getBitsPerSample(),
     format = image.getSampleFormat(),
@@ -109,10 +108,6 @@ async function windowDecoder(image: GeoTIFFImage) {
   };
 }
 
-/** Assemble validated numeric windows through public geotiff APIs. The narrow
- * codec fast path delegates decoding and prediction upstream; special codecs,
- * non-native endianness, Float16 and mixed sample formats retain readRasters().
- */
 export async function readNumericWindow(
   image: GeoTIFFImage,
   request: RasterReadRequest,
@@ -195,7 +190,6 @@ export interface InterleavedRgb8Window {
   readonly data: Uint8Array<ArrayBuffer>;
 }
 
-/** Assemble a chunky UInt8 RGB source window without deinterleaving three planes. */
 export async function readInterleavedRgb8Window(
   image: GeoTIFFImage,
   request: RasterReadRequest,
@@ -240,9 +234,6 @@ export async function readInterleavedRgb8Window(
   return { width, height, data: output };
 }
 
-/** Assemble directly into a single transferable upload buffer, without full
- * deinterleaved planes and a second main-thread packing pass. Core-aligned tiled
- * requests do not overlap; neighbor halo reuse is performed on the GPU. */
 export async function readTextureWindow(
   image: GeoTIFFImage,
   request: RasterReadRequest,
@@ -269,8 +260,6 @@ export async function readTextureWindow(
   const output =
     bits === 8 ? new Uint8Array(width * height * 4) : new Uint16Array(width * height * 4);
   if (!image.isTiled || !supportsBoundedNumericWindow(image)) {
-    // Keep exact narrow-column strip and endian fallbacks. They never become
-    // full-file reads simply because the caller requests an upload layout.
     const result = await readNumericWindow(image, request, signal);
     for (let i = 0; i < width * height; i++)
       for (let b = 0; b < bands; b++) output[i * 4 + b] = result.data[b][i];
@@ -282,8 +271,6 @@ export async function readTextureWindow(
   const planar = image.planarConfiguration === 2,
     perTile = planar ? bands : 1;
   const grid = windowBlockGrid(image, window, perTile);
-  // Two physical decodes per worker bound stream chunks and decoded temporaries;
-  // source-level worker parallelism is retained.
   await runBoundedBlocks(
     grid.count,
     signal,

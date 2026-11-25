@@ -52,8 +52,6 @@ export function supportsNumericRaster(metadata: RasterMetadata): boolean {
     )
   );
 }
-/** Integer-data renderer for the dynamic source-CRS raster example. It owns only
- * raster pipelines (no vector MSAA/depth passes), and never generates CPU RGBA. */
 export class NumericRasterRenderer {
   private pipeline!: RenderPipeline;
   private shaders: Shader[] = [];
@@ -105,7 +103,6 @@ export class NumericRasterRenderer {
   get available(): boolean {
     return !this.disposed && !this.device.isLost;
   }
-  /** The owner discards old textures and reloads visible blocks from its open source. */
   async recreate(signal: AbortSignal): Promise<NumericRasterRenderer> {
     const gl = this.backend === 'webgl' ? (this.device as WebGLDevice).gl : undefined;
     await new Promise<void>((resolve, reject) => {
@@ -157,7 +154,6 @@ export class NumericRasterRenderer {
           useDevicePixels: false,
           alphaMode: 'premultiplied',
         },
-        // Match the main vector renderer when selecting the shared GPU adapter.
         powerPreference: 'high-performance',
         featureLevel: 'core',
         onError: report,
@@ -307,8 +303,6 @@ export class NumericRasterRenderer {
     this.stats.packMs += performance.now() - start;
     return this.uploadPrepared(tile, { width, height, bits, data: packed }, tile.window);
   }
-  /** Upload a subrectangle of a Worker-owned packed result with row stride;
-   * there is no main-thread crop or channel packing allocation. */
   uploadPrepared(
     tile: NativeRasterTile,
     result: RasterTextureResult,
@@ -398,8 +392,6 @@ export class NumericRasterRenderer {
       this.stats.uploadSubmitMs += performance.now() - at;
     }
   }
-  /** Copy the original one-pixel edge/corner from already resident neighbor
-   * cores. Integer GPU-to-GPU copies never interpolate, recolor or read back. */
   fillHalo(target: NumericRasterTexture, neighbors: readonly NumericRasterTexture[]): void {
     if (!this.tiles.has(target)) throw new Error('Halo target is not resident.');
     let copies = 0;
@@ -491,8 +483,6 @@ export class NumericRasterRenderer {
           b = tile.bounds,
           a = view.project(b[0], b[3]),
           z = view.project(b[2], b[1]);
-        // Clip in CPU Float64 before storing uniforms. Neither GPU endpoints nor UV
-        // interpolation inherit huge off-screen pixel coordinates at deep zoom.
         const left = Math.max(0, a[0]),
           top = Math.max(0, a[1]),
           right = Math.min(width, z[0]),
@@ -622,8 +612,6 @@ export class NumericRasterRenderer {
         [crop[2], crop[1]],
         [crop[2], crop[3]],
       ].map(([x, y]) => view.project(x, y));
-      // A rectangle crossing the camera plane can still cover the viewport.
-      // Use a conservative screen rectangle; the fragment ray owns exact ground coverage.
       let screen = [0, 0, width, height];
       if (corners.every((p) => p.every(Number.isFinite)))
         screen = [

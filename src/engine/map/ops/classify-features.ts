@@ -1,9 +1,5 @@
-// classifyFeatures — 属性分级烘焙。断点/类别与计数在 emap 侧计算（权威），
-// mapshaper -classify 只收显式 breaks/categories/colors 做逐记录字段写入。
-// null/other 始终传 effective 色并回显（见 spec §4.1）。
-
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { bumpAttributeVersion } from '../../../shared/types/mapshaper-types';
 import { resolveLayerInList } from '../layer-registry';
 import { Err, type OpResult } from '../op-result';
@@ -27,11 +23,21 @@ export async function classifyFeatures(
   if (!source || !dataset) return Err.notFound('source', opts.source);
   const layer = resolveLayerInList(dataset.layers, opts.target);
   if (!layer) return Err.notFound('layer', opts.target);
-  const records = layer.data?.getRecords?.() ?? [];
+  const table = layer.data;
+  const records = table?.getRecords?.();
+  const count = records?.length ?? table?.size?.() ?? layer.shapes?.length ?? 0;
   if (opts.colors.length === 0) return Err.validation('colors', 'at least one color required');
 
-  const values = records.map((r) => r?.[opts.field]);
-  if (records.length > 0 && values.every((v) => v === undefined)) {
+  const values = Array.from({ length: count }, (_, id) => {
+    const row = records ? records[id] : table?.getRecordAt?.(id);
+    return row?.[opts.field];
+  });
+  if (
+    count > 0 &&
+    values.every((v) => v === undefined) &&
+    !table?.getFields?.().includes(opts.field) &&
+    !layer.fields?.some((field) => field.name === opts.field)
+  ) {
     return Err.validation('field', `field "${opts.field}" not found`);
   }
 
@@ -71,7 +77,7 @@ export async function classifyFeatures(
       nullColor,
       nullCount,
       saveAs,
-      featureCount: records.length,
+      featureCount: count,
     };
   } else {
     const numeric = values.filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
@@ -111,7 +117,7 @@ export async function classifyFeatures(
       nullColor,
       nullCount,
       saveAs,
-      featureCount: records.length,
+      featureCount: count,
     };
   }
 
@@ -125,7 +131,6 @@ export async function classifyFeatures(
     `Classify ${opts.target} by ${opts.field}`,
   );
   if (!ran.ok) return ran as OpResult<never>;
-  // 主线程路径就地改 records；bump 使样式缓存失效（worker 替换路径由引用兜底）。
   bumpAttributeVersion(ctx.host._sources.get(opts.source)?.getDataset?.());
   return { ok: true, value: result };
 }

@@ -1,5 +1,5 @@
 import { EventDispatcher } from './events';
-import { Timer, Tween, type TimerTick } from './tween';
+import { Timer, Tween, type TimerTick } from '../../shared/tween';
 
 function MouseWheelDirection() {
   let prevTime = 0;
@@ -59,14 +59,12 @@ export class MouseWheel extends EventDispatcher {
 
   private _handleWheel(evt: WheelEvent) {
     const now = Date.now();
-    // Invert deltaY for standard direction
     this._wheelDirection = this._getWheelDirection(-evt.deltaY, now);
 
     if (this._wheelDirection === 0) return;
 
     evt.preventDefault();
 
-    // Update current mouse position relative to element
     const rect = this._element.getBoundingClientRect();
     this._mouseX = evt.clientX - rect.left;
     this._mouseY = evt.clientY - rect.top;
@@ -83,8 +81,6 @@ export class MouseWheel extends EventDispatcher {
 
   private _onTick(evt: TimerTick): void {
     const tickInterval = evt.time - this._eventTime;
-    // A slow geometry frame must not become one large catch-up zoom. Preserve
-    // normal frame pacing, but discard time beyond one nominal wheel tick.
     let multiplier = Math.min(evt.tickTime, 25) / 25;
     let fadeFactor = 0;
 

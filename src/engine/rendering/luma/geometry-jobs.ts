@@ -1,3 +1,4 @@
+import { yieldTimerTurn as geometryYield } from '../../../shared/yield-to-host';
 import { geometryBatchIds } from './geometry-batches';
 import { radixOrder } from './radix-order';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
@@ -13,18 +14,14 @@ import type { ScreenPathRequest } from './screen-paths';
 
 export interface GeometryInput {
   kind: 'point' | 'path' | 'fill' | 'arrow';
-  /** Trusted source/style membership supplied by the formal layer renderer. */
   sourceSelection?: boolean;
   arcs?: ArcCollection;
   shapes?: Shapes;
   ids?: Uint32Array | Int32Array;
   components?: Uint32Array;
   forward?: boolean;
-  /** Multicolour icons must preserve feature order even within one paint. */
   ordered?: boolean;
-  /** Cache and present the entire layer; batches bound preparation, not spatial coverage. */
   wholeLayer?: boolean;
-  /** Raw opaque MSAA strokes alone permit ordering inside one existing preparation job. */
   spatialOrder?: boolean;
   filter?: (id: number) => boolean;
   interval: number;
@@ -41,23 +38,16 @@ export interface GeometryPartition {
   batchIds?: Uint32Array;
 }
 export interface GeometryJob {
-  /** Conservative bounds of a stable source chunk, independent of the viewport. */
   bounds?: Rect;
   chunk: number;
   members: Int32Array;
   components?: Uint32Array;
 }
-/** Bounded CPU preparation batches; GPU buffers remain independently split. */
 export const GEOMETRY_CHUNK_VERTICES = 262144;
 export const MAX_GEOMETRY_JOB_VERTICES = 2_000_000;
 export const EMPTY_COMPONENT = 0xffffffff;
 
-/** Cooperative main-thread planning; neither source coordinates nor attributes are copied. */
-export async function geometryYield(signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  signal.throwIfAborted();
-}
+export { geometryYield };
 
 function box(): [number, number, number, number] {
   return [Infinity, Infinity, -Infinity, -Infinity];
@@ -108,10 +98,6 @@ function geometryBounds(
       for (const arc of part) cost += arcBox(input.arcs!, arc, target, data);
   return cost;
 }
-/** Bins and chunk boundaries are derived from ALL source IDs, not the current view.
- * Styles remain separate ordered draw commands; grouping within one uniform paint
- * never moves content across another layer or expression bucket.
- */
 export async function partitionGeometry(
   input: GeometryInput,
   signal: AbortSignal,
@@ -170,8 +156,6 @@ export async function partitionGeometry(
     if ((id & 2047) === 0 && performance.now() - slice >= 4) await checkpoint();
     const b = box();
     const cost = geometryBounds(input, id, b, data);
-    // Fewer than three native vertices cannot form any fill triangle. Keep
-    // source features intact; omit only this render-only degenerate job member.
     if (!b.every(Number.isFinite) || (input.kind === 'fill' && cost < 3)) continue;
     const x = Math.max(
       0,
@@ -225,9 +209,6 @@ export async function partitionGeometry(
       : {}),
   };
 }
-/** Build only membership lists for this view/filter. Their original IDs are stable
- * across navigation and are part of the exact cache key, including MultiPoint components.
- */
 export async function selectGeometryJobs(
   input: GeometryInput,
   partition: GeometryPartition,
@@ -388,11 +369,8 @@ async function spatialPathJobs(
   return jobs;
 }
 export interface GeometryPacket {
-  /** Internal ownership round-trip for reusable source packets; no coordinate copy. */
   recycleInput?: boolean;
-  /** Optional conservative source-space coverage for derived GPU fill storage. */
   storageBounds?: Rect;
-  /** Exact original feature identity, only for Worker-local tessellation reuse. */
   featureIds?: Int32Array;
   sourceId?: string;
   cacheKey?: string;
@@ -452,8 +430,6 @@ export async function packGeometryJob(
       if (offsets) offsets[paths] = vertices;
       lastX = lastY = NaN;
     };
-    // Keep ordinary arc/ring loops synchronous. Only an actual time-slice
-    // boundary creates an await, not every one of millions of short rings.
     for (let k = 0; k < job.members.length; k++) {
       if ((k & 127) === 0 && performance.now() - lastYield >= 4) await checkpoint();
       const id = job.members[k];
@@ -517,10 +493,6 @@ export async function packGeometryJob(
     signal.throwIfAborted();
     return { vertices, paths };
   };
-  // Native, unsimplified arcs already supply a conservative allocation size.
-  // Visit IDs rather than reading every coordinate merely to count it. Retained
-  // detail/custom iterators use the exact two-pass path; no raw bound may reject
-  // a source whose filtered output still fits the existing limit.
   const reserve = async () => {
     if (!data || input.interval || input.kind === 'point') return null;
     let vertices = 0,
@@ -538,8 +510,6 @@ export async function packGeometryJob(
           if (!Number.isSafeInteger(length) || length < 0)
             throw new Error('Invalid native arc length');
           vertices += length;
-          // Bound speculative coordinate storage to 2 MiB. Large jobs keep
-          // exact counting, even if deduplication would make their output tiny.
           if (vertices > 131072 || paths > MAX_GEOMETRY_JOB_VERTICES) return null;
           if ((++visited & 2047) === 0 && performance.now() - lastYield >= 4) await checkpoint();
         }
@@ -566,8 +536,6 @@ export async function packGeometryJob(
     kind: input.kind,
     ...(input.compactStroke ? { compactStroke: true } : {}),
     ...(input.storageBounds ? { storageBounds: input.storageBounds } : {}),
-    // Consecutive shared endpoints/non-finite coordinates may leave slack.
-    // Transfer exact owned arrays, not views retaining an oversized backing store.
     coordinates:
       written.vertices === count.vertices
         ? coordinates

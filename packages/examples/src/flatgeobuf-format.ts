@@ -1,8 +1,3 @@
-// FlatGeobuf (.fgb) format plugin for the examples.
-//
-// Registration targets a supplied workspace registry and returns its disposer.
-// No global registry and no module import side effect are used.
-//
 // Import is whole-file: importBinary receives the full bytes from
 // TopologySource.setData, so flatgeobuf's streaming/range-read API is not
 // reachable here. CRS comes from the FGB header (GeoJSON itself carries
@@ -52,7 +47,6 @@ export function installFlatGeobufFormat(
         if (!file) throw new Error('FlatGeobuf export produced no GeoJSON');
         const json =
           typeof file.content === 'string' ? file.content : new TextDecoder().decode(file.content);
-        // The adapter produced this FeatureCollection through its GeoJSON export contract.
         const collection = JSON.parse(json) as GeoJSON.FeatureCollection;
         return [
           {

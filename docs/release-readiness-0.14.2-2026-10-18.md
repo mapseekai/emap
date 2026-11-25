@@ -2,23 +2,19 @@
 
 ## 版本与授权边界
 
-- npm 官方 registry 的 `latest` 为 `0.14.2`，该版本已于北京时间
-  **2026-10-06 09:37:24** 发布；不是待首次发布的版本。
-- npm `gitHead`、初始工作树 HEAD、`origin/master` 和远端 `v0.14.2` 标签解引用均为
-  `18bef5e7f8adbd7d3b86749faf8bfad52352ea48`。
-- 初始工作树干净。本次修复属于 `Unreleased`，保留版本号及已有发布标签。
-- 未执行 npm publish、推送、重新打标签或 GitHub Release 写入。
-- 本机环境：macOS 15.6.1 arm64，Node.js 22.23.1，pnpm 11.15.1。
+- npm 官方 registry 的 `latest` 标签当前指向 `0.14.2`，该版本已于北京时间 **2026-10-06 09:37:24** 发布，并非待首次发布的新版本。
+- npm 元数据中的 `gitHead`、初始工作树 HEAD、`origin/master` 以及远端 `v0.14.2` 标签解引用结果均为 `18bef5e7f8adbd7d3b86749faf8bfad52352ea48`。
+- 初始工作树处于干净状态。本次修复属于 `Unreleased` 范围，保留现有版本号与已发布标签。
+- 本次复核未执行 `npm publish`、代码推送、重新打标签或 GitHub Release 写入。
+- 本机测试环境为 macOS 15.6.1 arm64、Node.js 22.23.1 与 pnpm 11.15.1。
 
-依据：[发布清单](release-checklist.md)、[npm 0.14.2 元数据](https://registry.npmjs.org/@mapseekai%2Femap/0.14.2)。
+相关依据见 [发布清单](release-checklist.md) 与 [npm 0.14.2 元数据](https://registry.npmjs.org/@mapseekai%2Femap/0.14.2)。
 
 ## 已完成的修复
 
-1. `browser:install` 调整为先安装 Firefox/WebKit，再检查 Chrome。旧命令在发现系统
-   Chrome 已存在时提前成功返回，遗漏其后的浏览器；已通过缺失 Firefox 的 GPU 预检复现。
-   修复命令成功安装所需浏览器，现有 Chrome 未被强制重装。
-2. 为 CHANGELOG 补齐 0.14.1、0.14.2 比较链接，并将 Unreleased 比较基点改为 0.14.2。
-3. 以父依赖范围限定四个工具链版本，解除五条新增审计阻塞；未修改审计豁免列表。
+1. 将 `browser:install` 调整为先安装 Firefox 和 WebKit，再检查 Chrome。旧命令在检测到系统已安装 Chrome 时会提前返回成功，从而遗漏其余浏览器；该问题已通过缺失 Firefox 时的 GPU 预检复现。修复后的命令成功安装了所需浏览器，且未强制重装现有 Chrome。
+2. 为 CHANGELOG 补齐了 0.14.1 和 0.14.2 的比较链接，并将 `Unreleased` 的比较基点更新为 0.14.2。
+3. 通过父依赖范围限定了四个工具链版本，从而解除五条新增审计阻塞，未修改审计豁免列表。
 
 | 依赖范围 | 原版本 | 固定版本 | 阻塞公告 |
 | --- | --- | --- | --- |
@@ -27,51 +23,36 @@
 | `@docusaurus/core > tinypool` | 1.1.1 | 2.1.2 | [GHSA-5gmw-xhrv-c9v3](https://github.com/advisories/GHSA-5gmw-xhrv-c9v3)、[GHSA-85c8-ppgw-ccpr](https://github.com/advisories/GHSA-85c8-ppgw-ccpr) |
 | `launch-editor > shell-quote` | 1.10.0 | 1.11.0 | [GHSA-pqg4-j6r4-53mv](https://github.com/advisories/GHSA-pqg4-j6r4-53mv) |
 
-Tinypool 另通过 Docusaurus 使用的 worker options、`workerData` 和 worker state 兼容性断言。
-最终 frozen-lockfile 安装通过。
+Tinypool 的兼容性还通过了 Docusaurus 使用的 `worker options`、`workerData` 与 `worker state` 断言验证。最终 `pnpm install --frozen-lockfile` 安装顺利通过。
 
 ## 发布包检查
 
-- 下载 npm 原始 tarball 并核对 registry 声明的 SHA-512 完整性：通过。
-- npm 包与本地生产包均为 **985 个文件**；本地 **37 个 export 目标**和 **81 处相对模块引用**均存在。
-- Worker、CSS、声明、SQL WASM、MSDF 资源均包含；未混入源码目录、测试、node_modules、环境文件或 sourcemap。
-- 两个包的运行时代码在归一化构建目录字符串及其派生的 SQL.js chunk 文件名后完全一致。
-  依赖中的构建机绝对路径使原始 tarball 不能逐字节复现，未将归一化比较描述为字节一致。
-- 其余差异是本次 CHANGELOG/安装脚本修正，以及 pnpm 打包时移除的
-  `packageManager` / `prepublishOnly` 字段；未改变公共 API 或版本。
-- 最终本地 tarball 的 SHA-256：
-  `ed4e41792c34a8c6b4013853beb56057a5036d1b581ef2e5aa5a3e3ae01e2423`。
-  此包用于本地复核，不能覆盖 npm 上已发布的同名版本。
+- 下载 npm 原始 tarball 并核对 registry 声明的 SHA-512 完整性，校验通过。
+- npm 线上包与本地生产包均包含 **985 个文件**；本地包的 **37 个 export 目标**与 **81 处相对模块引用**全部存在。
+- 打包产物完整包含 Worker、CSS、类型声明、SQL WASM 与 MSDF 资源，未混入源码目录、测试文件、`node_modules`、环境文件或 sourcemap。
+- 将构建目录字符串及其派生的 SQL.js chunk 文件名归一化之后，两个包的运行时代码完全一致。由于依赖中包含构建机绝对路径，原始 tarball 无法做到逐字节复现，因此不将归一化比较描述为字节一致。
+- 其余差异仅来自本次 CHANGELOG 与安装脚本修正，以及 pnpm 打包时自动移除的 `packageManager` 和 `prepublishOnly` 字段，未改变公共 API 或版本号。
+- 最终本地 tarball 的 SHA-256 为 `ed4e41792c34a8c6b4013853beb56057a5036d1b581ef2e5aa5a3e3ae01e2423`。该构建产物仅用于本地复核，不会覆盖 npm 上已发布的同名版本。
 
 ## 验证记录
 
-完整 `pnpm run release:verify`：**通过，退出码 0**。包含完整本地门禁、Playwright 和三浏览器像素检查。
+完整的 `pnpm run release:verify` 已**通过，退出码为 0**，涵盖全部本地门禁、Playwright 测试以及三浏览器像素检查。
 
-- 最终锁文件下源码、类型、导出、架构、能力、构建及文档检查通过。
-- 单元测试：4,414 通过，56 跳过；DuckDB-Wasm 集成：464 通过。
-- 首轮曾有一个 5 秒超时；该用例单独复跑 146ms 通过，后续完整单元套件通过，未放宽超时或断言。
-- release checklist 现有回归测试：20 通过。
-- 新依赖修复后的生产审计通过，沿用原有、到期日为 **2026-12-31** 的文档工具链临时豁免。
-  该结果不表示审计零告警；当次报告仍有 878 条已允许的文档依赖路径。
+- 在最终锁文件下，源码、类型、导出、架构、能力、构建及文档检查全部通过。
+- 单元测试共 4,414 项通过、56 项跳过；DuckDB-Wasm 集成测试共 464 项全部通过。
+- 首轮运行曾有一条用例触发 5 秒超时；单独复跑该用例在 146 ms 内通过，随后重跑完整单元套件也全部通过，过程中未放宽超时时间或测试断言。
+- 现有的 release checklist 回归测试共 20 项全部通过。
+- 依赖修复后的生产环境审计通过，审计沿用了原有的文档工具链临时豁免（到期日为 **2026-12-31**）。该结果并不表示审计零告警，当次报告仍包含 878 条已获允许的文档依赖路径。
 
 ## 浏览器与导航证据
 
-- Chrome 155.0.8059.40、Playwright Firefox 156.0（revision 1554）、
-  Playwright WebKit 26.6（revision 2369）。
-- GPU 预检：三者 WebGL2 均正确读回红色像素；Chrome/Firefox WebGPU 创建 adapter/device，
-  纹理与 canvas snapshot 均正确读回绿色像素。WebKit 无 WebGPU adapter，按现有发布范围验收。
-- 0.14.2 核心导航恢复回归：199 个带标签点、20 个隐藏图层；Chrome/Firefox 的
-  Canvas2D/WebGL2/WebGPU，以及 WebKit 的 Canvas2D/WebGL2，共 **8 项通过**。
-- Ego Browser 手工流程：中文第一张地图 → 语言切换到同一路由的英文页面；
-  `container` 参数 → 静态 API 的有效锚点；两种语言分别进入 GeoJSON 示例、加载默认 fixture、
-  通过返回文档链接回到原语言，全部通过。已保存地图截图并关闭临时浏览器任务。
-- 最终生产构建的 Chrome/Firefox/WebKit 导航复核：**3 项通过**。每个浏览器均完成两种语言的
-  第一张地图 → API 参数锚点 → GeoJSON 示例 → 原语言文档往返，且无 pageerror。
-- 完整 Playwright：**945 通过、288 跳过、0 失败**；三浏览器 Canvas 像素检查各 11 项，共 **33 项通过**。
-  外部大型 TIFF/向量数据目录及恢复测试 TIFF 路径未提供，相关既有用例按原规则跳过；
-  另有既有平台、WebGPU 恢复/缓存及 GC 检测条件的跳过。未以合成数据冒充真实数据验收。
-- 4173 端口复用了当前仓库已有的 Vite preview。已确认进程工作目录，并核对其返回的
-  HTML、JavaScript、CSS 共 5 个文件与最终构建字节一致。
+- 测试浏览器版本为 Chrome 155.0.8059.40、Playwright Firefox 156.0（revision 1554）和 Playwright WebKit 26.6（revision 2369）。
+- GPU 预检结果显示，三种浏览器的 WebGL2 均正确读回红色像素；Chrome 和 Firefox 的 WebGPU 成功创建 adapter 与 device，且纹理与 canvas snapshot 均正确读回绿色像素。WebKit 没有 WebGPU adapter，按现有发布范围完成验收。
+- 0.14.2 核心导航恢复回归测试涵盖 199 个带标签点与 20 个隐藏图层，在 Chrome 和 Firefox 的 Canvas2D、WebGL2、WebGPU 以及 WebKit 的 Canvas2D、WebGL2 上共 **8 项全部通过**。
+- Ego Browser 手工流程验证全部通过：从中文第一张地图页面切换语言至同一路由的英文页面；验证 `container` 参数能够正确跳转至静态 API 的有效锚点；在两种语言下分别进入 GeoJSON 示例、加载默认 fixture，再通过返回文档链接回到原语言页面。随后已保存地图截图并关闭临时浏览器任务。
+- 最终生产构建在 Chrome、Firefox 和 WebKit 上的导航复核共 **3 项全部通过**。三个浏览器均在两种语言下完成了从第一张地图、API 参数锚点、GeoJSON 示例再回到原语言文档的完整往返，且未产生 `pageerror`。
+- 完整 Playwright 测试共 **945 项通过、288 项跳过、0 项失败**；三浏览器的 Canvas 像素检查各执行 11 项，共 **33 项全部通过**。由于本地未提供外部大型 TIFF、向量数据目录及恢复测试 TIFF 路径，相关既有用例按原规则跳过；此外另有部分基于平台特性、WebGPU 恢复与缓存以及 GC 检测条件的既有跳过项。测试未用合成数据冒充真实数据验收。
+- 4173 端口复用了当前仓库已启动的 Vite preview 进程。我们确认了该进程的工作目录，并核对其返回的 HTML、JavaScript 和 CSS 共 5 个文件与最终构建产物字节一致。
 
 | 浏览器 | 通过 | 跳过 | 失败 |
 | --- | ---: | ---: | ---: |
@@ -79,18 +60,14 @@ Tinypool 另通过 Docusaurus 使用的 worker options、`workerData` 和 worker
 | Firefox | 337 | 115 | 0 |
 | WebKit | 264 | 65 | 0 |
 
-未将 Playwright WebKit 等同于原生 Safari 验收；原生 Safari/WebGPU 与跨平台、最低 Node 精确版本矩阵未在本机补测。
+测试未将 Playwright WebKit 等同于原生 Safari 验收；原生 Safari 下的 WebGPU 表现、跨平台矩阵以及最低 Node 精确版本的兼容性未在本机补测。
 
 ## 本地证据
 
-原始日志、npm tarball、本地 tarball、文件哈希比较和导航证据保存在：
+原始日志、npm tarball、本地 tarball、文件哈希比较和导航证据保存在以下路径：
 
 ```text
 /private/tmp/emap-release-0.14.2-20261018/
 ```
 
-主要文件：`npm-metadata.json`、`package-check.json`、`package-comparison.json`、
-`package-normalized-comparison.json`、`browser-gpu-final.log`、`release-verify-complete.log`、
-`audit-before.json`、`audit-after.log`、`tinypool-compat.log`、`geojson-viewer.png`、
-`browser-summary.json`、`pixel-check.json`、`docs-flow.log`、`navigation-recovery-check.log`、
-`preview-server-check.json`。
+主要文件包括 `npm-metadata.json`、`package-check.json`、`package-comparison.json`、`package-normalized-comparison.json`、`browser-gpu-final.log`、`release-verify-complete.log`、`audit-before.json`、`audit-after.log`、`tinypool-compat.log`、`geojson-viewer.png`、`browser-summary.json`、`pixel-check.json`、`docs-flow.log`、`navigation-recovery-check.log` 与 `preview-server-check.json`。

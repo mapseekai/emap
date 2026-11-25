@@ -40,7 +40,6 @@ async function setup(page, renderer) {
       }),
     });
     window.editingPixel = async (x, y) => {
-      // Read the main renderer canvas, never the Canvas editing overlay.
       map.render();
       const canvas = host.querySelector('canvas');
       const pixels = await readCanvasPixels(canvas);
@@ -133,7 +132,6 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
     expect(await page.evaluate(() => editingMap.redo())).toBe(true);
     expect(await page.evaluate(() => editingState())).toEqual(split);
 
-    // Reshape follows contacted geometry even with a different source selected.
     await page.evaluate(() => editingMap.reshapeFeature.enable());
     await click(page, [-2,2]);
     await click(page, [0,3]);

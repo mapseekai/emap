@@ -10,21 +10,25 @@
 
 ## What emap supports
 
-- **Data formats**: GeoJSON, TopoJSON, Shapefile ZIP, KML, and MSX snapshots out of the box; GeoArrow and GeoParquet through the optional `@mapseekai/emap/arrow` entry.
-- **Layers**: `fill`, `line`, and `circle` layers with selectable rendering backends, with viewport culling, simplification-aware display arcs, and attribute-driven fill buckets.
-- **Styling and symbols**: attribute expressions, classified colors, dashed and arrowed lines, point markers, labels, and image symbols.
-- **Local raster**: Worker-based GeoTIFF/BigTIFF window reads, pyramids, band selection, and progressive display through `/geotiff`.
-- **GeoPackage**: multi-layer vector import through `/geopackage`, with shared topology and main-thread or Worker execution.
-- **Editing**: select, draw, translate, rotate, scale, split, merge, reshape, auto-complete polygons, and edit vertices, rings, holes, and multipart geometry.
-- **History**: editing commands and dataset operations support undo, redo, transactions, validation, and selection restoration.
-- **Dataset operations**: `map.ops` exposes clip, erase, dissolve, buffer, filter, simplify, classify, join, projection, repair, and ring/part operations (see `MapshaperOps` in the API reference).
-- **Execution**: dataset operations can run in a Web Worker with stale-result protection.
-- **Analysis**: optional DuckDB-Wasm SQL and spatial operations through the typed `@mapseekai/emap/duckdb` entry.
-- **Basemaps**: optional MapLibre services for raster/vector basemaps and online overlays; editable data layers stay managed by emap.
+- **Data formats.** GeoJSON, TopoJSON, Shapefile ZIP, KML, and MSX snapshots out of the box; GeoArrow and GeoParquet through the optional `@mapseekai/emap/arrow` entry.
+- **Layers.** `fill`, `line`, and `circle` layers on Canvas2D, WebGL2, or WebGPU, with viewport culling, simplification-aware display arcs, and attribute-driven fill buckets.
+- **Styling and symbols.** Attribute expressions, classified colors, dashed and arrowed lines, point markers, labels, and image symbols.
+- **Local raster.** Worker-based GeoTIFF/BigTIFF window reads, pyramids, band selection, and progressive display through `/geotiff`.
+- **GeoPackage.** Multi-layer vector import through `/geopackage`, with shared topology and main-thread or Worker execution.
+- **Editing.** Select, draw, translate, rotate, scale, split, merge, reshape, auto-complete polygons, and edit vertices, rings, holes, and multipart geometry.
+- **History.** Editing commands and dataset operations support undo, redo, transactions, validation, and selection restoration.
+- **Dataset operations.** `map.ops` exposes clip, erase, dissolve, buffer, filter, simplify, classify, join, projection, repair, and ring/part operations (see `MapshaperOps` in the API reference).
+- **Execution.** Dataset operations can run in a Web Worker with stale-result protection.
+- **Analysis.** Optional DuckDB-Wasm SQL and spatial operations through the typed `@mapseekai/emap/duckdb` entry.
+- **Basemaps.** Optional MapLibre services for raster/vector basemaps and online overlays. Editable data layers stay managed by emap.
 
 ### Local raster files
 
-The optional [`/geotiff` integration](https://mapseekai.github.io/mapseekai/emap/en/data/geotiff) reads local GeoTIFF/BigTIFF windows in a Worker directly from file references. Files strictly above 2GiB require valid internal or external pyramids before decoding. Use `rasterPlugin()` with `geoTIFFPlugin()`; deploy `emap-geotiff-worker.js`. Host projects store external file references and display settings. High-depth values auto-stretch to display bytes while preserving original samples; navigation preserves existing coverage, then presents each ready tile with clipped old-resolution fallback for unfinished regions. Try the numeric TIFF fixtures and RGB/single-band channel selectors in `geotiff-viewer`. Use north-up grids and select input files according to the supported encodings, pyramid requirements, and resource budgets in the guide.
+The optional [`/geotiff` integration](https://mapseekai.github.io/mapseekai/emap/en/data/geotiff) reads local GeoTIFF/BigTIFF windows in a Worker directly from file references. Files strictly above 2GiB require valid internal or external pyramids before decoding.
+
+To set it up, register `rasterPlugin()` and `geoTIFFPlugin()`, then deploy `emap-geotiff-worker.js`. Host projects store external file references and display settings. The decoder auto-stretches high-depth values to display bytes while preserving original samples. During navigation, the map keeps existing coverage and draws each ready tile over clipped old-resolution fallbacks for unfinished regions.
+
+See `geotiff-viewer` for numeric TIFF fixtures and RGB/single-band channel selectors. Inputs must use north-up grids and meet the encodings, pyramid requirements, and resource budgets in the guide.
 
 ## What you can build
 
@@ -68,7 +72,7 @@ emap targets modern browsers and bundler-based TypeScript resolution:
 }
 ```
 
-## Quick Start
+## Quick start
 
 Give the map container an explicit size:
 
@@ -118,7 +122,7 @@ Dispose the instance when its host view is removed:
 await map.dispose();
 ```
 
-## Loading Local Data
+## Loading local data
 
 Use `TopologySource.fromBytes()` for a file selected in the browser:
 
@@ -139,7 +143,7 @@ const source = await TopologySource.fromBytes('upload', await file.arrayBuffer()
 
 ZIP imports accept up to 2 GiB compressed input and 2 GiB total uncompressed content by default; pass `zipLimits` to tighten them for public uploads. Give each archive entry a unique basename; import validation reports naming conflicts explicitly.
 
-## Editing and History
+## Editing and history
 
 Handlers own interaction state; commands own reversible mutations:
 
@@ -185,7 +189,7 @@ state associated with the edit.
 
 The default `expressionPolicy: 'disabled'` keeps JavaScript expression execution under application control. Use `expressionPolicy: 'trusted'` for first-party, reviewed expressions whose configuration and data are fully controlled by the application.
 
-## Attribute-Driven Fill Styling
+## Attribute-driven fill styling
 
 Bake a classification into records and opt a fill layer into the baked field:
 
@@ -209,7 +213,7 @@ map.addLayer({
 
 `fill-color` accepts the operators listed in the styling guide. The dedicated expression evaluator validates them and caches results against the dataset attribute version.
 
-## Worker Offloading
+## Worker offloading
 
 Copy the worker and vendor bundles to URLs reachable by the page, then enable worker routing:
 
@@ -254,7 +258,7 @@ Mounting `arrowFormatsPlugin` registers the formats in the workspace; `parquet-w
 
 ## Direct GeoPackage vector import
 
-The optional `/geopackage` entry converts vector feature tables directly through NGA SQLite WASM → GP Binary/WKB → TypedArrays. All feature tables remain layers in one dataset with shared arcs. Both main-thread and Web Worker APIs support this vector workflow.
+The optional `/geopackage` entry converts vector feature tables through NGA SQLite WASM and GP Binary or WKB into TypedArrays. All feature tables remain layers in one dataset with shared arcs. Both main-thread and Web Worker APIs support this vector workflow.
 
 ```ts
 import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
@@ -293,9 +297,9 @@ const result = await attributeFilter(
 );
 ```
 
-The attribute-filter API accepts one validated `SELECT` statement using its documented tables, columns, and functions. The DuckDB processing toolbox exposes overlay, proximity, aggregate, join, geometry, transform, selection, and data-management operations. Use a projected CRS for distance-like operations so the results use the projection’s linear units; CRS validation checks this prerequisite.
+The attribute-filter API accepts one validated `SELECT` statement using its documented tables, columns, and functions. The DuckDB processing toolbox exposes overlay, proximity, aggregate, join, geometry, transform, selection, and data-management operations. Use a projected CRS for distance-like operations so the results use the projection's linear units; CRS validation checks this prerequisite.
 
-## Optional MapLibre Services
+## Optional MapLibre services
 
 Register MapLibre services by mounting `mapLibrePlugin`, then configuring `EmapOptions.mapLibre` or `map.mapLibreServices` when online basemaps or overlays are needed:
 
@@ -333,11 +337,11 @@ The integration owns MapLibre source/layer registration, revision cancellation, 
 - [DuckDB](https://mapseekai.github.io/mapseekai/emap/en/data/duckdb)
 - [Compatibility](https://mapseekai.github.io/mapseekai/emap/en/reference/compatibility)
 - [Runnable examples](packages/examples/examples)
-- [llms.txt](https://mapseekai.github.io/mapseekai/emap/llms.txt) — docs site index for AI coding assistants
+- [llms.txt](https://mapseekai.github.io/mapseekai/emap/llms.txt), docs site index for AI coding assistants
 
 ## Architecture
 
-`Emap` is the public façade. Internally, the repository is organized into six first-level responsibility zones so runtime composition, engine hot paths, domain state, integrations, UI, and shared declarations are visually distinct:
+`Emap` is the public entry point. The source tree splits into six top-level directories:
 
 ```text
 src/
@@ -352,7 +356,7 @@ src/
 
 The runtime uses upstream `cordis@4.0.0-rc.10` directly. `map.ctx` is the native `Context`; services use Context declaration merging and `ctx.provide()`, features/providers use native `inject/apply/effect`, and lifecycle is represented by native `Fiber`. Cordis owns plugin dependencies, service availability, effects, and disposal.
 
-The main execution flow remains direct and GIS-oriented:
+Runtime execution follows this path:
 
 ```text
 DOM pointer input
@@ -372,7 +376,7 @@ Responsibilities:
 - `src/engine/map/ops/` owns mapshaper-backed operation orchestration; `src/engine/core/handlers/` owns browser interaction; `src/engine/rendering/` owns rendering orchestration and painter contracts.
 - `src/runtime/` owns Cordis composition only: service contracts, providers, feature plugins, presets, and AI capability registration.
 - `src/integrations/mapshaper/adapter.ts` is the normal bridge to `mapshaper.internal.*`; MapLibre, Arrow, and DuckDB are explicit integration boundaries.
-- Public package subpaths (`/context`, `/services`, `/providers`, `/plugins`, `/presets`, `/ai`, `/maplibre`, `/arrow`, `/duckdb`, `/geopackage`) provide stable package entry points organized by capability.
+- Subpath exports (`/context`, `/services`, `/providers`, `/plugins`, `/presets`, `/ai`, `/maplibre`, `/arrow`, `/duckdb`, `/geopackage`) expose capabilities individually.
 
 Unit tests are colocated as `foo.ts` + `foo.test.ts`, with at most one unit test file per implementation. Cross-module regression/integration tests live under `test/integration/`; browser, package/build, type-contract, docs, examples, and security checks live in their dedicated `test/` subdirectories. `test-layout:check` and `typecheck:contracts` enforce this layout.
 
@@ -421,7 +425,7 @@ Generated TypeDoc files under `dist/api/` are ignored and regenerated by `api:bu
 
 DuckDB integration suites run under `pnpm run test:duckdb`, which sets `DUCKDB_WASM_INTEGRATION=1` across `src/integrations/duckdb` and `test/integration/duckdb`.
 
-For mapshaper-backed operation changes, follow [code conventions](AGENTS.md#hard-rules--code-conventions) and verify affected history, selection, worker, and stale-operation behavior.
+For mapshaper-backed operation changes, follow [code conventions](AGENTS.md#code-conventions) and verify affected history, selection, worker, and stale-operation behavior.
 
 ## Security
 

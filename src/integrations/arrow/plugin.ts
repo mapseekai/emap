@@ -1,6 +1,5 @@
 import type { Plugin } from 'cordis';
 import { registerArrowFormats } from './formats';
-/** Importing this definition never mounts it or changes another workspace. */
 export const arrowFormatsPlugin: Plugin.Object = {
   name: 'feature.format.arrow',
   inject: ['formats'],

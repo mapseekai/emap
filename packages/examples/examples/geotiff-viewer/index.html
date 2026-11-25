@@ -393,7 +393,6 @@ map.ctx.effect(() => () => {
   directoryHandle = null;
   directoryLayers.clear();
   state.file = state.metadata = null;
-  // Debugging handles are host-owned references. Drop them when the map ends.
   state.rasterFiber = state.loaderFiber = null;
   document.getElementById('file-input').value = '';
   document.getElementById('overview-input').value = '';

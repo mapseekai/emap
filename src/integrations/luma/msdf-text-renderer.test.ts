@@ -244,7 +244,6 @@ for (const backend of ['webgl', 'webgpu'] as const) {
         byteOffset: (16 * 1024 + 8) * 4,
         bytesPerRow: 4096,
       });
-    // A consumer that missed the bounded update history must receive the whole page.
     page.version = 100;
     page.updates = [{ version: 100, rect: [1, 1, 4, 4] }];
     a.draw(f.pass, { key: 'missed', labels: [f.label] }, 100, 100, 1, f.framebuffer);

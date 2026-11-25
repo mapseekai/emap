@@ -7,7 +7,6 @@ import type { EditCommand } from './edit-command';
 import type { EmapHostInternal } from '../../engine/map/emap-host';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 
-// Minimal stub host. Only the bits Transaction touches need to be real.
 function makeHost(): {
   host: EmapHostInternal;
   history: EditHistory;
@@ -142,16 +141,13 @@ describe('Transaction', () => {
     ctx.registerSource('s1', before);
 
     const tx = new Transaction(ctx.host);
-    // Simulate two ops in a transaction: each calls _captureFirstTouch
-    // BEFORE swapping — the runner would do this in _applyDatasetReplace.
     tx._captureFirstTouch('s1', before);
     ctx.host._sources.get('s1')!.setDataset(ds('after-1'));
-    tx._captureFirstTouch('s1', ds('after-1')); // should NOT overwrite first-touch
+    tx._captureFirstTouch('s1', ds('after-1'));
     ctx.host._sources.get('s1')!.setDataset(ds('after-2'));
 
     tx.rollback();
 
-    // After rollback, the source's dataset should equal `before`, not after-1.
     expect((ctx.host._sources.get('s1') as any).current).toBe(before);
     expect(ctx.host._activeTransaction).toBeNull();
     expect(ctx.scheduleRender).toHaveBeenCalled();
@@ -263,8 +259,6 @@ describe('EditHistory.beginCapture / endCapture', () => {
   it('captured commands skip merge/barrier semantics', () => {
     const h = new EditHistory();
     h.beginCapture();
-    // A barrier-flagged command in capture mode must NOT mark prior
-    // commands stale, because there are no priors in the visible stack.
     h.push({ do: vi.fn(), undo: vi.fn(), invalidatesPriorCommands: true } as EditCommand);
     h.push(makeCmd('after'));
     const buf = h.endCapture();
@@ -288,15 +282,12 @@ describe('rollback with in-place (direct) commands', () => {
   }
 
   it('reverse-undoes captured commands instead of relying on dataset snapshots', () => {
-    // The dataset is a plain object mutated IN PLACE by the fake direct
-    // commands — the snapshot the transaction holds is the same reference,
-    // so only reverse-order undo() can revert it.
     const dataset: any = { layers: [], arcs: null, editVersion: 0, marker: 0 };
     const source = { getDataset: () => dataset, setDataset: vi.fn() };
     const host = makeRollbackHost(source);
     const t = new Transaction(host);
     host._activeTransaction = t;
-    t._captureFirstTouch('s', dataset); // runner behavior for direct ops
+    t._captureFirstTouch('s', dataset);
     const order: string[] = [];
     const directA = {
       label: 'A',
@@ -318,15 +309,14 @@ describe('rollback with in-place (direct) commands', () => {
         dataset.marker = 1;
       },
     };
-    host._history.push(directA); // diverted to capture buffer
+    host._history.push(directA);
     host._history.push(directB);
     directA.do();
     directB.do();
     t.rollback();
-    expect(order).toEqual(['undoB', 'undoA']); // strict reverse order
-    expect(dataset.marker).toBe(0); // in-place state actually reverted
+    expect(order).toEqual(['undoB', 'undoA']);
+    expect(dataset.marker).toBe(0);
     expect(host._history.size()).toBe(0);
-    // Snapshot re-attach still happens (acts as data notification for the source).
     expect(source.setDataset).toHaveBeenCalledWith(dataset);
   });
 

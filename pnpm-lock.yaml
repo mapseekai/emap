@@ -19,7 +19,7 @@ patchedDependencies:
   '@luma.gl/webgl@10.0.0-alpha.4': 6f38e3e2ff59f6c3b67892afc9318bfa8a3ee9cf0515019eb84fe27d7216e1d5
   '@luma.gl/webgpu@10.0.0-alpha.4': dec97a40e2b0393132b21a105263e97d233e7c9bb7d19b8a0df91fb74aa638ef
   apache-arrow@17.0.0: f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab
-  mapshaper@0.6.121: 1d4ba80c7a8abf4255b02d8775d01e107810749452562cefe6166c43e415a939
+  mapshaper@0.6.121: 53c0b3c2e240a86bfe7a87d03c1993b6dadb1551cdf46629a23ffafe91acf466
   msdfgen-wasm@1.0.0: dcf454d9cf6ccaf7b1ec82d09313aa2288826890627c29d8eb2353519030a554
 
 importers:
@@ -149,7 +149,7 @@ importers:
         version: 6.8.0
       mapshaper:
         specifier: ^0.6.113
-        version: 0.6.121(patch_hash=1d4ba80c7a8abf4255b02d8775d01e107810749452562cefe6166c43e415a939)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1)
+        version: 0.6.121(patch_hash=53c0b3c2e240a86bfe7a87d03c1993b6dadb1551cdf46629a23ffafe91acf466)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1)
       parquet-wasm:
         specifier: ^0.7.1
         version: 0.7.2
@@ -5652,7 +5652,7 @@ snapshots:
       quickselect: 3.0.0
       tinyqueue: 3.0.0
 
-  mapshaper@0.6.121(patch_hash=1d4ba80c7a8abf4255b02d8775d01e107810749452562cefe6166c43e415a939)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1):
+  mapshaper@0.6.121(patch_hash=53c0b3c2e240a86bfe7a87d03c1993b6dadb1551cdf46629a23ffafe91acf466)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1):
     dependencies:
       '@ngageoint/geopackage': 4.2.9(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1)
       '@placemarkio/tokml': 0.3.7

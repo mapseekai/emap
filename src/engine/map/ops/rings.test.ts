@@ -18,7 +18,11 @@ import { MapshaperOps } from '../mapshaper-ops';
 import { Selection } from '../selection';
 import { addRing, deleteRing, fillRing } from './rings';
 import { collectPolygonExteriors } from './reshape-selected-polygon';
-import { _runPreparedDatasetMutation } from './_runner';
+import {
+  _runPreparedDatasetMutation,
+  _runPreparedEditCommandMany,
+  enqueueMultiSourceOperation,
+} from './_runner';
 
 const adapter = getDefaultMapshaperAdapter();
 const FIXTURE_NAME = 'rings.geojson';
@@ -75,6 +79,13 @@ async function createFixture(
   const host = {
     _selection: selection,
     _sources: new Map([['source', source]]),
+    _history: {
+      push: (command: EditCommand) => entries.push(command),
+      isCapturing: () => false,
+    },
+    _fireHistoryChange: vi.fn(),
+    _fireSelectionChange: vi.fn(),
+    fire: vi.fn(),
     layers: {
       resolve: (sourceId: string, layerId: string) => resolve(dataset.layers, sourceId, layerId),
       resolveInLayers: (layers: MapshaperDataset['layers'], layerId: string) =>
@@ -101,9 +112,8 @@ async function createFixture(
       entries.push(outcome.command);
       return okValue(outcome.value);
     },
-    runPreparedEditCommandMany: async () => {
-      throw new Error('Multi-source runner is not used by this fixture');
-    },
+    runPreparedEditCommandMany: (sourceIds, label, plan, firstMatch) =>
+      _runPreparedEditCommandMany(host, sourceIds, label, plan, firstMatch),
   };
   return {
     ctx,
@@ -268,16 +278,18 @@ describe('addRing', () => {
   it('rejects a stale prepared dataset without mutating or recording history', async () => {
     const fixture = await createFixture();
     const before = exported(fixture.dataset());
-    let historyEntries = 0;
-    fixture.ctx.runPreparedEditCommand = async (_sourceId, _label, plan) => {
-      const dataset = fixture.dataset();
-      const source = fixture.ctx.host._sources.get('source');
-      if (!source) throw new Error('Missing fixture source');
-      const result = plan({ ...dataset }, source);
-      if (!('ok' in result)) throw new Error('Stale preparation unexpectedly succeeded');
-      if (result.ok) historyEntries++;
-      return result;
-    };
+    const run = fixture.ctx.runPreparedEditCommandMany;
+    fixture.ctx.runPreparedEditCommandMany = (ids, label, plan, firstMatch) =>
+      run(
+        ids,
+        label,
+        (id, dataset, source) => {
+          const edit = plan(id, dataset, source);
+          dataset.editVersion = (dataset.editVersion ?? 0) + 1;
+          return edit;
+        },
+        firstMatch,
+      );
 
     await expect(
       addRing(fixture.ctx, {
@@ -293,7 +305,7 @@ describe('addRing', () => {
       error: { kind: 'stale-operation' },
     });
     expect(exported(fixture.dataset())).toEqual(before);
-    expect(historyEntries).toBe(0);
+    expect(fixture.entries).toHaveLength(0);
   });
 
   it('adds a hole after the exterior that contains it in a multi-exterior feature', async () => {
@@ -517,10 +529,53 @@ describe('addRing', () => {
 });
 
 describe('source-scan error flow', () => {
+  it('waits for the full lookup scope and edits only the first match', async () => {
+    const geometry: GeoJSON.Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+          [0, 10],
+          [0, 0],
+        ],
+      ],
+    };
+    const fixture = integrationHarness(await importDataset(geometry));
+    const secondDataset = await importDataset(geometry);
+    const second = asMutableTopologySource(new TopologySource('second'));
+    second.setDataset(secondDataset, false);
+    fixture.host._sources.set('second', second);
+    const release = Promise.withResolvers<void>();
+    const running = enqueueMultiSourceOperation(fixture.host, ['second'], () => release.promise);
+
+    const result = fixture.ops.addRing({
+      ring: [
+        [3, 3],
+        [7, 3],
+        [7, 7],
+        [3, 7],
+      ],
+    });
+    try {
+      await enqueueMultiSourceOperation(fixture.host, ['disjoint'], async () => undefined);
+      expect(fixture.history.entries).toHaveLength(0);
+      expect(exported(fixture.source.getDataset()).coordinates).toHaveLength(1);
+    } finally {
+      release.resolve();
+      await running;
+    }
+    await expect(result).resolves.toMatchObject({ ok: true });
+    expect(exported(fixture.source.getDataset()).coordinates).toHaveLength(2);
+    expect(exported(secondDataset).coordinates).toHaveLength(1);
+    expect(fixture.history.entries).toHaveLength(1);
+  });
+
   it('propagates non-validation runner failures instead of reporting a miss', async () => {
     const fixture = await createFixture();
     fixture.ctx.runPreparedDatasetMutation = async () => Err.hostRemoved();
-    fixture.ctx.runPreparedEditCommand = async () => Err.hostRemoved();
+    fixture.ctx.runPreparedEditCommandMany = async () => Err.hostRemoved();
     await expect(
       addRing(fixture.ctx, {
         ring: [
@@ -568,23 +623,9 @@ describe('source-scan error flow', () => {
         ],
       ],
     });
-    const ctx: OpContext = {
-      ...conflict.ctx,
-      host: {
-        ...conflict.ctx.host,
-        _sources: new Map([
-          ['conflict', { getDataset: () => conflict.dataset() }],
-          ['other', { getDataset: () => other.dataset() }],
-        ]),
-      } as unknown as EmapHostInternal,
-      runPreparedEditCommand: async (sourceId, _label, plan) => {
-        const dataset = (sourceId === 'conflict' ? conflict : other).dataset();
-        const source = (sourceId === 'conflict' ? conflict : other).ctx.host._sources.get('source');
-        if (!source) throw new Error('Missing fixture source');
-        const outcome = plan(dataset, source);
-        return 'ok' in outcome ? outcome : okValue(outcome.value);
-      },
-    };
+    const ctx = conflict.ctx;
+    const otherSource = other.ctx.host._sources.get('source')!;
+    ctx.host._sources.set('other', otherSource);
 
     await expect(
       addRing(ctx, {
@@ -781,7 +822,7 @@ describe('fillRing', () => {
         [7, 7],
         [3, 7],
         [3, 3],
-      ], // hole — click target [5, 5]
+      ],
     ],
   };
 
@@ -834,9 +875,7 @@ describe('fillRing', () => {
       value: undefined,
     });
     expect(layer.shapes).toHaveLength(2);
-    // Host keeps its hole.
     expect(exported(fixture.dataset()).coordinates).toHaveLength(2);
-    // New shape references the hole part's arcs in reverse — no arc appended.
     expect(arcs.size()).toBe(arcCount);
     const holePart = (layer.shapes[0] as PathShape)[1]!;
     expect(layer.shapes[1]).toEqual([
@@ -845,7 +884,6 @@ describe('fillRing', () => {
         .reverse()
         .map((id) => ~id),
     ]);
-    // Empty attribute record appended.
     const records = layer.data!.getRecords?.();
     if (!records) throw new Error('Missing fixture records');
     expect(records).toHaveLength(2);
@@ -854,7 +892,7 @@ describe('fillRing', () => {
   });
 
   it('fills a hole created by addRing (draw-then-fill workflow)', async () => {
-    const fixture = await createFixture(); // single shell, no holes
+    const fixture = await createFixture();
     await expect(
       addRing(fixture.ctx, {
         ring: [
@@ -879,7 +917,7 @@ describe('fillRing', () => {
 
     fixture.entries[1]!.undo();
     expect(layer.shapes).toHaveLength(1);
-    expect(layer.shapes![0]).toHaveLength(2); // addRing's hole survives fill undo
+    expect(layer.shapes![0]).toHaveLength(2);
   });
 
   it('fills the hole of the correct part in a multi-part feature', async () => {
@@ -905,7 +943,6 @@ describe('fillRing', () => {
       ]),
     );
     expect(Math.abs(area(filled.coordinates[0]!))).toBe(4);
-    // Filling adds a feature; it preserves both host holes.
     expect(host.coordinates).toHaveLength(2);
     expect(host.coordinates[0]).toHaveLength(2);
     expect(host.coordinates[1]).toHaveLength(2);
@@ -920,7 +957,7 @@ describe('fillRing', () => {
     const fixture = await createFixture(undefined, undefined, HOLED);
     const layer = fixture.dataset().layers[0]!;
     if (!isPathLayer(layer) || !layer.shapes) throw new Error('Expected path fixture shapes');
-    delete layer.data; // strip the data table the GeoJSON import created
+    delete layer.data;
     await expect(fillRing(fixture.ctx, { point: [5, 5] })).resolves.toEqual({
       ok: true,
       value: undefined,
@@ -960,8 +997,6 @@ describe('fillRing', () => {
   });
 
   it('reverses a multi-arc hole part arc-by-arc (shared-boundary fixture)', async () => {
-    // Neighbour polygon lies inside the hole and shares only part of its right
-    // edge; topology import splits that hole boundary into multiple arcs.
     const multi: Array<GeoJSON.Polygon> = [
       {
         type: 'Polygon',
@@ -1001,13 +1036,12 @@ describe('fillRing', () => {
     const layer = fixture.dataset().layers[0]!;
     if (!isPathLayer(layer) || !layer.shapes) throw new Error('Expected path fixture shapes');
     await expect(fillRing(fixture.ctx, { point: [5, 5] })).resolves.toMatchObject({ ok: true });
-    // 3 features now: host (hole kept), neighbour, filling feature.
     expect(layer.shapes).toHaveLength(3);
     const holePart = (layer.shapes[0] as PathShape)[1]!;
     const neighbourPart = (layer.shapes[1] as PathShape)[0]!;
     const holeArcIds = new Set(holePart.map((id) => (id < 0 ? ~id : id)));
     expect(neighbourPart.some((id) => holeArcIds.has(id < 0 ? ~id : id))).toBe(true);
-    expect(holePart.length).toBeGreaterThan(1); // fixture must actually split arcs
+    expect(holePart.length).toBeGreaterThan(1);
     expect(layer.shapes[2]).toEqual([
       holePart
         .slice()
@@ -1066,7 +1100,7 @@ describe('addRing direct edit (multi-level undo)', () => {
       const result = await addRing(fixture.ctx, { ring: HOLE_A });
       expect(result.ok).toBe(true);
       expect(copySpy).not.toHaveBeenCalled();
-      expect(fixture.dataset()).toBe(live); // same object, mutated in place
+      expect(fixture.dataset()).toBe(live);
       expect(fixture.entries).toHaveLength(1);
       expect(fixture.entries[0]!.label).toBe('Add ring');
       expect((fixture.entries[0] as any).invalidatesPriorCommands).toBeUndefined();
@@ -1100,7 +1134,7 @@ describe('addRing direct edit (multi-level undo)', () => {
     fixture.entries[1]!.do();
     fixture.entries[2]!.do();
     expect(ringCount()).toBe(4);
-    expect(arcs.size()).toBe(originalArcCount + 3); // redo reuses the same ids
+    expect(arcs.size()).toBe(originalArcCount + 3);
   });
 });
 
@@ -1121,14 +1155,14 @@ describe('deleteRing direct edit', () => {
         [9, 6],
         [8, 6],
         [8, 4],
-      ], // hole A — click target [8.5, 5]
+      ],
       [
         [1, 1],
         [2, 1],
         [2, 2],
         [1, 2],
         [1, 1],
-      ], // hole B
+      ],
     ],
   };
 
@@ -1141,7 +1175,7 @@ describe('deleteRing direct edit', () => {
       const result = await deleteRing(fixture.ctx, { point: [8.5, 5] });
       expect(result.ok).toBe(true);
       expect(cleanSpy).not.toHaveBeenCalled();
-      expect(arcs.size()).toBe(arcCount); // hole A's arc retained as orphan
+      expect(arcs.size()).toBe(arcCount);
       expect(exported(fixture.dataset()).coordinates).toHaveLength(2);
     } finally {
       cleanSpy.mockRestore();
@@ -1154,7 +1188,7 @@ describe('deleteRing direct edit', () => {
   });
 
   it('addRing → deleteRing → undo × 2 / redo × 2 round-trips exactly', async () => {
-    const fixture = await createFixture(); // single shell, no holes
+    const fixture = await createFixture();
     const ringCount = () => exported(fixture.dataset()).coordinates.length;
     const initial = ringCount();
     await addRing(fixture.ctx, {
@@ -1168,9 +1202,9 @@ describe('deleteRing direct edit', () => {
     expect(ringCount()).toBe(2);
     await deleteRing(fixture.ctx, { point: [5, 5] });
     expect(ringCount()).toBe(initial);
-    fixture.entries[1]!.undo(); // undo delete → hole returns
+    fixture.entries[1]!.undo();
     expect(ringCount()).toBe(2);
-    fixture.entries[0]!.undo(); // undo add → back to initial
+    fixture.entries[0]!.undo();
     expect(ringCount()).toBe(initial);
     fixture.entries[0]!.do();
     fixture.entries[1]!.do();
@@ -1193,7 +1227,7 @@ it('barrier probe: direct → replacement → undo replacement restores captured
   });
   dataset.layers[0]!.name = 'rings';
   const harness = integrationHarness(dataset);
-  const realHistory = new EditHistory(); // import from '../../../domain/edit/edit-history'
+  const realHistory = new EditHistory();
   (harness.host as any)._history = realHistory;
 
   const liveBefore = harness.source.getDataset();
@@ -1207,24 +1241,19 @@ it('barrier probe: direct → replacement → undo replacement restores captured
       ],
     }),
   ).resolves.toMatchObject({ ok: true });
-  expect(harness.source.getDataset()).toBe(liveBefore); // in-place: same identity
+  expect(harness.source.getDataset()).toBe(liveBefore);
   expect(realHistory.size()).toBe(1);
 
-  // Replacement through the real prepared-mutation runner (no-op mutation,
-  // but the commit path pushes a DatasetReplaceSelectionCommand barrier).
   const result = await _runPreparedDatasetMutation(harness.host, 'source', 'Probe replace', () => ({
     value: undefined,
     selection: [],
   }));
   expect(result.ok).toBe(true);
-  expect(realHistory.size()).toBe(2); // stale placeholder + barrier command
+  expect(realHistory.size()).toBe(2);
   expect(realHistory.snapshot().staleCount).toBe(1);
 
-  realHistory.undo(); // undo replacement: re-attaches the exact pre-replace object
+  realHistory.undo();
   expect(harness.source.getDataset()).toBe(liveBefore);
-  // Current global barrier semantics skip the direct command below the stale
-  // placeholder, so the hole stays on the map. MAP-182 tracks narrowing this
-  // barrier by source/identity where replacement can prove safety.
   realHistory.undo();
   expect(realHistory.snapshot().skippedStale).toBe(true);
   expect(exported(harness.source.getDataset()).coordinates).toHaveLength(2);

@@ -96,7 +96,7 @@ export function selectScaleDistance(
 }
 
 export class ScaleCalculator {
-  private readonly _transformers = new Map<string, Promise<GeographicCoordinateTransformer>>();
+  private _projection?: { signature: string; transformer: GeographicCoordinateTransformer };
 
   async getMetrics(
     view: ScaleView,
@@ -113,7 +113,7 @@ export class ScaleCalculator {
 
     try {
       const { definition, signature } = await resolveProjectCrsDefinition(view.crs);
-      const transformer = await this._getTransformer(signature, definition);
+      const transformer = this._getTransformer(signature, definition);
       if (!transformer.isEarthCompatible) return null;
       const requestedMethod = options.calculationMethod ?? 'center';
       const calculationMethod =
@@ -134,15 +134,10 @@ export class ScaleCalculator {
     }
   }
 
-  private _getTransformer(
-    signature: string,
-    definition: string,
-  ): Promise<GeographicCoordinateTransformer> {
-    let transformer = this._transformers.get(signature);
-    if (!transformer) {
-      transformer = Promise.resolve().then(() => createGeographicCoordinateTransformer(definition));
-      this._transformers.set(signature, transformer);
-    }
+  private _getTransformer(signature: string, definition: string): GeographicCoordinateTransformer {
+    if (this._projection?.signature === signature) return this._projection.transformer;
+    const transformer = createGeographicCoordinateTransformer(definition);
+    this._projection = { signature, transformer };
     return transformer;
   }
 

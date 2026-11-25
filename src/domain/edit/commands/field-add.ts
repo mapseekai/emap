@@ -22,7 +22,6 @@ export interface FieldAddCommandOptions {
  */
 export class FieldAddCommand implements EditCommand {
   readonly label: string;
-  /** Indices of records this command added the key to (used by undo). */
   private _addedIndices: number[] = [];
   private _previousFields: MapshaperLayer['fields'];
 

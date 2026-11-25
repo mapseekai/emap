@@ -11,7 +11,6 @@ import type { AffineTransform } from '../../../domain/geo/transform';
 import type { Viewport } from '../../../domain/geo/viewport';
 import type { MapOptions } from '../../../engine/map/types';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface ViewContract {
   /** @internal */
   _viewport: Viewport;

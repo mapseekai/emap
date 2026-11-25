@@ -1,8 +1,30 @@
-import type { DatasetFormatPlugin, FormatRegistryContract } from '../../runtime/services/formats';
-export type {
-  DatasetFormatPlugin,
-  ExportedFormatFile,
-} from '../../runtime/services/formats';
+import { awaitWithSignal } from '../../shared/await-with-signal';
+import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
+
+export interface ExportedFormatFile {
+  filename: string;
+  content: Uint8Array | string;
+}
+/** A format contributes binary I/O; no map, DOM, or global registry is available. */
+export interface DatasetFormatPlugin {
+  readonly name: string;
+  readonly extensions: readonly string[];
+  importBinary(content: Uint8Array, filename: string): Promise<MapshaperDataset>;
+  readonly exportFormats: Readonly<
+    Record<string, (dataset: MapshaperDataset, options?: object) => Promise<ExportedFormatFile[]>>
+  >;
+  readonly mimeTypes?: Readonly<Record<string, string>>;
+}
+/** Registrations are local to one workspace and are revoked with their owner. */
+export interface FormatRegistryContract {
+  register(plugin: DatasetFormatPlugin): () => void;
+  unregister(name: string): void;
+  list(): readonly DatasetFormatPlugin[];
+  getFormatForExtension(extension: string): DatasetFormatPlugin | undefined;
+  getExportHandler(format: string): DatasetFormatPlugin['exportFormats'][string] | undefined;
+  getMimeType(format: string): string | undefined;
+  dispose(): void;
+}
 
 interface Entry {
   readonly plugin: DatasetFormatPlugin;
@@ -105,30 +127,11 @@ export class FormatRegistry implements FormatRegistryContract {
 
   private run<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
     if (signal.aborted) return Promise.reject(signal.reason ?? abortError());
-    return new Promise<T>((resolve, reject) => {
-      const aborted = () => reject(signal.reason ?? abortError());
-      signal.addEventListener('abort', aborted, { once: true });
-      let work: Promise<T>;
-      try {
-        work = operation();
-      } catch (error) {
-        signal.removeEventListener('abort', aborted);
-        reject(error);
-        return;
-      }
-      // Keep rejection observation after cancellation; a late result cannot escape its owner.
-      Promise.resolve(work).then(
-        (value) => {
-          signal.removeEventListener('abort', aborted);
-          if (signal.aborted) aborted();
-          else resolve(value);
-        },
-        (error) => {
-          signal.removeEventListener('abort', aborted);
-          reject(error);
-        },
-      );
-    });
+    try {
+      return awaitWithSignal(Promise.resolve(operation()), signal);
+    } catch (error) {
+      return Promise.reject(signal.aborted ? (signal.reason ?? abortError()) : error);
+    }
   }
 }
 
@@ -138,21 +141,6 @@ export function registerFormat(
   plugin: DatasetFormatPlugin,
 ): () => void {
   return registry.register(plugin);
-}
-export function unregisterFormat(registry: FormatRegistryContract, name: string): void {
-  registry.unregister(name);
-}
-export function getFormatForExtension(
-  registry: FormatRegistryContract,
-  extension: string,
-): DatasetFormatPlugin | undefined {
-  return registry.getFormatForExtension(extension);
-}
-export function getExportHandler(
-  registry: FormatRegistryContract,
-  format: string,
-): DatasetFormatPlugin['exportFormats'][string] | undefined {
-  return registry.getExportHandler(format);
 }
 
 const KNOWN_PLUGIN_EXTENSIONS = new Set([

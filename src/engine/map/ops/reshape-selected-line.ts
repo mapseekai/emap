@@ -201,9 +201,6 @@ export function clipLineBetween(
       const end = Math.min(toDist, next);
       const vertexEpsilon = Math.max(1, Math.abs(travelled), Math.abs(next)) * CONTACT_EPSILON;
       const at = (offset: number): Coordinate => {
-        // Snap to the segment's endpoints when the clip boundary lands on a
-        // vertex: the lerp is an ulp off and would emit near-duplicate
-        // vertices that downstream reads as self-intersections.
         if (Math.abs(offset - travelled) <= vertexEpsilon) return [a[0], a[1]];
         if (Math.abs(offset - next) <= vertexEpsilon) return [b[0], b[1]];
         return [
@@ -458,7 +455,6 @@ export function reshapeSelectedPolylines(
   return results;
 }
 
-/** Validate one polyline shape before passing it to legacy reshape geometry. */
 export function validatePolylineFeatureShape(
   shape: PathShape | null | undefined,
   arcs: NonNullable<MapshaperDataset['arcs']>,

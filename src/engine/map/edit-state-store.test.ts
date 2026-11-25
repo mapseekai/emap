@@ -69,7 +69,6 @@ describe('EditStateStore', () => {
 
     store.setMode('none');
     expect(store.vertex).toBeNull();
-    // One coalesced change event for the mode flip + auto-clear.
     expect(onChange).toHaveBeenCalledTimes(1);
     const change = onChange.mock.calls[0][0];
     expect(change.modeChanged).toBe(true);

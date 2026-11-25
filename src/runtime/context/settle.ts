@@ -15,7 +15,6 @@ export async function settleContext(ctx: Context): Promise<void> {
       )
     )
       continue;
-    // A transition can have created a new failing child after the previous snapshot.
     await Promise.all(current.map((fiber) => fiber.await()));
     return;
   }

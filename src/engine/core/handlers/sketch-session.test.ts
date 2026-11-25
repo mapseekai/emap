@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SketchSession } from './sketch-session';
 import type { NormalizedPointerEvent } from '../handler';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 
 import type { EditHandlerHost } from './edit-handler-host';
 

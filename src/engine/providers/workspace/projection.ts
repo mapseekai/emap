@@ -26,7 +26,6 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_projection' | '_viewport'>;
 }
 
-/** projection implementation, wired through explicit service dependencies. */
 export class ProjectionServiceImpl {
   public setCRS(crs: string): void {
     if (this.deps.document._sources.size > 0) {

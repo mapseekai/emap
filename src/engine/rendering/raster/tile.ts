@@ -14,9 +14,6 @@ import type {
 import type { RasterCoordinateTransform } from './projector';
 
 export const RASTER_TILE_SIZE = 256;
-// Near a pyramid boundary, decoding full-resolution tiled blocks can cost several times
-// more I/O/CPU than using the next tiled overview. Bound that quality tradeoff: an
-// overview pixel may cover at most 1.4 display pixels. Row-striped bases may also use a tiled overview.
 const TILED_OVERVIEW_MAX_UPSAMPLING = 1.4;
 
 function isSpatiallyTiled(level: RasterLevel): boolean {
@@ -27,7 +24,6 @@ function isRowStriped(level: RasterLevel): boolean {
 }
 export interface RasterLevelSelection {
   readonly level: RasterLevel;
-  /** Approximate base-source pixels represented by one display pixel at tile center. */
   readonly sourcePixelsPerDisplayPixel: number;
 }
 interface RasterLevelContext extends RasterLevelSelection {
@@ -81,7 +77,6 @@ function rasterLevelContext(
   return { base, level, locateBase, sourcePixelsPerDisplayPixel };
 }
 
-/** Lightweight LOD selection used both by planning diagnostics and the actual tile plan. */
 export function selectRasterLevel(
   metadata: RasterMetadata,
   bounds: RasterWindow,
@@ -145,7 +140,6 @@ export function validateRasterStyle(metadata: RasterMetadata, style: RasterStyle
     );
 }
 
-/** Build a bounded inverse-warp mesh. Sample checks refine cells down to one display pixel. */
 export function planRasterTile(
   metadata: RasterMetadata,
   bounds: RasterWindow,
@@ -252,10 +246,6 @@ export function planRasterTile(
   };
 }
 
-/** Numerical data stays untouched; RGBA is a disposable display derivation.
- * With a caller-owned target, only nontransparent pixels are written, preserving
- * previous row chunks exactly as an opaque-pixel merge would (not alpha blending).
- */
 export function colorizeRasterTile(
   metadata: RasterMetadata,
   plan: RasterTilePlan,
@@ -272,7 +262,6 @@ export function colorizeRasterTile(
   const alphaIndex =
     metadata.alphaBand === null ? -1 : plan.request.samples.indexOf(metadata.alphaBand);
   const ranges = resolveRasterRanges(metadata, style, plan.bands);
-  // Explicit bands display numerical samples; omitted bands preserve indexed colors.
   const palette = style.bands === undefined ? metadata.palette : undefined;
   const valid = (value: number) =>
     Number.isFinite(value) && (metadata.noData === null || value !== metadata.noData);
@@ -291,8 +280,6 @@ export function colorizeRasterTile(
     gRange = ranges[gray ? 0 : 1],
     bRange = ranges[gray ? 0 : 2];
   if (style.resampling !== 'bilinear' || palette) {
-    // Fast numeric nearest-neighbor path: no per-pixel map/every/temporary arrays.
-    // Inverse warping still uses the same checked mesh and NoData/alpha rules.
     for (let y = 0; y < plan.height; y++)
       for (let x = 0; x < plan.width; x++) {
         const p = plan.locate(x + 0.5, y + 0.5, position);
@@ -335,8 +322,6 @@ export function colorizeRasterTile(
     return out;
   }
 
-  // Reuse scalar channel state for all four taps. Avoid per-pixel arrays,
-  // callbacks and destructuring in the high-resolution bilinear path.
   for (let y = 0; y < plan.height; y++)
     for (let x = 0; x < plan.width; x++) {
       const p = plan.locate(x + 0.5, y + 0.5, position);
@@ -375,8 +360,6 @@ export function colorizeRasterTile(
       const rv = rSum / weight,
         gv = gray ? rv : gSum / weight,
         bv = gray ? rv : bSum / weight;
-      // Only source samples are tested against NoData; interpolation can validly
-      // produce the sentinel value from otherwise valid neighbors.
       if (!Number.isFinite(rv) || !Number.isFinite(gv) || !Number.isFinite(bv)) continue;
       let r = stretchRasterValue(rv, rRange),
         g = gray ? r : stretchRasterValue(gv, gRange),

@@ -1,4 +1,3 @@
-// Read-only full-file regression harness; all rendering uses the shipped example/API.
 import {chromium} from '@playwright/test';
 import {writeFile,appendFile,mkdir,stat,readFile} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
@@ -118,7 +117,6 @@ try{
    };
 
 
-   // Warm samples run after cold readiness is recorded. CPU submission != GPU duration/FPS.
    const auditScene=async(label)=>{if(!warmFrames&&!gpuFrames)return;const info=await page.evaluate(async({frames,gpuFrames})=>{const map=geopackageDemo.map,p=map.ctx.render._painter;const times=[];let draws=0,uploads=0;for(let i=0;i<frames;i++){await new Promise(requestAnimationFrame);const d=p.stats?.drawCalls??0,u=p.stats?.uploads??0,t=performance.now();map.render();times.push(performance.now()-t);draws=(p.stats?.drawCalls??0)-d;uploads+=(p.stats?.uploads??0)-u;}const all={},indexBuffers=new Set();for(const m of p.gpu?.meshes??[]){const v=all[m.kind]??={meshes:0,bytes:0,indexBytes:0,u16:0};v.meshes++;v.bytes+=m.bytes;if(m.indices&&!indexBuffers.has(m.indices)){v.indexBytes+=m.indices.byteLength;indexBuffers.add(m.indices);}if(m.indices?.indexType==='uint16')v.u16++;}const gpu=p.gpu,gpuTimes=[],completionMs=[];const timestampSupported=!!gpu?.timestampSupported;
     if(gpuFrames&&timestampSupported){gpu.enableTiming(true);try{for(let i=0;i<gpuFrames;i++){
       await new Promise(requestAnimationFrame);const count=gpu.gpuTimings.length,start=performance.now();map.render();await gpu.waitForIdle();completionMs.push(performance.now()-start);

@@ -61,7 +61,6 @@ export async function mountSymbolStyleExample(
       await map.addSource(id, source);
       added = true;
       const names = source.getLayers().map((layer, index) => layer.name ?? `layer-${index}`);
-      // Mixed GeoJSON geometries can share a name; source-layer must be unambiguous.
       if (new Set(names).size !== names.length) {
         for (const [index, name] of [...new Set(names)].entries()) {
           const result = await map.ops.renameLayer({

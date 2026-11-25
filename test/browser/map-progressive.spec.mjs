@@ -13,7 +13,6 @@ async function boot(page,renderer,screenPathFiltering=false){
   window.addProgressSource=async(id,features)=>{
    const source=new emap.TopologySource(id);
    await source.setData({filename:id+'.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});
-   // This test fixes display precision; it is not a production bypass.
    source.getDisplayArcs=()=>null;
    await progressMap.addSource(id,source);return source;
   };
@@ -153,7 +152,6 @@ for(const renderer of ['webgl2','webgpu']){
   await page.mouse.move(700,520);await page.mouse.down();for(let i=1;i<=20;i++){await page.mouse.move(700-i*25,520);await page.waitForTimeout(16);}
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._painter.stats.geometryChunks.builds),{timeout:30000}).toBeGreaterThan(before);
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._labels.placements.some(l=>l.text==='New')),{timeout:30000}).toBe(true);
-  // Label placement can finish before the final navigation refresh is presented.
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._canvas.style.transform),{timeout:30000}).toBe('');
   expect(await page.evaluate(()=>progressMap.ctx.render._navSnapshotTransform!==null)).toBe(true);
   const green=await pixels(page,'pixel',[14.4,2.4]);expect(green[1]).toBeGreaterThan(130);expect(green[0]).toBeLessThan(80);
@@ -290,7 +288,6 @@ for (const renderer of ['webgl2', 'webgpu']) for (const kind of ['fill', 'path',
    progressMap.addLayer({id:'handoff',source:'handoff','source-layer':layer.name,type:kind==='path'?'line':'fill',paint:kind!=='path'?{'fill-color':'#0000ff','fill-opacity':.5,'line-width':kind==='polygon'?6:0,'line-color':'#00aa0080'}:{'line-color':'#0000ff80','line-width':6}});
    const c=progressMap.ctx.render._painter.chunks;
    window.handoffSelection=[0,1];window.handoffRequest=c.request.bind(c);
-   // Model successive viewport candidate selections without altering source data.
    c.request=(input,owner)=>handoffRequest(owner.id==='handoff'?{...input,ids:Uint32Array.from(handoffSelection)}:input,owner);
    window.holdHandoff=()=>{
     const worker=c.worker,build=worker.build.bind(worker),batch=worker.buildBatch.bind(worker);
@@ -316,12 +313,10 @@ for (const renderer of ['webgl2', 'webgpu']) for (const kind of ['fill', 'path',
   await page.evaluate(()=>progressMap.render());
   expect(await page.evaluate(()=>progressMap.ctx.render._painter.frameComplete)).toBe(false);
   expect(await pixels(page,'pixel',at)).toEqual(before);
-  // Camera-only replay must retain the same incomplete handoff too.
   await page.evaluate(()=>{const p=progressMap.ctx.render._painter;const t=progressMap.getTransform();t.translate(3,2);Object.assign(progressMap.ctx.view._viewport.transform,t);p.renderNavigation(t);});
   expect(await pixels(page,'pixel',at)).toEqual(before);
   await page.evaluate(()=>releaseHandoff());await settled(page);
   expect(await pixels(page,'pixel',at)).toEqual(before);
-  // A filter change is not navigation: it must not keep the old selected member.
   await page.evaluate(()=>{progressMap.ctx.render._painter.chunks.request=handoffRequest;holdHandoff();progressMap.setFilter('handoff',['==',['get','id'],2]);progressMap.render();});
   await expect.poll(()=>page.evaluate(()=>typeof releaseHandoff==='function')).toBe(true);
   expect(await pixels(page,'pixel',at)).toEqual([255,255,255,255]);
@@ -338,7 +333,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: polygon fill and
   await page.evaluate(async () => {
     const cache=progressMap.ctx.render._painter.chunks;
     const next=cache.nextQueued.bind(cache);
-    // Deterministically prepare fill first; hold only the subsequent stroke.
     cache.nextQueued=()=>{
       for(const request of cache.current()) if(request.input.kind==='fill') {
         const entry=cache.queued(request); if(entry) return {request,entry};
@@ -364,7 +358,6 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: polygon fill and
   const edge=await pixels(page,'pixel',[2,0]);expect(edge[2]).toBeGreaterThan(edge[0]);
   expect(await pixels(page,'pixel',[0,0])).toEqual([255,255,255,255]);
   const final=await pixels(page),before=await page.evaluate(()=>progressMap.ctx.render._painter.stats.uploads);
-  // Complete output must match the existing primitive path exactly.
   await page.evaluate(()=>{progressMap.ctx.render._painter.drawPolygon=undefined;progressMap.render();});await settled(page);
   expect(await pixels(page)).toEqual(final);
   expect(await page.evaluate(()=>progressMap.ctx.render._painter.stats.uploads)).toBe(before);

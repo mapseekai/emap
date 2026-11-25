@@ -1,15 +1,22 @@
+import { runInNewContext } from 'node:vm';
 import { asMutableTopologySource } from './source';
 import { createTestAdapter } from '../../../test/utils/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mapshaper from 'mapshaper';
 import { unzipSync, strFromU8, zipSync } from 'fflate';
+import * as fflate from 'fflate';
 import { TopologySource } from './topology-source';
 import {
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../integrations/mapshaper/adapter';
-import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
-import { FormatRegistry, registerFormat, unregisterFormat } from './format-registry';
+import type { MapshaperDataset, ReadonlyArcCollection } from '../../shared/types/mapshaper-types';
+import { FormatRegistry, registerFormat } from './format-registry';
+
+vi.mock('fflate', async (importOriginal) => {
+  const original = await importOriginal<typeof fflate>();
+  return { ...original, unzip: vi.fn(original.unzip) };
+});
 
 function setPrivate(target: object, key: string, value: unknown): void {
   Reflect.set(target, key, value);
@@ -22,6 +29,34 @@ const FAKE_DATASET: MapshaperDataset = {
   arcs: undefined,
   info: {},
 };
+
+function arcPoints(arcs: ReadonlyArcCollection, id = 0): number[][] {
+  const iter = arcs.getArcIter(id);
+  const points = [];
+  while (iter.hasNext()) points.push([iter.x, iter.y]);
+  return points;
+}
+
+function lineDataset(): MapshaperDataset {
+  const adapter = getDefaultMapshaperAdapter();
+  const arcs = adapter.createArcCollection([
+    { xx: Float64Array.of(0, 1, 2), yy: Float64Array.of(0, 1, 0) },
+  ]);
+  arcs.setThresholds!(Float64Array.of(Infinity, 1, Infinity));
+  arcs.setRetainedInterval!(2);
+  return {
+    arcs,
+    layers: [
+      {
+        name: 'line',
+        geometry_type: 'polyline',
+        shapes: [[[0]]],
+        data: adapter.createDataTable([{ values: ['original'] }]),
+      },
+    ],
+    info: { input_files: ['original.geojson'], crs_string: 'EPSG:4326' },
+  };
+}
 
 describe('TopologySource.export', () => {
   const originalExport = Reflect.get(mapshaper.internal as object, 'exportFileContent');
@@ -111,7 +146,6 @@ describe('TopologySource.export', () => {
     const blob = await source.export({ format: 'shapefile' });
     expect(blob.type).toBe('application/zip');
 
-    // Verify the zip contains all four files with correct content
     const buf = new Uint8Array(await blob.arrayBuffer());
     const entries = unzipSync(buf);
     expect(Object.keys(entries).sort()).toEqual(['lyr.dbf', 'lyr.prj', 'lyr.shp', 'lyr.shx']);
@@ -121,49 +155,29 @@ describe('TopologySource.export', () => {
     expect(strFromU8(entries['lyr.prj'])).toBe(prj);
   });
 
-  it('restores the retained simplification interval after export', async () => {
+  it('keeps live geometry simplified when the built-in exporter throws', async () => {
+    const dataset = lineDataset();
     Reflect.set(
       mapshaper.internal as object,
       'exportFileContent',
-      vi.fn(() => [{ filename: 'lyr.json', content: '{}' }]),
-    );
-
-    const setRetainedInterval = vi.fn();
-    const fakeArcs = {
-      getRetainedInterval: () => 0.0123,
-      setRetainedInterval,
-    };
-    const source = new TopologySource('test');
-    setPrivate(source, '_dataset', { ...FAKE_DATASET, arcs: fakeArcs });
-
-    await source.export({ format: 'geojson' });
-
-    // Should be called twice: zero before export, restore after
-    expect(setRetainedInterval).toHaveBeenCalledTimes(2);
-    expect(setRetainedInterval.mock.calls[0][0]).toBe(0);
-    expect(setRetainedInterval.mock.calls[1][0]).toBe(0.0123);
-  });
-
-  it('restores the retained interval even when exportFileContent throws', async () => {
-    Reflect.set(
-      mapshaper.internal as object,
-      'exportFileContent',
-      vi.fn(() => {
+      vi.fn((snapshot: MapshaperDataset) => {
+        expect(arcPoints(dataset.arcs!)).toEqual([
+          [0, 0],
+          [2, 0],
+        ]);
+        expect(arcPoints(snapshot.arcs!)).toEqual([
+          [0, 0],
+          [1, 1],
+          [2, 0],
+        ]);
         throw new Error('boom');
       }),
     );
-
-    const setRetainedInterval = vi.fn();
-    const fakeArcs = {
-      getRetainedInterval: () => 0.5,
-      setRetainedInterval,
-    };
     const source = new TopologySource('test');
-    setPrivate(source, '_dataset', { ...FAKE_DATASET, arcs: fakeArcs });
+    source.setDataset(dataset);
 
     await expect(source.export({ format: 'geojson' })).rejects.toThrow(/boom/);
-    expect(setRetainedInterval).toHaveBeenCalledTimes(2);
-    expect(setRetainedInterval.mock.calls[1][0]).toBe(0.5);
+    expect(dataset.arcs!.getRetainedInterval!()).toBe(2);
   });
 
   it('produces byte-equal Blobs across repeated export calls', async () => {
@@ -239,24 +253,19 @@ describe('TopologySource.export', () => {
     });
     const live = asMutableTopologySource(source).getDataset()!;
     const liveArcCount = live.arcs!.size();
-    // Append an unreferenced (orphan) arc directly to the live collection.
     adapter.appendArc(live.arcs!, [
       [5, 5],
       [6, 6],
     ]);
     expect(live.arcs!.size()).toBe(liveArcCount + 1);
 
-    // Note: TopologySource stores the adapter as `this._adapter`. If it holds the
-    // process-wide singleton (getDefaultMapshaperAdapter()), spying on `adapter`
-    // here intercepts the call; if a future refactor hands sources their own
-    // instance, spy on `getPrivate(source, '_adapter')` instead.
     const seen: number[] = [];
     const spy = vi
       .spyOn(adapter, 'exportPackedDatasets')
       .mockImplementation(async (datasets: MapshaperDataset[]) => {
         const dataset = datasets[0]!;
         seen.push(dataset.arcs!.size());
-        expect(dataset).not.toBe(live); // must be a copy
+        expect(dataset).not.toBe(live);
         return [{ filename: 'a.msx', content: new Uint8Array([0]) }];
       });
     try {
@@ -264,8 +273,8 @@ describe('TopologySource.export', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(seen).toEqual([liveArcCount]); // orphan compacted away in the copy
-    expect(live.arcs!.size()).toBe(liveArcCount + 1); // live dataset untouched
+    expect(seen).toEqual([liveArcCount]);
+    expect(live.arcs!.size()).toBe(liveArcCount + 1);
   });
 });
 
@@ -887,7 +896,6 @@ describe('TopologySource.reproject', () => {
 });
 
 describe('TopologySource snapshot round-trip (real mapshaper)', () => {
-  // Tiny single-feature polygon — survives the full Pack→Unpack pipeline.
   const TINY_GEOJSON = JSON.stringify({
     type: 'FeatureCollection',
     features: [
@@ -955,6 +963,88 @@ describe('TopologySource snapshot round-trip (real mapshaper)', () => {
       void fresh.setData({ filename: 'roundtrip.msx', content: bytes });
     });
   });
+
+  it.each([
+    ['geojson', 'line.geojson'],
+    ['topojson', 'line.topojson'],
+    ['shapefile', 'line.zip'],
+    ['msx', 'line.msx'],
+  ] as const)('exports full coordinates from an active LOD as %s', async (format, filename) => {
+    const dataset = lineDataset();
+    const source = new TopologySource('line');
+    source.setDataset(dataset);
+    const pending = source.export({ format });
+    const liveWhilePending = arcPoints(dataset.arcs!);
+    const blob = await pending;
+    expect(liveWhilePending).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+
+    const imported = new TopologySource('imported');
+    await imported.setData({ filename, content: new Uint8Array(await blob.arrayBuffer()) });
+    expect(arcPoints(imported.getArcs()!)).toEqual([
+      [0, 0],
+      [1, 1],
+      [2, 0],
+    ]);
+    expect(dataset.arcs!.getRetainedInterval!()).toBe(2);
+  });
+
+  it.each([
+    'native',
+    'structural',
+    'cross-realm',
+  ])('keeps a %s DBF byte-for-byte after exporting its attributes to GeoJSON', async (kind) => {
+    const source = new TopologySource('line');
+    const dataset = lineDataset();
+    dataset.layers[0].data = getDefaultMapshaperAdapter().createDataTable([{ name: 'Road' }]);
+    source.setDataset(dataset);
+    const blob = await source.export({ format: 'shapefile' });
+    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    const originalDbf = files['line.dbf'];
+    originalDbf[1] = (originalDbf[1] + 1) % 256;
+
+    const imported = new TopologySource('imported');
+    await imported.setData({ filename: 'line.zip', content: zipSync(files) });
+    if (kind !== 'native') {
+      const layer = asMutableTopologySource(imported).getDataset()!.layers[0];
+      const dbf = layer.data!;
+      const structural = {
+        ...dbf,
+        getRecordAt: dbf.getRecordAt!.bind(dbf),
+        ...(kind === 'cross-realm'
+          ? {
+              exportAsDbf: () =>
+                runInNewContext('Uint8Array.from(bytes).buffer', {
+                  bytes: originalDbf,
+                }) as ArrayBuffer,
+            }
+          : {}),
+      };
+      imported.setDataset({ ...lineDataset(), layers: [{ ...layer, data: structural }] });
+    }
+    const geojson = await imported.export({ format: 'geojson' });
+    expect(JSON.parse(await geojson.text()).features[0].properties).toEqual({ name: 'Road' });
+    const reexported = await imported.export({ format: 'shapefile' });
+    const result = unzipSync(new Uint8Array(await reexported.arrayBuffer()));
+    expect(result['line.dbf']).toEqual(originalDbf);
+  });
+
+  it('adds the required shapefile FID only to the exported rows', async () => {
+    const dataset = lineDataset();
+    dataset.layers[0].data = getDefaultMapshaperAdapter().createDataTable([{}]);
+    const source = new TopologySource('line');
+    source.setDataset(dataset);
+    const blob = await source.export({ format: 'shapefile' });
+    const imported = new TopologySource('imported');
+    await imported.setData({
+      filename: 'line.zip',
+      content: new Uint8Array(await blob.arrayBuffer()),
+    });
+    expect(imported.getLayers()[0].data?.getRecordAt?.(0)).toEqual({ FID: 0 });
+    expect(source.getLayers()[0].data?.getRecordAt?.(0)).toEqual({});
+  });
 });
 
 describe('TopologySource.setData multi-file', () => {
@@ -973,7 +1063,6 @@ describe('TopologySource.setData multi-file', () => {
         catalog: {
           getDefaultTargets: () => [
             {
-              // Echo back the inputFiles so the test can assert on them
               dataset: { layers: [], info: { _injected: commands[0]?.options?.input } },
             },
           ],
@@ -1106,7 +1195,6 @@ describe('TopologySource.setData multi-file', () => {
       { filename: 'a.geojson', content: new Uint8Array([1]) },
       { filename: 'b.geojson', content: new Uint8Array([2]) },
     ]);
-    // setData is async via _updateData; wait one microtask cycle
     await new Promise((r) => setTimeout(r, 0));
     expect(parseCommandsSpy).toHaveBeenCalled();
     const cmd = parseCommandsSpy.mock.calls[0][0] as string;
@@ -1156,10 +1244,6 @@ describe('TopologySource.setData multi-file', () => {
     expect(String(errs[0].error)).toMatch(/empty array/i);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Bounded ZIP extraction
-// ---------------------------------------------------------------------------
 
 describe('TopologySource._extractZip — resource limits', () => {
   function callExtract(
@@ -1253,8 +1337,24 @@ describe('TopologySource._extractZip — resource limits', () => {
     await expect(callExtract(source, buf)).rejects.toThrow(/maxBytes/);
   });
 
+  it('checks the actual output returned by the decoder before using it', async () => {
+    const input = zipSync({ 'roads.shp': new Uint8Array([1, 2]) });
+    const source = new TopologySource('roads', { zipLimits: { maxBytes: 2 } });
+    vi.mocked(fflate.unzip).mockImplementationOnce(
+      (
+        _data,
+        options: fflate.AsyncUnzipOptions | fflate.UnzipCallback,
+        done?: fflate.UnzipCallback,
+      ) => {
+        const complete = typeof options === 'function' ? options : done!;
+        complete(null, { 'roads.shp': new Uint8Array(3) });
+        return () => {};
+      },
+    );
+    await expect(callExtract(source, input)).rejects.toThrow(/maxBytes 2/);
+  });
+
   it('throws when compression ratio exceeds maxRatio', async () => {
-    // 100 KB of zeros compresses to a few hundred bytes — easily >100x ratio
     const buf = zipSync({ 'zeros.shp': new Uint8Array(100 * 1024) });
     const source = new TopologySource('t', { zipLimits: { maxRatio: 5 } });
     await expect(callExtract(source, buf)).rejects.toThrow(/maxRatio/);
@@ -1272,10 +1372,6 @@ describe('TopologySource._extractZip — resource limits', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// setData race versioning
-// ---------------------------------------------------------------------------
-
 describe('TopologySource.setData — race versioning', () => {
   const originalParseCommands = Reflect.get(mapshaper.internal as object, 'parseCommands');
   const originalRunParsedCommands = Reflect.get(mapshaper.internal as object, 'runParsedCommands');
@@ -1286,8 +1382,6 @@ describe('TopologySource.setData — race versioning', () => {
   });
 
   it('superseded setData chain swallows its own data event', async () => {
-    // Async runParsedCommands so the first call's resolution lands AFTER the
-    // second setData supersedes it.
     const pendingImport: { resolve?: (dataset: unknown) => void } = {};
     Reflect.set(
       mapshaper.internal as object,
@@ -1298,7 +1392,6 @@ describe('TopologySource.setData — race versioning', () => {
       mapshaper.internal as object,
       'runParsedCommands',
       vi.fn((_cmds: any[], _job: any, cb: any) => {
-        // First call: defer; second call: resolve immediately with a marker.
         if (!pendingImport.resolve) {
           pendingImport.resolve = (dataset) =>
             cb(null, {
@@ -1324,9 +1417,7 @@ describe('TopologySource.setData — race versioning', () => {
     void source.setData({ filename: 'a.geojson', content: new Uint8Array([1]) });
     void source.setData({ filename: 'b.geojson', content: new Uint8Array([2]) });
 
-    // Let the second chain resolve.
     await new Promise((r) => setTimeout(r, 0));
-    // Now resolve the first (stale) chain — it must NOT fire data.
     pendingImport.resolve?.({ layers: [], info: { winner: 'A' } });
     await new Promise((r) => setTimeout(r, 0));
 
@@ -1338,7 +1429,6 @@ describe('TopologySource.setData — race versioning', () => {
     const signals: AbortSignal[] = [];
     const fetchSpy = vi.fn((_url: string, opts: any) => {
       signals.push(opts.signal);
-      // Never resolve — we only care about whether the signal aborts.
       return new Promise(() => {});
     });
     const originalFetch = (globalThis as any).fetch;
@@ -1356,10 +1446,6 @@ describe('TopologySource.setData — race versioning', () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// setData awaitable contract (Friction #9)
-// ---------------------------------------------------------------------------
 
 describe('TopologySource.setData — awaitable', () => {
   const originalParseCommands = Reflect.get(mapshaper.internal as object, 'parseCommands');
@@ -1394,8 +1480,6 @@ describe('TopologySource.setData — awaitable', () => {
     expect(ret).toBe(source);
     const layers = source.getLayers();
     expect(layers).toHaveLength(1);
-    // getLayers() is typed MapshaperLayer[] — `.name` is reachable without
-    // an `any` cast (compile-time guarantee + runtime shape check).
     expect(layers[0].name).toBe('L');
   });
 
@@ -1447,12 +1531,12 @@ describe('TopologySource.setData — awaitable', () => {
     const p1 = source.setData({ filename: 'a.geojson', content: new Uint8Array([1]) });
     const p2 = source.setData({ filename: 'b.geojson', content: new Uint8Array([2]) });
 
-    await expect(p1).resolves.toBe(source); // superseded → resolves early, no throw
+    await expect(p1).resolves.toBe(source);
     await expect(p2).resolves.toBe(source);
 
     pendingImport.resolve?.({ layers: [], info: { winner: 'A' } });
     await new Promise((r) => setTimeout(r, 0));
-    expect(Reflect.get(source.getDataset()?.info ?? {}, 'winner')).toBe('B'); // stale chain never overwrote
+    expect(Reflect.get(source.getDataset()?.info ?? {}, 'winner')).toBe('B');
   });
 });
 describe('TopologySource point import', () => {
@@ -1498,10 +1582,6 @@ describe('TopologySource format plugin routing', () => {
     arcs: undefined,
     info: {},
   };
-
-  afterEach(() => {
-    unregisterFormat(formats, 'test-plugin');
-  });
 
   function registerTestPlugin() {
     const importBinary = vi.fn(async () => PLUGIN_DATASET);
@@ -1599,6 +1679,267 @@ describe('TopologySource format plugin routing', () => {
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
   });
 
+  it('captures separate geometry, attributes and metadata for overlapping asynchronous exports', async () => {
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const failure = new Error('formatter rejected');
+    const dataset = lineDataset();
+    const source = new TopologySource('line', { formats });
+    source.setDataset(dataset);
+
+    function read(snapshot: MapshaperDataset) {
+      return {
+        points: arcPoints(snapshot.arcs!),
+        shape: snapshot.layers[0].shapes?.[0],
+        values: snapshot.layers[0].data?.getRecordAt?.(0).values,
+        inputs: snapshot.info?.input_files,
+      };
+    }
+    let secondResult: ReturnType<typeof read> | undefined;
+    registerFormat(formats, {
+      name: 'async-formatter',
+      extensions: [],
+      importBinary: async () => dataset,
+      exportFormats: {
+        first: async (snapshot) => {
+          await first.promise;
+          return [{ filename: 'first', content: JSON.stringify(read(snapshot)) }];
+        },
+        second: async (snapshot) => {
+          await second.promise;
+          secondResult = structuredClone(read(snapshot));
+          (snapshot.layers[0].data!.getRecordAt!(0).values as string[]).push('formatter');
+          snapshot.info!.input_files!.push('formatter');
+          throw failure;
+        },
+      },
+    });
+
+    const a = source.export({ format: 'first' });
+    const pointsWhilePending = arcPoints(dataset.arcs!);
+    const layer = dataset.layers[0];
+    const values = layer.data!.getRecordAt!(0).values as string[];
+    getDefaultMapshaperAdapter().snapVertices([1], [1, 5], dataset.arcs!);
+    (layer.shapes![0] as number[][])[0][0] = ~0;
+    values[0] = 'second';
+    dataset.info!.input_files![0] = 'second.geojson';
+    dataset.arcs!.setRetainedInterval!(3);
+
+    const b = source.export({ format: 'second' });
+    const settled = Promise.allSettled([a, b]);
+    const intervalWhilePending = dataset.arcs!.getRetainedInterval!();
+    dataset.arcs!.setRetainedInterval!(4);
+    second.resolve();
+    await expect(b).rejects.toBe(failure);
+    first.resolve();
+    await settled;
+
+    expect(dataset.arcs!.getRetainedInterval!()).toBe(4);
+    expect(pointsWhilePending).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    expect(intervalWhilePending).toBe(3);
+    expect(secondResult).toEqual({
+      points: [
+        [0, 0],
+        [1, 5],
+        [2, 0],
+      ],
+      shape: [[~0]],
+      values: ['second'],
+      inputs: ['second.geojson'],
+    });
+    expect(JSON.parse(await (await a).text())).toEqual({
+      points: [
+        [0, 0],
+        [1, 1],
+        [2, 0],
+      ],
+      shape: [[0]],
+      values: ['original'],
+      inputs: ['original.geojson'],
+    });
+    expect(values).toEqual(['second']);
+    expect(dataset.info!.input_files).toEqual(['second.geojson']);
+  });
+
+  it('preserves structural arc storage, row access, field order and geometry slots', async () => {
+    const native = lineDataset().arcs!;
+    const customArcs = {
+      size: () => native.size(),
+      getArcIter: (id: number) => native.getArcIter(id),
+      getVertexData: () => native.getVertexData!(),
+      getRetainedInterval: () => native.getRetainedInterval!(),
+    };
+    const row = {
+      date: new Date('2021-11-22T00:00:00Z'),
+      binary: Uint8Array.of(5),
+      values: [{ count: 2 }],
+    };
+    const count = row.values[0];
+    const customLayer = {
+      name: 'custom',
+      geometry_type: 'polyline' as const,
+      shapes: [null, [[~0]]],
+      data: {
+        size: () => 2,
+        getRecordAt: (id: number) => (id === 1 ? row : null) as Record<string, unknown>,
+        getFields: () => ['values', 'binary', 'date'],
+      },
+      note: new Map([['counts', new Set([count])]]),
+    };
+    const dataset = { layers: [customLayer], arcs: customArcs };
+    const source = new TopologySource('custom', { formats });
+    source.setDataset(dataset);
+    registerFormat(formats, {
+      name: 'custom-formatter',
+      extensions: [],
+      importBinary: async () => dataset,
+      exportFormats: {
+        custom: async (snapshot) => {
+          const layer = snapshot.layers[0] as typeof customLayer;
+          expect(layer.shapes).toEqual([null, [[~0]]]);
+          expect(layer.data.getRecordAt(0)).toBeNull();
+          expect(layer.data.getFields()).toEqual(['values', 'binary', 'date']);
+          const copiedRow = layer.data.getRecordAt(1) as typeof row;
+          expect(copiedRow).toEqual(row);
+          copiedRow.date.setUTCFullYear(2020);
+          copiedRow.binary[0] = 9;
+          copiedRow.values[0].count = 7;
+          expect(layer.note.get('counts')).toEqual(new Set([{ count: 7 }]));
+          layer.note.clear();
+          return [{ filename: 'custom', content: JSON.stringify(arcPoints(snapshot.arcs!, ~0)) }];
+        },
+      },
+    });
+
+    const blob = await source.export({ format: 'custom' });
+    expect(JSON.parse(await blob.text())).toEqual([
+      [2, 0],
+      [1, 1],
+      [0, 0],
+    ]);
+    expect(customArcs.getRetainedInterval()).toBe(2);
+    expect(customLayer.note.get('counts')).toEqual(new Set([{ count: 2 }]));
+    expect(row).toEqual({
+      date: new Date('2021-11-22T00:00:00Z'),
+      binary: Uint8Array.of(5),
+      values: [{ count: 2 }],
+    });
+  });
+
+  it.each([
+    ['shared', new SharedArrayBuffer(8)],
+    ['another realm', runInNewContext('new ArrayBuffer(8)') as ArrayBuffer],
+  ])('isolates %s memory and keeps overlapping attribute views consistent inside an export', async (_, buffer) => {
+    const bytes = new Uint8Array(buffer, 2, 2);
+    const view = new DataView(buffer, 2, 2);
+    bytes[0] = 7;
+    const dataset = lineDataset();
+    const bulk = { bytes, view, label: 'bulk' };
+    dataset.layers[0].data = {
+      getRecords: () => [bulk],
+      getRecordAt: () => ({ ...bulk, label: 'indexed' }),
+      size: () => 1,
+    };
+    const source = new TopologySource('views', { formats });
+    source.setDataset(dataset);
+    registerFormat(formats, {
+      name: 'views',
+      extensions: [],
+      importBinary: async () => dataset,
+      exportFormats: {
+        views: async (snapshot) => {
+          const table = snapshot.layers[0].data!;
+          const copy = table.getRecords!()[0] as typeof bulk;
+          copy.bytes[0] = 9;
+          return [
+            {
+              filename: 'value',
+              content: JSON.stringify([
+                copy.view.getUint8(0),
+                table.getRecordAt!(0).label,
+                copy.label,
+              ]),
+            },
+          ];
+        },
+      },
+    });
+    const result = await source.export({ format: 'views' });
+    expect(bytes[0]).toBe(7);
+    expect(JSON.parse(await result.text())).toEqual([9, 'indexed', 'bulk']);
+  });
+
+  it('isolates URLs, query parameters and regular expression state for a formatter', async () => {
+    const url = new URL('https://example.org/roads?zoom=4');
+    const pattern = /road/g;
+    pattern.lastIndex = 1;
+    const parameters = new URLSearchParams('a=1&a=2');
+    const data = {
+      layers: [
+        {
+          shapes: [null],
+          data: getDefaultMapshaperAdapter().createDataTable([
+            { parameters: url.searchParams, url, pattern, separate: parameters },
+          ]),
+        },
+      ],
+    };
+    const source = new TopologySource('metadata', { formats });
+    source.setDataset(data);
+    registerFormat(formats, {
+      name: 'metadata',
+      extensions: [],
+      importBinary: async () => data,
+      exportFormats: {
+        metadata: async (work) => {
+          await Promise.resolve();
+          const row = work.layers[0].data!.getRecordAt!(0) as {
+            url: URL;
+            pattern: RegExp;
+            parameters: URLSearchParams;
+            separate: URLSearchParams;
+          };
+          expect(row.pattern.lastIndex).toBe(1);
+          row.url.pathname = '/changed';
+          row.pattern.test('road');
+          row.parameters.set('zoom', '3');
+          expect(row.url.searchParams.get('zoom')).toBe('3');
+          row.separate.append('a', '3');
+          return [{ filename: 'metadata.txt', content: row.url.pathname }];
+        },
+      },
+    });
+    expect(await (await source.export({ format: 'metadata' })).text()).toBe('/changed');
+    expect(url.pathname).toBe('/roads');
+    expect(pattern.lastIndex).toBe(1);
+    expect(parameters.getAll('a')).toEqual(['1', '2']);
+  });
+
+  it('declines to publish a live opaque attribute to a formatter', async () => {
+    const data = {
+      layers: [
+        {
+          shapes: [null],
+          data: getDefaultMapshaperAdapter().createDataTable([{ state: new WeakMap() }]),
+        },
+      ],
+    };
+    const source = new TopologySource('opaque', { formats });
+    source.setDataset(data);
+    const writer = vi.fn(async () => [{ filename: 'opaque.txt', content: 'opaque' }]);
+    registerFormat(formats, {
+      name: 'opaque',
+      extensions: [],
+      importBinary: async () => data,
+      exportFormats: { opaque: writer },
+    });
+    await expect(source.export({ format: 'opaque' })).rejects.toThrow(/snapshot.*WeakMap/i);
+    expect(writer).not.toHaveBeenCalled();
+  });
+
   it('throws a registration hint for geoparquet export when unregistered', async () => {
     const source = new TopologySource('p', { formats });
     setPrivate(source, '_dataset', FAKE_DATASET);
@@ -1647,7 +1988,6 @@ describe('source registration LOD ownership', () => {
     const arcs = getDefaultMapshaperAdapter().createArcCollection([
       { xx: Float64Array.from([0, 1, 2, 3]), yy: Float64Array.from([0, 0, 0, 0]) },
     ]);
-    // Enter the large-data scheduler with small storage to test ownership, not throughput.
     vi.spyOn(arcs, 'getPointCount').mockReturnValue(500_001);
     const dataset: MapshaperDataset = { layers: [], arcs };
     const source = new TopologySource('async-lod'),
@@ -1715,7 +2055,6 @@ describe('TopologySource cooperative projection invalidation', () => {
     };
     setPrivate(source, '_dataset', dataset);
     const pending = source.reproject('EPSG:4326');
-    // This edit runs at the first cooperative yield, before any commit.
     setTimeout(() => {
       dataset.editVersion = 1;
     }, 0);

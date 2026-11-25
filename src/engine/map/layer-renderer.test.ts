@@ -317,7 +317,7 @@ function fixture(type: 'circle' | 'line' | 'fill', classified: boolean) {
     shapes[0] = [
       [198, 250],
       [900, 900],
-    ]; // Symbol overlaps the viewport; multipoint bbox is conservative.
+    ];
   else {
     shapes[0] = [[count], [count + 1]];
     shapes[1] = [[~2020]];
@@ -577,7 +577,7 @@ describe('renderLayers style integration', () => {
       styleBuckets: { buckets: Uint32Array[]; colors: string[] };
     };
     expect(options.styleBuckets.colors[0]).toBe('#123456');
-    expect(options.styleBuckets.colors).toHaveLength(2); // 含 null 桶（主题色）
+    expect(options.styleBuckets.colors).toHaveLength(2);
     expect([...options.styleBuckets.buckets[0]]).toEqual([0]);
     expect([...options.styleBuckets.buckets[1]]).toEqual([1]);
   });
@@ -720,7 +720,6 @@ describe('renderLayers style integration', () => {
     renderLayers(ctx as never, 1, 1);
 
     expect(painter.drawPaths).toHaveBeenCalledTimes(3);
-    // 具名模式的 dash 数组按 lineScale=1 重解，不得沿用图层级 [3, 2]。
     expect(painter.drawPaths.mock.calls[0]?.[1]).toMatchObject({
       color: '#123456',
       dashType: 'dash',
@@ -731,7 +730,6 @@ describe('renderLayers style integration', () => {
       dashType: 'dot',
       dash: [1.5, 5],
     });
-    // solid 桶必须丢弃图层静态 dasharray。
     expect(painter.drawPaths.mock.calls[2]?.[1]).toMatchObject({
       color: '#123456',
       dashType: 'solid',

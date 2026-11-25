@@ -17,7 +17,6 @@ import type { GeometryBuffer } from '../../../integrations/luma/types';
 export type Point = readonly [number, number];
 export type Shapes = readonly (FeatureShape | null | undefined)[];
 
-/** Split map coordinates instead of rounding the authoritative dataset. */
 export function packPosition(target: number[], x: number, y: number): void {
   const hx = Math.fround(x),
     hy = Math.fround(y);
@@ -129,9 +128,6 @@ function containsPoint(ring: Ring, p: Point): boolean {
   if (points.length < 128) {
     for (let i = 0; i < points.length; i++) if (crosses(i)) inside = !inside;
   } else {
-    // The same even-odd ray predicate, but query only edges intersecting the ray.
-    // A LUCC shell can contain thousands of holes: rescanning every shell vertex
-    // for every candidate hole was the dominant load/edit cost, not GPU upload.
     let spatial = ring.edgeIndex;
     if (!spatial) {
       spatial = new Flatbush(points.length);
@@ -153,7 +149,6 @@ function containsPoint(ring: Ring, p: Point): boolean {
   }
   return inside;
 }
-/** Even-odd nesting is independent of winding and preserves nested islands. */
 export type PolygonTessellator = (
   coordinates: number[],
   holes: number[],

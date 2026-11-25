@@ -1,12 +1,16 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import type { EmapEventMap } from '../event-map';
 import type { EditVertexShape, EditVertexArcs } from '../../map/types';
+import { Selection } from '../../map/selection';
 import { VertexMoveCommand } from '../../../domain/edit/commands/vertex-move';
 import { VertexInsertCommand } from '../../../domain/edit/commands/vertex-insert';
 import {
   planTopologyNodeDeletion,
   type TopologyNodeDeletion,
 } from '../../../domain/edit/commands/vertex-delete';
-import { CompositeCommand } from '../../../domain/edit/commands/composite';
+import { AtomicCompositeCommand, CompositeCommand } from '../../../domain/edit/commands/composite';
+import { WithSelectionCommand } from '../../../domain/edit/commands/_shared';
+import type { EditCommand } from '../../../domain/edit/edit-command';
 import {
   absArcId,
   bumpEditVersion,
@@ -19,7 +23,8 @@ import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adap
 import { getLayerId } from '../../../domain/source/layer-utils';
 import { isSharedNode } from '../../../domain/edit/commands/split-shared-node';
 import type { EditHandlerHost } from './edit-handler-host';
-import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
+import { bindModalEdit } from './modal-edit';
+import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 
 type EditableArcs = ArcCollection & Required<Pick<ArcCollection, 'getVertex2' | 'getVertexData'>>;
 
@@ -34,7 +39,6 @@ interface HoveredFeature {
   shape: EditVertexShape;
   arcs: EditableArcs;
   geometryType: string;
-  /** All layers in the source, for neighbor-shape lookup */
   allLayers: PathLayer[];
 }
 
@@ -53,38 +57,18 @@ interface DetachedNodeSelection {
   vertexIds: number[];
 }
 
-/** Pixel threshold for vertex hover detection */
+interface DragPreview {
+  sourceId: string;
+  editVersion: number | undefined;
+  origins: Map<number, { ids: number[]; coords: [number, number] }>;
+}
+
 const VERTEX_HIT_THRESHOLD = 10;
 const EMPTY_EDIT_ARCS: EditVertexArcs = {
   getArcIter: () => ({ x: 0, y: 0, hasNext: () => false }),
 };
 
-/** Default `EMAP_THEME_COLORS.selection` fill for the polygon being vertex-edited. */
 const DEFAULT_POLYGON_FILL = EMAP_THEME_COLORS.selection;
-const CONTEXT_MENU_THEME_PROPERTIES = [
-  '--popover',
-  '--popover-foreground',
-  '--border',
-  '--destructive',
-  '--accent',
-  '--ring',
-  '--emap-surface-bg',
-  '--emap-popover-foreground',
-  '--emap-surface-border',
-  '--emap-danger',
-  '--emap-hover-bg',
-  '--emap-ring',
-  '--emap-current-popover',
-  '--emap-current-popover-foreground',
-  '--emap-current-border',
-  '--emap-current-destructive',
-  '--emap-current-hover-bg',
-  '--emap-current-ring',
-  '--emap-radius',
-  '--emap-surface-shadow',
-  '--emap-font',
-] as const;
-
 export interface VertexEditOptions {
   /** Restrict editable hit-testing to these layer ids/names. Default = all visible. */
   layers?: string[];
@@ -102,25 +86,23 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   readonly name = 'vertexEdit';
   private readonly _map: EditHandlerHost;
   private _enabled = false;
-  /** Injected by HandlerManager.register (cursor recompute on mode flips). */
   _manager?: { refreshCursor(): void };
   private _polygonFillColor: string | null;
   private _layers: string[] | undefined;
 
-  // Hover / drag state
   private _hoveredFeature: HoveredFeature | null = null;
   private _hoverVertexCoords: [number, number] | null = null;
-  private _hoverVertexIds: number[] = []; // ALL vertex indices sharing this topological node
+  private _hoverVertexIds: number[] = [];
   private _hoverType: 'vertex' | 'interpolated' | null = null;
-  private _hoverInsertionId: number = -1; // vertex insertion index for interpolated points
+  private _hoverInsertionId: number = -1;
   private _detachedNode: DetachedNodeSelection | null = null;
   private _dragging: boolean = false;
-  /** Shapes of neighboring polygons sharing the hovered arc (for shared-edge highlight) */
   private _neighborShapes: EditVertexShape[] = [];
   private _shapeSignatureIds = new WeakMap<object, number>();
   private _nextShapeSignatureId = 1;
-  /** Coordinate of the dragged node before mouse-down, captured for VertexMoveCommand. */
   private _dragFromCoords: [number, number] | null = null;
+  private _releaseEditScope?: () => void;
+  private readonly _dragPreview = new Map<ArcCollection, DragPreview>();
   private _snapThreshold: number;
   private _snapToVertex: boolean;
   private _snapToEdge: boolean;
@@ -134,18 +116,19 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   private _onKeyDownBound = (event: KeyboardEvent) => this._onKeyDown(event);
 
   private _onMapMoveBound = () => this._onMapMove();
-  private _onHistoryChangeBound = (state: { canRedo: boolean }) => {
-    const traversedHistory = state.canRedo !== this._historyCanRedo;
-    this._historyCanRedo = state.canRedo;
-    if (!traversedHistory) return;
+  private _unbindMode?: () => void;
+  private _onHistoryChangeBound = ({ action, canRedo }: EmapEventMap['historychange']) => {
+    const redoStateChanged = canRedo !== this._historyCanRedo;
+    this._historyCanRedo = canRedo ?? this._map.canRedo?.() ?? false;
+    if (!action && !redoStateChanged) return;
+    this._dismissContextMenu();
     this._detachedNode = null;
+    const hadSelectedNodes = this._selectedNodes.length > 0;
     this._clearSelectedNodes();
-    this._clearHoverState();
+    if (!this._clearHoverState() && hadSelectedNodes) this._map.clearEditVertexState();
   };
   private _onSelectionChangeBound = () => this._onSelectionChange();
-  private _contextMenu: HTMLElement | null = null;
-  private _contextMenuTimer: number | NodeJS.Timeout | undefined;
-  private _dismissContextMenuBound = () => this._dismissContextMenu();
+  private _closeVertexMenu?: () => void;
 
   constructor(map: EditHandlerHost, opts: VertexEditOptions = {}) {
     this._map = map;
@@ -165,11 +148,16 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     if (this._enabled) return;
     this._enabled = true;
     this._historyCanRedo = this._map.canRedo?.() ?? false;
-    this._map.setEditMode('vertex');
+    this._unbindMode = bindModalEdit(
+      this._map,
+      'vertex',
+      () => this._disable(false),
+      this._onKeyDownBound,
+    );
     this._map.on('move', this._onMapMoveBound);
     this._map.on('historychange', this._onHistoryChangeBound);
-    window.addEventListener('keydown', this._onKeyDownBound);
     this._map.on('selectionchange', this._onSelectionChangeBound);
+    this._map.setEditMode('vertex');
     this._manager?.refreshCursor();
   }
 
@@ -178,6 +166,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   }
 
   disable(): void {
+    this._disable(true);
+  }
+
+  private _disable(clearMode: boolean): void {
     if (!this._enabled) return;
     this._dismissContextMenu();
     this._enabled = false;
@@ -194,12 +186,16 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._batchDragging = false;
     this._batchDragFrom = null;
     this._dragging = false;
-    this._map.setEditMode('none');
-    this._map.clearEditVertexState();
+    this._dragFromCoords = null;
+    this._releaseDragScope();
+    this._unbindMode?.();
+    this._unbindMode = undefined;
     this._map.off('move', this._onMapMoveBound);
     this._map.off('historychange', this._onHistoryChangeBound);
-    window.removeEventListener('keydown', this._onKeyDownBound);
     this._map.off('selectionchange', this._onSelectionChangeBound);
+    this._map.clearEditVertexState();
+    this._restoreDragPreview();
+    if (clearMode && !this._enabled) this._map.setEditMode('none');
     this._manager?.refreshCursor();
     this._map.render();
   }
@@ -271,7 +267,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     return 'passthrough';
   }
 
-  /** Redraw on map move/zoom (vertices stay fixed to geography) */
   private _onMapMove(): void {
     if ((this._hoveredFeature && !this._dragging) || this._bandStart) {
       this._updateEditState();
@@ -284,14 +279,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._updateEditState();
   }
 
-  /**
-   * Right-click handler for topology-node actions.
-   * Shared nodes can be deleted as one topological unit or split first so the
-   * hovered feature can be edited independently.
-   */
   private _onContextMenu(e: MouseEvent): void {
-    e.preventDefault(); // always suppress browser default right-click menu
-    if (this._dragging) return;
+    e.preventDefault();
+    const scope = this._map._editScope?.();
+    if (this._dragging || scope?.isOpen === false) return;
     if (this._hoverType !== 'vertex' || this._hoverVertexIds.length === 0) return;
     if (!this._hoveredFeature) return;
 
@@ -315,16 +306,43 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
         vertexId,
         source.getLayers(),
       );
-    const onDelete = () => {
-      this._deleteHoveredVertex(hoveredFeature, vertexIds);
+    this._dismissContextMenu();
+    const dataset = source?.getDataset?.();
+    const editVersion = dataset?.editVersion;
+    let open = true;
+    let dispose: (() => void) | undefined;
+    this._closeVertexMenu = () => {
+      open = false;
+      dispose?.();
     };
-    const onSplit =
-      isShared && vertexId !== null && vertexCoords
-        ? () => {
-            this._splitHoveredNode(hoveredFeature, vertexId, vertexCoords);
-          }
-        : null;
-    this._showContextMenu(e.clientX, e.clientY, onDelete, onSplit);
+    const run = (action: () => void) => () => {
+      if (!open || scope?.isOpen === false) return;
+      this._dismissContextMenu();
+      const current = this._map.getSource?.(hoveredFeature.source);
+      const currentDataset = current?.getDataset?.();
+      if (
+        current !== source ||
+        currentDataset !== dataset ||
+        currentDataset?.editVersion !== editVersion
+      )
+        return;
+      action();
+    };
+    const request = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      deleteNode: run(() => this._deleteHoveredVertex(hoveredFeature, vertexIds)),
+      splitNode:
+        isShared && vertexId !== null && vertexCoords
+          ? run(() => this._splitHoveredNode(hoveredFeature, vertexId, vertexCoords))
+          : undefined,
+    };
+    if (this._map._presentVertexContextMenu) {
+      dispose = this._map._presentVertexContextMenu(request);
+      if (!open) dispose();
+    } else {
+      this._map.fire('vertex_contextmenu', request);
+    }
   }
 
   private _findHoveredFeatureVertexId(): number | null {
@@ -334,7 +352,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const featureArcIds = new Set<number>();
     for (const part of feature.shape) {
       for (const rawArcId of part) {
-        featureArcIds.add(rawArcId >= 0 ? rawArcId : ~rawArcId);
+        featureArcIds.add(absArcId(rawArcId));
       }
     }
 
@@ -384,159 +402,110 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._map.render();
   }
 
-  /** Delete every arc vertex represented by the currently hovered topology node. */
   private _deleteHoveredVertex(
     hoveredFeature: HoveredFeature | null = this._hoveredFeature,
     vertexIds: readonly number[] = this._hoverVertexIds,
   ): void {
     if (!hoveredFeature || vertexIds.length === 0) return;
-    const sourceId = hoveredFeature.source;
-    const source = this._map.getSource(sourceId);
-    if (!source) return;
-    const deletion = planTopologyNodeDeletion(
-      source as TopologySource,
-      vertexIds,
-      source.getLayers(),
+    if (this._map.getSource(hoveredFeature.source)?.getArcs() !== hoveredFeature.arcs) return;
+    this._deleteVertices(
+      new Map([[hoveredFeature.source, vertexIds]]),
+      'Delete topology node',
+      false,
     );
-    if (!deletion) return;
+  }
 
-    deletion.command.do();
-    this._map.pushCommand(deletion.command);
-    this._refreshSourceDisplayArcs(sourceId);
-    if (deletion.shapeChanged) {
-      this._map._invalidateShapeCachesForSources([sourceId]);
-    }
-    if (deletion.deletedFeatureCount > 0) {
-      this._map.select([], { mode: 'replace' });
+  private _deleteVertices(
+    vertexIdsBySource: ReadonlyMap<string, readonly number[]>,
+    label: string,
+    reportInvalid: boolean,
+  ): void {
+    if (this._dragging || this._map._editScope?.().isOpen === false) return;
+    const plans = new Map<string, TopologyNodeDeletion>();
+    for (const [sourceId, vertexIds] of vertexIdsBySource) {
+      const source = this._map.getSource(sourceId);
+      if (!source) return;
+      const plan = planTopologyNodeDeletion(source, vertexIds, source.getLayers());
+      if (!plan) {
+        if (reportInvalid) {
+          this._map.fire('error', {
+            error: new Error('vertexEdit: selection contains non-deletable nodes'),
+          });
+        }
+        return;
+      }
+      plans.set(sourceId, plan);
     }
 
-    this._hoverVertexCoords = null;
-    this._hoverVertexIds = [];
-    this._hoverType = null;
-    this._hoverInsertionId = -1;
-    this._neighborShapes = [];
+    const children = Array.from(plans.values(), ({ command }) => command);
+    const geometry =
+      children.length === 1 && label === children[0]?.label
+        ? children[0]!
+        : new AtomicCompositeCommand(children, label);
+    let command: EditCommand = geometry;
+    if (Array.from(plans.values()).some((plan) => plan.deletedFeatureCount > 0)) {
+      const map = this._map;
+      const selection = map._selection ?? new Selection();
+      if (!map._selection) selection.apply(map.getSelection(), 'replace');
+      const afterSelection = selection.getAll().flatMap((ref) => {
+        const plan = plans.get(ref.source);
+        if (!plan?.deletedFeatureCount) return [ref];
+        const layer = this._map.layers.resolve(ref.source, ref.layer);
+        const ids = layer && plan.deletedFeatures.get(layer);
+        if (!ids) return [ref];
+        let shift = 0;
+        for (const id of ids) {
+          if (id === ref.id) return [];
+          if (id > ref.id) break;
+          shift++;
+        }
+        return [{ ...ref, id: ref.id - shift }];
+      });
+      command = new WithSelectionCommand(geometry, label, {
+        selection,
+        beforeSelection: selection.snapshot(),
+        afterSelection,
+        publishSelection: (diff) => {
+          if (map._selection) map._fireSelectionChange?.(diff);
+          else map.select(selection.getAll(), { mode: 'replace' });
+        },
+      });
+    }
+
+    try {
+      command.do();
+    } catch (error) {
+      this._map.fire('error', { error });
+      return;
+    }
+    this._map.pushCommand(command);
+    command.publish?.();
+    this._dismissContextMenu();
     this._detachedNode = null;
-    this._map.clearEditVertexState();
+    const hadSelectedNodes = this._selectedNodes.length > 0;
+    this._clearSelectedNodes();
+    if (!this._clearHoverState() && hadSelectedNodes) this._map.clearEditVertexState();
     this._map.render();
   }
 
-  /**
-   * Re-initialize the source's DisplayArcs after an arc-mutating edit so that
-   * the simplified LOD copy reflects the new vertex layout.
-   */
   private _refreshSourceDisplayArcs(sourceId: string): void {
     this._map.getSource(sourceId)?.refreshDisplayArcs();
   }
 
-  /**
-   * Bump the dataset's `editVersion` after a live in-place arc mutation.
-   * The spatial-index cache in `feature-query` keys on `editVersion`, so
-   * this is what tells the next `queryFeatures` call that bboxes may
-   * have changed and the index must rebuild. Cheap (a number
-   * increment); only the next query pays the actual rebuild cost.
-   *
-   * The matching command's `do()/undo()` also bump, but those run on
-   * undo / redo — not on initial commit, since `pushCommand` skips
-   * `do()` per the memento contract.
-   */
   private _bumpSourceEditVersion(sourceId: string): void {
     const source = this._map.getSource(sourceId);
     bumpEditVersion(source?.getDataset?.() ?? null);
   }
 
-  /**
-   * Show a minimal context menu at (x, y) in viewport coords.
-   * Auto-dismissed when user clicks anywhere else. Static appearance lives
-   * in `src/ui/controls.css` as `.emap-ctx-menu` / `.emap-ctx-menu-item`
-   * and theme values are snapshotted from the map container so the body-level
-   * portal retains a local host theme.
-   */
-  private _showContextMenu(
-    x: number,
-    y: number,
-    onDelete: (() => void) | null,
-    onSplit: (() => void) | null = null,
-    unavailableText = '共享节点无法删除',
-  ): void {
-    this._dismissContextMenu();
-    document.getElementById('emap-ctx-menu')?.remove();
-
-    const menu = document.createElement('div');
-    menu.id = 'emap-ctx-menu';
-    menu.className = 'emap-ctx-menu';
-    menu.setAttribute('role', 'menu');
-    menu.style.left = `${x}px`;
-    menu.style.top = `${y}px`;
-
-    const themeHost = this._map.getCanvasContainer?.();
-    const computed = themeHost?.ownerDocument.defaultView?.getComputedStyle(themeHost);
-    for (const property of CONTEXT_MENU_THEME_PROPERTIES) {
-      const value = computed?.getPropertyValue(property).trim();
-      if (value) menu.style.setProperty(property, value);
-    }
-
-    const configureItem = (element: HTMLDivElement, action: (() => void) | null): void => {
-      element.setAttribute('role', 'menuitem');
-      if (!action) {
-        element.tabIndex = -1;
-        return;
-      }
-      element.tabIndex = 0;
-      const activate = (event: Event) => {
-        event.stopPropagation();
-        this._dismissContextMenu();
-        action();
-      };
-      element.addEventListener('click', activate);
-      element.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        activate(event);
-      });
-    };
-
-    const item = document.createElement('div');
-    item.className = 'emap-ctx-menu-item';
-    if (onDelete) {
-      item.textContent = '删除节点';
-      configureItem(item, onDelete);
-    } else {
-      item.classList.add('emap-ctx-menu-item--disabled');
-      item.textContent = unavailableText;
-      item.setAttribute('aria-disabled', 'true');
-      configureItem(item, null);
-    }
-    menu.appendChild(item);
-    if (onSplit) {
-      const splitItem = document.createElement('div');
-      splitItem.className = 'emap-ctx-menu-item';
-      splitItem.textContent = '分离共享节点';
-      configureItem(splitItem, onSplit);
-      menu.appendChild(splitItem);
-    }
-    document.body.appendChild(menu);
-    this._contextMenu = menu;
-
-    this._contextMenuTimer = globalThis.setTimeout(
-      () => document.addEventListener('click', this._dismissContextMenuBound),
-      0,
-    );
-  }
-
   private _dismissContextMenu(): void {
-    clearTimeout(this._contextMenuTimer);
-    this._contextMenuTimer = undefined;
-    document.removeEventListener('click', this._dismissContextMenuBound);
-    this._contextMenu?.remove();
-    this._contextMenu = null;
+    const close = this._closeVertexMenu;
+    this._closeVertexMenu = undefined;
+    close?.();
   }
 
   private _onMouseMove(px: number, py: number): void {
     const previousHoverSignature = this._getHoverSignature();
 
-    // A split node is intentionally pinned to its feature until the pointer
-    // leaves the node. Do not depend on feature hit-testing here: coincident
-    // boundaries may return only the neighboring feature, or no feature at all.
     const detached = this._detachedNode;
     if (detached) {
       const detachedPoint = this._map.project(detached.coords[0], detached.coords[1]);
@@ -576,7 +545,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       }
     }
 
-    // Hit test: find feature under pointer
     const hits = this._map.queryFeatures(
       [px, py],
       this._layers ? { layers: this._layers } : undefined,
@@ -592,7 +560,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       return;
     }
 
-    // Resolve source shapes + arcs
     const source = this._map.getSource(hit.source);
     if (!source) return;
     const layers = source.getLayers();
@@ -616,13 +583,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       allLayers: layers.filter(isPathLayer),
     };
 
-    // Find nearest vertex using topology-aware API;
-    // fall back to edge snapping if no vertex is close enough
     this._findNearestVertices(shape, arcs, px, py);
     if (!this._hoverVertexCoords) {
       this._findInterpolatedPoint(shape, arcs, px, py);
     }
-    // Find neighbor shapes sharing the hovered arc (for shared-edge highlight)
     this._findNeighborShapes(arcs);
     if (this._getHoverSignature() === previousHoverSignature) {
       return;
@@ -660,7 +624,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       return;
     }
 
-    // Get the coordinates of the first vertex (all share the same coords)
     const vtxCoords = arcs.getVertex2(ids[0]);
     if (!vtxCoords) {
       this._hoverVertexCoords = null;
@@ -673,7 +636,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const detachedIds = this._getDetachedVertexIds(vtxCoords, arcs);
     if (detachedIds) ids = detachedIds;
 
-    // Check pixel distance
     const projected = this._map.project(vtxCoords[0], vtxCoords[1]);
     const dist = Math.sqrt(
       (projected[0] - px) * (projected[0] - px) + (projected[1] - py) * (projected[1] - py),
@@ -746,11 +708,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     return false;
   }
 
-  /**
-   * Find the closest point along any segment edge (not just vertices).
-   * Uses mapshaper's forEachSegmentInShape + findClosestPointOnSeg.
-   * Called as fallback when no existing vertex is within hover threshold.
-   */
   private _findInterpolatedPoint(
     shape: EditVertexShape,
     arcs: EditableArcs,
@@ -785,7 +742,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     // Extract after null guard to avoid TS closure narrowing issue
     const closestResult = closest as { insertionId: number; point: [number, number] };
 
-    // Convert data-space distance to pixel distance
     const projected = this._map.project(closestResult.point[0], closestResult.point[1]);
     const pixelDist = Math.sqrt(
       (projected[0] - px) * (projected[0] - px) + (projected[1] - py) * (projected[1] - py),
@@ -799,13 +755,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     }
   }
 
-  /**
-   * Find all shapes (polygons) in the source that share any arc with the hovered vertex/edge.
-   * Handles two cases:
-   *   - Vertex hover: hoverVertexIds → arcIds via findArcIdFromVertexId
-   *   - Edge hover (interpolated): hoverInsertionId - 1 → arcId via findArcIdFromVertexId
-   * Only runs when geometry is polygon. Populates _neighborShapes.
-   */
   private _findNeighborShapes(arcs: EditableArcs): void {
     this._neighborShapes = [];
     if (!this._hoveredFeature || this._hoveredFeature.geometryType !== 'polygon') return;
@@ -813,16 +762,13 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const { ii } = arcs.getVertexData();
     const hoveredShapeId = this._hoveredFeature.id;
 
-    // Build set of arc IDs to check for neighbors
     const arcIdSet = new Set<number>();
 
     if (this._hoverVertexIds.length > 0) {
-      // Vertex hover: map each shared vertex → arc ID
       for (const vtxId of this._hoverVertexIds) {
         arcIdSet.add(getDefaultMapshaperAdapter().findArcIdFromVertexId(vtxId, ii));
       }
     } else if (this._hoverType === 'interpolated' && this._hoverInsertionId > 0) {
-      // Edge hover: the vertex at (insertionId - 1) is always on the hovered arc
       arcIdSet.add(
         getDefaultMapshaperAdapter().findArcIdFromVertexId(this._hoverInsertionId - 1, ii),
       );
@@ -830,15 +776,13 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
 
     if (arcIdSet.size === 0) return;
 
-    // Scan all layers for shapes containing any of these arc IDs
     const neighborShapes: EditVertexShape[] = [];
     for (const lyr of this._hoveredFeature.allLayers) {
       if (!lyr.shapes) continue;
       for (let shapeIdx = 0; shapeIdx < lyr.shapes.length; shapeIdx++) {
-        if (shapeIdx === hoveredShapeId) continue; // skip the hovered shape itself
+        if (shapeIdx === hoveredShapeId) continue;
         const shape = lyr.shapes[shapeIdx];
         if (!shape) continue;
-        // Check if this shape contains any of the hovered arc IDs
         let found = false;
         for (const part of shape) {
           for (const rawArcId of part) {
@@ -855,7 +799,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._neighborShapes = neighborShapes;
   }
 
-  /** Update the edit vertex state on the map so render() draws vertex dots (and polygon fill) */
   private _updateEditState(): void {
     const band =
       this._bandStart && this._bandEnd
@@ -949,6 +892,20 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
 
   private _onMouseDown(_px: number, _py: number): void {
     if (!this._hoverVertexCoords || !this._hoveredFeature) return;
+    const scope = this._map._editScope?.();
+    if (scope?.isOpen === false) return;
+    this._releaseDragScope();
+    this._releaseEditScope = scope?.onClose(() => {
+      this._releaseDragScope();
+      this._dragging = false;
+      this._batchDragging = false;
+      this._dragFromCoords = null;
+      this._batchDragFrom = null;
+      this._detachedNode = null;
+      this._restoreDragPreview();
+      this._clearHoverState();
+      this._map.render();
+    });
 
     if (this._isSelectedNode(this._hoveredFeature.source, this._hoverVertexIds)) {
       this._batchDragging = true;
@@ -957,9 +914,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       return;
     }
 
-    // Insert a new vertex when dragging from an interpolated edge point.
-    // The insertion is itself an undoable step — push a VertexInsertCommand
-    // before the drag begins, so undo first reverses the drag, then the insert.
     if (this._hoverType === 'interpolated' && this._hoverInsertionId >= 0) {
       const arcs = this._hoveredFeature.arcs;
       const point: [number, number] = [this._hoverVertexCoords[0], this._hoverVertexCoords[1]];
@@ -968,6 +922,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       this._hoverType = 'vertex';
       this._bumpSourceEditVersion(this._hoveredFeature.source);
       this._pushVertexInsertCommand(this._hoverInsertionId, point);
+      // A synchronous history listener can end this gesture while publishing the insert.
+      if (!this._hoverVertexCoords || (scope && !scope.isOpen)) return;
     }
 
     this._dragFromCoords = [this._hoverVertexCoords[0], this._hoverVertexCoords[1]];
@@ -1074,6 +1030,14 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   }
 
   private _onKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.isComposing) return;
+    const target = event.target;
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest('input, textarea, select'))
+    )
+      return;
     if (event.key === 'Escape') {
       if (this._selectedNodes.length === 0) return;
       this._clearSelectedNodes();
@@ -1082,6 +1046,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       return;
     }
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+    if (this._map._editScope?.().isOpen === false) return;
     if (this._selectedNodes.length === 0) {
       this._deleteHoveredVertex();
       return;
@@ -1092,37 +1057,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       if (ids) ids.push(...node.vertexIds);
       else vertexIdsBySource.set(node.source, node.vertexIds.slice());
     }
-    const plans: Array<{ sourceId: string; plan: TopologyNodeDeletion }> = [];
-    for (const [sourceId, vertexIds] of vertexIdsBySource) {
-      const source = this._map.getSource(sourceId);
-      if (!source) return;
-      const plan = planTopologyNodeDeletion(
-        source as TopologySource,
-        vertexIds,
-        source.getLayers(),
-      );
-      if (!plan) {
-        this._map.fire('error', {
-          error: new Error('vertexEdit: selection contains non-deletable nodes'),
-        });
-        return;
-      }
-      plans.push({ sourceId, plan });
-    }
-    for (const { plan } of plans) plan.command.do();
-    this._map.pushCommand(
-      new CompositeCommand(
-        plans.map(({ plan }) => plan.command),
-        `Delete ${this._selectedNodes.length} vertices`,
-      ),
-    );
-    for (const { sourceId } of plans) {
-      this._refreshSourceDisplayArcs(sourceId);
-      this._bumpSourceEditVersion(sourceId);
-    }
-    this._clearSelectedNodes();
-    this._clearHoverState();
-    this._map.render();
+    this._deleteVertices(vertexIdsBySource, `Delete ${this._selectedNodes.length} vertices`, true);
   }
 
   private _handleBatchDrag(px: number, py: number): void {
@@ -1131,16 +1066,13 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const pointer = this._map.unproject(px, py);
     const dx = pointer[0] - from[0];
     const dy = pointer[1] - from[1];
-    const adapter = getDefaultMapshaperAdapter();
     for (const node of this._selectedNodes) {
-      const source = this._map.getSource(node.source);
-      const arcs = source?.getArcs();
+      const arcs = this._map.getSource(node.source)?.getArcs();
       if (!arcs) continue;
-      adapter.snapVertices(
-        node.vertexIds,
-        [node.coords[0] + dx, node.coords[1] + dy],
-        arcs as ArcCollection,
-      );
+      this._moveDragPreview(node.source, arcs, node.vertexIds, node.coords, [
+        node.coords[0] + dx,
+        node.coords[1] + dy,
+      ]);
     }
     for (const sourceId of new Set(this._selectedNodes.map((node) => node.source)))
       this._map.fire('rendercacheclear', { sourceId });
@@ -1153,6 +1085,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._batchDragging = false;
     this._dragging = false;
     this._batchDragFrom = null;
+    this._dragPreview.clear();
     if (!from) return;
     const pointer = this._map.unproject(px, py);
     const dx = pointer[0] - from[0];
@@ -1194,25 +1127,62 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     if (!this._hoveredFeature || this._hoverVertexIds.length === 0) return;
 
     const dataCoords = this._resolveDragCoords(px, py);
-    const arcs = this._hoveredFeature.arcs;
-
-    // Topology-aware: move ALL shared vertices to the new position
-    getDefaultMapshaperAdapter().snapVertices(
+    this._moveDragPreview(
+      this._hoveredFeature.source,
+      this._hoveredFeature.arcs,
       this._hoverVertexIds,
-      [dataCoords[0], dataCoords[1]],
-      arcs,
+      this._dragFromCoords,
+      dataCoords,
     );
 
-    // Update hover coords so highlight follows the pointer
     this._hoverVertexCoords = [dataCoords[0], dataCoords[1]];
     if (this._detachedNode && this._matchesDetachedNode(this._hoveredFeature)) {
       this._detachedNode.coords = [dataCoords[0], dataCoords[1]];
     }
 
-    // Live previews mutate arcs before the commit bumps editVersion.
     this._map.fire('rendercacheclear', { sourceId: this._hoveredFeature.source });
     this._updateEditState();
     this._map.render();
+  }
+
+  private _moveDragPreview(
+    sourceId: string,
+    arcs: ArcCollection,
+    ids: number[],
+    origin: [number, number] | null,
+    target: [number, number],
+  ): void {
+    const first = ids[0];
+    if (origin && first !== undefined) {
+      let preview = this._dragPreview.get(arcs);
+      if (!preview) {
+        preview = {
+          sourceId,
+          editVersion: this._map.getSource(sourceId)?.getDataset()?.editVersion,
+          origins: new Map(),
+        };
+        this._dragPreview.set(arcs, preview);
+      }
+      if (!preview.origins.has(first)) preview.origins.set(first, { ids, coords: origin });
+    }
+    getDefaultMapshaperAdapter().snapVertices(ids, target, arcs);
+  }
+
+  private _restoreDragPreview(): void {
+    if (this._dragPreview.size === 0) return;
+    const previews = [...this._dragPreview];
+    this._dragPreview.clear();
+    const adapter = getDefaultMapshaperAdapter();
+    const restored: string[] = [];
+    for (const [arcs, preview] of previews) {
+      const { sourceId, editVersion, origins } = preview;
+      const source = this._map.getSource(sourceId);
+      if (source?.getArcs() !== arcs || source.getDataset()?.editVersion !== editVersion) continue;
+      for (const { ids, coords } of origins.values()) adapter.snapVertices(ids, coords, arcs);
+      source.refreshDisplayArcs();
+      restored.push(sourceId);
+    }
+    for (const sourceId of restored) this._map.fire('rendercacheclear', { sourceId });
   }
 
   private _matchesDetachedNode(
@@ -1371,17 +1341,22 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     return bestCoord;
   }
 
+  private _releaseDragScope(): void {
+    this._releaseEditScope?.();
+    this._releaseEditScope = undefined;
+  }
+
   private _finishDrag(px: number, py: number): void {
+    this._releaseDragScope();
     if (this._batchDragging) {
       this._finishBatchDrag(px, py);
       return;
     }
     if (!this._dragging || !this._hoveredFeature) return;
     this._dragging = false;
+    this._dragPreview.clear();
 
     const dataCoords = this._resolveDragCoords(px, py);
-    // pushCommand fires historychange synchronously. Dropping an existing redo
-    // branch can clear hover state while this completed drag is being finalized.
     const feature = this._hoveredFeature;
     const sourceId = feature.source;
     const movedVertexIds = this._hoverVertexIds.slice();
@@ -1404,23 +1379,9 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     // which is a visible mouseup pause on large datasets.
     const arcs = feature.arcs;
 
-    // If the source has a low-detail LOD copy, rebuild it before the final
-    // repaint. Deferring this into DisplayArcs.getScaledArcs() moves the O(N)
-    // work into renderLayers(), which is visible as a large-dataset render
-    // hitch. The no-op transformPoints() above was the avoidable full-bounds
-    // rebuild; this LOD refresh keeps the next frame consistent.
     this._refreshSourceDisplayArcs(sourceId);
-    // The live drag in `_handleDrag` has been mutating arcs in place
-    // every frame without bumping editVersion; the spatial-index cache
-    // is therefore stale against the new bboxes. Bump now so the next
-    // hover hit-test sees the post-drag bbox — without this, dragging
-    // a vertex outward expands the polygon visually but the new area
-    // is invisible to `queryFeatures` until the next shape-count or
-    // arc-count change.
     this._bumpSourceEditVersion(sourceId);
 
-    // Push an undoable VertexMoveCommand if the drag actually moved the node.
-    // (A click-without-drag returns the same coord and is not worth recording.)
     const from = this._dragFromCoords;
     const dragMoved = from && (from[0] !== dataCoords[0] || from[1] !== dataCoords[1]);
     const source = this._map.getSource(sourceId);
@@ -1464,7 +1425,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       }
     }
 
-    // Fire vertex_moved event with topology info
     this._map.fire('vertex_moved', {
       id: feature.id,
       source: sourceId,
@@ -1474,7 +1434,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       coords: dataCoords,
     });
 
-    // Final repaint
     this._map.render();
   }
 }

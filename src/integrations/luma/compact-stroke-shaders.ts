@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) vis.gl contributors. Adapted from the envelope in path-shaders.ts.
-// The same MSAA segment/join envelope as path-shaders.ts, with immutable affine
-// joins computed once in the geometry Worker. Padding instances are not submitted.
-// compactStrokeCompatible rejects every active perspective/bearing camera. The
-// affine specialization therefore preserves raw hi/lo arithmetic while removing
-// camera-plane clipping branches from every vertex of these large stroke batches.
 import { capsuleClipWGSL, capsuleEnvelopeGLSL, capsuleEnvelopeWGSL } from './path-shaders';
 
 export const compactStrokeVS = `#version 300 es
@@ -104,8 +99,6 @@ struct PathCoverage {
 }
 `;
 
-// Preserve the exact original arithmetic by reconstructing only known-zero low
-// components. Selection of this ABI is lossless and made in the Worker.
 export const compactStrokeXYVS = compactStrokeVS
   .replace('in vec4 startPosition;', 'in vec2 startXY;')
   .replace('in vec4 endPosition;', 'in vec2 endXY;')

@@ -64,18 +64,13 @@ export interface CreateDuckDbRuntimeOptions {
   revokeObjectURL?: (url: string) => void;
 }
 
-type DuckDbWasmConnectionLike = {
-  insertArrowFromIPCStream(
-    buffer: Uint8Array,
-    opts: { name: string; create?: boolean },
-  ): Promise<void>;
-  query(sql: string): Promise<Table>;
-  useUnsafe: AsyncDuckDBConnection['useUnsafe'];
-  close(): Promise<void>;
-};
+type DuckDbWasmConnectionLike = Pick<
+  AsyncDuckDBConnection,
+  'insertArrowFromIPCStream' | 'query' | 'useUnsafe' | 'close'
+>;
 
 type DuckDbWasmDatabaseLike = {
-  connect(): Promise<unknown>;
+  connect(): Promise<DuckDbWasmConnectionLike>;
   dropFile?(name: string): Promise<unknown>;
   instantiate(mainModule: string, pthreadWorker?: string): Promise<unknown>;
   registerFileBuffer?(name: string, buffer: Uint8Array): Promise<void>;
@@ -237,7 +232,7 @@ export async function createDuckDbRuntimeFromJsDelivr(
         await loadBundledSpatialExtension(bundledUrl);
         return;
       }
-      const conn = (await db.connect()) as unknown as DuckDbWasmConnectionLike;
+      const conn = await db.connect();
       try {
         if (opts.customExtensionRepository) {
           await conn.query(
@@ -275,7 +270,7 @@ export async function createDuckDbRuntimeFromJsDelivr(
         new Uint8Array(await response.arrayBuffer()),
       );
       registered = true;
-      const conn = (await db.connect()) as unknown as DuckDbWasmConnectionLike;
+      const conn = await db.connect();
       try {
         await conn.query(`LOAD ${quoteSqlString(SPATIAL_EXTENSION_FILE)};`);
       } finally {
@@ -285,9 +280,7 @@ export async function createDuckDbRuntimeFromJsDelivr(
       if (registered) {
         try {
           await db.dropFile(SPATIAL_EXTENSION_FILE);
-        } catch {
-          // Preserve the extension load failure; cleanup can only be best-effort.
-        }
+        } catch {}
       }
       throw err;
     }
@@ -302,7 +295,7 @@ export async function createDuckDbRuntimeFromJsDelivr(
   return {
     async connect(): Promise<DuckDbConnection> {
       assertOpen();
-      const conn = (await db.connect()) as unknown as DuckDbWasmConnectionLike;
+      const conn = await db.connect();
       let pending = Promise.resolve();
       function serial<T>(run: () => Promise<T>): Promise<T> {
         const result = pending.then(run);

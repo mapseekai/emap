@@ -50,7 +50,7 @@ import type { CreateLayerOptions } from '../../domain/source/create-layer';
 import { type TopologySource } from '../../domain/source/source';
 import { TopologySource as ConcreteTopologySource } from '../../domain/source/topology-source';
 import type { Control, ControlPosition } from '../../ui/control';
-import { ValidatorRegistry } from '../../domain/validation/registry';
+import { ValidatorRegistry } from './validation/registry';
 import { AttributeOps } from './attribute-ops';
 import { EditSessions } from './edit-sessions';
 import { type EditMode } from './edit-state-store';
@@ -344,7 +344,6 @@ export class Emap extends EventDispatcher {
     answers: SourceLoadAnswers = {},
   ): Promise<SourcePreflightResult> {
     const service = this.ctx.source;
-    // Both overloads share this result contract; Reflect preserves the provider receiver.
     // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
     return Reflect.apply(service.preflightSource, service, [
       requestOrDraft,
@@ -411,7 +410,6 @@ export class Emap extends EventDispatcher {
   public setPaintProperty(id: string, name: string, value: unknown): void {
     return this.ctx.layers.setPaintProperty(id, name, value);
   }
-  /** Configure labels attached to a point, line or polygon layer without adding a tree node. */
   /**
    * Replace the image symbol on an existing point layer; null restores circles.
    * @example

@@ -1,7 +1,6 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
 import type { Plugin } from 'cordis';
 import type { EmapHostInternal } from '../../map/emap-host';
-/** Trusted mutation bridge for existing command algorithms, independent of the public façade. */
 export const operationHostPlugin: Plugin.Object = {
   name: 'provider.operation-host',
   inject: [

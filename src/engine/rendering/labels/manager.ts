@@ -1,3 +1,4 @@
+import { yieldTimerTurn } from '../../../shared/yield-to-host';
 import Flatbush from 'flatbush';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import { cameraUniforms, groundBounds } from '../../../domain/geo/perspective-transform';
@@ -33,12 +34,9 @@ export interface PlacedLabel extends LabelPose {
   text: string;
   raster: TextRaster;
   bounds: Box;
-  /** Glyph/halo scale, independent of the ground anchor and explicit CSS offset. */
   scale?: number;
-  /** Per-label floor keeps zoomed-out text readable without enlarging small configured fonts. */
   minSizeScale?: number;
   pointRadius?: number;
-  /** Ground anchor + CSS offset keep placement stable during camera replay. */
   anchor?: XY;
   screenOffset?: XY;
   priority?: number;
@@ -95,8 +93,6 @@ async function prepareLabelLayers<T extends { ownerId: string }>(
   }
   if (groups.size > 1) {
     try {
-      // Preserve shared shaping batches and pin all accepted glyphs before
-      // atlas allocation. Only split a failed batch to identify its owner.
       await prepare([...items]);
       return;
     } catch {
@@ -114,8 +110,6 @@ async function prepareLabelLayers<T extends { ownerId: string }>(
   }
 }
 
-/** Optional, asynchronous placement pass. Disabled maps pay no index/font/texture cost.
- * The original layer/feature remains the owner. Picking/editing use original geometries. */
 export class BoundLabelManager {
   private atlas: LabelAtlasProvider;
   private indices = new Map<MapshaperLayer, IndexedLayer>();
@@ -226,8 +220,6 @@ export class BoundLabelManager {
       content,
       scale,
     ]);
-    // Do not starve a long initial index/layout by cancelling it on every pointer
-    // event. Only content changes supersede an in-flight navigation layout.
     if (navigating && this.stats.pending && this.requestedContent === content)
       return this.frameContent === content ? this.preview(view, width, height, scale) : EMPTY;
     if (!this.paused && key !== this.requested) {
@@ -237,11 +229,10 @@ export class BoundLabelManager {
       this.requestedContent = content;
       this.stats.pending = true;
       const camera = view.clone();
-      // Serial ownership of atlas pages; a cancelled job must settle before the next one writes.
       this.task = this.task
         .catch(() => {})
         .then(async () => {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          await yieldTimerTurn();
           controller.signal.throwIfAborted();
           await this.layout(
             active,
@@ -268,9 +259,6 @@ export class BoundLabelManager {
         ? this.preview(view, width, height, scale)
         : EMPTY;
   }
-  /** Cheap camera-only text refresh between full layouts. Glyphs, halos and
-   * collision bounds share the same scale; explicit offsets remain CSS-sized.
-   * New candidates are discovered by the asynchronous throttled request() path. */
   preview(view: AffineTransform, width: number, height: number, scale = 1): LabelFrame {
     if (!this.frameView || this.frameContent !== this.requestedContent || this.disposed)
       return EMPTY;
@@ -365,7 +353,6 @@ export class BoundLabelManager {
         tree = new Flatbush(Math.min(INDEX_CHUNK_SIZE, count - id));
         trees.push(tree);
       }
-      // Single points need no asynchronous vertex walk or per-feature Promise.
       const points =
         layer.geometry_type === 'point' ? normalizePointShape(layer.shapes?.[id]) : null;
       const point = points?.length === 1 ? points[0] : null;
@@ -417,9 +404,6 @@ export class BoundLabelManager {
         if (remaining.length === active.length) throw error;
         this.report(error);
         active = remaining;
-        // Retry placement so a failed high-priority label consumes neither
-        // collision space nor atlas reservations. Only this layout excludes it;
-        // configuration changes retry the layer, and cancellation still wins.
       }
     }
   }
@@ -475,7 +459,6 @@ export class BoundLabelManager {
         const before = candidates.length,
           worst = before === MAX_CANDIDATES ? candidates[before - 1] : null;
         for (let i = 0; i < matches.length; i++) {
-          // Check before exclusions so a fully filtered scan remains cancellable.
           if (i % 256 === 0 && performance.now() - slice > 4) {
             await new Promise<void>((r) => setTimeout(r, 0));
             signal.throwIfAborted();
@@ -497,7 +480,6 @@ export class BoundLabelManager {
           };
           if (!worst || compare(candidate, worst) < 0) candidates.push(candidate);
         }
-        // Keep global priority while limiting temporary storage to one extra source chunk.
         if (candidates.length >= MAX_CANDIDATES && candidates.length !== before) {
           candidates.sort(compare);
           candidates.length = MAX_CANDIDATES;
@@ -672,7 +654,6 @@ export class BoundLabelManager {
     });
     this.invalidate();
   }
-  /** Invalidate placements, but keep source indexes/interior anchors and font atlas reusable. */
   invalidateLayout(): void {
     this.controller?.abort();
     this.requested = '';
@@ -735,7 +716,6 @@ export function drawCanvasLabels(
       ctx.fillStyle = rgba(raster.color);
       ctx.strokeStyle = rgba(raster.haloColor);
       ctx.lineJoin = 'round';
-      // Reference renderer uses the same shaped outlines, not the RGB distance image.
       for (const halo of [true, false])
         for (const glyph of raster.glyphs) {
           if (halo && !raster.haloWidth) continue;

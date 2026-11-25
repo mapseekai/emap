@@ -1,10 +1,3 @@
-// dataFill — fill missing values in an attribute field by adopting
-// values from neighbouring features, via mapshaper's `-data-fill`.
-//
-// Common use case: an administrative dataset where a few polygons have
-// `null` / `''` in their `region` / `name` field. `dataFill({field:'region'})`
-// propagates non-null values to the gaps from adjacent neighbours.
-
 import { Err } from '../op-result';
 import type { DataFillOptions } from '../types';
 import { defineLayerOp } from './_define';

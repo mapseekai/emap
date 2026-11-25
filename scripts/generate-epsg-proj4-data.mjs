@@ -24,21 +24,13 @@ for (const [code, record] of Object.entries(records).sort(([a], [b]) => Number(a
   }
 }
 
-const output = `// Generated from @zwishing/epsg-index/all.json by scripts/generate-epsg-proj4-data.mjs.
-// Keep this as a compact TSV string instead of importing all.json so browser
-// bundles initialize quickly and do not ship the full EPSG JSON object with WKT,
-// bbox, area, and accuracy metadata.
-
-export const EPSG_PROJ4_TABLE: string = ${JSON.stringify(rows.join('\n'))};
+const output = `export const EPSG_PROJ4_TABLE: string = ${JSON.stringify(rows.join('\n'))};
 export const EPSG_CODES_WITHOUT_PROJ4: string = ${JSON.stringify(`|${codesWithoutProj4.join('|')}|`)};
 `;
 
 writeFileSync(resolve(root, 'src/domain/geo/epsg-proj4-data.ts'), output);
 
-const projjsonOutput = `// Generated from @zwishing/epsg-index/all.json by scripts/generate-epsg-proj4-data.mjs.
-// Compact TSV of EPSG code to @zwishing/epsg-index PROJJSON asset path.
-
-export const EPSG_PROJJSON_PATH_TABLE: string = ${JSON.stringify(projjsonRows.join('\n'))};
+const projjsonOutput = `export const EPSG_PROJJSON_PATH_TABLE: string = ${JSON.stringify(projjsonRows.join('\n'))};
 `;
 
 writeFileSync(resolve(root, 'src/domain/geo/epsg-projjson-data.ts'), projjsonOutput);

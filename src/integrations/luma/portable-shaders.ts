@@ -58,7 +58,6 @@ export type PipelineKind =
   | 'path-msaa-compact-xy'
   | 'path-msaa-compact-xy-reference';
 
-// Continuous path joins: do not enlarge every internal subpixel segment into a round capsule.
 const pathVS = `#version 300 es
 in vec2 corners;
 in vec4 previousPosition;

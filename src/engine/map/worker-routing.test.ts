@@ -22,14 +22,12 @@ describe('shouldUseWorkerForHeads', () => {
     });
 
     it('expensive commands trip at half the threshold', () => {
-      // T=50000, half = 25000
       expect(shouldUseWorkerForHeads(['buffer'], 24_999, 'auto', T)).toBe(false);
       expect(shouldUseWorkerForHeads(['buffer'], 25_000, 'auto', T)).toBe(true);
       expect(shouldUseWorkerForHeads(['target', 'dissolve'], 30_000, 'auto', T)).toBe(true);
     });
 
     it('mixed cheap + expensive treats overall as expensive', () => {
-      // target is cheap, clean is expensive — we want worker for the clean.
       expect(shouldUseWorkerForHeads(['target', 'clean'], 30_000, 'auto', T)).toBe(true);
     });
 

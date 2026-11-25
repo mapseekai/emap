@@ -16,7 +16,6 @@ export function checkedSourceOrder(order: readonly string[]): string[] {
   return [...order];
 }
 
-/** Expands top-first source order into bottom-first render blocks. */
 export function sourceRenderBlocks(
   layers: readonly LayerSpecification[],
   passes: ReadonlyMap<RenderPass, RenderPassStage>,
@@ -37,7 +36,6 @@ export function sourceRenderBlocks(
     const group = sources.get(stage.sourceId) ?? [];
     group.push(pass);
     sources.set(stage.sourceId, group);
-    // Unconfigured source passes preserve the legacy below-vector behavior.
     if (!configured.has(stage.sourceId)) blocks.push({ pass });
   }
 
@@ -48,7 +46,6 @@ export function sourceRenderBlocks(
     if (group?.length) blocks.push({ layers: group });
     for (const pass of sources.get(id) ?? []) blocks.push({ pass });
   }
-  // Keep point-LOD cache maintenance alive for raster-only frames.
   if (!layers.length) blocks.unshift({ layers: [] });
   return blocks;
 }

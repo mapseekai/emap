@@ -1,33 +1,3 @@
-// defineLayerOp — descriptor factory for single-target layer ops.
-//
-// Most op bodies are the same skeleton: resolve source/dataset/target,
-// optional geometry precondition, optional expression-policy gate,
-// per-op validation, snake_case option-bag assembly, then one
-// `runDatasetCommandParsed` call. Only the variable parts differ per op.
-// This factory owns the skeleton once; each migrated op declares its
-// variables as a {@link LayerOpDefinition}.
-//
-// Hook execution order (error precedence is load-bearing — tests assert
-// exact Err kinds/fields):
-//
-//   1. `preResolve`   — validation that must precede source resolution
-//   2. resolve source → dataset → target (skipped when target omitted
-//      and `target: 'optional'`)
-//   3. `geometry`     — declarative target-layer geometry precondition
-//   4. `preGate`      — validation that must precede the expression gate
-//   5. expression gate — `expressions` via host._allowExpressionEvaluation
-//   6. `validate`     — remaining validation (mask/divider resolution,
-//      type-dependent geometry rules, collisions, …)
-//   7. `options`      — assemble the snake_case option bag
-//   8. run `[target?] + [command]` via ctx.runDatasetCommandParsed
-//
-// The emitted `ParsedCommand[]`, error kinds/fields, and label strings are
-// byte-identical to the hand-written bodies, so the worker path,
-// `inferEffectForHeads` classification, undo history, and selection
-// preservation are all unaffected. Ops whose lifecycle does not fit the
-// skeleton (project/check-geometry/join-table/mergeSelected/…) stay
-// hand-written — do not force-fit the descriptor.
-
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { resolveLayerInList } from '../layer-registry';
@@ -35,11 +5,8 @@ import { Err, type OpResult } from '../op-result';
 import type { OpContext } from './_context';
 
 export interface LayerOpDefinition<O extends { source: string; target?: string }> {
-  /** Exported op function name, echoed in expression-policy errors. */
   name: string;
-  /** mapshaper command head (feeds heads → COMMAND_EFFECTS in _runner). */
   command: string;
-  /** History/undo label, e.g. `(o) => \`Explode ${o.target}\``. */
   label: (opts: O) => string;
   /**
    * 'required' (default) resolves the target layer and emits `-target`;
@@ -47,29 +14,19 @@ export interface LayerOpDefinition<O extends { source: string; target?: string }
    * default: whole dataset).
    */
   target?: 'required' | 'optional';
-  /**
-   * Declarative geometry precondition on the resolved target layer.
-   * Type-dependent rules (e.g. `-points` per-type geometry) belong in
-   * `validate` instead.
-   */
   geometry?: 'polygon' | 'polyline';
-  /** Validation that must run BEFORE source resolution (step 1). */
   preResolve?: (opts: O) => OpResult | void;
-  /** Validation after resolution, BEFORE the expression gate (step 4). */
   preGate?: (
     opts: O,
     layer: MapshaperLayer | undefined,
     dataset: MapshaperDataset,
   ) => OpResult | void;
-  /** Expressions gated through host._allowExpressionEvaluation (step 5). */
   expressions?: (opts: O) => Array<string | undefined>;
-  /** Validation after the expression gate (step 6). */
   validate?: (
     opts: O,
     layer: MapshaperLayer | undefined,
     dataset: MapshaperDataset,
   ) => OpResult | void;
-  /** snake_case option bag for the command (step 7). */
   options: (opts: O, layer: MapshaperLayer | undefined) => Record<string, unknown>;
 }
 

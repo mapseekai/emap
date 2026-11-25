@@ -6,7 +6,6 @@ export interface HorizontalPredictorParameters {
   readonly predictor: number;
 }
 
-/** Reverse TIFF horizontal predictor 2 for byte-aligned integer samples. */
 export function applyHorizontalPredictor(
   block: ArrayBuffer,
   parameters: HorizontalPredictorParameters,

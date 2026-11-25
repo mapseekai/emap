@@ -21,7 +21,6 @@ export interface GeometryOperation {
   args?: readonly number[];
 }
 
-/** Shared unary-geometry runner used by geometry and proximity tools. */
 export async function runUnaryGeometryTool(
   dataset: MapshaperDataset,
   opts: UnaryGeometryRunnerOptions,

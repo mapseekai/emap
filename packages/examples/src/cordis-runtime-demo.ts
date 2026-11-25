@@ -7,7 +7,6 @@ import { invokeAgentTool } from '@mapseekai/emap/ai';
 import { editorPreset } from '@mapseekai/emap/presets';
 import { loadExampleRuntime, fixtureUrl } from './example-runtime';
 
-/** Visual diagnostics read the actual Cordis registry; this module owns only UI state. */
 export async function mountCordisRuntimeDemo(
   focus: 'install' | 'capability' = 'install',
 ): Promise<void> {

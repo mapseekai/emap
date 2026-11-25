@@ -3,8 +3,6 @@ import { pointGeometry, lineGeometry } from '../../../src/engine/rendering/luma/
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import type { MeshPaint } from '../../../src/integrations/luma/types';
 
-// Functional overlap fixtures use original coordinates supplied from a real file.
-// They are never used as throughput benchmark data.
 (window as any).verifyCirclePixels = async (backend: 'webgl' | 'webgpu') => {
   const api = (window as any).lumaBenchmark;
   const points = api.scene.dataset.layers[0].shapes.slice(0, 1024).flat();

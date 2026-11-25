@@ -13,7 +13,6 @@ test('adaptive reader admission grows, reclaims optional replicas and reopens th
     const { openGeoTIFF } = await import('../emap-geotiff.mjs');
     const runtime = emap.createEmapWorkerRuntime({ urls: {
       geotiff: new URL('../emap-geotiff-worker.js', location.href).href,
-    // Keep ready replicas observable under concurrent browser load before idle reclamation.
     }, sizes: { geotiff: 2 }, adaptive: { geotiff: { minWorkers: 1, sampleMs: 20, idleMs: 1000 } } });
     let source;
     const counts = [];
@@ -84,8 +83,6 @@ test('trimmed reader caches recover on demand within runtime targets across borr
       phases.push({ phase: 'partial', reads: await read() });
       await runtime.resizePool('geotiff', { cacheBytes: 256 * MIB });
       phases.push({ phase: 'restored', reads: await read() });
-      // The reader floor prevents a zero-capacity worker resize. Even when
-      // native maintenance cannot reach that target, reads must not regrow it.
       const critical = await runtime.setMemoryPressure('critical');
       if (!critical.failures.length) throw Error('Expected pinned reader floor');
       phases.push({ phase: 'pressure', reads: await read() });
@@ -123,7 +120,6 @@ test('compare spatial and cache-aware scheduling on the same raster windows', as
     const file = hasFile ? document.querySelector('#file-input').files[0]
       : new File([await (await fetch('../fixtures/example-geotiff.tif')).blob()], 'fixture.tif');
     const rows = [];
-    // Alternate order so the second mode does not always inherit warmer OS file caches.
     for (let round = 0; round < 3; round++) for (const scheduling of round % 2
       ? ['cache-aware', 'spatial'] : ['spatial', 'cache-aware']) {
       const runtime = emap.createEmapWorkerRuntime({ urls: {
@@ -133,13 +129,11 @@ test('compare spatial and cache-aware scheduling on the same raster windows', as
       try {
         source = await openGeoTIFF(file, { workerRuntime: runtime, workerCount: 2, workerScheduling: scheduling });
         const level = source.metadata.levels.find(l => l.tileWidth < l.width && l.tileHeight <= 512) ?? source.metadata.levels[0];
-        // Include single-column skew and mixed-column navigation; preserve identical requests.
         const requests = Array.from({ length: 12 }, (_, i) => {
           const x = i < 6 ? 0 : Math.min(level.width - 1, (i % 3) * level.tileWidth);
           const y = Math.min(level.height - 1, (i % 6) * level.tileHeight);
           return { level: level.id, window: [x, y, Math.min(level.width, x + 128), Math.min(level.height, y + 128)], samples: [0] };
         });
-        // Wait for replica metadata; do not attribute asynchronous open to decode throughput.
         const deadline = performance.now() + 30_000;
         while (runtime.diagnostics().pools.find(p => p.name === 'geotiff').resources.length < 2) {
           if (performance.now() > deadline) throw Error('Replica did not open');
@@ -215,7 +209,6 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       }
     };
     const capture = async () => {
-      // Match the renderer regression harness: snapshot a freshly rendered GPU texture.
       demo.map.render();
       const pixels = await Promise.all([...document.querySelectorAll('#map canvas')].map(readCanvasPixels));
       let painted = 0;

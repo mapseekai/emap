@@ -248,7 +248,6 @@ runButton.addEventListener('click', async () => {
         const params = JSON.parse(paramsInput.value);
         if (!params || typeof params !== 'object' || Array.isArray(params))
             throw new Error('参数 JSON 必须是对象。');
-        // 工具只处理单个图层：按下拉选择把输入裁成单层数据集（保留 arcs/info）
         const layerAt = (dataset, select) => {
             const index = Number(select.value);
             const layer = dataset?.layers?.[index];

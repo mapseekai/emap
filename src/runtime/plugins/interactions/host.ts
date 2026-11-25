@@ -1,3 +1,4 @@
+import { getEditScope } from '../../../domain/edit/transaction';
 import { pluginSignal } from '../../context/cancellation';
 import type { EventDispatcher, EventListener } from '../../../engine/core/events';
 import type { EditHandlerHost } from '../../../engine/core/handlers/edit-handler-host';
@@ -42,27 +43,41 @@ export function createEditHandlerHost(ctx: Context): EditHandlerHost {
   const signal = pluginSignal(ctx);
   const events = ctx.mapEvents;
   const history = ctx.history;
+  const document = ctx.document;
   const editState = ctx.editState;
   const view = ctx.view;
   const selection = ctx.selection;
   const signals = ctx.signals;
   const cache = ctx.cache;
-  // Every subscription acquired by this handler is released on plugin deactivation,
-  // even when the handler's own disable method omits an unbind path.
+  const subscriptions = new Map<string, Set<EventListener>>();
+  ctx.effect(() => () => {
+    for (const [type, listeners] of subscriptions) {
+      for (const listener of listeners) events.off(type, listener);
+    }
+    subscriptions.clear();
+  });
   const on: EventDispatcher['on'] = function <T>(type: string, listener: EventListener<T>) {
     signal.throwIfAborted();
-    events.on(type, listener);
-    ctx.effect(() => () => {
-      events.off(type, listener);
-    });
-    return events;
+    let listeners = subscriptions.get(type);
+    if (!listeners) subscriptions.set(type, (listeners = new Set()));
+    listeners.add(listener as EventListener);
+    return events.on(type, listener);
+  };
+  const off: EventDispatcher['off'] = function <T>(type: string, listener: EventListener<T>) {
+    const listeners = subscriptions.get(type);
+    listeners?.delete(listener as EventListener);
+    if (listeners?.size === 0) subscriptions.delete(type);
+    return events.off(type, listener);
   };
   return {
     ...createSelectionHandlerHost(ctx),
+    _selection: document._selection,
+    _fireSelectionChange: (diff) => selection._fireSelectionChange(diff),
+    _editScope: () => getEditScope(document),
     editSession: ctx.editSession,
     ops: ctx.ops,
     on,
-    off: events.off.bind(events),
+    off,
     fire: events.fire.bind(events),
     canRedo: () => history.canRedo(),
     clearEditDrawState: () => editState.clearEditDrawState(),

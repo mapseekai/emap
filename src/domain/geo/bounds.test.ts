@@ -100,7 +100,7 @@ describe('Bounds.merge', () => {
 
   it('is a no-op when merging an empty (invalid) bounds in', () => {
     const a = new Bounds(0, 0, 10, 10);
-    const b = new Bounds(); // empty
+    const b = new Bounds();
     a.merge(b);
     expect([a.xmin, a.ymin, a.xmax, a.ymax]).toEqual([0, 0, 10, 10]);
   });
@@ -120,9 +120,8 @@ describe('Bounds.merge', () => {
 
 describe('Bounds.fillOut', () => {
   it('pads horizontally when current aspect < target aspect (too tall)', () => {
-    const b = new Bounds(0, 0, 10, 20); // aspect 0.5
-    b.fillOut(1.0, 0.5, 0.5); // target aspect 1.0, centred
-    // h=20, w should become 20 → pad 10 split equally → xmin=-5, xmax=15
+    const b = new Bounds(0, 0, 10, 20);
+    b.fillOut(1.0, 0.5, 0.5);
     expect(b.width).toBeCloseTo(20);
     expect(b.height).toBe(20);
     expect(b.xmin).toBeCloseTo(-5);
@@ -130,9 +129,8 @@ describe('Bounds.fillOut', () => {
   });
 
   it('pads vertically when current aspect > target aspect (too wide)', () => {
-    const b = new Bounds(0, 0, 20, 10); // aspect 2.0
-    b.fillOut(1.0, 0.5, 0.5); // target aspect 1.0
-    // w=20, h should become 20 → pad 10 split equally
+    const b = new Bounds(0, 0, 20, 10);
+    b.fillOut(1.0, 0.5, 0.5);
     expect(b.width).toBe(20);
     expect(b.height).toBeCloseTo(20);
     expect(b.ymin).toBeCloseTo(-5);
@@ -155,9 +153,8 @@ describe('Bounds.fillOut', () => {
   });
 
   it('asymmetric focus shifts the padding distribution', () => {
-    const b = new Bounds(0, 0, 10, 20); // aspect 0.5, padding goes horizontal
-    b.fillOut(1.0, 0.0, 0.5); // focusX=0 → pad ALL goes to xmin side
-    // pad = 10, all on xmin side → xmin=-10, xmax=10
+    const b = new Bounds(0, 0, 10, 20);
+    b.fillOut(1.0, 0.0, 0.5);
     expect(b.xmin).toBeCloseTo(-10);
     expect(b.xmax).toBeCloseTo(10);
   });
@@ -167,7 +164,6 @@ describe('Bounds.scale', () => {
   it('scales around the center', () => {
     const b = new Bounds(0, 0, 10, 10);
     b.scale(2);
-    // center (5,5) preserved, w/h doubled to 20
     expect(b.centerX).toBe(5);
     expect(b.centerY).toBe(5);
     expect(b.width).toBe(20);
@@ -179,6 +175,6 @@ describe('Bounds.scale', () => {
     b.scale(0.5);
     expect(b.width).toBe(5);
     expect(b.height).toBe(5);
-    expect(b.centerX).toBe(5); // center unchanged
+    expect(b.centerX).toBe(5);
   });
 });

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasPainter } from './canvas-painter';
 import type { MeasurementOverlayState } from './painter';
-import { EMAP_THEME_COLORS, EMAP_THEME_FALLBACKS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS, EMAP_THEME_FALLBACKS } from '../../shared/theme-colors';
 import type {
   ArcCollection,
   PathShape,
@@ -628,7 +628,6 @@ describe('CanvasPainter batching', () => {
 
     painter.drawPoints(shapes as any, { color: '#333', radius: 4, fill: true });
 
-    // flush at 100 and 200, plus the final fill after the loop
     expect(fills).toHaveLength(3);
   });
 
@@ -812,7 +811,6 @@ function makeFillHarness(shapeCount: number) {
   const styleSets: string[] = [];
   const fills: Array<string | undefined> = [];
   let tracedParts = 0;
-  // 渲染桩：只记录 fillStyle 切换与 fill 调用，不实现任何 Canvas2D 行为。
   const ctx = {
     canvas: { width: 100, height: 100 },
     globalAlpha: 1,
@@ -862,9 +860,9 @@ describe('drawPolygonFill styleBuckets', () => {
         colors: ['#111111', '#999999'],
       },
     });
-    expect(styleSets).toEqual(['#111111', '#999999']); // 每桶恰好一次（_resolveColor 对合法 hex 原样返回）
-    expect(traced()).toBe(3); // 覆盖完备：跨桶无重复无遗漏
-    expect(fills.length).toBeGreaterThanOrEqual(2); // flush 次数由批次边界决定，不断言等于桶数
+    expect(styleSets).toEqual(['#111111', '#999999']);
+    expect(traced()).toBe(3);
+    expect(fills.length).toBeGreaterThanOrEqual(2);
   });
 
   it('omitting styleBuckets keeps the legacy single-style path', () => {
@@ -875,10 +873,6 @@ describe('drawPolygonFill styleBuckets', () => {
   });
 });
 
-// CanvasPainter reads `window.devicePixelRatio` in a field initializer; stub
-// it before importing so node's default vitest environment doesn't blow up.
-
-// Mock just enough of CanvasRenderingContext2D for drawPolygonFill to run.
 function makeCtx() {
   const calls: Array<[string, any]> = [];
   let _alpha = 1;
@@ -914,7 +908,6 @@ function makeOpacityPainter(ctx: any) {
 }
 
 function makeOpacityArcs() {
-  // Single-segment polygon: one part [0], one arc with 4 vertices forming a square.
   const arcs: any = {
     size: () => 1,
     getShapeIter: (_part: number[]) => {
@@ -1019,11 +1012,10 @@ describe('CanvasPainter.drawPolygonFill — fill-opacity', () => {
     const { ctx, calls } = makeCtx();
     const painter = makeOpacityPainter(ctx);
     const arcs = makeOpacityArcs();
-    ctx.globalAlpha = 0.8; // pretend something upstream already set this
-    calls.length = 0; // clear setup noise
+    ctx.globalAlpha = 0.8;
+    calls.length = 0;
     painter.drawPolygonFill(shapes as any, arcs as any, '#1e88e5', undefined, 0.5);
     const alphaSets = calls.filter(([k]) => k === 'globalAlpha=').map(([, v]) => v);
-    // First write multiplies onto prevAlpha (0.8 * 0.5 = 0.4); restore returns to 0.8.
     expect(alphaSets).toEqual([0.4, 0.8]);
   });
 
@@ -1034,7 +1026,7 @@ describe('CanvasPainter.drawPolygonFill — fill-opacity', () => {
     calls.length = 0;
     painter.drawPolygonFill(shapes as any, arcs as any, '#1e88e5', undefined, 1.5);
     const sets = calls.filter(([k]) => k === 'globalAlpha=').map(([, v]) => v);
-    expect(sets[0]).toBe(1); // clamped to 1
+    expect(sets[0]).toBe(1);
   });
 
   it('opacity = 1 is a no-op (no globalAlpha writes)', () => {

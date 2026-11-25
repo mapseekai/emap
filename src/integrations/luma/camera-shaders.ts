@@ -1,5 +1,3 @@
-/** Same ground-plane camera as PerspectiveTransform; input is centered CSS pixels.
- * Keep the identity high/low subtraction path for the existing deep-zoom renderer. */
 export const cameraGLSL = `
 vec2 rawDifference(vec4 a, vec4 b) {
   return (a.xy-b.xy)*emap.scale + (a.zw-b.zw)*emap.lowScale;
@@ -13,7 +11,6 @@ vec2 cameraPixels(vec2 p) {
   vec4 c=groundClipPosition(p);
   return c.xy/max(c.w,0.001)*emap.viewport*vec2(0.5,-0.5);
 }
-// Clip each segment before perspective division, including camera-plane crossings.
 vec2 projectSegmentPosition(vec4 a,vec4 b) {
   vec2 p=rawDifference(a,emap.origin);
   if(!cameraActive()) return p;

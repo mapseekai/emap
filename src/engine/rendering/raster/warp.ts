@@ -21,8 +21,6 @@ export function makeRasterWarp(
     });
     return { mode: 'grid', columns, step, points };
   }
-  // Exceptional projection boundaries need the exact old center-coordinate fallback.
-  // Do not serialize functions or silently replace invalid cells with linear guesses.
   const points = new Float64Array(size * size * 2).fill(NaN);
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
@@ -67,7 +65,6 @@ export function rasterWarpLocator(
   };
 }
 
-/** Validate before either posting or allocating decoded/display buffers. Returns a reservation. */
 export function validateRasterRender(
   metadata: RasterMetadata,
   request: RasterRenderRequest,

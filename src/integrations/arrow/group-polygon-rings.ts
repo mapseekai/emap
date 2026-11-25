@@ -35,7 +35,6 @@ export function groupPolygonRings(
     } else if (area < 0) {
       holes.push(path);
     }
-    // zero-area rings are dropped (exportPathData already filters most)
   }
 
   if (holes.length === 0 || groups.length === 0) {

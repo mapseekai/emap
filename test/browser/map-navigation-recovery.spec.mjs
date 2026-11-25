@@ -31,7 +31,6 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
         paint: { 'circle-radius': 4, 'circle-color': ['match', ['get', 'group'], 0, '#e34850', 1, '#288bd2', '#37ac60'] },
         label: { field: 'name', fontSize: 12, maxLabels: 199, allowOverlap: true },
       });
-      // Keep every glyph box inside the viewport throughout the camera scales.
       map.setExtent(new emap.Bounds(-10, -5, 90, 45));
       map.render();
       await map.ctx.render._labels.settled();
@@ -44,7 +43,6 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
       const map = recoveryMap, r = map.ctx.render, p = r._painter, v = map.ctx.view._viewport;
       const startView = v.transform.clone();
       const glyphSizes = r._labels.preview(v.transform, v.width, v.height).labels.map((l) => [l.raster.width, l.raster.height]);
-      // Seed a single old CPU sample without adding persistent load. No engine methods are mocked.
       r._scheduler.recordFrame(p.renderNavigation ? 100 : 5, r._captureRenderSnapshot());
       const before = { ...p.stats?.presentation };
       let frames = 0, css = 0;

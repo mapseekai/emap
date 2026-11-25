@@ -36,7 +36,7 @@ function fakeMap() {
       if (type === 'editmodechange') listeners.add(listener);
     },
     _fireMode: emit,
-  } as unknown as FakeMap; // Test double implements only MeasureControl's consumed map surface.
+  } as unknown as FakeMap;
 }
 
 describe('MeasureControl', () => {

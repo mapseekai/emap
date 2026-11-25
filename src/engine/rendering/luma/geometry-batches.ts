@@ -1,7 +1,3 @@
-/** Assign stable, bounded render batches over consecutive logical chunks.
- * Selection still tests each logical chunk's own bounds before merging members.
- * Oversized single chunks remain isolated, never joined past the packet limit.
- */
 export function geometryBatchIds(
   costs: Uint32Array,
   maxVertices: number,

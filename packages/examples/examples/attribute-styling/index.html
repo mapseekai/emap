@@ -158,9 +158,6 @@ function fieldValues(field) {
     const records = currentLayer()?.data?.getRecords?.() ?? [];
     return records.map((r) => r?.[field]);
 }
-// Layer spec re-issue (remove → add), matching polygon-fill conventions.
-// Baked mode omits `fill-color` so the styleSource opt-in reads the
-// per-record `fill` field; expression mode puts it in paint instead.
 function applyStyle(expression, extra) {
     const target = targetSel.value;
     const kind = geometryKind();
@@ -276,7 +273,6 @@ function buildExpression() {
         return ['interpolate', 'linear', ['get', field],
             min, colors[0], +mid.toFixed(2), colors[Math.floor(colors.length / 2)], max, colors[colors.length - 1]];
     }
-    // step: equal-interval interior breaks between class colors.
     const expr = ['step', ['get', field], colors[0]];
     for (let i = 1; i < colors.length; i++) {
         expr.push(+(min + ((max - min) * i) / colors.length).toFixed(2), colors[i]);
@@ -338,7 +334,6 @@ fileInput.addEventListener('change', (e) => {
         const source = new TopologySource(SOURCE_ID);
         if (map.getSource(SOURCE_ID))
             map.removeSource(SOURCE_ID);
-        // Load initial data before registration: await setData, then addSource and setExtent.
         try {
             await source.setData({ filename: file.name, content });
             await map.addSource(SOURCE_ID, source);

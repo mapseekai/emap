@@ -1,3 +1,4 @@
+import type { PackedSession } from '../../shared/types/mapshaper-commands';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { output } from '@mapseekai/tasklane/host';
 import { MapshaperWorkerPool } from './mapshaper-worker-pool';
@@ -196,11 +197,11 @@ describe('tasklane Mapshaper ownership', () => {
   });
   it('waits for cancelled preparation to finish before reporting physical completion', async () => {
     const client = pool();
-    let finish!: (value: unknown) => void;
+    let finish!: (value: PackedSession) => void;
     const controller = new AbortController();
     const prepare = vi.fn(
       () =>
-        new Promise((resolve) => {
+        new Promise<PackedSession>((resolve) => {
           finish = resolve;
         }),
     );

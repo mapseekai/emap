@@ -3,6 +3,8 @@ import { AffineTransform } from '../../../domain/geo/transform';
 import type { RenderFrame } from '../../../runtime/services/contracts/render-pass';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RasterRenderService } from './service';
+import * as rasterProjector from './projector';
+import * as rasterTile from './tile';
 import { GeoTIFFReader } from '../../../integrations/geotiff/reader';
 import { makeRasterFixture } from '../../../../test/utils/raster-fixture';
 async function source() {
@@ -309,6 +311,43 @@ describe('settled, progressive raster frames', () => {
     expect(after.performance.plannedTiles).toBeGreaterThan(planned);
     expect(after.planning?.layers[0].tiles).toBeLessThanOrEqual(64);
     service.dispose();
+  });
+  it('starts sibling layer projections together and selects each tile overview once', async () => {
+    const { service, frame } = await harness();
+    const sibling = await source();
+    service.addSource('sibling', {
+      metadata: { ...sibling.metadata, crs: 'EPSG:4269' },
+      readWindow: sibling.readWindow.bind(sibling),
+      toReference: sibling.toReference.bind(sibling),
+      dispose: sibling.dispose.bind(sibling),
+    });
+    const projection = (x: number, y: number): [number, number] => [x, y];
+    let finishFirstProjection: () => void = () => {};
+    const firstProjection = new Promise<typeof projection>((resolve) => {
+      finishFirstProjection = () => resolve(projection);
+    });
+    const transform = vi
+      .spyOn(rasterProjector, 'rasterCoordinateTransform')
+      .mockImplementation((from, to) =>
+        from === to ? firstProjection : Promise.resolve(projection),
+      );
+    const select = vi.spyOn(rasterTile, 'selectRasterLevel');
+    try {
+      service.render(frame);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(transform).toHaveBeenCalledWith('EPSG:4326', 'EPSG:4269');
+      expect(transform).toHaveBeenCalledWith('EPSG:4269', 'EPSG:4326');
+      finishFirstProjection();
+      await vi.advanceTimersByTimeAsync(50);
+      const layers = service.getStats().planning?.layers ?? [];
+      expect(layers.map((layer) => layer.id)).toEqual(['test', 'sibling']);
+      expect(select).toHaveBeenCalledTimes(layers.reduce((total, layer) => total + layer.tiles, 0));
+    } finally {
+      finishFirstProjection();
+      service.dispose();
+      transform.mockRestore();
+      select.mockRestore();
+    }
   });
   it('does not decode or replace the visible image while a wheel/drag gesture is active', async () => {
     const { service, read, frame, painter } = await harness();

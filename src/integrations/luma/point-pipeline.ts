@@ -1,11 +1,9 @@
 import type { MeshPaint } from './types';
 
-/** Only the ordinary filled circle has the specialized Scatterplot-style path. */
 export function isFilledCircle(paint: MeshPaint): boolean {
   return paint.filled !== false && !paint.marker?.length;
 }
 
-/** Coverage optimization never groups different colors or non-opaque symbols. */
 export function opaqueCircleGroup(
   paint: MeshPaint,
   enabled: boolean,

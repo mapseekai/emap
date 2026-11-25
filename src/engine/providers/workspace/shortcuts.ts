@@ -6,7 +6,6 @@ interface Dependencies {
   surface: Pick<SurfaceServiceImpl, '_canvasContainer'>;
 }
 
-/** shortcuts implementation, wired through explicit service dependencies. */
 export class HistoryShortcutService {
   _historyShortcutUnbind: (() => void) | null = null;
 

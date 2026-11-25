@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cloneLayerSpecification, resolveStrokeStyle, resolvePointStyle } from './layer';
 import type { LinePaint, FillPaint, CirclePaint, LineLayerSpecification } from './layer';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 
 describe('resolveStrokeStyle', () => {
   it('returns defaults when paint is undefined', () => {

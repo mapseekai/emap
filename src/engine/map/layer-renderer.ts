@@ -12,21 +12,18 @@ import type {
 } from '../../shared/types/mapshaper-types';
 import { resolvePointStyle, resolveStrokeStyle } from './layer';
 import type { FillLayerSpecification, LayerSpecification, LineLayerSpecification } from './layer';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 import type { StyleResolution, StyleResolver } from './style-resolver';
 import { applyMaskToCandidates, type FilterResolver } from './filter-resolver';
 
 export interface LayerRendererContext {
   iconImages?: PointIconImages | null;
   layers: readonly LayerSpecification[];
-  /** Full-frame layer IDs retained when rendering one source block at a time. */
   retainLayerIds?: ReadonlySet<string>;
   sources: ReadonlyMap<string, MutableTopologySource>;
   viewport: Viewport;
   painter: CorePainter;
-  /** 可选：缺省时表达式/烘焙样式不解析（静态路径）。 */
   styleResolver?: StyleResolver;
-  /** 可选：图层显示过滤器掩码解析器。 */
   filterResolver?: FilterResolver;
   resolveSourceLayer(sourceId: string, sourceLayerName?: string): MapshaperLayer | null;
   getLayerArcIds(sourceId: string, ml: MapshaperLayer, arcs: ArcCollection): Uint32Array | null;
@@ -37,7 +34,6 @@ export interface LayerRendererContext {
   ): Uint32Array | null;
 }
 
-/** Direction-sensitive dashes/arrows retain their original candidate path. */
 function retainsVectorChunks(
   ctx: LayerRendererContext,
   layer: LayerSpecification,
@@ -259,7 +255,6 @@ export function renderLayers(
           continue;
         }
         if (fullResolution) {
-          // One pass through survivors; styles still resolve by original feature ID.
           const membership = getStyleMembership(fullResolution, ml.shapes.length);
           const features: number[][] = fullResolution.buckets.map(() => []);
           const components: number[][] = fullResolution.buckets.map(() => []);
@@ -340,8 +335,6 @@ function drawOutline(
   }
   let arcIds: Uint32Array | null;
   if (candidates) {
-    // Candidate shapes keep source order, hence the first occurrence of every
-    // visible shared arc keeps the same order as the full layer arc list.
     const ids = new Set<number>();
     for (const id of candidates) {
       const shape = ml.shapes?.[id] as PathShape | null | undefined;
@@ -394,8 +387,6 @@ function renderLineLayer(
       for (let i = 0; i < resolution.buckets.length; i++) {
         const bucket = resolution.buckets[i];
         if (bucket.length === 0) continue;
-        // 表达式桶覆盖 dashType 时，dash 数组必须按具名模式重解：
-        // 图层级 style.dash 来自 line-dasharray/静态 dashstyle，直接沿用会错配。
         const extra = resolution.extras?.[i];
         const base =
           extra?.dashType !== undefined
@@ -448,8 +439,6 @@ function renderFillLayer(
   // actual drawing cheap. Mapshaper's getShapeFilter applies the same
   // skip-below-1.1 rule.
   const cullParts = ctx.viewport.getMapScale() > 1.1;
-  // At full extent the fill deliberately bypasses part culling. Keep that
-  // behavior, including polygons whose boundary encloses the whole viewport.
   let candidates =
     cullParts && !retainsVectorChunks(ctx, layer, arcs)
       ? getCandidates(ctx, layer.source, ml)
@@ -485,7 +474,6 @@ function renderFillLayer(
     ctx.painter.drawPolygon(ml.shapes!, arcs, polygon);
     return;
   }
-  // Canvas2D and third-party primitive painters keep the existing synchronous path.
   ctx.painter.drawPolygonFill(ml.shapes!, arcs, fillColor, polygon.fillFilter, fillOpacity, {
     viewBBox: polygon.viewBBox,
     ...(candidates && !resolution ? { shapeIndices: candidates } : {}),

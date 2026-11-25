@@ -18,11 +18,6 @@ export type DrawOverlayGeometryType = 'polygon' | 'polyline' | 'point';
 /** Snap-target kind under the draw cursor. `null` when no target. */
 export type DrawOverlaySnapKind = 'vertex' | 'edge' | null;
 
-/**
- * Render-domain state for {@link EditPainter.drawDrawingOverlay}.
- * Owned by the renderer so painters do not back-reference `map/`.
- * Input to {@link EditPainter.drawDrawingOverlay}.
- */
 export interface DrawOverlayState {
   vertices: [number, number][];
   cursorCoord: [number, number] | null;
@@ -91,11 +86,6 @@ export interface ArrowDotPathOptions {
   geometryRevision: number;
 }
 
-/**
- * Stateless drawing primitives: enough to render basemap topology, points,
- * polygons, and arc highlights. Anything that paints actual map content
- * should depend on `CorePainter`, not the broader `Painter`/`EditPainter`.
- */
 export interface CorePainter {
   /** @internal Large vector draws use stable source chunks and GPU viewport clipping. */
   readonly retainedVectorChunks?: boolean;
@@ -232,11 +222,6 @@ export interface CorePainter {
   setPixelRatio(ratio: number): void;
 }
 
-/**
- * Adds the edit-mode-only overlay primitives — vertex dots and the
- * draw-overlay state machine — on top of `CorePainter`. Code that does
- * not paint editing affordances should not depend on this interface.
- */
 export interface EditPainter extends CorePainter {
   drawVertexDots(
     shapes: readonly (FeatureShape | null | undefined)[],

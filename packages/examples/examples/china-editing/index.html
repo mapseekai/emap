@@ -17,7 +17,6 @@
       padding: 8px 10px;
       font-size: 12px;
       color: #7cfc00;
-      /* 高于 emap 控件容器的 z-index (10) */
       z-index: 100;
       pointer-events: auto;
     }
@@ -114,7 +113,6 @@ const map = await Emap.create({ renderer: getExampleRenderer(), container: "map"
 await map.addControl(new emap.NavigationControl(), "top-left");
 await installExampleMapUi(map, emap);
 await map.addControl(new EditToolbar(), "top-left");
-// vertex_moved 事件日志
 const logEl = document.getElementById("event-log");
 map.on("vertex_moved", (e) => {
     const entry = document.createElement("div");

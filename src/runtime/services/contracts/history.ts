@@ -1,7 +1,6 @@
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { Transaction } from '../../../domain/edit/transaction';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface HistoryContract {
   /** @internal */
   _clearHistory(): void;

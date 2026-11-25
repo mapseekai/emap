@@ -1,11 +1,16 @@
-import type { WorkerRuntime, RuntimeScope } from '@mapseekai/tasklane';
+import type { WorkerRuntime, RuntimeScope, TaskHandle } from '@mapseekai/tasklane';
 import { createAbortScope } from '../../shared/abort-scope';
-import type { PackedSession } from '../../integrations/mapshaper/adapter';
+import {
+  getFieldRenamePlan,
+  type PackedSession,
+  type ParsedCommand,
+} from '../../shared/types/mapshaper-commands';
 import {
   encodeWorkerPacket,
   workerPacketTransfers,
   workerDataByteBound,
   decodeWorkerData,
+  type WorkerDataPacket,
 } from '../../integrations/mapshaper/binary';
 import {
   IMPORT_BYTES,
@@ -45,12 +50,8 @@ export interface MapshaperWorkerPoolOptions {
   jobTimeoutMs?: number;
 }
 
-export interface ParsedCommandWire {
-  name: string;
-  options: Record<string, unknown>;
-}
+export type ParsedCommandWire = ParsedCommand;
 
-/** Tasklane owns physical scheduling, timeouts and worker generations. */
 export class MapshaperWorkerPool {
   private readonly runtime: WorkerRuntime;
   private scope: RuntimeScope;
@@ -85,35 +86,34 @@ export class MapshaperWorkerPool {
   }
   run(
     cmd: string | ParsedCommandWire[],
-    packed: any,
+    packed: PackedSession,
     inputFiles?: Record<string, Uint8Array | string>,
     signal?: AbortSignal,
-  ): Promise<any> {
+  ): Promise<PackedSession> {
     return this.runWithId(cmd, packed, inputFiles, signal).promise;
   }
   runWithId(
     cmd: string | ParsedCommandWire[],
-    packed: any,
+    packed: PackedSession,
     inputFiles?: Record<string, Uint8Array | string>,
     signal?: AbortSignal,
-  ): { id: number; promise: Promise<any> } {
+  ): { id: number; promise: Promise<PackedSession> } {
     const id = this.reserveId();
     return { id, promise: this.dispatchWithId(id, cmd, packed, inputFiles, undefined, signal) };
   }
   async dispatchWithId(
     id: number,
     cmd: string | ParsedCommandWire[],
-    packed: any,
+    packed: PackedSession,
     inputFiles?: Record<string, Uint8Array | string>,
     transferList?: Transferable[],
     signal?: AbortSignal,
-  ): Promise<any> {
+  ): Promise<PackedSession> {
     signal?.throwIfAborted();
     return this.dispatchPreparedWithId(
       id,
       cmd,
       async () => {
-        // Preserve explicit ownership transfer; implicit calls keep their inputs intact.
         return transferList?.length ? structuredClone(packed, { transfer: transferList }) : packed;
       },
       inputFiles,
@@ -124,7 +124,7 @@ export class MapshaperWorkerPool {
   async dispatchPreparedWithId(
     id: number,
     cmd: string | ParsedCommandWire[],
-    prepare: (signal: AbortSignal) => Promise<any>,
+    prepare: (signal: AbortSignal) => Promise<PackedSession>,
     inputFiles?: Record<string, Uint8Array | string>,
     inputByteLimit = IMPORT_BYTES,
     signal?: AbortSignal,
@@ -153,7 +153,8 @@ export class MapshaperWorkerPool {
           const packed = await prepare(signal);
           signal.throwIfAborted();
           // A binary envelope avoids tasklane's object-graph limit for millions of shapes.
-          const bytes = encodeWorkerPacket(packed);
+          const preserveSparseValues = typeof cmd !== 'string' && !!getFieldRenamePlan(cmd);
+          const bytes = encodeWorkerPacket(packed, [], preserveSparseValues);
           return {
             payload: {
               bytes,
@@ -164,16 +165,14 @@ export class MapshaperWorkerPool {
             transfer: workerPacketTransfers(bytes),
           };
         },
-      });
+      }) as TaskHandle<Uint8Array | WorkerDataPacket>;
       let finish!: () => void;
       const settled = new Promise<void>((resolve) => {
         finish = resolve;
       });
       this.tasks.set(id, { controller, settled });
       try {
-        const result = await taskValue<PackedSession>(handle, (bytes: Uint8Array) =>
-          decodeWorkerData(bytes),
-        );
+        const result = await taskValue(handle, decodeWorkerData<PackedSession>);
         taskSignal.throwIfAborted();
         return result;
       } finally {

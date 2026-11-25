@@ -1,7 +1,3 @@
-/** Pure viewport predicates with verifiable semantic keys. Arbitrary caller
- * closures are not cacheable: their captured state can change without identity.
- * Arc geometry/revision and input selections must ALSO participate in any cache.
- */
 interface ArcBoundsSource {
   arcIsSmaller?(id: number, minLength: number): boolean;
   arcIntersectsBBox?(id: number, bounds: number[]): boolean;

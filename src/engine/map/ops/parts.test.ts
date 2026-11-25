@@ -12,6 +12,7 @@ import type { OpContext } from './_context';
 import { Err, okValue } from '../op-result';
 import { Selection } from '../selection';
 import { addPart, deletePart } from './parts';
+import { _runPreparedEditCommandMany } from './_runner';
 import { shapeSegments, shoelaceArea, validatePolygon } from './geometry-2d';
 
 const adapter = getDefaultMapshaperAdapter();
@@ -54,6 +55,13 @@ async function createFixture(
   const host = {
     _selection: selection,
     _sources: new Map([['source', source]]),
+    _history: {
+      push: (command: EditCommand) => entries.push(command),
+      isCapturing: () => false,
+    },
+    _fireHistoryChange: vi.fn(),
+    _fireSelectionChange: vi.fn(),
+    fire: vi.fn(),
     layers: {
       resolve: (sourceId: string, layerId: string) => resolve(dataset.layers, sourceId, layerId),
       resolveInLayers: (layers: MapshaperDataset['layers'], layerId: string) =>
@@ -74,9 +82,8 @@ async function createFixture(
     runPreparedDatasetMutation: async () => {
       throw new Error('Dataset mutation is not used by this direct-edit fixture');
     },
-    runPreparedEditCommandMany: async () => {
-      throw new Error('Multi-source runner is not used by this fixture');
-    },
+    runPreparedEditCommandMany: (sourceIds, label, plan, firstMatch) =>
+      _runPreparedEditCommandMany(host, sourceIds, label, plan, firstMatch),
   };
   return { ctx, dataset: () => dataset, entries };
 }
@@ -396,7 +403,7 @@ describe('addPart direct edit', () => {
     fixture.entries[0]!.do();
     fixture.entries[0]!.undo();
     fixture.entries[0]!.do();
-    expect(partCount()).toBe(2); // no drift across rounds
+    expect(partCount()).toBe(2);
     expect(arcs.size()).toBe(originalArcCount + 1);
   });
 });
@@ -602,7 +609,7 @@ describe('deletePart', () => {
 
   it('propagates non-validation runner failures instead of reporting a miss', async () => {
     const fixture = await createFixture({ type: 'Polygon', coordinates: [square] });
-    fixture.ctx.runPreparedEditCommand = async () => Err.hostRemoved();
+    fixture.ctx.runPreparedEditCommandMany = async () => Err.hostRemoved();
     await expect(deletePart(fixture.ctx, { point: [5, 5] })).resolves.toMatchObject({
       ok: false,
       error: { kind: 'host-removed' },
@@ -664,7 +671,7 @@ describe('deletePart direct edit', () => {
           [0, 10],
           [0, 0],
         ],
-      ], // part 0
+      ],
       [
         [
           [20, 0],
@@ -673,7 +680,7 @@ describe('deletePart direct edit', () => {
           [20, 10],
           [20, 0],
         ],
-      ], // part 1 — click target [25, 5]
+      ],
     ],
   };
 
@@ -687,7 +694,7 @@ describe('deletePart direct edit', () => {
       const result = await deletePart(fixture.ctx, { point: [25, 5] });
       expect(result.ok).toBe(true);
       expect(cleanSpy).not.toHaveBeenCalled();
-      expect(arcs.size()).toBe(arcCount); // deleted part's arc retained as orphan
+      expect(arcs.size()).toBe(arcCount);
       expect(partCount()).toBe(1);
     } finally {
       cleanSpy.mockRestore();

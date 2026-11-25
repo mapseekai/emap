@@ -9,7 +9,6 @@ export function getUncompressedWindowTimings() {
 }
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-/** Narrow, lossless fast path. Unsupported codecs/layouts retain normal block decoding. */
 export async function readUncompressedStripWindow(
   image: GeoTIFFImage,
   request: RasterReadRequest,
@@ -41,7 +40,6 @@ export async function readUncompressedStripWindow(
   const [x0, y0, x1, y1] = request.window;
   const width = x1 - x0,
     height = y1 - y0;
-  // Full-width windows already have efficient, cached full-strip reads.
   if (width === image.getWidth()) return null;
   if (
     ![x0, y0, x1, y1].every(Number.isSafeInteger) ||
@@ -61,7 +59,6 @@ export async function readUncompressedStripWindow(
   const rowsPerStrip = image.getTileHeight(),
     bytesPerPixel = (bands * bits) / 8;
   const rowBytes = width * bytesPerPixel;
-  // Keep output and gathered input bounded independently of physical strip width.
   if (width * height * bytesPerPixel > 32 * 1024 ** 2) return null;
   for (let strip = Math.floor(y0 / rowsPerStrip); strip < Math.ceil(y1 / rowsPerStrip); strip++) {
     const offset = Number(offsets?.[strip]),

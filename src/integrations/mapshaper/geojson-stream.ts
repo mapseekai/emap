@@ -5,7 +5,6 @@ import {
 } from '../../shared/import-resource-limits';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 
-/** Streaming FeatureCollection framing. JSON.parse validates each complete feature and metadata. */
 export class GeoJSONFeatureFramer {
   private phase: 'header' | 'features' | 'tail' = 'header';
   private quoted = false;
@@ -20,8 +19,6 @@ export class GeoJSONFeatureFramer {
   private expectValue = true;
   private hasValue = false;
   private afterComma = false;
-  // Numbers and coordinate-array brackets cannot end a Feature object. Let the
-  // native scanner skip them; JSON.parse still validates its complete syntax.
   private readonly featureTokens = /[{}"\\]/g;
   count = 0;
   constructor(private consume: (value: unknown) => void) {}
@@ -154,7 +151,6 @@ export class GeoJSONFeatureFramer {
   }
 }
 
-/** No full-file ArrayBuffer, decoded string or GeoJSON object tree is retained. */
 export async function importGeoJSONFileStream(
   file: File,
   signal: AbortSignal,

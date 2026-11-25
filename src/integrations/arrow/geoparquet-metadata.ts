@@ -60,7 +60,6 @@ export class GeoParquetCrsError extends Error {
 export const ARROW_EXTENSION_NAME = 'ARROW:extension:name';
 export const ARROW_EXTENSION_METADATA = 'ARROW:extension:metadata';
 
-/** Parse the `geo` key out of an Arrow schema metadata map, if present. */
 const EPSG_3857_PROJJSON = {
   $schema: 'https://proj.org/schemas/v0.7/projjson.schema.json',
   type: 'ProjectedCRS',
@@ -178,10 +177,6 @@ export function buildGeoMetadata(opts: {
   return JSON.stringify(geo);
 }
 
-/**
- * GeoArrow extension name (`geoarrow.point`, `geoarrow.wkb`, …) → encoding.
- * Returns null for non-geoarrow or unsupported extension names.
- */
 export function encodingFromExtensionName(name: string | undefined): GeoEncoding | null {
   if (!name || !name.startsWith('geoarrow.')) return null;
   const sub = name.slice('geoarrow.'.length);
@@ -199,7 +194,6 @@ export function encodingFromExtensionName(name: string | undefined): GeoEncoding
   return null;
 }
 
-/** Encoding → GeoArrow extension name. */
 export function extensionNameFromEncoding(encoding: GeoEncoding): string {
   return encoding === 'WKB' ? 'geoarrow.wkb' : `geoarrow.${encoding}`;
 }
@@ -223,12 +217,6 @@ export function projjsonToCrsString(crs: unknown): string | null {
   return null;
 }
 
-/**
- * Map emap's `crs_string` to the GeoParquet `crs` value. WGS84 lon/lat data
- * uses the GeoParquet default CRS by omitting the `crs` key, unknown labels
- * become `crs:null`, and non-default authority CRS values are written as
- * PROJJSON when possible.
- */
 function unsupportedCrsResult(
   crsString: string,
   opts: CrsStringToProjjsonOptions | undefined,
@@ -270,9 +258,6 @@ export function crsStringToProjjson(
   const { authority, code } = parsed;
   if (isDefaultCrs(authority, code)) return undefined;
 
-  // Built-in 3857 wins over the lookup: the curated constant avoids a
-  // network fetch for the most common CRS (the async lookup falls back to
-  // CDN resolution).
   if (authority === 'EPSG' && code === '3857') {
     return EPSG_3857_PROJJSON;
   }
@@ -298,7 +283,6 @@ export async function crsStringToProjjsonAsync(
   const { authority, code } = parsed;
   if (isDefaultCrs(authority, code)) return undefined;
 
-  // See crsStringToProjjson: built-in 3857 constant before any lookup.
   if (authority === 'EPSG' && code === '3857') {
     return EPSG_3857_PROJJSON;
   }

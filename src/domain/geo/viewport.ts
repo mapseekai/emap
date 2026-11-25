@@ -1,30 +1,17 @@
 import { arcVisibilityFilter } from './arc-visibility';
 import { AffineTransform } from './transform';
 import { Bounds } from './bounds';
-import { Tween } from '../../engine/core/tween';
+import { Tween } from '../../shared/tween';
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/** Fraction of zoom per wheel tick */
 const ZOOM_TICK_FRACTION = 0.12;
 
-/** Animated zoom step factor for zoomIn / zoomOut */
 const ZOOM_STEP_FACTOR = 1.15;
 
-/** Canonical EPSG:3857 world Y limit at ±85.0511287798066° latitude. */
 const WEB_MERCATOR_MAX_Y = 6378137 * Math.PI;
 
-/** Minimum floating point scale to prevent overflow */
 const MIN_PIXEL_SCALE = 1e-16;
 
-/** Minimum arc path length in pixels for filtering */
 const MIN_PATH_LEN = 0.35;
-
-// ---------------------------------------------------------------------------
-// Viewport — manages view transform, zoom, and constraints
-// ---------------------------------------------------------------------------
 
 /**
  * Viewport owns the affine transform that maps data coordinates to screen
@@ -41,7 +28,6 @@ export class Viewport {
   private _initialMX = 0;
   private _initialExtent: Bounds | null = null;
 
-  // Zoom animation
   private _zoomTween: Tween = new Tween(Tween.sineInOut);
   private _zoomFocus: [number, number] = [0, 0];
   private _animatingTransform: AffineTransform | null = null;
@@ -49,7 +35,6 @@ export class Viewport {
   /** Callback fired whenever the view changes (move / zoom) */
   onViewChange: (() => void) | null = null;
 
-  // -- CRS hint (used only for view constraints, not for reprojection) --
   private _crs = 'EPSG:4326';
 
   setCRS(crs: string): void {
@@ -117,7 +102,7 @@ export class Viewport {
    */
   applyCameraState(center: [number, number], scale: number): void {
     const mx = scale;
-    const my = -scale; // flipY convention (Viewport builds transforms with flipY=true)
+    const my = -scale;
     const bx = this._width / 2 - mx * center[0];
     const by = this._height / 2 - my * center[1];
     this._transform = new AffineTransform(mx, my, bx, by);

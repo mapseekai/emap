@@ -2,32 +2,21 @@
  * @module emap
  */
 
-// Public entry point. Sections below match the conceptual layers documented
-// in AGENTS.md and README.md (`map.ts orchestrates → painters → sources → edit commands →
-// UI controls`). Avoid `export *` — every public name is listed explicitly so
-// tree-shaking is precise and the API surface stays auditable.
-
 import './integrations/mapshaper/browser-shim';
 
-// ===========================================================================
-// Core orchestrator + types
-// ===========================================================================
 export { Emap } from './engine/map/map';
-export type { CreateLayerOptions, LayerFieldDefinition } from './domain/source/create-layer';
+export type { CreateLayerOptions } from './domain/source/create-layer';
+export type { LayerFieldDefinition } from './shared/types/mapshaper-types';
 export type {
   MapOptions,
-  // map options + view
   ExpressionEvaluationPolicy,
-  // queries
   QueryFeaturesOptions,
   QueriedFeature,
   FeatureRef,
   HighlightStyle,
-  // edit sessions
   FeatureTranslateSession,
   FeatureAffineSession,
   DragSessionOptions,
-  // mapshaper-op option records
   ClipEraseOptions,
   DissolveOptions,
   MergeSelectedOptions,
@@ -82,7 +71,6 @@ export type {
   CheckGeometryOptions,
   GeometryCheckReport,
   IntersectionPointsLayerOptions,
-  // snapshot
   ExportSnapshotOptions,
   LoadSnapshotOptions,
 } from './engine/map/map';
@@ -103,9 +91,6 @@ export type {
   MapLibreServiceManager,
 } from './integrations/maplibre/maplibre-service';
 
-// ===========================================================================
-// Layers + selection + highlights
-// ===========================================================================
 export type {
   LayerSpecification,
   LayerType,
@@ -124,24 +109,17 @@ export { FeatureQuery } from './engine/map/feature-query';
 export { FeatureAccessor } from './engine/map/feature-accessor';
 export type { Feature } from './engine/map/feature-accessor';
 
-// ===========================================================================
-// Op-result + CLI safety helpers
-// ===========================================================================
 export { Err, OK, okValue } from './engine/map/op-result';
 export type { OpError, OpResult } from './engine/map/op-result';
 export { isValidFieldName, findInvalidFieldName } from './engine/map/command-args';
 
-// ===========================================================================
-// Mapshaper / topology types (path / point shape vocabulary, ArcCollection,
-// dataset shape). Re-exported so apps that build custom commands can type
-// against the same shapes the engine uses.
-// ===========================================================================
 export type {
   ArcCollection,
   ArcIterator,
   ArcVertexData,
   Coord2,
   DataTable,
+  DataTableRow,
   FeatureShape,
   GeometryType,
   LegacyPointShape,
@@ -178,9 +156,6 @@ export {
   bumpAttributeVersion,
 } from './shared/types/mapshaper-types';
 
-// ===========================================================================
-// Adapter + worker pool (low-level mapshaper bridges; advanced users only)
-// ===========================================================================
 export {
   DefaultMapshaperAdapter,
   getDefaultMapshaperAdapter,
@@ -198,9 +173,6 @@ export type {
 export { MapshaperWorkerPool } from './engine/core/mapshaper-worker-pool';
 export type { MapshaperWorkerPoolOptions } from './engine/core/mapshaper-worker-pool';
 
-// ===========================================================================
-// Sources / data loading
-// ===========================================================================
 export { TopologySource } from './domain/source/topology-source';
 export type {
   TopologySourceData,
@@ -228,15 +200,13 @@ export type {
   SourceLoadSummary,
   SourcePreflightResult,
 } from './engine/map/source-loading';
-// Format-plugin registry (the optional `@mapseekai/emap/arrow` bundle
-// registers GeoParquet / GeoArrow support through this; arrow-free).
 export { FormatRegistry, registerFormat } from './domain/source/format-registry';
-export type { FormatRegistryContract } from './runtime/services/formats';
-export type { DatasetFormatPlugin, ExportedFormatFile } from './domain/source/format-registry';
+export type {
+  DatasetFormatPlugin,
+  ExportedFormatFile,
+  FormatRegistryContract,
+} from './domain/source/format-registry';
 
-// ===========================================================================
-// Geometry / projection
-// ===========================================================================
 export { Bounds } from './domain/geo/bounds';
 export { AffineTransform, AffineTransform as Transform } from './domain/geo/transform';
 export { Viewport } from './domain/geo/viewport';
@@ -256,16 +226,10 @@ export {
   setDatasetCrsMetadata,
 } from './domain/geo/crs-resolver';
 
-// ===========================================================================
-// Renderers
-// ===========================================================================
 export { CanvasPainter } from './engine/rendering/canvas-painter';
 export type { ArrowDotPathOptions } from './engine/rendering/painter';
 export { EditOverlayRenderer } from './engine/rendering/edit-overlay-renderer';
 
-// ===========================================================================
-// Core events + interactions
-// ===========================================================================
 export { EventDispatcher } from './engine/core/events';
 export type { EventListener } from './engine/core/events';
 export type {
@@ -320,18 +284,12 @@ export type { MeasureOptions, MeasureResult } from './engine/core/handlers/measu
 export { TransformFeatureHandler } from './engine/core/handlers/transform-feature';
 export type { TransformFeatureOptions } from './engine/core/handlers/transform-feature';
 
-// ===========================================================================
-// Edit history + commands
-// ===========================================================================
 export type { EditCommand } from './domain/edit/edit-command';
 export { EditHistory } from './domain/edit/edit-history';
 export type { HistoryStateSnapshot, EditHistoryOptions } from './domain/edit/edit-history';
 export { Transaction } from './domain/edit/transaction';
 
-// ===========================================================================
-// Validation (post-edit hooks for GIS / attribute constraints)
-// ===========================================================================
-export { ValidatorRegistry } from './domain/validation/registry';
+export { ValidatorRegistry } from './engine/map/validation/registry';
 export type {
   Validator,
   ValidatorPhase,
@@ -339,16 +297,14 @@ export type {
   ValidationChange,
   ValidationIssue,
   ValidationReport,
-} from './domain/validation/validator';
-export { topologyValidator } from './domain/validation/builtin/topology';
-export type { TopologyValidatorOptions } from './domain/validation/builtin/topology';
+} from './engine/map/validation/validator';
+export { topologyValidator } from './engine/map/validation/builtin/topology';
+export type { TopologyValidatorOptions } from './engine/map/validation/builtin/topology';
 
-// vertex-level
 export { VertexMoveCommand } from './domain/edit/commands/vertex-move';
 export { VertexInsertCommand } from './domain/edit/commands/vertex-insert';
 export { VertexDeleteCommand } from './domain/edit/commands/vertex-delete';
 
-// feature-level
 export { FeatureCreateCommand } from './domain/edit/commands/feature-create';
 export { FeatureAppendCommand } from './domain/edit/commands/feature-append';
 export type { FeatureAppendCommandOptions } from './domain/edit/commands/feature-append';
@@ -378,7 +334,6 @@ export type {
   AffineMatrix,
 } from './domain/edit/commands/feature-affine';
 
-// topology-level
 export {
   SplitSharedArcsCommand,
   planSharedArcSplit,
@@ -394,12 +349,10 @@ export {
 } from './domain/edit/commands/split-shared-node';
 export type { SplitSharedNodePlan } from './domain/edit/commands/split-shared-node';
 
-// dataset-replace + composite envelope
 export { CompositeCommand } from './domain/edit/commands/composite';
 export { DatasetReplaceCommand } from './domain/edit/commands/dataset-replace';
 export type { DatasetReplaceCommandOptions } from './domain/edit/commands/dataset-replace';
 
-// attribute / schema commands
 export { FeaturePropertyChangeCommand } from './domain/edit/commands/feature-property-change';
 export type { FeaturePropertyChangeCommandOptions } from './domain/edit/commands/feature-property-change';
 export { FieldAddCommand } from './domain/edit/commands/field-add';
@@ -409,9 +362,6 @@ export type { FieldRemoveCommandOptions } from './domain/edit/commands/field-rem
 export { FieldRenameCommand } from './domain/edit/commands/field-rename';
 export type { FieldRenameCommandOptions } from './domain/edit/commands/field-rename';
 
-// ===========================================================================
-// UI controls
-// ===========================================================================
 export type { Control, ControlPosition } from './ui/control';
 export { NavigationControl } from './ui/navigation-control';
 export type { NavigationOptions } from './ui/navigation-control';

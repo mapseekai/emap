@@ -50,13 +50,6 @@ export class FeaturePropertyChangeCommand implements EditCommand {
   }
 }
 
-/**
- * Apply a directional patch to one record. For each key in `to`, write
- * `record[key] = to[key]`. For each key in `from` that is NOT in `to`,
- * delete the key from the record. Keys present in `to` but absent in `from`
- * were added by the edit; keys present in `from` but absent in `to` were
- * removed by the edit.
- */
 function applyPatch(
   layer: MapshaperLayer,
   featureId: number,
@@ -66,9 +59,7 @@ function applyPatch(
   const records = layer.data?.getRecords?.();
   const record = records?.[featureId];
   if (!record) return;
-  // Forward: write everything in `to`.
   for (const key of Object.keys(to)) {
-    // Define an own data property, including keys such as __proto__.
     Object.defineProperty(record, key, {
       value: to[key],
       writable: true,
@@ -76,7 +67,6 @@ function applyPatch(
       configurable: true,
     });
   }
-  // Cleanup: drop keys that existed in `from` but are no longer in `to`.
   for (const key of Object.keys(from)) {
     if (!Object.hasOwn(to, key)) {
       delete record[key];

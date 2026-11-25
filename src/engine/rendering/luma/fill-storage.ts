@@ -1,8 +1,6 @@
 import type { GeometryBuffer, Rect } from '../../../integrations/luma/types';
 import { buildFillRanges } from './fill-ranges';
 
-/** Stable source-space upload coverage, wider than the viewport. Small pans
- * within the same cells reuse buffers; the authoritative topology is untouched. */
 export function fillStorageBounds(view: Rect, source: Rect): Rect | undefined {
   const width = view[2] - view[0],
     height = view[3] - view[1];
@@ -27,9 +25,6 @@ export function fillStorageBounds(view: Rect, source: Rect): Rect | undefined {
     : coverage;
 }
 
-/** Keep complete conservative triangle ranges, then compact their vertex storage.
- * No clipping, interpolation, simplification, feature truncation or winding changes.
- * Called in the Worker before transfer/upload; cached source tessellations stay intact. */
 export function compactFillStorage(
   geometry: GeometryBuffer,
   coverage: Rect,

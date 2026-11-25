@@ -100,14 +100,13 @@ describe('GeoParquet round trip', () => {
     const dataset = await datasetFromGeoJSON(FC);
     const bytes = await exportGeoParquet(dataset, { reprojectToWgs84: false });
     expect(bytes.length).toBeGreaterThan(0);
-    // parquet magic
     expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe('PAR1');
 
     const back = await importGeoParquet(bytes);
     const layer = back.layers[0];
     expect(layer.geometry_type).toBe('polygon');
     expect(layer.shapes).toHaveLength(2);
-    expect(layer.shapes![1]).toHaveLength(2); // multipolygon kept both parts
+    expect(layer.shapes![1]).toHaveLength(2);
     const recs = layer.data!.getRecords!() as Array<Record<string, unknown>>;
     expect(recs.map((r) => r.name)).toEqual(['alpha', 'beta']);
     expect(recs.map((r) => r.pop)).toEqual([1200, 3400]);
@@ -210,7 +209,6 @@ describe('GeoParquet round trip', () => {
       file.free?.();
     }
 
-    // Still a fully usable GeoParquet: geo metadata intact, CRS round-trips.
     expect(parseGeoMetadata(table.schema.metadata)?.columns.geometry.encoding).toBe('WKB');
     const back = await importGeoParquet(bytes);
     expect(back.layers[0].shapes).toHaveLength(2);
@@ -241,7 +239,6 @@ describe('GeoParquet round trip', () => {
       file.free?.();
     }
 
-    // Inspect the raw arrow table parquet-wasm yields
     const table = tableFromIPC(wasm.readParquet(bytes).intoIPCStream());
     const geo = parseGeoMetadata(table.schema.metadata);
     expect(geo?.version).toBe('1.1.0');
@@ -386,13 +383,10 @@ describe('GeoParquet round trip', () => {
   });
 
   it('reads duckdb-style tables: plain Binary geometry column, BigInt ids', async () => {
-    // Simulate a duckdb-wasm result: WKB Binary column named `geometry`
-    // with no geo metadata at all, plus an Int64 column.
     const dataset = await datasetFromGeoJSON(FC);
     const bytes = await exportGeoParquet(dataset);
     const table = tableFromIPC(wasm.readParquet(bytes).intoIPCStream());
 
-    // Strip schema + field metadata to force the heuristic path
     const {
       Schema,
       Field,

@@ -22,7 +22,7 @@ describe('compileStyleExpression atoms', () => {
     expect(compileStyleExpression(['<=', ['get', 'pop'], 100])(rec)).toBe(true);
     expect(compileStyleExpression(['==', ['get', 'name'], 'A'])(rec)).toBe(true);
     expect(compileStyleExpression(['==', ['get', 'pop'], '100'])(rec)).toBe(false);
-    expect(compileStyleExpression(['<', ['get', 'name'], 1])(rec)).toBe(false); // NaN → false
+    expect(compileStyleExpression(['<', ['get', 'name'], 1])(rec)).toBe(false);
   });
   it('logic atoms', () => {
     expect(compileStyleExpression(['!', ['get', 'flag']])(rec)).toBe(false);
@@ -44,7 +44,7 @@ describe('compileStyleExpression atoms', () => {
     expect(fn({ pop: 50 })).toBe('#a');
     expect(fn({ pop: 100 })).toBe('#b');
     expect(fn({ pop: 999 })).toBe('#c');
-    expect(fn({ pop: null })).toBe('#a'); // 非数 → 第一段
+    expect(fn({ pop: null })).toBe('#a');
   });
   it('interpolate linear numeric with clamping', () => {
     const fn = compileStyleExpression(['interpolate', 'linear', ['get', 'pop'], 0, 0, 100, 10]);
@@ -62,8 +62,8 @@ describe('compileStyleExpression atoms', () => {
       100,
       '#ffffff',
     ]);
-    expect(fn({ pop: 1 })).toBe(fn({ pop: 1.001 })); // 同全域桶
-    expect(fn({ pop: 50 })).toBe('rgb(128,128,128)'); // 0.5 可精确表示，不变
+    expect(fn({ pop: 1 })).toBe(fn({ pop: 1.001 }));
+    expect(fn({ pop: 50 })).toBe('rgb(128,128,128)');
   });
   it('multi-stop color interpolate keeps total distinct outputs ≤ 257', () => {
     const fn = compileStyleExpression([

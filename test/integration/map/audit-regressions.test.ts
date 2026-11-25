@@ -8,6 +8,7 @@ import { Selection } from '../../../src/engine/map/selection';
 import { EditHistory } from '../../../src/domain/edit/edit-history';
 import { DatasetReplaceCommand } from '../../../src/domain/edit/commands/dataset-replace';
 import { TopologySource } from '../../../src/domain/source/topology-source';
+import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { AttributeOps } from '../../../src/engine/map/attribute-ops';
 import { HistoryControl } from '../../../src/ui/history-control';
 import type { EmapHostInternal } from '../../../src/engine/map/emap-host';
@@ -169,6 +170,92 @@ describe('external replacement is distinct from history replay', () => {
   });
 });
 describe('async source commits reject stale data', () => {
+  function projectableDataset(value: number): MapshaperDataset {
+    const input = dataset(value);
+    input.layers[0].data = getDefaultMapshaperAdapter().createDataTable([{ value }]);
+    return input;
+  }
+
+  async function mercatorMap() {
+    const map = await Emap.create({ preset: 'headless' });
+    const source = new TopologySource('base');
+    source.setDataset({ ...dataset(), info: { crs_string: 'EPSG:3857' } }, false);
+    await map.addSource(source.id, source);
+    return { map, source };
+  }
+
+  function pauseAfterProjection(source: TopologySource) {
+    const started = deferred<MapshaperDataset>();
+    const release = deferred<void>();
+    const project = source.prepareReprojectDataset.bind(source);
+    vi.spyOn(source, 'prepareReprojectDataset').mockImplementation(async (...args) => {
+      const detached = await project(...args);
+      started.resolve(detached);
+      await release.promise;
+      return detached;
+    });
+    return {
+      prepared(pending: Promise<void>) {
+        return Promise.race([
+          started.promise,
+          pending.then(() => {
+            throw new Error('Source committed without preparing a projection');
+          }),
+        ]);
+      },
+      release: release.resolve,
+    };
+  }
+
+  it('addSource rejects a projection prepared before the original attributes changed', async () => {
+    const { map } = await mercatorMap();
+    const source = new TopologySource('new');
+    const original = projectableDataset(2);
+    source.setDataset(original, false);
+    const gate = pauseAfterProjection(source);
+    try {
+      const pending = map.addSource(source.id, source);
+      const detached = await gate.prepared(pending);
+      expect(detached).not.toBe(original);
+      original.layers[0].data!.getRecords!()[0].value = 9;
+      original.attributeVersion = 1;
+      expect(detached.layers[0].data?.getRecords?.()[0].value).toBe(2);
+      gate.release();
+      await expect(pending).rejects.toMatchObject({ code: 'source-plan-stale' });
+      expect(map.getSource(source.id)).toBeUndefined();
+      expect(source.getDataset()).toBe(original);
+      expect(source.getDataset()?.layers[0].data?.getRecords?.()[0].value).toBe(9);
+      expect(map.getCRS()).toBe('EPSG:3857');
+    } finally {
+      gate.release();
+      await map.dispose();
+    }
+  });
+
+  it('replaceDataset rejects stale projected attributes while the installed dataset stays current', async () => {
+    const { map, source } = await mercatorMap();
+    const installed = source.getDataset();
+    const incoming = projectableDataset(2);
+    const gate = pauseAfterProjection(source);
+    try {
+      const pending = source.replaceDataset(incoming);
+      const detached = await gate.prepared(pending);
+      expect(detached).not.toBe(incoming);
+      incoming.layers[0].data!.getRecords!()[0].value = 9;
+      incoming.attributeVersion = 1;
+      expect(detached.layers[0].data?.getRecords?.()[0].value).toBe(2);
+      gate.release();
+      await expect(pending).rejects.toThrow(/changed/);
+      expect(map.getSource(source.id)).toBe(source);
+      expect(source.getDataset()).toBe(installed);
+      expect(source.getDataset()?.layers[0].data?.getRecords?.()[0].value).toBe(1);
+      expect(map.getCRS()).toBe('EPSG:3857');
+    } finally {
+      gate.release();
+      await map.dispose();
+    }
+  });
+
   it.each([
     'editVersion',
     'attributeVersion',

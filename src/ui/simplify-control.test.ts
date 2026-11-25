@@ -32,7 +32,7 @@ describe('SimplifyControl', () => {
 
   it('renders a single toolbar button', () => {
     const btns = el.querySelectorAll('button');
-    expect(btns).toHaveLength(2); // toggle button + Apply (inside popup)
+    expect(btns).toHaveLength(2);
     expect((btns[0] as HTMLButtonElement).title).toBe('Simplify geometry');
     expect(btns[0].querySelector('span.emap-ctrl-icon svg')).toBeTruthy();
   });
@@ -59,7 +59,7 @@ describe('SimplifyControl', () => {
 
   it('Esc key closes the open popup', () => {
     const toggle = el.querySelector('button') as HTMLButtonElement;
-    toggle.click(); // open
+    toggle.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     const popup = el.querySelector('.emap-simplify-popup') as HTMLElement;
     expect(popup.style.display).toBe('none');
@@ -84,7 +84,6 @@ describe('SimplifyControl', () => {
     const apply = el.querySelector('button.apply') as HTMLButtonElement;
     apply.click();
 
-    // Wait microtask so the async _apply completes
     await Promise.resolve();
     await Promise.resolve();
 
@@ -94,7 +93,7 @@ describe('SimplifyControl', () => {
       source: 's1',
       percentage: 20,
       method: 'dp',
-      keepShapes: true, // checked by default
+      keepShapes: true,
     });
     expect(call.target).toBeUndefined();
     expect(call.planar).toBeUndefined();

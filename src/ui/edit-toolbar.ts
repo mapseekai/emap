@@ -1,5 +1,6 @@
 import type { ControlContext } from '../runtime/services/controls';
 import type { Control } from './control';
+import { createControlIcon } from './control-icons';
 import { DrawFeatureControl } from './draw-feature-control';
 import { VertexEditControl } from './vertex-edit-control';
 
@@ -53,8 +54,7 @@ class AdvancedEditControl implements Control {
     this._button.setAttribute('aria-pressed', 'false');
     this._button.textContent = this._button.title;
     if (this._tool === 'auto-complete') {
-      this._button.innerHTML =
-        '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h9v15H3zM12 4l9 3v12h-9M15 11h5m-2.5-2.5v5"/></svg>';
+      this._button.replaceChildren(createControlIcon('auto-complete'));
     }
     this._button.addEventListener('click', () => this._toggle());
     container.appendChild(this._button);
@@ -149,6 +149,8 @@ class AdvancedEditControl implements Control {
  */
 export class EditToolbar implements Control {
   private _container: HTMLElement | null = null;
+  private _map: ControlContext | null = null;
+  private readonly _mounted: Control[] = [];
   private _controls: Control[];
   private _options: EditToolbarOptions;
 
@@ -192,27 +194,45 @@ export class EditToolbar implements Control {
   }
 
   onAdd(map: ControlContext): HTMLElement {
+    if (this._container) this.onRemove();
+    this._map = map;
     this._container = document.createElement('div');
     this._container.className = 'emap-ctrl emap-ctrl-group emap-edit-toolbar';
 
-    for (const control of this._controls) {
-      const controlEl = control.onAdd(map);
-      const buttons = controlEl.querySelectorAll('button');
-      for (const button of buttons) {
-        this._container.appendChild(button);
+    try {
+      for (const control of this._controls) {
+        this._mounted.push(control);
+        this._container.appendChild(control.onAdd(map));
       }
+    } catch (error) {
+      try {
+        this.onRemove();
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          'Failed to mount and clean up edit toolbar',
+        );
+      }
+      throw error;
     }
 
     return this._container;
   }
 
   onRemove(): void {
-    for (const control of this._controls) {
-      control.onRemove();
-    }
-    if (this._container?.parentNode) {
-      this._container.parentNode.removeChild(this._container);
-    }
+    const map = this._map;
+    this._map = null;
+    this._container?.remove();
     this._container = null;
+    const errors: unknown[] = [];
+    for (const child of this._mounted.splice(0).reverse()) {
+      try {
+        child.onRemove(map ?? undefined);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, 'Failed to remove edit toolbar controls');
   }
 }

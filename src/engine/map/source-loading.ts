@@ -162,12 +162,39 @@ export interface PreparedDatasetCommit extends NormalizedDatasetCommit {
   readonly intendedMapCrs: string;
 }
 
-export interface SourceLoadState {
+export interface DatasetRevision<
+  T extends MapshaperDataset | undefined = MapshaperDataset | undefined,
+> {
+  readonly dataset: T;
+  readonly editVersion: number | undefined;
+  readonly attributeVersion: number | undefined;
+}
+
+export function datasetRevision<T extends MapshaperDataset | undefined>(
+  dataset: T,
+): DatasetRevision<T> {
+  return {
+    dataset,
+    editVersion: dataset?.editVersion,
+    attributeVersion: dataset?.attributeVersion,
+  };
+}
+
+export function matchesDatasetRevision(
+  revision: DatasetRevision,
+  dataset: MapshaperDataset | undefined,
+): boolean {
+  return (
+    dataset === revision.dataset &&
+    dataset?.editVersion === revision.editVersion &&
+    dataset?.attributeVersion === revision.attributeVersion
+  );
+}
+
+export interface SourceLoadState extends DatasetRevision<MapshaperDataset> {
   readonly owner: object;
   readonly id: string;
   readonly source: MutableTopologySource;
-  readonly dataset: MapshaperDataset;
-  readonly editVersion: number;
   readonly metadataCrs?: string;
   readonly mapCrs?: string;
 }

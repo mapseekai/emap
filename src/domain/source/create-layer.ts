@@ -1,21 +1,11 @@
 import type {
   GeometryType,
+  LayerFieldDefinition,
   MapshaperDataset,
   MapshaperLayer,
 } from '../../shared/types/mapshaper-types';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import { normalizeProjectCrsMetadata, resolveProjectCrsDefinition } from '../geo/crs-resolver';
-
-/**
- * Field metadata for a newly created layer. Types describe defaults, not an expression schema.
- * @example
- * const field: LayerFieldDefinition = { name: 'name', type: 'string', defaultValue: '' };
- */
-export interface LayerFieldDefinition {
-  readonly name: string;
-  readonly type: 'string' | 'number' | 'boolean';
-  readonly defaultValue?: string | number | boolean | null;
-}
 
 /**
  * Options for creating one empty, editable data layer.

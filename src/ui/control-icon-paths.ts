@@ -3,9 +3,16 @@ import type { ControlIconName } from './control-icons';
 export const CONTROL_ICON_PATHS: Readonly<
   Record<
     ControlIconName,
-    { viewBox?: string; paths: ReadonlyArray<{ d: string; fillRule?: 'evenodd' }> }
+    {
+      viewBox?: string;
+      paths: ReadonlyArray<{ d: string; fillRule?: 'evenodd'; strokeWidth?: number }>;
+    }
   >
 > = {
+  'auto-complete': {
+    viewBox: '0 0 24 24',
+    paths: [{ d: 'M3 4h9v15H3zM12 4l9 3v12h-9M15 11h5m-2.5-2.5v5', strokeWidth: 1.5 }],
+  },
   'zoom-in': {
     paths: [
       {

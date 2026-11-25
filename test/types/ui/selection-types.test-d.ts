@@ -1,4 +1,3 @@
-// Type-path regression for P2c consolidation. Checked by `tsc --noEmit`.
 import type { SelectMode } from '../../../src/engine/map/selection';
 import type { SelectMode as SelectModeHandler } from '../../../src/engine/core/handlers/select-mode';
 import type { BoxSelectStyle } from '../../../src/ui/box-select-control';

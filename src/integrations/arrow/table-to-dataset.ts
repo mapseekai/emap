@@ -86,7 +86,6 @@ export function fromArrowTable(table: Table, opts: FromArrowTableOptions = {}): 
         if (coveringFields.has(index)) return true;
         const type = field.type;
         const sample = records.find((record) => record[field.name] != null)?.[field.name];
-        // Match the normalized record-to-Arrow types, not the original storage type.
         if (DataType.isUtf8(type)) return true;
         if (typeof sample === 'number')
           return DataType.isFloat(type) && type.precision === Precision.DOUBLE;
@@ -128,10 +127,6 @@ export function fromArrowTable(table: Table, opts: FromArrowTableOptions = {}): 
     seedArrowTable(dataset, table, geom?.name);
   return dataset;
 }
-
-// ---------------------------------------------------------------------------
-// Geometry
-// ---------------------------------------------------------------------------
 
 function importGeometry(
   importer: PathImporterHandle,
@@ -251,7 +246,6 @@ function hasSeparatedFloat64Coordinates(type: DataType): boolean {
 
 let warnedNativeZ = false;
 
-/** Coord leaf → [x, y]. Accepts Struct rows and FixedSizeList vectors. */
 function readCoord(value: unknown, state: { lossless: boolean }): [number, number] {
   if (value == null) {
     state.lossless = false;
@@ -288,10 +282,6 @@ function readCoordList(list: Vector, state: { lossless: boolean }): Array<[numbe
   }
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// Attributes
-// ---------------------------------------------------------------------------
 
 function buildRecords(
   table: Table,
@@ -339,8 +329,6 @@ function getCoveringFieldIndexes(table: Table, geometryColumn?: string): Set<num
 function toRecordValue(value: unknown, wrapDate: boolean): unknown {
   if (value == null) return null;
   if (typeof value === 'bigint') {
-    // duckdb commonly emits Int64 columns; mapshaper DataTables hold plain JS
-    // values, so coerce — warning once when the value can't round-trip.
     if (
       !warnedBigInt &&
       (value > BigInt(Number.MAX_SAFE_INTEGER) || value < -BigInt(Number.MAX_SAFE_INTEGER))
@@ -359,7 +347,6 @@ function toRecordValue(value: unknown, wrapDate: boolean): unknown {
   return value;
 }
 
-/** Test seam: reset one-time warnings. */
 export function resetTableImportWarnings(): void {
   warnedBigInt = false;
   warnedNativeZ = false;

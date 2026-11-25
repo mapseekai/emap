@@ -53,11 +53,6 @@ function contains(r: Ring, x: number, y: number, xy: Float64Array): boolean {
   }
   return inside;
 }
-/** Binary rendering boundary. Preserve the native even-odd ring classification,
- * including arbitrary ring order, winding, holes and nested islands. Coordinates
- * remain Float64 until the final hi/lo GPU packing; no per-vertex JS tuples.
- * Inputs are validated once by the bounded packet decoder.
- */
 export function flatPolygonGeometry(
   xy: Float64Array,
   offsets: Uint32Array,
@@ -192,13 +187,8 @@ export function flatPolygonGeometry(
   return { kind: 'fill', vertices, indices, count: indices.length };
 }
 
-/** Cheap single-ring stream path for large batches of simple buildings. The same
- * earcut indices and Float64 area predicate as the general even-odd renderer;
- * skips spatial ring indexing and avoids constructing a per-feature GPU mesh.
- */
 export function flatSingleRingIndices(xy: Float64Array): number[] | null | undefined {
   if (xy.length < 6) return null;
-  // Intersections require new display vertices; indices into the source cannot represent them.
   if (intersectingContours([xy])) return undefined;
   let area = 0;
   const ox = xy[0],

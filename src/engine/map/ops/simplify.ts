@@ -4,10 +4,6 @@
 // the threshold automatically. Re-running with a different threshold
 // replaces the previous one — the original vertex data is preserved on
 // the arc collection.
-//
-// Exactly one of `percentage`, `interval`, or `resolution` MUST be
-// supplied. `target` is optional; when omitted, the whole source dataset
-// is simplified (mapshaper CLI default).
 
 import { Err } from '../op-result';
 import type { SimplifyOptions } from '../types';
@@ -19,7 +15,6 @@ export const simplifyLayer = defineLayerOp<SimplifyOptions>({
   target: 'optional',
   label: (o) => `Simplify ${o.target ?? o.source}`,
   preGate: (o) => {
-    // Exactly one threshold mode.
     const thresholdsSet = [
       o.percentage !== undefined,
       o.interval !== undefined,
@@ -49,10 +44,6 @@ export const simplifyLayer = defineLayerOp<SimplifyOptions>({
       }
     }
 
-    // `weighting` only makes sense for weighted-Visvalingam. mapshaper
-    // silently ignores `weighting` when method is `dp` or `visvalingam`,
-    // which leaves the caller wondering why their tuning had no effect.
-    // Reject up-front. (Method `undefined` is fine — defaults to weighted.)
     if (o.weighting !== undefined && o.method !== undefined && o.method !== 'weighted') {
       return Err.validation(
         'weighting',

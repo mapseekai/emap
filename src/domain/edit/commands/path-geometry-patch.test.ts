@@ -49,9 +49,7 @@ function makeCommand(_arcs: any, source: any, layer: any, selection: Selection) 
   const publishSelection = vi.fn();
   const command = new PathGeometryPatchCommand({
     source,
-    shapePatches: [
-      { layer, featureId: 0, before: [[0]], after: [[0], [1]] }, // add ring arc 1
-    ],
+    shapePatches: [{ layer, featureId: 0, before: [[0]], after: [[0], [1]] }],
     originalArcCount: 1,
     appendedArcs: [{ xx: new Float64Array([5, 6]), yy: new Float64Array([5, 6]) }],
     selection,
@@ -103,7 +101,7 @@ describe('PathGeometryPatchCommand', () => {
       command.undo();
       command.do();
       expect(JSON.stringify(layer.shapes)).toBe(firstShapes);
-      expect(layer.shapes[0]![1]).toEqual([1]); // appended arc id stays 1
+      expect(layer.shapes[0]![1]).toEqual([1]);
     }
   });
 
@@ -113,7 +111,6 @@ describe('PathGeometryPatchCommand', () => {
     const layer = { name: 'l', geometry_type: 'polygon', shapes: [[[0]]] } as any;
     const selection = new Selection();
     const { command } = makeCommand(arcs, source, layer, selection);
-    // Simulate a bypassing append after planning.
     arcs.updateVertexData(new Int32Array([2, 3]), new Float64Array(5), new Float64Array(5));
     expect(() => command.do()).toThrow();
   });
@@ -136,7 +133,7 @@ describe('PathGeometryPatchCommand', () => {
       publishSelection: () => {},
       label: 'Add ring',
     });
-    after[1]![0] = 999; // caller mutates its array after construction
+    after[1]![0] = 999;
     command.do();
     expect(layer.shapes[0]).toEqual([[0], [1]]);
   });
@@ -228,7 +225,7 @@ describe('PathGeometryPatchCommand', () => {
     expect(source.fire).toHaveBeenCalledWith('data', { reason: 'edit' });
     expect(publishSelection).toHaveBeenCalledTimes(1);
     expect(publishSelection.mock.calls[0]![0]).toMatchObject({ added: [REF], removed: [] });
-    command.publish(); // second publish: diff already consumed
+    command.publish();
     expect(publishSelection).toHaveBeenCalledTimes(1);
   });
 });

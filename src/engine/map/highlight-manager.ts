@@ -5,12 +5,8 @@ import { getLayerId } from '../../domain/source/layer-utils';
 import type { HighlightStyle, FeatureRef, QueriedFeature } from './types';
 import type { FeatureShape } from '../../shared/types/mapshaper-types';
 import { hasLayerKey, type VisibleLayerLookup } from './structured-keys';
-import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
+import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 
-/**
- * Manages feature highlighting state and rendering.
- * Extracted from Emap to isolate highlight concerns.
- */
 export class HighlightManager {
   private _highlighted: globalThis.Map<string, globalThis.Map<string, Set<number>>> =
     new globalThis.Map<string, Map<string, Set<number>>>();

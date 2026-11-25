@@ -223,8 +223,6 @@ describe('SegmentConflictIndex', () => {
     });
 
     it('exempts a hole touching the shell at a single shared vertex', () => {
-      // Hole meets the shell corner (4,4); both hole rays stay inside the
-      // shell's interior sector → tangent, not a crossing.
       const hole: SegmentPair[] = [
         [
           [4, 4],
@@ -266,7 +264,6 @@ describe('SegmentConflictIndex', () => {
     });
 
     it('still flags a collinear edge shared by two rings', () => {
-      // Hole shares the sub-segment x∈[1,3] of the shell's bottom edge.
       const hole: SegmentPair[] = [
         [
           [1, 0],
@@ -289,9 +286,6 @@ describe('SegmentConflictIndex', () => {
     });
 
     it('still flags vertex contacts where the rings interleave', () => {
-      // ring1 rays at (4,4): 0° and 90°; ring2 rays: 45° (inside) and
-      // ~219° (outside) → the rings cross at the shared vertex. ring2's
-      // vertex (5,5) also touches ring1's hypotenuse — a benign tangent.
       const ring1: SegmentPair[] = [
         [
           [4, 4],
@@ -324,7 +318,6 @@ describe('SegmentConflictIndex', () => {
     });
 
     it('keeps same-ring self-touching strict', () => {
-      // Figure-8 shell: segments 0 and 2 share the vertex (2,2) without being adjacent.
       const pinched: SegmentPair[] = [
         [
           [0, 0],

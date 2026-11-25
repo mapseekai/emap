@@ -12,6 +12,9 @@ function fixture() {
     on: vi.fn((name: string, listener: (event: { mode: string }) => void) =>
       listeners.set(name, listener),
     ),
+    off: vi.fn((name: string, listener: (event: { mode: string }) => void) => {
+      if (listeners.get(name) === listener) listeners.delete(name);
+    }),
     getSelection: () => [],
     setEditMode: vi.fn(),
     unproject: (x: number, y: number): [number, number] => [x, y],

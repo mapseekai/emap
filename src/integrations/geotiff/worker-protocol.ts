@@ -1,5 +1,4 @@
 export const GEOTIFF_WORKER_PROTOCOL_VERSION = 13;
-/** Reader state and compressed pages stay reserved independently of decoded blocks. */
 export const GEOTIFF_READER_BYTES = 128 * 1024 ** 2;
 
 import type {

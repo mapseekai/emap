@@ -4,21 +4,16 @@ import { normalizePointShape } from '../../domain/source/layer-utils';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import type { CircleLayerSpecification } from '../map/layer';
 
-/** Parallel original feature/component IDs, in source drawing order. */
 export interface PointLodSelection {
   featureIds: Uint32Array;
   componentIds: Uint32Array;
 }
 
-/** Full CSS viewport, independent of the (possibly tiny) query rectangle. */
 export interface PointLodView {
   width: number;
   height: number;
-  /** Full-view original candidates, consulted only at a budget-limited scale. */
   getCandidates?: () => Uint32Array | null;
-  /** Conservative full-view bounds, never the pointer query rectangle. */
   bounds?: readonly number[];
-  /** Record the actual painted level and crop for CSS snapshot navigation. */
   painting?: boolean;
 }
 
@@ -56,13 +51,8 @@ interface Entry {
 
 const MIN_POINTS = 10_000;
 const MAX_LEVELS = 3;
-// Bound transient grid construction as well as retained indexes. 80 bytes per
-// representative is a budgeting unit, not a JS heap guarantee.
 const GRID_MEMORY_BUDGET = 64 * 1024 * 1024;
-const REPRESENTATIVE_BYTES = 80;
-// Keep point painting bounded independently of viewport resolution. A 4K viewport
-// otherwise admits >400k representatives, which shifts the bottleneck from the
-// LOD index to Canvas path construction and produces long frames.
+const ESTIMATED_REPRESENTATIVE_BYTES = 80;
 const MAX_PAINT_REPRESENTATIVES = 150_000;
 const DEFAULT_VIEW = { width: 1024, height: 768 };
 const EMPTY: PointLodSelection = { featureIds: new Uint32Array(), componentIds: new Uint32Array() };
@@ -111,7 +101,6 @@ function queryLevel(level: Level, bounds: readonly number[]): PointLodSelection 
   return selection;
 }
 
-/** Render-only, bounded scale cache. Never writes shapes, records or business masks. */
 export class PointLod {
   private entries = new Map<string, Entry>();
 
@@ -124,12 +113,10 @@ export class PointLod {
     for (const [id, entry] of this.entries) if (entry.source === source) this.entries.delete(id);
   }
 
-  /** Drop generated/default layers that disappeared when explicit layers were added. */
   retainLayers(ids: ReadonlySet<string>): void {
     for (const id of this.entries.keys()) if (!ids.has(id)) this.entries.delete(id);
   }
 
-  /** undefined means no valid painted frame yet; null means that frame used full detail. */
   queryPainted(
     spec: CircleLayerSpecification,
     layer: MapshaperLayer,
@@ -163,15 +150,13 @@ export class PointLod {
       return null;
     }
     const cellSize = spec.pointLod.cellSize ?? 8;
-    // The binary cell is between half and one requested CSS cell. Allow two
-    // viewports of cells, capped by a memory allowance; query bounds never enter it.
     const viewportCells = Math.ceil(
       (Math.max(1, view.width) * Math.max(1, view.height)) / (cellSize / 2) ** 2,
     );
     const budget = Math.min(
       viewportCells * 2,
       MAX_PAINT_REPRESENTATIVES,
-      Math.floor(GRID_MEMORY_BUDGET / REPRESENTATIVE_BYTES),
+      Math.floor(GRID_MEMORY_BUDGET / ESTIMATED_REPRESENTATIVE_BYTES),
     );
     const scale = Math.max(Math.abs(transform.mx), Math.abs(transform.my));
     const requested = Math.floor(Math.log2(cellSize / scale));
@@ -221,9 +206,6 @@ export class PointLod {
       if (entry.levels.size > MAX_LEVELS - (entry.local ? 1 : 0))
         entry.levels.delete(entry.levels.keys().next().value!);
     }
-    // A global memory limit must not freeze the screen-space detail. Refine the
-    // full visible set, not the (possibly tiny) picking rectangle. Local detail
-    // stays thinned until the requested cells actually separate original points.
     if (exponent > requested) {
       const candidates = view.getCandidates?.() ?? null;
       if (candidates || view.bounds) {
@@ -264,11 +246,7 @@ export class PointLod {
     )
       return cached.level;
 
-    // Chunk queries may return out-of-order or duplicate feature IDs (MultiPoint).
-    // Work on a copy so first-original-point selection and drawing order survive.
     const ordered = candidates?.slice().sort() ?? null;
-    // A declined broad-phase query needs a source scan. Keep a small overscan
-    // margin so adjacent pans can reuse it, rather than rescanning the whole layer.
     const coverage = bounds?.slice();
     if (coverage && !candidates) {
       const padX = Math.min(2 ** requested * 4, (coverage[2] - coverage[0]) / 16);
@@ -290,7 +268,6 @@ export class PointLod {
       });
     const level = typeof built === 'string' ? null : built;
     entry.local = { requested, candidates, bounds: coverage, level };
-    // Include the one local index in the same three-level retention limit.
     while (entry.levels.size >= MAX_LEVELS) entry.levels.delete(entry.levels.keys().next().value!);
     return level;
   }
@@ -343,8 +320,6 @@ export class PointLod {
     }
     if (!local && count > 0 && count < MIN_POINTS) return 'small';
     if (!local && count > 0 && featureIds.length >= count * 0.9) return 'sparse';
-    // Full detail is safe only when every valid candidate component survived.
-    // A small feature count alone says nothing about density or MultiPoint cost.
     if (candidates && sourceCount > 0 && featureIds.length === sourceCount) return 'sparse';
     const index = featureIds.length ? new Flatbush(featureIds.length) : null;
     for (let i = 0; i < xy.length; i += 2) index!.add(xy[i], xy[i + 1], xy[i], xy[i + 1]);

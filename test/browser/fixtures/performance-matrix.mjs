@@ -1,5 +1,3 @@
-// Browser probe for the formal map, shared by the three rendering backends.
-// Importing GeoJSON uses the existing streaming File worker; rendering uses Emap.
 import { importBenchmarkFile } from '../../../packages/examples/src/luma-benchmark/import-file.ts';
 
 const tick = () => new Promise(requestAnimationFrame);
@@ -174,7 +172,6 @@ window.installMatrixProbe = async () => {
   };
   probe.sample = async ({ frames, zoom, label, duration = 1200 }) => {
     const result = { label, zoom, fromZoom: Math.abs(map.getTransform().mx / probe.fit.mx) };
-    // Preserve errors in mapErrors, but let a subsequent view test recovery.
     probe.error = null;
     probe.phase = `${label}:navigation`;
     const start = performance.now();

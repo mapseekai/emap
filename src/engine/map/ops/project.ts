@@ -1,10 +1,3 @@
-// projectLayer — export one layer projected via mapshaper's `-proj` (Proj.4).
-// The destination `crs` accepts EPSG codes (`'EPSG:3857'`), aliases
-// (`'webmercator'`, `'robinson'`, `'wgs84'`), or full Proj.4 strings.
-// The operation runs on an isolated single-layer dataset copy and returns a
-// Blob for local saving. It never replaces a registered source dataset or
-// changes map CRS / viewport state; use `map.reproject()` for that.
-
 import { resolveLayerInList } from '../layer-registry';
 import { Err, okValue, type OpResult } from '../op-result';
 import type { ProjectLayerExport, ProjectOptions } from '../types';

@@ -101,7 +101,6 @@ function quoted(name: string): string {
   return '"' + name.replaceAll('"', '""') + '"';
 }
 
-/** Real SQLite GeoPackage fixture, written without either GeoJSON or the production decoder. */
 export async function fixtureGeoPackage(
   tables: FixtureTable[],
   addNonVectors = true,

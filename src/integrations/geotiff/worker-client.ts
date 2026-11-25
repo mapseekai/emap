@@ -10,7 +10,6 @@ import {
 import { RasterError } from '../../domain/raster/policy';
 import type { GeoTIFFWorkerCommand, GeoTIFFWorkerResponse } from './worker-protocol';
 
-/** Domain admission waits for tasklane's physical settlement, including cancellation. */
 export class RasterWorkerClient {
   private readonly active = new Set<TaskHandle<unknown>>();
   private direct?: TaskHandle<unknown>;
@@ -23,7 +22,6 @@ export class RasterWorkerClient {
     private fatal?: (error: unknown) => void,
     private started?: () => void,
   ) {}
-  /** Direct Session calls remain serialized; groups own their physical admission. */
   get busy(): boolean {
     return this.direct !== undefined;
   }
@@ -49,7 +47,7 @@ export class RasterWorkerClient {
       cacheCapacityBytes?: () => number;
     },
   ): Promise<GeoTIFFWorkerResponse> {
-    let handle: TaskHandle<unknown> | undefined;
+    let handle: TaskHandle<GeoTIFFWorkerResponse> | undefined;
     const release = () => {
       if (!this.closed) {
         options?.settled?.();
@@ -66,8 +64,6 @@ export class RasterWorkerClient {
       handle = (options?.group?.() ?? this.session).enqueue('raster', {
         ...(options?.keys ? { affinity: { keys: options.keys } } : {}),
         budget: {
-          // Reserve the hint's metadata too; its actual value is read only at
-          // admission, after any pressure/resize maintenance ahead of this job.
           inputBytes: packetByteLength(
             options?.cacheCapacityBytes
               ? { ...message, cacheCapacityBytes: Number.MAX_SAFE_INTEGER }
@@ -82,8 +78,6 @@ export class RasterWorkerClient {
         executionTimeoutMs: 60_000,
         priority: 'interactive',
         prepare: () => {
-          // Observe after synchronous prepare/postMessage, before browser replies.
-          // Queued work must not inflate the source's execution peak.
           queueMicrotask(() => {
             if (!this.closed) this.started?.();
           });
@@ -92,7 +86,7 @@ export class RasterWorkerClient {
             : message;
           return { payload, transfer };
         },
-      });
+      }) as TaskHandle<GeoTIFFWorkerResponse>;
       this.active.add(handle);
       if (!options?.group) this.direct = handle;
       void handle.settled.then(() => {
@@ -100,7 +94,7 @@ export class RasterWorkerClient {
         if (this.direct === handle) this.direct = undefined;
         release();
       });
-      return await taskValue<GeoTIFFWorkerResponse>(handle);
+      return await taskValue(handle);
     } catch (error) {
       let failure = this.disposalError ?? workerError(error);
       const fatalFailure =

@@ -56,7 +56,6 @@ describe('renderer controls cover the complete example manifest', () => {
               expect(renderer && ts.isPropertyAssignment(renderer)).toBe(true);
               if (renderer && ts.isPropertyAssignment(renderer)) {
                 const value = renderer.initializer.getText(ast);
-                // Native raster experiment uses Canvas2D for its interaction host, with its own selected numeric renderer.
                 expect(value).toBe(
                   file.endsWith('/luma-raster/main.ts') ? "'canvas2d'" : 'getExampleRenderer()',
                 );

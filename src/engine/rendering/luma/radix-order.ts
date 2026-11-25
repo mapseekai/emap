@@ -1,6 +1,3 @@
-/** Stable ascending unsigned-key order. Ties keep the original triangle order.
- * Four byte passes use bounded numeric scratch rather than O(n log n) callbacks.
- */
 export function radixOrder(keys: Uint32Array): Uint32Array {
   let order = Uint32Array.from(keys, (_, i) => i);
   if (keys.length < 2) return order;

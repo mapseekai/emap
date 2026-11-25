@@ -1,18 +1,3 @@
-// Structured result type returned by every `MapshaperOps` method.
-//
-// Replaces the prior `Promise<boolean>` contract where callers could only
-// learn whether an op failed, never why. Each error carries a discriminator
-// (`kind`) plus payload fields tailored to that kind so a UI can branch on
-// `result.error.kind` and surface a specific message:
-//
-//   "Layer 'parcels' not found" vs.
-//   "Field name contains an illegal '=' character" vs.
-//   "Expression evaluation is disabled by `expressionPolicy: 'disabled'`"
-//
-// `OpResult` keeps the shape stable between sync and async ops; everything
-// returns either `OK` (or `okValue(x)` for ops with a payload like
-// `checkGeometry`) or a structured error.
-
 /** Categories of failure surfaced by `MapshaperOps` methods. */
 export type OpError =
   | { kind: 'not-found'; what: 'source' | 'layer' | 'mask' | 'divider' | 'field'; id: string }
@@ -44,10 +29,6 @@ export const OK: OpResult<void> = Object.freeze({ ok: true, value: undefined });
 export function okValue<T>(value: T): OpResult<T> {
   return { ok: true, value };
 }
-
-// -- Error constructors. Tiny helpers so each `return Err.X(...)` site at the
-//    op call point reads as a sentence. The shape is verbose deliberately —
-//    callers that branch on `result.error.kind` get full type narrowing.
 
 export const Err = Object.freeze({
   notFound(what: 'source' | 'layer' | 'mask' | 'divider' | 'field', id: string): OpResult<never> {

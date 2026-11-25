@@ -136,6 +136,16 @@ async function expectDuckDbError(
 }
 
 describe('attributeFilter', () => {
+  it('accepts the canonical positional ID of an unnamed layer', async () => {
+    const dataset = await pointDataset();
+    delete dataset.layers[0]!.name;
+    const result = await attributeFilter(
+      dataset,
+      { inputLayer: 'layer-0', sql: 'SELECT * FROM input' },
+      new FakeRuntime(resultTable([1])),
+    );
+    expect(result.layers[0]?.shapes).toEqual([dataset.layers[0]?.shapes?.[1]]);
+  });
   it('runs a restricted SELECT and rebuilds geometry from source row ids', async () => {
     const dataset = await pointDataset();
     const runtime = new FakeRuntime(resultTable([2, 0], ['gamma', 'alpha']));

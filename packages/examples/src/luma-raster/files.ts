@@ -1,5 +1,3 @@
-/** Resolve selected local files by relative path, never by basename alone.
- * Sidecars stay File references; TFW/XML are not read when GeoTIFF has georeferencing. */
 export interface RasterFileSelection {
   readonly file: File;
   readonly overview?: File;

@@ -56,9 +56,6 @@ function sameKey(a: GeometryKey, b: GeometryKey): boolean {
     (a.selections ?? []).every((v, i) => sameIndices(v, b.selections?.[i]))
   );
 }
-/** Geometry is independent of paint. Keep the current selection for each ordered draw slot.
- * A new source/revision/selection replaces only that slot; invisible/deleted owners are released.
- */
 export class PainterGeometryCache {
   private entries = new Map<string, CachedGeometry>();
   private context: { id: string; sourceId: string; revision: number } | null = null;
@@ -88,10 +85,6 @@ export class PainterGeometryCache {
   get(key: GeometryKey, build: () => GeometryBuffer): CachedGeometry {
     return this.resolve(undefined, () => ({ key, build }));
   }
-  /** Memoize selection preparation before filtering/flattening arcs. A changed
-   * view can still reuse the mesh when the resulting ordered selection is equal.
-   * Both keys share the mesh's owner, revision, lifecycle and byte budget.
-   */
   getPrepared(key: GeometryKey, prepare: () => PreparedGeometry): CachedGeometry {
     return this.resolve(key, prepare);
   }
@@ -119,7 +112,6 @@ export class PainterGeometryCache {
     }
     const { key, build } = prepare();
     const fullKey = versioned(key);
-    // Snapshots detect in-place selector mutations, not only replacement objects.
     const preparedSnapshot = preparationKey && snapshotKey(preparationKey);
     const preparationBytes = selectionBytes(preparedSnapshot);
     if (previous && sameKey(previous.key, fullKey)) {
@@ -176,8 +168,6 @@ export class PainterGeometryCache {
   }
   private reserve(incoming: number): void {
     if (!this.retainFrame) return;
-    // Keep the displayed/replay frame alive. Refuse an over-budget replacement
-    // before GPU allocation instead of deleting visible meshes behind its commands.
     if (this.bytes + incoming > this.limit * 2)
       throw new RangeError('Immediate geometry exceeds the bounded visible working set.');
     this.reserveShared?.(incoming);

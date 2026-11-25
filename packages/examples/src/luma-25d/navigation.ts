@@ -1,6 +1,5 @@
 import type { PerspectiveTransform } from '../../../../src/domain/geo/perspective-transform';
 
-/** DOM adapter for the opt-in luma example; the domain camera owns all coordinate math. */
 export function installNavigation(
   stage: HTMLElement,
   getView: () => PerspectiveTransform,

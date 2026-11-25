@@ -1,7 +1,7 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
 import type { GeometryOptions } from '../geometry/types';
-import { boundary } from '../geometry/boundary';
+import { boundary } from '../geometry/unary-tools';
 import { type DuckDbRuntime } from '../runtime';
 /**
  * @example

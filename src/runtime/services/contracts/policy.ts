@@ -1,6 +1,5 @@
 import type { ExpressionEvaluationPolicy } from '../../../engine/map/types';
 
-/** Explicit service contract. Providers implement this boundary; consumers do not import implementations. */
 export interface PolicyContract {
   /** @internal */
   _expressionPolicy: ExpressionEvaluationPolicy;

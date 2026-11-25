@@ -386,9 +386,12 @@ describe('LayerControl accessibility and lifecycle', () => {
       [layer('roads')],
       [overlay('weather', 'Weather')],
     );
+    expect(addDocumentListener.mock.calls.some(([type]) => type === 'mousedown')).toBe(false);
+    trigger(root).click();
     const outsideListener = addDocumentListener.mock.calls.find(
       ([type]) => type === 'mousedown',
     )?.[1];
+    expect(outsideListener).toBeTypeOf('function');
     const renderedBefore = map.getRenderedLayers();
     const servicesBefore = manager.getServices();
     map.setLayerVisibility.mockClear();

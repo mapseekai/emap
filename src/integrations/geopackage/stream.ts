@@ -7,8 +7,6 @@ import {
 import type { GeoPackageDataset, GeoPackageLimits } from './types';
 import type { FeatureShape, MapshaperLayer } from '../../shared/types/mapshaper-types';
 
-/** Bound structured-clone/deserialization by rows; one acknowledged batch in flight.
- * A single unusually large feature is not split or truncated. */
 export const GEOPACKAGE_TRANSFER_ROWS = 4096;
 type LayerHeader = Pick<MapshaperLayer, 'name' | 'geometry_type' | 'fields'> & {
   rows: number;
@@ -24,7 +22,6 @@ export type GeoPackageStreamMessage =
     }
   | { type: 'result'; sequence: number; arcs?: GeoPackageTransfer['arcs'] };
 
-/** Pull validated native chunks; buffers in transfers can be moved without a copy. */
 export async function* geoPackageChunks(
   dataset: GeoPackageDataset,
 ): AsyncGenerator<{ message: GeoPackageStreamMessage; transfers: Transferable[] }> {
@@ -74,8 +71,6 @@ export async function* geoPackageChunks(
         transfers,
       };
     }
-    // The sender exclusively owns this dataset. Release completed layers instead
-    // of retaining both complete worker and UI copies until the last table arrives.
     layer.shapes = null;
     layer.data = undefined;
   }
@@ -89,7 +84,6 @@ export async function* geoPackageChunks(
   };
 }
 
-/** Staged native storage remains private until every table and arc buffer arrives. */
 export class GeoPackageStreamReceiver {
   private sequence = 0;
   private info?: GeoPackageDataset['info'];

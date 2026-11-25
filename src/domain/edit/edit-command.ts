@@ -20,6 +20,8 @@ export interface EditCommand {
   do(): void;
   /** Reverse the operation. Called by `EditHistory.undo()`. */
   undo(): void;
+  /** Notify observers after the command and its history entry have been applied. */
+  publish?(): void;
   /** Optional human-readable label, surfaced in `historychange` events. */
   readonly label?: string;
   /**

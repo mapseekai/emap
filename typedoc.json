@@ -50,7 +50,6 @@
     "RelationOperationId",
     "ParquetWasmWriterPropertiesBuilder",
     "ParsedCommand",
-    "ParsedCommandWire",
     "PathImporterHandle",
     "Point",
     "PointToShapeInfo",

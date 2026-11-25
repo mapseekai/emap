@@ -2,13 +2,11 @@ import { findArcIdForVertex } from '../../../domain/edit/commands/_shared';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 
-/** Coordinate-only edit. IDs retain their native mapshaper meaning across undo/redo. */
 export interface CoordinatePatch {
   revision: number;
   vertices: { id: number; x: number; y: number }[];
   points: { layer: number; feature: number; component: number; x: number; y: number }[];
 }
-/** Validate the complete patch before any mutation of the worker's render-only copy. */
 export function applyCoordinatePatch(
   dataset: MapshaperDataset,
   patch: CoordinatePatch,

@@ -10,7 +10,7 @@ export interface AttributeOperationDefinition extends AttributeOperation {
   rejectGeographicCrs: boolean;
 }
 
-export const ATTRIBUTE_OPERATIONS: Record<AttributeOperationId, AttributeOperationDefinition> = {
+export const ATTRIBUTE_OPERATIONS = {
   area: {
     id: 'area',
     duckDbFunction: 'ST_Area',
@@ -79,7 +79,7 @@ export const ATTRIBUTE_OPERATIONS: Record<AttributeOperationId, AttributeOperati
     defaultOutputColumn: 'duckdb_centroid_y',
     rejectGeographicCrs: false,
   },
-};
+} as const satisfies Record<AttributeOperationId, AttributeOperationDefinition>;
 
 export async function runAttribute(
   operationId: AttributeOperationId,

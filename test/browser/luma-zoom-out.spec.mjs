@@ -34,7 +34,6 @@ for (const gpu of ['webgl', 'webgpu']) for (const file of ['big.geojson','lucc.g
     await page.evaluate(()=>window.lumaBenchmark.runScreen(1));
     const reference=await page.evaluate(()=>window.lumaBenchmark.captureScreenPixels());
     expect(actual.hash).toBe(reference.hash);
-    // Supersede a zoom-out with a zoom-in while filtering is queued. Latest view wins.
     await page.mouse.wheel(0,400);await page.mouse.wheel(0,-200);
     await page.waitForTimeout(250);
     await page.waitForFunction(()=>{const a=window.lumaBenchmark;return !a.navigationStats.pending&&!a.navigationStats.active&&!a.screenFilterStats.pending;},null,{timeout:15000});

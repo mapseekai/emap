@@ -5,10 +5,6 @@ import {
 } from '../../../../src/domain/geo/perspective-transform';
 import { AffineTransform } from '../../../../src/domain/geo/transform';
 
-/** Canvas fast-nav's snapshot-relative transform, shared by the experimental GPU APIs.
- * A bounded bitmap is captured AFTER a full frame, never per pointermove. It remains
- * above the live surface until a replacement frame is captured, avoiding a settle flash.
- */
 export class FastNavPreview {
   readonly canvas: HTMLCanvasElement;
   enabled = true;
@@ -71,7 +67,6 @@ export class FastNavPreview {
   get canCapture(): boolean {
     return this.enabled && !this.disposed && !this.captureFailed && !this.capturePending;
   }
-  /** A worker result can arrive while a same-view image is being captured. */
   invalidateFrame(): void {
     this.contentRevision++;
     this.refresh = true;
@@ -99,7 +94,6 @@ export class FastNavPreview {
       cameraUniforms(a).every((v, i) => v === cameraUniforms(b)[i])
     );
   }
-  /** Returns true only when the caller must NOT submit a new scene frame. */
   preview(view: AffineTransform, key: string): boolean {
     if (this.disposed || !this.enabled || this.captureFailed) return false;
     if (key !== this.key) {
@@ -159,7 +153,6 @@ export class FastNavPreview {
     this.onChange();
     return true;
   }
-  /** Keep the previous frame while full-detail blocks for the latest view arrive. */
   hold(view: AffineTransform): boolean {
     if (!this.shown || !this.bitmap) return false;
     this.latest = view.clone();

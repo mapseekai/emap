@@ -11,10 +11,6 @@ export interface GeometryHandoffGroup {
   previous: number[];
 }
 
-/** Connect old meshes to their new LOD chunks by original IDs, never by a chunk
- * number from a different partition. Connected replacements commit together to
- * avoid holes and duplicate alpha; unrelated new coverage can still progress.
- * Only O(chunk count) temporary metadata is allocated, not another source index. */
 export async function planGeometryHandoff(
   jobs: readonly GeometryJob[],
   previous: readonly GeometryJob[],
