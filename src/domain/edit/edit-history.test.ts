@@ -118,9 +118,23 @@ describe('EditHistory', () => {
     expect(h.canUndo()).toBe(false);
   });
 
-  it('throws on invalid maxSize', () => {
-    expect(() => new EditHistory({ maxSize: 0 })).toThrow();
-    expect(() => new EditHistory({ maxSize: -1 })).toThrow();
+  it.each([
+    0,
+    -1,
+    1.5,
+    NaN,
+    Infinity,
+    Number.MAX_SAFE_INTEGER + 1,
+  ])('rejects invalid maxSize %s', (maxSize) => {
+    expect(() => new EditHistory({ maxSize })).toThrow(RangeError);
+  });
+
+  it('retains the latest entry when maxSize is one', () => {
+    const history = new EditHistory({ maxSize: 1 });
+    history.push(makeCmd('first'));
+    history.push(makeCmd('latest'));
+    expect(history.undo()?.label).toBe('latest');
+    expect(history.canUndo()).toBe(false);
   });
 
   it('clear empties both stacks', () => {

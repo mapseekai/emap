@@ -1,7 +1,12 @@
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { EPSG_CODES_WITHOUT_PROJ4, EPSG_PROJ4_TABLE } from './epsg-proj4-data';
 import { lookupEpsgTsv } from './epsg-table';
-import { proj4FromWkt1, resolveMapshaperCrsSignature } from '../../integrations/mapshaper/adapter';
+import {
+  proj4FromWkt1,
+  proj4FromWkt2,
+  resolveMapshaperCrsSignature,
+  wkt1FromProj4,
+} from '../../integrations/mapshaper/adapter';
 
 export const DEFAULT_CRS = 'EPSG:4326';
 
@@ -11,6 +16,9 @@ const EPSG_HTTP_RE = /^https?:\/\/[^/\s?#]+\/(?:[^/\s?#]+\/)*epsg\/(?:[^/\s?#]+\
 const OGC_CRS84_URN_RE = /^urn:ogc:def:crs:ogc(?::[^:]*)?:crs84$/i;
 const OGC_CRS84_HTTP_RE = /^https?:\/\/[^/\s?#]+\/(?:[^/\s?#]+\/)*ogc\/(?:[^/\s?#]+\/)?crs84\/?$/i;
 const WEB_MERCATOR_CODES = new Set(['3857', '900913', '102100']);
+const WKT1_CRS_RE = /^(?:GEOGCS|PROJCS|GEOCCS|LOCAL_CS|COMPD_CS|VERT_CS)\s*\[/i;
+const WKT2_CRS_RE =
+  /^(?:GEODCRS|GEOGCRS|GEOGRAPHICCRS|PROJCRS|PROJECTEDCRS|BOUNDCRS|COMPOUNDCRS|VERTCRS|ENGCRS)\s*\[/i;
 
 /**
  * Resolve a canonical CRS identifier (typically `EPSG:NNNN` or a passthrough
@@ -23,10 +31,12 @@ const WEB_MERCATOR_CODES = new Set(['3857', '900913', '102100']);
  *      then Web-Mercator / WGS84 datum heuristics.
  *   3. `info.crs` (mapshaper's parsed Proj4 descriptor) —
  *      `is_latlong` ⇒ EPSG:4326; spheroid `merc` + `a=6378137` ⇒ EPSG:3857.
- *   4. {@link DEFAULT_CRS}.
+ *   4. 'unknown' for an explicitly unknown CRS, otherwise {@link DEFAULT_CRS}.
  */
 export function resolveDatasetCRS(dataset: MapshaperDataset | undefined): string {
-  return resolveDatasetCRSMetadata(dataset) ?? DEFAULT_CRS;
+  return (
+    resolveDatasetCRSMetadata(dataset) ?? (dataset?.info?.crs_unknown ? 'unknown' : DEFAULT_CRS)
+  );
 }
 
 export function resolveDatasetCRSMetadata(
@@ -37,6 +47,7 @@ export function resolveDatasetCRSMetadata(
   if (!info) return undefined;
 
   if (info.crs_string) return normalizeCrsString(info.crs_string);
+  if (info.crs_unknown) return undefined;
 
   if (info.prj) {
     const fromPrj = inferFromPrj(info.prj);
@@ -127,14 +138,22 @@ export function normalizeProjectCrsMetadata(crs: string): string | undefined {
   return normalizeCrsString(trimmed);
 }
 
+/** Assign a CRS label, record an explicit unknown (null), or remove the label (undefined). */
 export function setDatasetCrsMetadata(
   dataset: MapshaperDataset | undefined,
-  crs: string | undefined,
+  crs: string | null | undefined,
 ): void {
   if (!dataset) return;
   dataset.info ??= {};
   delete dataset.info.prj;
   delete dataset.info.wkt1;
+  if (crs === null) {
+    delete dataset.info.crs;
+    delete dataset.info.crs_string;
+    dataset.info.crs_unknown = true;
+    return;
+  }
+  delete dataset.info.crs_unknown;
   if (crs) {
     dataset.info.crs_string = crs;
   } else {
@@ -185,9 +204,7 @@ function isGeographicEpsgCode(code: string): boolean {
 }
 
 function isWktCrsDefinition(wkt: string): boolean {
-  return /^(?:GEOGCS|PROJCS|GEOCCS|LOCAL_CS|COMPD_CS|VERT_CS|GEODCRS|GEOGCRS|GEOGRAPHICCRS|PROJCRS|PROJECTEDCRS|BOUNDCRS|COMPOUNDCRS|VERTCRS|ENGCRS)\s*\[/i.test(
-    wkt,
-  );
+  return WKT1_CRS_RE.test(wkt) || WKT2_CRS_RE.test(wkt);
 }
 
 function detectTopLevelWktGeographic(wkt: string): boolean | null {
@@ -309,6 +326,34 @@ export async function resolveProjectCrsDefinition(crs: string): Promise<Resolved
   };
 }
 
+function proj4FromPrj(wkt: string): string | null {
+  if (WKT2_CRS_RE.test(wkt)) return proj4FromWkt2(wkt);
+  if (WKT1_CRS_RE.test(wkt)) return proj4FromWkt1(wkt);
+  return null;
+}
+
+/** Resolve a Shapefile CRS and translate WKT2 to the WKT1 dialect Mapshaper imports. */
+export function resolveShapefilePrj(wkt: string): { prj: string; signature: string } {
+  const text = wkt.trim();
+  const definition = proj4FromPrj(text);
+  if (!definition) throw new Error('Cannot convert WKT to a supported CRS');
+  const signature = resolveMapshaperCrsSignature(definition);
+  if (!WKT2_CRS_RE.test(text)) return { prj: text, signature };
+
+  const prj = wkt1FromProj4(definition);
+  const nativeDefinition = proj4FromWkt1(prj);
+  if (!nativeDefinition || resolveMapshaperCrsSignature(nativeDefinition) !== signature) {
+    throw new Error('Cannot preserve the WKT2 CRS in a WKT1 sidecar');
+  }
+
+  const authority = canonicalWktAuthority(text);
+  const code = authority && parseEpsgCode(authority);
+  return {
+    prj: code ? `${prj.slice(0, -1)},AUTHORITY["EPSG","${code}"]]` : prj,
+    signature,
+  };
+}
+
 /**
  * Heuristic-extract a CRS identifier from a raw WKT `.prj` body.
  * Returns `null` when nothing matches; callers fall through to the next
@@ -318,7 +363,7 @@ export async function resolveProjectCrsDefinition(crs: string): Promise<Resolved
  *   - A top-level EPSG authority → `EPSG:<code>`.
  *   - Web-Mercator name fragments → `EPSG:3857`.
  *   - WGS_1984 datum + GEOGCS top-level → `EPSG:4326`.
- *   - Other supported WKT1 definitions → Proj.4.
+ *   - Other supported WKT definitions → Proj.4.
  */
 export function inferFromPrj(prj: string): string | null {
   const standaloneAuthority =
@@ -341,6 +386,5 @@ export function inferFromPrj(prj: string): string | null {
     return 'EPSG:4326';
   }
 
-  if (/^\s*(?:PROJCS|GEOGCS)\s*\[/i.test(prj)) return proj4FromWkt1(prj);
-  return null;
+  return proj4FromPrj(prj.trim());
 }

@@ -148,10 +148,11 @@ function georeference(image: GeoTIFFImage): {
   try {
     origin = image.getOrigin();
     resolution = image.getResolution();
-  } catch {
+  } catch (error) {
     throw new RasterError(
       'GEOREFERENCE_REQUIRED',
       'GeoTIFF needs a pixel transform and map coordinates.',
+      { cause: error },
     );
   }
   if (

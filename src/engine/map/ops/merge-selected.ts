@@ -3,7 +3,7 @@ import {
   type ParsedCommand,
 } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { MergeSelectedOptions } from '../types';
 import type { OpContext } from './_context';
 

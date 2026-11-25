@@ -2,7 +2,7 @@ import { trimMapshaperQuotes } from '../../../integrations/mapshaper/adapter';
 import type { ParsedCommand } from '../../../shared/types/mapshaper-commands';
 import { readDataTableRows } from '../../../shared/types/mapshaper-types';
 import { resolveLayerInList } from '../layer-registry';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { RenameFieldsOptions } from '../types';
 import type { OpContext } from './_context';
 

@@ -11,13 +11,17 @@ export interface PointerMoveEvent {
 
 type Cb = (e: PointerMoveEvent) => void;
 
+interface Entry {
+  cb: Cb;
+  once?: 'pending' | 'delivered';
+}
+
 export interface PointerEventMapHost {
   unproject(x: number, y: number): [number, number];
 }
 
 export class PointerEventDispatcher {
-  private _cbs: Cb[] = [];
-  private _onceWrap = new Map<Cb, Cb>();
+  private _entries: Entry[] = [];
   private _onChange?: () => void;
 
   constructor(private _host: PointerEventMapHost) {}
@@ -27,43 +31,44 @@ export class PointerEventDispatcher {
   }
 
   hasListeners(): boolean {
-    return this._cbs.length > 0;
+    return this._entries.length > 0;
   }
 
   on(type: string, cb: Cb): void {
     if (type !== 'mousemove') return;
-    this._cbs.push(cb);
+    this._entries.push({ cb });
     this._onChange?.();
   }
 
   once(type: string, cb: Cb): void {
     if (type !== 'mousemove') return;
-    const wrap: Cb = (e) => {
-      this.off(type, cb);
-      cb(e);
-    };
-    this._onceWrap.set(cb, wrap);
-    this._cbs.push(wrap);
+    this._entries.push({ cb, once: 'pending' });
     this._onChange?.();
   }
 
   off(type: string, cb: Cb): void {
     if (type !== 'mousemove') return;
-    const wrap = this._onceWrap.get(cb);
-    this._cbs = this._cbs.filter((c) => c !== cb && (wrap === undefined || c !== wrap));
-    this._onceWrap.delete(cb);
+    this._entries = this._entries.filter((entry) => entry.cb !== cb);
     this._onChange?.();
   }
 
   dispatch(ev: NormalizedPointerEvent): void {
     if (!this.hasListeners()) return;
     if (ev.kind !== 'move') return;
-    const entries = this._cbs;
+    const entries = this._entries;
     const e: PointerMoveEvent = {
       point: { x: ev.point.x, y: ev.point.y },
       mapCoord: this._host.unproject(ev.point.x, ev.point.y),
       originalEvent: ev.originalEvent,
     };
-    for (const cb of entries.slice()) cb(e);
+    for (const entry of entries.slice()) {
+      if (entry.once === 'delivered') continue;
+      if (entry.once === 'pending') {
+        entry.once = 'delivered';
+        this._entries = this._entries.filter((current) => current !== entry);
+        this._onChange?.();
+      }
+      entry.cb(e);
+    }
   }
 }

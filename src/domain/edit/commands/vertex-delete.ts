@@ -1,4 +1,4 @@
-import type { EditCommand } from '../edit-command';
+import type { EditCommand, EditCompensation } from '../edit-command';
 import {
   absArcId,
   isPathLayer,
@@ -309,7 +309,7 @@ class TopologyNodeDeleteCommand implements EditCommand {
     this._hadZ = data.zz !== null;
   }
 
-  do(): void {
+  do(onFailure?: EditCompensation): void {
     this._canUndo = false;
     const data = this._arcs.getVertexData?.();
     if (!data || data.xx.length !== this._originalPointCount) {
@@ -331,6 +331,7 @@ class TopologyNodeDeleteCommand implements EditCommand {
     const newNn = new Int32Array(this._originalNn);
     for (const vertex of this._deleted) newNn[vertex.arcId]--;
     this._canUndo = true;
+    onFailure?.(() => this.undo());
     updateVertexData(this._arcs, newNn, newXx, newYy, newZz);
     this._markChanged();
   }

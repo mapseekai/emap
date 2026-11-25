@@ -9,9 +9,16 @@ import { MapLibreServiceManagerImpl } from '../../../src/integrations/maplibre/m
 import type { MapLibreService } from '../../../src/integrations/maplibre/maplibre-service';
 import type { MapOptions } from '../../../src/engine/map/types';
 const mapLibreModuleLoaded = vi.hoisted(() => vi.fn());
+const mapLibreMapCreated = vi.hoisted(() => vi.fn());
 vi.mock('maplibre-gl', () => {
   mapLibreModuleLoaded();
-  return { Map: class {} };
+  return {
+    Map: class {
+      constructor() {
+        mapLibreMapCreated();
+      }
+    },
+  };
 });
 const canvasContext = {
   scale: () => {},
@@ -42,6 +49,7 @@ afterEach(async () => {
   for (const map of maps.splice(0)) await map.dispose();
   vi.restoreAllMocks();
   mapLibreModuleLoaded.mockClear();
+  mapLibreMapCreated.mockReset();
 });
 function createContainer(): HTMLElement {
   const container = document.createElement('div');
@@ -106,6 +114,25 @@ describe('Emap MapLibre service ownership', () => {
     });
     expect(initialize).toHaveBeenCalledTimes(1);
     expect(map.mapLibreServices.getServices()).toHaveLength(2);
+  });
+  it('keeps configured startup failures available in service state for late subscribers', async () => {
+    const setupError = new Error('native MapLibre constructor failed');
+    mapLibreMapCreated.mockImplementationOnce(() => {
+      throw setupError;
+    });
+    const map = await createMap({ mapLibre: { services: [basemap], defaultBasemap: 'base' } });
+    const manager = map.mapLibreServices;
+
+    await vi.waitFor(() => expect(manager.getServiceState('base')?.status).toBe('error'));
+    const errors = vi.fn();
+    manager.on('error', errors);
+    expect(manager.getServiceState('base')).toMatchObject({
+      active: false,
+      status: 'error',
+      error: { message: setupError.message },
+    });
+    expect(errors).not.toHaveBeenCalled();
+    expect(manager.getMapLibreMap()).toBeNull();
   });
   it('removes controls before destroying its manager exactly once', async () => {
     const order: string[] = [];

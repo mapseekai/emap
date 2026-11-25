@@ -29,7 +29,7 @@ import { type TransformFeatureOptions } from '../core/handlers/transform-feature
 import { type VertexEditOptions } from '../core/handlers/vertex-edit';
 import { type PointerMoveEvent } from '../core/pointer-event-dispatcher';
 import type { EditCommand } from '../../domain/edit/edit-command';
-import { Transaction } from '../../domain/edit/transaction';
+import type { Transaction } from '../../domain/edit/transaction';
 import { Bounds } from '../../domain/geo/bounds';
 import {
   type AnimationOptions,

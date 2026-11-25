@@ -1,5 +1,5 @@
 import { resolveLayerInList } from '../layer-registry';
-import { Err } from '../op-result';
+import { Err } from '../../../shared/op-result';
 import type { ClipEraseOptions } from '../types';
 import { defineLayerOp } from './_define';
 import { validateBbox } from './_targets';

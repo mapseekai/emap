@@ -59,7 +59,6 @@ async function bareMap() {
     _removed: false,
     _rafId: 0,
     _wheelSettleTimer: null,
-    _controls: [],
     _controlContainers: new Map(),
     _activeTransaction: null,
   };

@@ -1,5 +1,5 @@
 import type { EmapHostInternal } from '../emap-host';
-import type { OpResult } from '../op-result';
+import type { OpResult } from '../../../shared/op-result';
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import type { FeatureRef } from '../types';

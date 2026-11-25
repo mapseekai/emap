@@ -1,5 +1,6 @@
 import type { Table } from 'apache-arrow';
 import {
+  ARROW_EXTENSION_METADATA,
   ARROW_EXTENSION_NAME,
   encodingFromExtensionName,
   parseGeoMetadata,
@@ -14,6 +15,8 @@ export interface GeometryColumnInfo {
   encoding: GeoEncoding;
   /** emap crs_string ('EPSG:nnnn') or null when unknown/unset. */
   crsString: string | null;
+  /** The geometry metadata specified an unknown or unrecognized CRS. */
+  crsUnknown?: true;
 }
 
 const GEOMETRY_NAME_HINTS = ['geometry', 'geom', 'wkb_geometry', 'wkb'];
@@ -123,23 +126,25 @@ function describeField(
     );
   }
 
-  // CRS: geo metadata's PROJJSON, else geoarrow extension metadata's crs.
-  // Missing `crs` uses GeoParquet's default OGC:CRS84. For compatibility with
-  // existing files, explicit `crs:null` is also read as the default CRS.
-  let crsString: string | null = null;
-  if (geoColumn && 'crs' in geoColumn) {
-    crsString = projjsonToCrsString(geoColumn.crs);
-  } else if (geoColumn) {
-    crsString = 'EPSG:4326';
-  } else {
-    const extMeta = field.metadata.get('ARROW:extension:metadata');
-    if (extMeta) {
-      try {
-        const parsed = JSON.parse(extMeta);
-        if (parsed && 'crs' in parsed) crsString = projjsonToCrsString(parsed.crs);
-      } catch {}
-    }
-  }
+  const crs = geoColumn ? geoColumn.crs : readExtensionCrs(field.metadata);
+  const crsString = geoColumn || crs !== undefined ? projjsonToCrsString(crs) : null;
+  return {
+    fieldIndex: idx,
+    name: field.name,
+    encoding,
+    crsString,
+    ...(crs !== undefined && crsString === null ? { crsUnknown: true } : {}),
+  };
+}
 
-  return { fieldIndex: idx, name: field.name, encoding, crsString };
+function readExtensionCrs(metadata: ReadonlyMap<string, string>): unknown {
+  const raw = metadata.get(ARROW_EXTENSION_METADATA);
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && 'crs' in parsed) return parsed.crs;
+  } catch {
+    // Malformed optional extension metadata leaves the CRS unset.
+  }
+  return undefined;
 }

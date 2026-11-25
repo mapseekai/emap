@@ -6,8 +6,8 @@ import {
   IMPORT_BYTES,
   runtimeWorkerUrl,
 } from '../tasklane/runtime';
-import { decodeWorkerData, type WorkerDataPacket } from '../mapshaper/binary';
-import { GeoPackageStreamReceiver, type GeoPackageStreamMessage } from './stream';
+import { decodeWorkerData } from '../mapshaper/binary';
+import { GeoPackageStreamReceiver } from './stream';
 import {
   assertNotAborted,
   geoPackageLimits,
@@ -44,7 +44,7 @@ export async function importGeoPackageInWorker(
   const receiver = new GeoPackageStreamReceiver(limits);
   let progressError: unknown;
   try {
-    const session = owner.session;
+    const session = owner.ensureSession();
     const handle: TaskHandle<unknown> = session.enqueue('import', {
       // SQLite/WKB conversion and topology can exceed the runtime's two-minute
       // default for supported multi-million-feature files. Keep a finite bulk
@@ -104,7 +104,7 @@ export async function importGeoPackageInWorker(
     });
     for await (const value of chunks) {
       assertNotAborted(signal);
-      const message = await decodeWorkerData<GeoPackageStreamMessage>(value as WorkerDataPacket);
+      const message = await decodeWorkerData(value);
       assertNotAborted(signal);
       dataset = receiver.accept(message) ?? dataset;
     }

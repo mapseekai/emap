@@ -112,9 +112,9 @@ export interface CorePainter {
   renderNavigation?(view: AffineTransform, labels?: LabelFrame): boolean;
   /** @internal Navigation CPU/observed queue-pressure budget, not isolated GPU time.
    * Infinity means unavailable/stale: the scheduler must retain bounded recovery probes. */
-  readonly navigationFrameMs?: number;
-  /** @internal Recheck completion before submitting a recovery frame to a busy queue. */
-  readonly navigationPending?: boolean;
+  pollNavigationFrameMs?(): number;
+  /** @internal Recheck whether the current completion probe is still pending. */
+  hasNavigationPending?(): boolean;
   readonly frameComplete?: boolean;
   readonly frameRetained?: boolean;
   setInteracting?(value: boolean): void;

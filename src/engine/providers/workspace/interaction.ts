@@ -1,3 +1,4 @@
+import type { HandlerConstructor } from '../../../runtime/services/contracts/interaction';
 import type { Handler } from '../../core/handler';
 import { HandlerManager } from '../../core/handler-manager';
 import { trackEditorCanvas } from '../../core/edit-keyboard';
@@ -34,10 +35,15 @@ export class InteractionServiceImpl {
   get(name: string): Handler | undefined {
     return this._handlers.get(name);
   }
-  require<T extends Handler = Handler>(name: string): T {
+  require(name: string): Handler;
+  require<T extends Handler>(name: string, expected: HandlerConstructor<T>): T;
+  require(name: string, expected?: HandlerConstructor): Handler {
     const handler = this.get(name);
     if (!handler) throw new Error(`Interaction plugin is not loaded: ${name}`);
-    return handler as T;
+    if (expected && !(handler instanceof expected)) {
+      throw new Error(`Unexpected interaction handler for ${name}: expected ${expected.name}`);
+    }
+    return handler;
   }
   register(
     handler: Handler,

@@ -17,13 +17,6 @@ export const dragPanPlugin: Plugin.Object = {
         (point) => query._isHoveringSelectedAt(point),
       );
       if (ctx.options.interactive === false) handler.disable();
-      yield ctx.effect(() =>
-        ctx.interaction.register(handler, {
-          ...builtinInteractionOptions(handler.name),
-          roles: ['pan'],
-        }),
-      );
-      yield ctx.provide('dragPan', handler);
       const pan = (event: { dx: number; dy: number }) => {
         renderer.beginNavigation();
         view._viewport.pan(event.dx, event.dy);
@@ -35,14 +28,23 @@ export const dragPanPlugin: Plugin.Object = {
         renderer.beginNavigation();
       };
       const end = () => renderer.endNavigation();
-      handler.on('pan', pan);
-      handler.on('panstart', start);
-      handler.on('panend', end);
-      yield ctx.effect(() => () => {
-        handler.off('pan', pan);
-        handler.off('panstart', start);
-        handler.off('panend', end);
+      yield ctx.effect(() => {
+        handler.on('pan', pan);
+        handler.on('panstart', start);
+        handler.on('panend', end);
+        return () => {
+          handler.off('pan', pan);
+          handler.off('panstart', start);
+          handler.off('panend', end);
+        };
       });
+      yield ctx.effect(() =>
+        ctx.interaction.register(handler, {
+          ...builtinInteractionOptions(handler.name),
+          roles: ['pan'],
+        }),
+      );
+      yield ctx.provide('dragPan', handler);
     });
   },
 };

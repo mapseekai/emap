@@ -1,4 +1,5 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { ArcCollection } from '../../../shared/types/mapshaper-types';
@@ -11,7 +12,7 @@ import {
 } from './path-snap';
 import { SketchSession, type SketchSnapTarget } from './sketch-session';
 import type { EditMode } from '../../map/edit-state-store';
-import type { OpResult } from '../../map/op-result';
+import type { OpResult } from '../../../shared/op-result';
 
 export interface ReshapeFeatureOptions {
   snapThreshold?: number;
@@ -25,22 +26,21 @@ const DEFAULT_SNAP_THRESHOLD = 10;
  */
 export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
   readonly name: string = 'reshapeFeature';
-  protected readonly _editMode: EditMode = 'reshape';
+  protected readonly editMode: EditMode = 'reshape';
   private _enabled = false;
   private _opts: ReshapeFeatureOptions;
   private readonly _submission: SketchSubmission;
   private _unbindMode?: () => void;
   private _snapContext: PathSnapContext | null = null;
   private _session: SketchSession;
-  _manager?: { refreshCursor(): void };
 
   private readonly _onKeyDownBound = (event: KeyboardEvent) => this._session.handleKeyDown(event);
 
   constructor(
-    protected readonly _map: EditHandlerHost,
+    protected readonly map: EditHandlerHost,
     options: ReshapeFeatureOptions = {},
   ) {
-    this._submission = new SketchSubmission(_map);
+    this._submission = new SketchSubmission(map);
     this._opts = { ...options };
     this._session = this._createSession();
   }
@@ -50,13 +50,13 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     this._submission.reset();
     this._enabled = true;
     this._unbindMode = bindModalEdit(
-      this._map,
-      this._editMode,
+      this.map,
+      this.editMode,
       () => this._disable(false),
       this._onKeyDownBound,
     );
-    this._map.setEditMode(this._editMode);
-    this._manager?.refreshCursor();
+    this.map.setEditMode(this.editMode);
+    getHandlerManager(this)?.refreshCursor();
   }
 
   disable(): void {
@@ -70,9 +70,9 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     this._unbindMode?.();
     this._unbindMode = undefined;
     this._session.clear();
-    if (clearMode) this._map.setEditMode('none');
-    this._manager?.refreshCursor();
-    this._map.render();
+    if (clearMode) this.map.setEditMode('none');
+    getHandlerManager(this)?.refreshCursor();
+    this.map.render();
   }
 
   isEnabled(): boolean {
@@ -121,7 +121,7 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
 
   private _createSession(): SketchSession {
     return new SketchSession(
-      this._map,
+      this.map,
       {
         minVertices: 2,
         resolveSnap: (px, py) =>
@@ -132,7 +132,7 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
   }
 
   private _resolveSelectionContext(): PathSnapContext | null {
-    const selected = this._map.getSelection();
+    const selected = this.map.getSelection();
     if (!Array.isArray(selected) || selected.length === 0) return null;
 
     let sourceId: string | null = null;
@@ -153,9 +153,9 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
         layerId = ref.layer;
       } else if (ref.source !== sourceId || ref.layer !== layerId) return null;
     }
-    const layer = this._map.layers.resolve(sourceId!, layerId!);
+    const layer = this.map.layers.resolve(sourceId!, layerId!);
     if (!layer || !isPathLayer(layer) || !layer.shapes) return null;
-    const source = this._map.getSource(sourceId!);
+    const source = this.map.getSource(sourceId!);
     const arcs = source?.getArcs() as ArcCollection | undefined;
     const vertexData = arcs?.getVertexData?.();
     if (!source || !arcs || !vertexData) return null;
@@ -172,13 +172,13 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     return { arcs, vertexData, arcIds: [...arcIds] };
   }
 
-  protected _execute(vertices: [number, number][]): Promise<OpResult<unknown>> {
-    return this._map.ops.reshapeSelected({ line: vertices });
+  protected executeSketch(vertices: [number, number][]): Promise<OpResult<unknown>> {
+    return this.map.ops.reshapeSelected({ line: vertices });
   }
 
   private async _submit(vertices: [number, number][]): Promise<void> {
     if (this._submission.busy || vertices.length === 0) return;
-    await this._submission.submit(() => this._execute(vertices));
+    await this._submission.submit(() => this.executeSketch(vertices));
   }
 
   private _findSnapTarget(
@@ -187,6 +187,6 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     context: PathSnapContext,
   ): SketchSnapTarget | null {
     const threshold = this._opts.snapThreshold ?? DEFAULT_SNAP_THRESHOLD;
-    return findPathSnapTarget(this._map, px, py, threshold, context);
+    return findPathSnapTarget(this.map, px, py, threshold, context);
   }
 }

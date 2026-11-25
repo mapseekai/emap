@@ -1,5 +1,5 @@
 import { resolveLayerInList } from '../layer-registry';
-import { Err, okValue, type OpResult } from '../op-result';
+import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 
 export function resolveCommaTargets(

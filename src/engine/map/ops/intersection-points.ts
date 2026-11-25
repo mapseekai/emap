@@ -7,7 +7,7 @@
 // intersection.
 
 import { resolveLayerInList } from '../layer-registry';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { IntersectionPointsLayerOptions } from '../types';
 import type { OpContext } from './_context';

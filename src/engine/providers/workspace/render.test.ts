@@ -109,7 +109,7 @@ describe('navigation snapshots during a continuous gesture', () => {
     let redraws = 0;
     let replays = 0;
     render._painter = {
-      get navigationFrameMs() {
+      pollNavigationFrameMs() {
         return cost;
       },
       renderNavigation() {
@@ -289,13 +289,8 @@ describe('navigation snapshots during a continuous gesture', () => {
 
   it('keeps using the snapshot after an unfinished GPU queue completes during the gesture', () => {
     const f = fixture();
-    Object.defineProperty(f.render._painter, 'navigationPending', {
-      value: true,
-      configurable: true,
-    });
     for (let i = 0; i < 125; i++) f.step();
     expect(f.redraws).toBe(0);
-    Object.defineProperty(f.render._painter, 'navigationPending', { value: false });
     f.setCost(5);
     for (let i = 0; i < 40; i++) f.step();
     expect(f.replays).toBe(0);

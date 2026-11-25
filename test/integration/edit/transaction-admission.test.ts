@@ -181,3 +181,102 @@ it('keeps the geometry reversible and releases history even if preview cleanup f
     await map.dispose();
   }
 });
+
+it('restores completed children when undoing a committed transaction fails', async () => {
+  const map = await Emap.create({ preset: 'headless' });
+  try {
+    await addPoints(map, 's');
+    map.select([{ source: 's', layer: 'points', id: 0 }]);
+    const transaction = map.beginTransaction();
+    let blockUndo = true;
+    map.pushCommand({
+      do() {},
+      undo() {
+        if (blockUndo) throw new Error('undo blocked');
+      },
+    });
+    expect(map.editSession.translateSelected(3, 0).ok).toBe(true);
+    await transaction.commit('Move points');
+
+    expect(() => map.undo()).toThrow('undo blocked');
+    expect(map.layers.resolve('s', 'points')?.shapes).toEqual([[[4, 2]]]);
+    expect(map.canUndo()).toBe(true);
+    expect(map.canRedo()).toBe(false);
+    blockUndo = false;
+    expect(map.undo()).toBe(true);
+    expect(map.layers.resolve('s', 'points')?.shapes).toEqual([[[1, 2]]]);
+  } finally {
+    await map.dispose();
+  }
+});
+
+it('publishes the net selection change after rolling back multiple edits', async () => {
+  const map = await Emap.create({ preset: 'headless' });
+  try {
+    await addPoints(map, 's');
+    const ref = { source: 's', layer: 'points', id: 0 };
+    map.select([ref]);
+    const transaction = map.beginTransaction();
+    expect((await map.ops.renameLayer({ source: 's', target: 'points', name: 'renamed' })).ok).toBe(
+      true,
+    );
+    expect((await map.ops.renameLayer({ source: 's', target: 'renamed', name: 'final' })).ok).toBe(
+      true,
+    );
+    const changes: Array<{ added: unknown; removed: unknown; selected: unknown }> = [];
+    map.on('selectionchange', ({ added, removed }) => {
+      changes.push({ added, removed, selected: map.getSelection() });
+    });
+    transaction.rollback();
+
+    expect(changes).toEqual([{ added: [ref], removed: [], selected: [ref] }]);
+    expect(map.layers.resolve('s', 'points')?.shapes).toEqual([[[1, 2]]]);
+    expect(map.canUndo()).toBe(false);
+  } finally {
+    await map.dispose();
+  }
+});
+
+it.each([
+  false,
+  true,
+])('captures topology before a synchronous edit during snapshot export (compact=%s)', async (compact) => {
+  const map = await Emap.create({ preset: 'headless' });
+  const restored = await Emap.create({ preset: 'headless' });
+  try {
+    const geometry = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [10, 0],
+      ],
+    };
+    const source = await TopologySource.fromBytes(
+      's',
+      new TextEncoder().encode(
+        JSON.stringify({
+          type: 'FeatureCollection',
+          features: [0, 1].map((id) => ({ type: 'Feature', properties: { id }, geometry })),
+        }),
+      ),
+      { filename: 'lines.geojson' },
+    );
+    await map.addSource('s', source);
+
+    const shapes = structuredClone(source.getLayers()[0]?.shapes);
+    expect(source.getArcs()?.size()).toBe(1);
+    const saving = map.exportSnapshot({ compact });
+    expect(
+      map.editSession.splitSharedNode({ source: 's', layer: 'lines', id: 0 }, 0),
+    ).not.toBeNull();
+    expect(source.getArcs()?.size()).toBe(2);
+    expect(source.getLayers()[0]?.shapes).not.toEqual(shapes);
+
+    await restored.loadSnapshot(await saving);
+    const roundTrip = restored.getSource('s');
+    expect(roundTrip?.getArcs()?.size()).toBe(1);
+    expect(roundTrip?.getLayers()[0]?.shapes).toEqual(shapes);
+  } finally {
+    await Promise.all([map.dispose(), restored.dispose()]);
+  }
+});

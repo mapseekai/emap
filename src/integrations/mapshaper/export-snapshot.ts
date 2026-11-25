@@ -15,7 +15,10 @@ interface NativeExportTables {
   ShapefileTable: new (content: ArrayBuffer | Uint8Array) => ShapefileDataTable;
 }
 
-function copyExportArcs(arcs: ArcCollection, adapter: MapshaperAdapter): ArcCollection {
+export function copyArcsAtFullDetail(
+  arcs: ArcCollection,
+  adapter: MapshaperAdapter,
+): ArcCollection {
   // Mapshaper's copyDataset uses getFilteredCopy, which can drop vertices.
   const copy = arcs.getCopy?.();
   if (copy && copy !== arcs && (!copy.getRetainedInterval?.() || copy.setRetainedInterval)) {
@@ -36,7 +39,7 @@ function copyExportArcs(arcs: ArcCollection, adapter: MapshaperAdapter): ArcColl
   }
 
   if (arcs.getRetainedInterval?.()) {
-    throw new Error('Exporting simplified arcs requires access to their full vertex data');
+    throw new Error('Copying simplified arcs requires access to their full vertex data');
   }
   return adapter.createArcCollection(
     Array.from({ length: arcs.size() }, (_, id) => {
@@ -316,7 +319,7 @@ export function copyDatasetForExport(
   }
   const result = {
     ...copyExportValue(metadata, copies),
-    ...(arcs ? { arcs: copyExportArcs(arcs, adapter) } : {}),
+    ...(arcs ? { arcs: copyArcsAtFullDetail(arcs, adapter) } : {}),
     layers: layers.map(({ data, shapes, ...properties }) => {
       const layer = { ...copyExportValue(properties, copies), shapes: structuredClone(shapes) };
       if (!data) return layer;

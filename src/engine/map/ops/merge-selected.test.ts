@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import type { EmapHostInternal } from '../emap-host';
-import { OK } from '../op-result';
+import { OK } from '../../../shared/op-result';
 import type { FeatureRef } from '../types';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { OpContext, PrepareDatasetCommand } from './_context';

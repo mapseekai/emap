@@ -184,6 +184,8 @@ export function findStyleResourceOwner(
   return undefined;
 }
 
+const MAX_RUNTIME_URLS = 4_096;
+
 interface StyleResourceRequest {
   resourceOwners: StyleRequestResourceOwners;
 }
@@ -192,8 +194,10 @@ export function wrapStyleTransformRequest(
   transformRequest: maplibregl.MapOptions['transformRequest'],
   currentRequests: () => readonly StyleResourceRequest[],
 ): NonNullable<maplibregl.MapOptions['transformRequest']> {
+  if (!transformRequest) return () => undefined;
   return function (this: unknown, url, resourceType) {
-    const result = transformRequest?.call(this, url, resourceType);
+    const result = transformRequest.call(this, url, resourceType);
+    if (!result) return result;
     const targets: Array<{ request: StyleResourceRequest; owner: string }> = [];
     for (const request of currentRequests()) {
       const owner = findUrlOwner(request.resourceOwners, url);
@@ -201,13 +205,25 @@ export function wrapStyleTransformRequest(
     }
 
     const record = (value: unknown): void => {
-      const transformedUrl =
-        value && typeof value === 'object' && 'url' in value && typeof value.url === 'string'
-          ? value.url
-          : url;
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        !('url' in value) ||
+        typeof value.url !== 'string'
+      ) {
+        return;
+      }
+      const transformedUrl = normalizeResourceUrl(value.url);
+      if (transformedUrl === normalizeResourceUrl(url)) return;
+      const activeRequests = currentRequests();
       for (const { request, owner } of targets) {
-        if (currentRequests().includes(request)) {
-          request.resourceOwners.runtimeUrls.set(normalizeResourceUrl(transformedUrl), owner);
+        if (!activeRequests.includes(request)) continue;
+        const { runtimeUrls } = request.resourceOwners;
+        runtimeUrls.delete(transformedUrl);
+        runtimeUrls.set(transformedUrl, owner);
+        if (runtimeUrls.size > MAX_RUNTIME_URLS) {
+          const oldest = runtimeUrls.keys().next();
+          if (!oldest.done) runtimeUrls.delete(oldest.value);
         }
       }
     };

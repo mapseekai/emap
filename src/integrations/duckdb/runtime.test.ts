@@ -1,5 +1,5 @@
 import { DuckDbRuntimeScope } from './runtime-scope';
-import type { AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
+import type { DuckDbPendingQueryConnection } from './pending-query';
 import { tableFromArrays, tableFromIPC, type Table } from 'apache-arrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +14,9 @@ class FakeDuckDbConnection {
     [];
   readonly queries: string[] = [];
   closed = false;
+  useUnsafe: DuckDbPendingQueryConnection['useUnsafe'] = () => {
+    throw new Error('No pending query implementation');
+  };
 
   constructor(
     private readonly resultTable: Table,
@@ -94,9 +97,11 @@ function fakeDuckDbModule(mainWorker = 'selected.worker.js'): DuckDbWasmModule {
       mainWorker,
       pthreadWorker: 'selected.pthread.worker.js',
     })),
-    ConsoleLogger: class FakeConsoleLogger {},
+    ConsoleLogger: class FakeConsoleLogger {
+      readonly log = vi.fn();
+    },
     AsyncDuckDB: FakeAsyncDuckDB,
-  } as unknown as DuckDbWasmModule;
+  };
 }
 
 async function makeRuntime(duckdb = fakeDuckDbModule()): Promise<DuckDbRuntime> {
@@ -165,7 +170,7 @@ function fakeDuckDbModuleWithoutDropFile(mainModule: string): DuckDbWasmModule {
   return {
     ...fakeDuckDbModuleWithMainModule(mainModule),
     AsyncDuckDB: FakeAsyncDuckDBWithoutDropFile,
-  } as unknown as DuckDbWasmModule;
+  };
 }
 
 function fakeWorker(): Worker {
@@ -270,6 +275,8 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
     let releaseStream!: (value: Uint8Array) => void;
     const bindings = {
       startPendingQuery: vi.fn(async () => null),
+      pollPendingQuery: vi.fn(async () => null),
+      fetchQueryResults: vi.fn(async () => null),
       cancelPendingQuery: vi
         .fn(async () => true)
         .mockImplementationOnce(
@@ -285,8 +292,7 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
           }),
       ),
     };
-    (raw as unknown as Pick<AsyncDuckDBConnection, 'useUnsafe'>).useUnsafe = (callback) =>
-      callback(bindings as never, 7);
+    raw.useUnsafe = (callback) => callback(bindings, 7);
     const controller = new AbortController();
     bindings.startPendingQuery.mockImplementation(async () => {
       controller.abort();
@@ -405,12 +411,13 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
     const worker = fakeWorker();
     const duckdb = {
       ...fakeDuckDbModule(),
-      AsyncDuckDB: class FailingAsyncDuckDB {
-        constructor() {
+      AsyncDuckDB: class FailingAsyncDuckDB extends FakeAsyncDuckDB {
+        constructor(logger: unknown, worker: Worker) {
+          super(logger, worker);
           throw new Error('constructor failed');
         }
       },
-    } as unknown as DuckDbWasmModule;
+    } satisfies DuckDbWasmModule;
 
     await expect(
       createDuckDbRuntimeFromJsDelivr({
@@ -424,7 +431,7 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
     expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
-  it('terminates the worker if runtime close cannot terminate DuckDB cleanly', async () => {
+  it.each([false, true])('shares runtime termination when it fails: %s', async (fails) => {
     const worker = fakeWorker();
     const runtime = await createDuckDbRuntimeFromJsDelivr({
       duckdb: fakeDuckDbModule(),
@@ -432,11 +439,33 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       createObjectURL: vi.fn(() => 'blob:duckdb-worker'),
       revokeObjectURL: vi.fn(),
     });
-    FakeAsyncDuckDB.instances[0]!.terminateError = new Error('terminate failed');
+    const db = FakeAsyncDuckDB.instances[0]!;
+    const termination = Promise.withResolvers<void>();
+    const error = new Error('terminate failed');
+    const terminate = vi.spyOn(db, 'terminate').mockReturnValue(termination.promise);
+    const first = closeDuckDbRuntime(runtime);
+    const second = closeDuckDbRuntime(runtime);
+    const completion = Promise.allSettled([first, second]);
+    let secondSettled = false;
+    const onSettled = () => {
+      secondSettled = true;
+    };
+    void second.then(onSettled, onSettled);
 
-    await expect(runtime.close?.()).rejects.toThrow('terminate failed');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const settledBeforeTermination = secondSettled;
+    if (fails) termination.reject(error);
+    else termination.resolve();
+    const outcomes = await completion;
 
-    expect(worker.terminate).toHaveBeenCalledTimes(1);
+    expect(settledBeforeTermination).toBe(false);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    expect(worker.terminate).toHaveBeenCalledTimes(fails ? 1 : 0);
+    const expected = fails
+      ? { status: 'rejected', reason: error }
+      : { status: 'fulfilled', value: undefined };
+    expect(outcomes).toEqual([expected, expected]);
+    if (fails) await expect(closeDuckDbRuntime(runtime)).rejects.toBe(error);
   });
 
   it('closes runtime instances idempotently', async () => {

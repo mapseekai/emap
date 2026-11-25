@@ -1,4 +1,4 @@
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { MergeLayersOptions } from '../types';
 import type { OpContext } from './_context';
 import { resolveCommaTargets } from './_targets';

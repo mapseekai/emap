@@ -1,24 +1,12 @@
-import type { FeatureRef } from './types';
+import type {
+  FeatureRef,
+  SelectionDiff,
+  SelectionSnapshot,
+} from '../../domain/edit/selection-types';
 import type { SelectMode } from '../core/handlers/select-mode';
 
+export type { SelectionDiff, SelectionSnapshot } from '../../domain/edit/selection-types';
 export type { SelectMode } from '../core/handlers/select-mode';
-
-/** Diff produced by every selection mutation. */
-export interface SelectionDiff {
-  /** Refs newly present after the mutation */
-  added: FeatureRef[];
-  /** Refs newly absent after the mutation */
-  removed: FeatureRef[];
-  /** True when at least one of `added` / `removed` is non-empty */
-  changed: boolean;
-}
-
-/**
- * Opaque snapshot returned by {@link Selection.snapshot} and consumed by
- * {@link Selection.restore}. Implementation detail — do not depend on
- * the concrete shape.
- */
-export type SelectionSnapshot = ReadonlySet<string>;
 
 /**
  * Persistent multi-source / multi-layer feature selection.
@@ -94,7 +82,7 @@ export class Selection {
       this._byKey.clear();
       this._size = 0;
       for (const ref of dedup) this._addOne(ref);
-      return diffSnapshots(before, this._refSetSnapshot());
+      return this.diffFrom(before);
     }
 
     const added: FeatureRef[] = [];
@@ -148,6 +136,11 @@ export class Selection {
     this._byKey.clear();
     this._size = 0;
     for (const ref of refs) this._addOne(ref);
+    return this.diffFrom(before);
+  }
+
+  /** @internal Compare visible selection after a batch of silent changes. */
+  diffFrom(before: SelectionSnapshot): SelectionDiff {
     return diffSnapshots(before, this._refSetSnapshot());
   }
 
@@ -214,7 +207,7 @@ function assertFeatureId(id: number): void {
     throw new RangeError('Selection feature id must be a nonnegative safe integer');
 }
 
-function diffSnapshots(before: ReadonlySet<string>, after: ReadonlySet<string>): SelectionDiff {
+function diffSnapshots(before: SelectionSnapshot, after: SelectionSnapshot): SelectionDiff {
   const added: FeatureRef[] = [];
   const removed: FeatureRef[] = [];
   for (const k of after) if (!before.has(k)) added.push(parseRefKey(k));

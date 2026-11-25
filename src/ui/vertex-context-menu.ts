@@ -32,11 +32,13 @@ export function presentVertexContextMenu(
 ): () => void {
   const { ownerDocument } = themeHost;
   openMenus.get(ownerDocument)?.();
+  const previousFocus = ownerDocument.activeElement;
 
   const menu = ownerDocument.createElement('div');
   menu.id = 'emap-ctx-menu';
   menu.className = 'emap-ctx-menu';
   menu.setAttribute('role', 'menu');
+  menu.tabIndex = -1;
   menu.style.left = `${clientX}px`;
   menu.style.top = `${clientY}px`;
 
@@ -53,9 +55,19 @@ export function presentVertexContextMenu(
   const close = () => {
     if (closed) return;
     closed = true;
+    const hadFocus = menu.contains(ownerDocument.activeElement);
     ownerDocument.removeEventListener('click', outsideClick, true);
     menu.remove();
     if (openMenus.get(ownerDocument) === close) openMenus.delete(ownerDocument);
+    const HtmlElement = ownerDocument.defaultView?.HTMLElement;
+    if (
+      hadFocus &&
+      HtmlElement &&
+      previousFocus instanceof HtmlElement &&
+      previousFocus.isConnected
+    ) {
+      previousFocus.focus({ preventScroll: true });
+    }
   };
 
   const appendItem = (label: string, action?: () => void) => {
@@ -86,8 +98,16 @@ export function presentVertexContextMenu(
   appendItem(deleteNode ? '删除节点' : '共享节点无法删除', deleteNode);
   if (splitNode) appendItem('分离共享节点', splitNode);
 
+  menu.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  });
   ownerDocument.body.appendChild(menu);
   ownerDocument.addEventListener('click', outsideClick, true);
   openMenus.set(ownerDocument, close);
+  const firstItem = menu.querySelector<HTMLElement>('[role="menuitem"][tabindex="0"]') ?? menu;
+  firstItem.focus({ preventScroll: true });
   return close;
 }

@@ -1,5 +1,6 @@
 import { bindModalEdit } from './modal-edit';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import {
   formatMeasurement,
   interpolateGreatCircle,
@@ -54,7 +55,6 @@ export class MeasureHandler implements Handler<MeasureOptions> {
   private _contextRequest = 0;
   private _lengthMeters: number | null = null;
   private _areaSquareMeters: number | null = null;
-  _manager?: { refreshCursor(): void };
 
   private _onMapMoveBound = () => this._onMapMove();
   private _onCrsChangeBound = () => this._onCrsChange();
@@ -90,7 +90,7 @@ export class MeasureHandler implements Handler<MeasureOptions> {
     this._map.setEditMode('measure');
     if (!this._enabled) return;
     this._requestContext();
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._refreshOverlay();
   }
 
@@ -105,7 +105,7 @@ export class MeasureHandler implements Handler<MeasureOptions> {
     this._map.off('crschange', this._onCrsChangeBound);
     this._map.setEditMode('none');
     this._map.clearEditMeasurementState();
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 
@@ -178,7 +178,7 @@ export class MeasureHandler implements Handler<MeasureOptions> {
     this._map.off('move', this._onMapMoveBound);
     this._map.off('crschange', this._onCrsChangeBound);
     this._map.clearEditMeasurementState();
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 

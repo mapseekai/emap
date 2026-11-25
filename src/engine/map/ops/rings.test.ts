@@ -6,7 +6,7 @@ import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adap
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import { EditHistory } from '../../../domain/edit/edit-history';
 import type { EmapHostInternal } from '../emap-host';
-import { Err, okValue } from '../op-result';
+import { Err, okValue } from '../../../shared/op-result';
 import type { FeatureRef } from '../types';
 import type {
   MapshaperDataset,
@@ -126,7 +126,7 @@ async function createFixture(
   };
 }
 
-function expectRingValidation(result: import('../op-result').OpResult<void>) {
+function expectRingValidation(result: import('../../../shared/op-result').OpResult<void>) {
   expect(result).toMatchObject({ ok: false, error: { kind: 'validation', field: 'ring' } });
 }
 

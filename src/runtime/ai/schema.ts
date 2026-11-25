@@ -14,16 +14,27 @@ function assertJson(
     throw new TypeError('Capability arguments must contain finite JSON values');
   if (seen.has(value)) throw new TypeError('Capability arguments must not contain cycles');
   const prototype: unknown = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null)
+  const array = Array.isArray(value);
+  if (!array && prototype !== Object.prototype && prototype !== null)
     throw new TypeError('Capability arguments must be plain objects');
   seen.add(value);
-  for (const key of Reflect.ownKeys(value)) {
-    if (Array.isArray(value) && key === 'length') continue;
+  const keys = Reflect.ownKeys(value);
+  if (array && keys.length !== value.length + 1)
+    throw new TypeError('Capability arguments must contain dense JSON arrays');
+  for (const key of keys) {
     if (typeof key !== 'string')
       throw new TypeError('Capability arguments cannot contain symbol keys');
-    const property = Object.getOwnPropertyDescriptor(value, key)!;
-    if (!('value' in property))
+    if (array) {
+      if (key === 'length') continue;
+      const index = Number(key);
+      if (!Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key)
+        throw new TypeError('Capability arguments must contain dense JSON arrays');
+    }
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    if (!property || !('value' in property))
       throw new TypeError('Capability arguments cannot contain accessors');
+    if (!property.enumerable)
+      throw new TypeError('Capability arguments must contain enumerable JSON properties');
     assertJson(property.value, depth + 1, seen, budget);
   }
   seen.delete(value);
@@ -97,6 +108,16 @@ function check(schema: InputSchema, value: unknown, path: string, depth = 0): vo
 export function validateCapabilityInput(schema: InputSchema, value: unknown): void {
   assertJson(value, 0, new Set(), { nodes: 0 });
   check(schema, value, '$');
+}
+
+export function snapshotCapabilityInput(
+  schema: InputSchema,
+  value: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  assertJson(value, 0, new Set(), { nodes: 0 });
+  const snapshot = structuredClone(value);
+  check(schema, snapshot, '$');
+  return freezeJson(snapshot);
 }
 
 export function freezeJson<T>(value: T): T {

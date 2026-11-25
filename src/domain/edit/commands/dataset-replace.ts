@@ -1,4 +1,4 @@
-import type { EditCommand } from '../edit-command';
+import { attemptEdit, type EditCommand } from '../edit-command';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
 
@@ -27,11 +27,19 @@ export class DatasetSwapCommand implements EditCommand {
   }
 
   do(): void {
-    asMutableTopologySource(this.opts.source).setDataset(this.opts.after, false);
+    this.swap(this.opts.after, this.opts.before);
   }
 
   undo(): void {
-    asMutableTopologySource(this.opts.source).setDataset(this.opts.before, false);
+    this.swap(this.opts.before, this.opts.after);
+  }
+
+  private swap(next: MapshaperDataset, previous: MapshaperDataset): void {
+    const source = asMutableTopologySource(this.opts.source);
+    attemptEdit((onFailure) => {
+      onFailure(() => source.setDataset(previous, false));
+      source.setDataset(next, false);
+    });
   }
 
   publish(): void {

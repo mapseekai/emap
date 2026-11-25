@@ -20,7 +20,10 @@ export class EventDispatcher {
    * synchronously inside the handler is safe.
    */
   once<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this {
+    let delivered = false;
     const wrapper = ((event: { type: string } & T) => {
+      if (delivered) return;
+      delivered = true;
       this.off(type, wrapper);
       listener(event);
     }) as EventListener<T>;

@@ -161,7 +161,10 @@ it('a full primary-only raster pool fails without queuing behind unrelated idle 
   await flushTasks();
   expect(r.stats.queued).toBe(0);
   expect(r.diagnostics().pools.find((pool) => pool.name === 'geotiff')?.waitingSessions).toBe(0);
-  expect(await pending).toMatchObject({ code: 'RASTER_WORKER_CAPACITY' });
+  expect(await pending).toMatchObject({
+    code: 'RASTER_WORKER_CAPACITY',
+    cause: { code: 'CAPACITY_UNAVAILABLE' },
+  });
   await scope.dispose();
 });
 it('rebuilds an optional reader after native reclamation and returns resident credits on close', async () => {

@@ -1,8 +1,24 @@
 import { RecordBatchReader, Table } from 'apache-arrow';
-import type { AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
+interface DuckDbPendingQueryBindings {
+  startPendingQuery(
+    id: number,
+    sql: string,
+    allowStreamResult: boolean,
+  ): Promise<Uint8Array | null>;
+  pollPendingQuery(id: number): Promise<Uint8Array | null>;
+  fetchQueryResults(id: number): Promise<Uint8Array | null>;
+  cancelPendingQuery(id: number): Promise<boolean>;
+  runQuery(id: number, sql: string): Promise<unknown>;
+}
+
+export interface DuckDbPendingQueryConnection {
+  useUnsafe(
+    callback: (bindings: DuckDbPendingQueryBindings, id: number) => Promise<Table>,
+  ): Promise<Table>;
+}
 
 export async function runPendingQuery(
-  connection: Pick<AsyncDuckDBConnection, 'useUnsafe'>,
+  connection: DuckDbPendingQueryConnection,
   sql: string,
   signal: AbortSignal,
 ): Promise<Table> {

@@ -9,6 +9,23 @@ export const CONTACT_EPSILON = EPSILON;
 
 export type Coordinate = readonly [number, number];
 
+export function isFiniteCoordinate(value: unknown): value is [number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    Number.isFinite(value[0]) &&
+    Number.isFinite(value[1])
+  );
+}
+
+export function isFiniteCoordinateList(value: unknown): value is [number, number][] {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!isFiniteCoordinate(value[index])) return false;
+  }
+  return true;
+}
+
 export function coordinateBounds(coordinates: readonly Coordinate[]): Bounds {
   const bounds = new Bounds();
   for (const [x, y] of coordinates) bounds.mergePoint(x, y);

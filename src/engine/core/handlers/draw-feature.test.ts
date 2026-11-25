@@ -713,7 +713,10 @@ describe('DrawFeatureHandler', () => {
         { name: 'lines', geometry_type: 'polyline', shapes: [] },
         { name: 'polys', geometry_type: 'polygon', shapes: [] },
       ];
-      const result = callPrivate(handler, '_resolveTargetLayer', layers);
+      const result = callPrivate(handler, '_resolveTargetLayer', layers, {
+        source: 'src1',
+        type: 'polygon',
+      });
       expect(result).toBe(layers[1]);
     });
 
@@ -721,7 +724,10 @@ describe('DrawFeatureHandler', () => {
       const map = createMockMap();
       const handler = new DrawFeatureHandler(map as any, { source: 'src1', type: 'point' });
       const layers = [{ name: 'polys', geometry_type: 'polygon', shapes: [] }];
-      const result = callPrivate(handler, '_resolveTargetLayer', layers);
+      const result = callPrivate(handler, '_resolveTargetLayer', layers, {
+        source: 'src1',
+        type: 'point',
+      });
       expect(result).toBe(layers[0]);
     });
   });

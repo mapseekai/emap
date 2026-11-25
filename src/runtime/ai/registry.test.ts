@@ -69,6 +69,9 @@ describe('capability registry', () => {
       registry.execute('test.read', Object.defineProperty({}, 'value', { get: getter })),
     ).rejects.toThrow('accessors');
     expect(getter).not.toHaveBeenCalled();
+    await expect(
+      registry.execute('test.read', Object.defineProperty({}, 'value', { value: 1 })),
+    ).rejects.toThrow('enumerable');
     expect(await registry.execute('test.read', { value: 4 })).toBe(4);
     registry.dispose();
   });
@@ -108,6 +111,25 @@ describe('capability registry', () => {
     expect(registry.history()[0].status).toBe('cancelled');
     registry.dispose();
   });
+  it('revokes results for a committed write when its definition is unloaded', async () => {
+    const registry = new CapabilityRegistry();
+    const unregister = registry.register(
+      definition({
+        effects: ['document'],
+        execute(input, context) {
+          context.markCommitted();
+          unregister();
+          return input.value;
+        },
+      }),
+    );
+    await expect(registry.execute('test.read', { value: 1 })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(registry.history()[0].status).toBe('cancelled');
+    registry.dispose();
+  });
+
   it('checks lifecycle again after asynchronous authorization', async () => {
     let allow!: (allowed: boolean) => void;
     const registry = new CapabilityRegistry(
@@ -125,6 +147,51 @@ describe('capability registry', () => {
     expect(run).not.toHaveBeenCalled();
     registry.dispose();
   });
+  it('settles a cancelled queued write immediately and keeps later writes in order', async () => {
+    const registry = new CapabilityRegistry();
+    const calls: unknown[] = [];
+    let finishFirst!: () => void;
+    const firstRun = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    registry.register(
+      definition({
+        effects: ['view'],
+        async execute(input) {
+          calls.push(input.value);
+          if (input.value === 1) await firstRun;
+          return input.value;
+        },
+      }),
+    );
+    const controller = new AbortController();
+    const first = registry.execute('test.read', { value: 1 });
+    const second = registry.execute('test.read', { value: 2 }, { signal: controller.signal });
+    const cancelled = second.catch((error: unknown) => error);
+    const third = registry.execute('test.read', { value: 3 });
+    try {
+      await Promise.resolve();
+      controller.abort();
+      const result = await Promise.race([
+        cancelled,
+        new Promise((resolve) => setImmediate(() => resolve('still queued'))),
+      ]);
+      expect(result).toMatchObject({ name: 'AbortError' });
+      expect(registry.history().map((run) => run.status)).toEqual([
+        'running',
+        'cancelled',
+        'running',
+      ]);
+      expect(calls).toEqual([1]);
+    } finally {
+      finishFirst();
+      await expect(first).resolves.toBe(1);
+      await expect(third).resolves.toBe(3);
+      expect(calls).toEqual([1, 3]);
+      registry.dispose();
+    }
+  });
+
   it('bounds run history and never records arguments', async () => {
     const registry = new CapabilityRegistry();
     registry.register(definition());

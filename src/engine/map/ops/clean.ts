@@ -1,4 +1,4 @@
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { CleanOptions } from '../types';
 import { defineLayerOp } from './_define';
 import type { OpContext } from './_context';

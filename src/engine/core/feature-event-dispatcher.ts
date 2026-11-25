@@ -21,7 +21,11 @@ export interface FeatureEvent {
 }
 
 type Cb = (e: FeatureEvent) => void;
-type Entry = { filter?: FeatureEventFilter; cb: Cb; once?: boolean };
+interface Entry {
+  filter?: FeatureEventFilter;
+  cb: Cb;
+  once?: 'pending' | 'delivered';
+}
 
 export interface FeatureEventMapHost {
   queryFeatures(
@@ -73,7 +77,7 @@ export class FeatureEventDispatcher {
 
   once(type: string, filter: FeatureEventFilter | undefined, cb: Cb): void {
     if (!isFeatureType(type)) return;
-    this._reg[type].push({ filter, cb, once: true });
+    this._reg[type].push({ filter, cb, once: 'pending' });
     this._onChange?.();
   }
 
@@ -125,7 +129,9 @@ export class FeatureEventDispatcher {
           originalEvent: ev.originalEvent,
         };
       }
-      if (e.once) {
+      if (e.once === 'delivered') continue;
+      if (e.once === 'pending') {
+        e.once = 'delivered';
         const index = this._reg[type].indexOf(e);
         if (index !== -1) {
           this._reg[type].splice(index, 1);

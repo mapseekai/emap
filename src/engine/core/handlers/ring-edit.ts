@@ -1,4 +1,5 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit, SketchSubmission } from './modal-edit';
 import { SketchSession, type SketchSnapTarget } from './sketch-session';
@@ -29,7 +30,6 @@ export class RingEditHandler implements Handler<RingEditOptions> {
   private _unbindMode?: () => void;
   private _snapContext: SnapSelectionContext | null = null;
   private _session: SketchSession;
-  _manager?: { refreshCursor(): void };
 
   private readonly _onKeyDownBound = (event: KeyboardEvent) => this._session.handleKeyDown(event);
 
@@ -53,7 +53,7 @@ export class RingEditHandler implements Handler<RingEditOptions> {
       this._onKeyDownBound,
     );
     this._map.setEditMode('ring');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
   }
 
   disable(): void {
@@ -68,7 +68,7 @@ export class RingEditHandler implements Handler<RingEditOptions> {
     this._unbindMode = undefined;
     this._session.clear();
     if (clearMode) this._map.setEditMode('none');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 

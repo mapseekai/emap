@@ -50,7 +50,7 @@ The manually triggered `Browser tests` workflow runs the complete gate on a host
 | --- | --- |
 | Source | `runtime:check`, `format:check`, `lint`, `typecheck`, `typecheck:tests`, `typecheck:tooling`, `typecheck:contracts`, `typecheck:examples`, `test-layout:check`, `api:check-surface`, `architecture:check`, `capabilities:check` |
 | Package | `build`, `bundle:smoke`, `test:run`, `test:duckdb` |
-| API and examples | `examples:build`, `api:build`, `examples:check` |
+| API and examples | `examples:build`, `examples:check-artifacts`, `api:build`, `examples:check` |
 | Distribution | `pnpm pack --dry-run`, `audit:prod` |
 | Real browsers (complete gate only) | `browser:check` runs Playwright and Canvas pixel checks in Chrome, Firefox, and WebKit |
 

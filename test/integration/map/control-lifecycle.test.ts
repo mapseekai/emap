@@ -9,9 +9,13 @@ import type { EditMode } from '../../../src/engine/map/edit-state-store';
 import { createEditHandlerFixture } from '../../utils/edit-handler-host';
 import type { NormalizedPointerEvent } from '../../../src/engine/core/handler';
 import { Emap } from '../../../src/engine/map/map';
+import type { CanvasRenderService } from '../../../src/engine/providers/workspace/render';
 import { mapLibrePlugin } from '../../../src/integrations/maplibre/plugin';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
+import { dragPanPlugin } from '../../../src/runtime/plugins/interactions/drag-pan-plugin';
 import { drawFeaturePlugin } from '../../../src/runtime/plugins/interactions/draw-feature-plugin';
+import { BasemapControl } from '../../../src/ui/basemap-control';
+import { DrawFeatureControl } from '../../../src/ui/draw-feature-control';
 
 let container: HTMLElement;
 let map: Emap | undefined;
@@ -39,21 +43,199 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function addRoads(map: Emap): Promise<void> {
-  const source = new TopologySource('roads');
+async function addRoads(map: Emap, id = 'roads'): Promise<TopologySource> {
+  const source = new TopologySource(id);
   await source.replaceDataset({
     info: { crs_string: 'EPSG:4326' },
     arcs: getDefaultMapshaperAdapter().createArcCollection([
       { xx: new Float64Array([2, 5, 8]), yy: new Float64Array([5, 5, 5]) },
     ]),
-    layers: [{ name: 'roads', geometry_type: 'polyline', shapes: [[[0]]] }],
+    layers: [{ name: id, geometry_type: 'polyline', shapes: [[[0]]] }],
   });
-  await map.addSource('roads', source);
-  map.addLayer({ id: 'local-roads', source: 'roads', type: 'line' });
+  await map.addSource(id, source);
+  map.addLayer({ id: `local-${id}`, source: id, type: 'line' });
   map.setExtent(new Bounds(0, 0, 10, 10));
+  return source;
+}
+
+async function addPlaces(map: Emap): Promise<TopologySource> {
+  const source = new TopologySource('places');
+  await source.replaceDataset({
+    info: { crs_string: 'EPSG:4326' },
+    layers: [{ name: 'places', geometry_type: 'point', shapes: [] }],
+  });
+  await map.addSource('places', source);
+  return source;
+}
+
+function drawAt(map: Emap, type: 'click' | 'dblclick', longitude: number, latitude: number): void {
+  const [clientX, clientY] = map.project(longitude, latitude);
+  map.getCanvasContainer().dispatchEvent(new MouseEvent(type, { clientX, clientY, bubbles: true }));
+}
+
+function drawButton(title: string): HTMLButtonElement {
+  const button = container.querySelector(`button[title="${title}"]`);
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`Missing draw control: ${title}`);
+  return button;
 }
 
 describe('controls mounted through the workspace', () => {
+  it('checks the registered handler before exposing its built-in control API', async () => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const { controlContext, interaction } = map.ctx;
+    expect(controlContext.boxSelect).toBe(map.boxSelect);
+
+    const replacement = {
+      name: 'boxSelect',
+      enable() {},
+      disable() {},
+      isEnabled: () => false,
+      setOptions() {},
+      getOptions: () => ({}),
+      handlePointer: () => 'passthrough' as const,
+    };
+    const release = interaction.register(replacement);
+    expect(interaction.require('boxSelect')).toBe(replacement);
+    expect(() => controlContext.boxSelect).toThrow(/expected BoxSelectHandler/);
+    release();
+    expect(() => controlContext.boxSelect).toThrow(/Interaction plugin is not loaded/);
+  });
+
+  it('commits an in-flight road sketch after installing and removing an inactive point control', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await addRoads(map);
+    const places = await addPlaces(map);
+    const roads = map.getSource('roads');
+    const created = vi.fn();
+    map.on('feature_created', created);
+    const line = new DrawFeatureControl({ source: 'roads', type: 'polyline', snapToVertex: false });
+    const point = new DrawFeatureControl({ source: 'places', type: 'point' });
+    await map.addControl(line);
+    const lineButton = drawButton('Draw Polyline');
+    lineButton.click();
+    drawAt(map, 'click', 2, 3);
+
+    await map.addControl(point, 'top-right');
+    drawAt(map, 'click', 4, 3);
+    drawAt(map, 'dblclick', 4, 3);
+    expect(roads?.getDataset()?.layers[0]?.shapes).toEqual([[[0]], [[1]]]);
+    expect(places.getDataset()?.layers[0]?.shapes).toEqual([]);
+    expect(created).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: 'roads', layer: 'roads', geometryType: 'polyline' }),
+    );
+
+    await map.removeControl(point);
+    expect(lineButton.getAttribute('aria-pressed')).toBe('true');
+    expect(map.drawFeature.isEnabled()).toBe(true);
+    drawAt(map, 'click', 2, 4);
+    drawAt(map, 'click', 4, 4);
+    drawAt(map, 'dblclick', 4, 4);
+    expect(roads?.getDataset()?.layers[0]?.shapes).toEqual([[[0]], [[1]], [[2]]]);
+  });
+
+  it('keeps an active control sketch on its source while configuring the next API drawing', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    const roads = await addRoads(map);
+    const other = await addRoads(map, 'other');
+    const line = new DrawFeatureControl({
+      source: 'roads',
+      type: 'polyline',
+      snapToVertex: false,
+    });
+    await map.addControl(line);
+    const button = drawButton('Draw Polyline');
+    button.click();
+    drawAt(map, 'click', 2, 3);
+
+    map.drawFeature.setOptions({ source: 'other', type: 'polyline', snapToVertex: false });
+    drawAt(map, 'click', 4, 3);
+    drawAt(map, 'dblclick', 4, 3);
+    expect(roads.getDataset()?.layers[0]?.shapes).toHaveLength(2);
+    expect(other.getDataset()?.layers[0]?.shapes).toHaveLength(1);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(map.drawFeature.getOptions().source).toBe('roads');
+
+    button.click();
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    map.drawFeature.enable();
+    drawAt(map, 'click', 2, 4);
+    drawAt(map, 'click', 4, 4);
+    drawAt(map, 'dblclick', 4, 4);
+    expect(roads.getDataset()?.layers[0]?.shapes).toHaveLength(2);
+    expect(other.getDataset()?.layers[0]?.shapes).toHaveLength(2);
+  });
+
+  it('transfers drawing to a point control mounted outside the current tool group', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await addRoads(map);
+    const places = await addPlaces(map);
+    const created = vi.fn();
+    map.on('feature_created', created);
+    const line = new DrawFeatureControl({
+      source: 'roads',
+      type: 'polyline',
+      snapSources: ['roads'],
+    });
+    const point = new DrawFeatureControl({ source: 'places', type: 'point' });
+    await map.addControl(line);
+    await map.addControl(point, 'top-right');
+    const lineButton = drawButton('Draw Polyline');
+    const pointButton = drawButton('Draw Point');
+    lineButton.click();
+    drawAt(map, 'click', 2, 3);
+    pointButton.click();
+
+    expect(lineButton.getAttribute('aria-pressed')).toBe('false');
+    expect(pointButton.getAttribute('aria-pressed')).toBe('true');
+    expect(map.drawFeature.getOptions().snapSources).toBeUndefined();
+    await map.removeControl(line);
+    drawAt(map, 'click', 4, 3);
+    expect(places.getDataset()?.layers[0]?.shapes).toHaveLength(1);
+    expect(map.getSource('roads')?.getDataset()?.layers[0]?.shapes).toHaveLength(1);
+    expect(created).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: 'places', layer: 'places', geometryType: 'point' }),
+    );
+
+    await map.removeControl(point);
+    expect(map.drawFeature.isEnabled()).toBe(false);
+  });
+
+  it('leaves a direct API drawing active even when restarted during an owned drawing shutdown', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    const editor = map;
+    await addRoads(editor);
+    const places = await addPlaces(editor);
+    const line = new DrawFeatureControl({ source: 'roads', type: 'polyline' });
+    const point = new DrawFeatureControl({ source: 'places', type: 'point' });
+    editor.drawFeature.setOptions({ source: 'places', type: 'point' });
+    editor.drawFeature.enable();
+    await editor.addControl(line);
+    await editor.addControl(point, 'top-right');
+    await editor.removeControl(point);
+    expect(editor.drawFeature.isEnabled()).toBe(true);
+    expect(drawButton('Draw Polyline').getAttribute('aria-pressed')).toBe('false');
+    drawAt(editor, 'click', 4, 3);
+    expect(places.getDataset()?.layers[0]?.shapes).toHaveLength(1);
+    editor.drawFeature.disable();
+
+    let restart = false;
+    editor.on('editmodechange', ({ mode }) => {
+      if (mode !== 'none' || !restart) return;
+      restart = false;
+      editor.drawFeature.enable();
+    });
+    drawButton('Draw Polyline').click();
+    restart = true;
+    editor.drawFeature.disable();
+
+    expect(editor.drawFeature.isEnabled()).toBe(true);
+    expect(drawButton('Draw Polyline').getAttribute('aria-pressed')).toBe('false');
+    await editor.removeControl(line);
+    drawAt(editor, 'click', 7, 4);
+    expect(places.getDataset()?.layers[0]?.shapes).toHaveLength(2);
+    expect(editor.getSource('roads')?.getDataset()?.layers[0]?.shapes).toHaveLength(1);
+  });
+
   it('reports an already mounted optional provider once and reports its removal once', async () => {
     map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
     const provider = map.ctx.plugin(mapLibrePlugin);
@@ -73,6 +255,46 @@ describe('controls mounted through the workspace', () => {
     expect(seen.mock.calls[0][0]).toBeDefined();
     await provider.dispose();
     expect(seen.mock.calls.slice(1)).toEqual([[undefined]]);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('releases navigation on drag plugin disposal (released first: %s)', async (releasedFirst) => {
+    map = await Emap.create({
+      container,
+      preset: 'viewer',
+      renderer: 'canvas2d',
+      excludePlugins: ['feature.interaction.drag-pan'],
+    });
+    const render = map.ctx.render as CanvasRenderService;
+    const setInteracting = vi.fn();
+    render._painter.setInteracting = setInteracting;
+    const ended = vi.fn();
+    map.on('interactionend', ended);
+    const canvas = map.getCanvasContainer();
+    const pointer = (target: EventTarget, type: string) => {
+      target.dispatchEvent(new MouseEvent(type, { clientX: 30, clientY: 30, bubbles: true }));
+    };
+    const fiber = map.ctx.plugin(dragPanPlugin);
+    await fiber;
+    pointer(canvas, 'pointerdown');
+    expect(render._navSnapshotTransform).not.toBeNull();
+    expect(setInteracting.mock.calls).toEqual([[true]]);
+    if (releasedFirst) pointer(window, 'pointerup');
+
+    await fiber.dispose();
+    pointer(window, 'pointerup');
+    expect(render._navSnapshotTransform).toBeNull();
+    expect(setInteracting.mock.calls).toEqual([[true], [false]]);
+    expect(ended).toHaveBeenCalledTimes(1);
+
+    await map.ctx.plugin(dragPanPlugin);
+    pointer(canvas, 'pointerdown');
+    pointer(window, 'pointerup');
+    expect(render._navSnapshotTransform).toBeNull();
+    expect(setInteracting.mock.calls).toEqual([[true], [false], [true], [false]]);
+    expect(ended).toHaveBeenCalledTimes(2);
   });
   it.each([
     'viewer',
@@ -119,6 +341,43 @@ describe('controls mounted through the workspace', () => {
     await map.removeControl(control);
     expect(online.isConnected).toBe(false);
     await next.dispose();
+  });
+
+  it('remounts a legacy basemap through the map and rejects external registry conflicts', async () => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const viewer = map;
+    const provider = viewer.ctx.plugin(mapLibrePlugin);
+    await provider;
+    const manager = viewer.mapLibreServices;
+    const options = {
+      styles: [{ name: 'Offline test style', url: 'https://maps.test/style.json' }],
+    };
+    const control = new BasemapControl(options);
+    await viewer.addControl(control);
+    const [registered] = manager.getServices();
+    expect(registered).toMatchObject({ id: 'emap-legacy-basemap-0', name: options.styles[0].name });
+
+    await viewer.removeControl(control);
+    expect(manager.getServices()).toEqual([registered]);
+    await viewer.addControl(control);
+    expect(manager.getServices()).toEqual([registered]);
+    expect(container.querySelector('.emap-basemap-options')?.textContent).toContain(
+      registered.name,
+    );
+    await viewer.removeControl(control);
+    await expect(viewer.addControl(new BasemapControl(options))).rejects.toThrow(
+      /legacy.*registry/,
+    );
+    await manager.updateService(registered.id, { ...registered, name: 'Externally edited' });
+    await expect(viewer.addControl(control)).rejects.toThrow(/legacy.*registry/);
+    expect(manager.getServices()[0]?.name).toBe('Externally edited');
+
+    await provider.dispose();
+    await viewer.ctx.plugin(mapLibrePlugin);
+    const replacement = viewer.mapLibreServices;
+    expect(replacement).not.toBe(manager);
+    await viewer.addControl(control);
+    expect(replacement.getServices()).toEqual([registered]);
   });
 
   it('keeps all vertex buttons in sync when the handler or another tool changes modes', async () => {
@@ -242,6 +501,30 @@ describe('controls mounted through the workspace', () => {
       contextMenu();
       expect(document.querySelector('#emap-ctx-menu')).toBeNull();
     }
+  });
+
+  it('opens the vertex menu from a canvas gesture and restores canvas focus on Escape', async () => {
+    map = await Emap.create({ container, preset: 'editor', renderer: 'canvas2d' });
+    await addRoads(map);
+    map.vertexEdit.enable();
+    const canvas = map.getCanvasContainer();
+    canvas.tabIndex = 0;
+    canvas.focus();
+    const [clientX, clientY] = map.project(5, 5);
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX, clientY, bubbles: true }));
+    canvas.dispatchEvent(
+      new MouseEvent('contextmenu', { clientX, clientY, bubbles: true, button: 2 }),
+    );
+    const menu = document.getElementById('emap-ctx-menu');
+    const item = menu?.querySelector('[role="menuitem"]');
+    expect(item).toBeTruthy();
+    expect(document.activeElement).toBe(item);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(escape);
+
+    expect(escape.defaultPrevented).toBe(true);
+    expect(menu?.isConnected).toBe(false);
+    expect(document.activeElement).toBe(canvas);
   });
 });
 

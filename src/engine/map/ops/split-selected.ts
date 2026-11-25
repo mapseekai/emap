@@ -1,11 +1,13 @@
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import { SplitFeaturesCommand } from '../../../domain/edit/commands/split-features';
+import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
+import type { MutableTopologySource } from '../../../domain/source/source';
 import type { PathShapePatch } from '../../../domain/edit/commands/path-geometry-patch';
 import type { MapshaperDataset, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import { resolveLayerInList } from '../layer-registry';
-import type { SplitCutter, SplitSelectedOptions, SplitSelectedResult } from '../types';
+import type { FeatureRef, SplitCutter, SplitSelectedOptions, SplitSelectedResult } from '../types';
 import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset, translateShapeFromMini } from './_mini-translate';
 import { planSplitPieces } from './split-selected-geometry';
@@ -13,33 +15,18 @@ import { SplitGeometryValidationError } from './split-selected-error';
 import { splitSelectedPolylines } from './split-selected-line';
 import { splitSelectedPolygons } from './split-selected-polygon';
 import type { OpContext } from './_context';
-
-function isFiniteCoordinate(value: unknown): value is [number, number] {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === 'number' &&
-    Number.isFinite(value[0]) &&
-    typeof value[1] === 'number' &&
-    Number.isFinite(value[1])
-  );
-}
+import { isFiniteCoordinate, isFiniteCoordinateList } from './geometry-2d';
 
 function isSplitCutter(value: unknown): value is SplitCutter {
   if (!value || typeof value !== 'object' || !('type' in value) || !('coordinates' in value))
     return false;
   const { type, coordinates } = value;
   if (type === 'point') return isFiniteCoordinate(coordinates);
-  if (type !== 'polyline' || !Array.isArray(coordinates) || coordinates.length < 2) return false;
-  return (
-    coordinates.every(isFiniteCoordinate) &&
-    coordinates.some(
-      (coordinate, index) =>
-        index > 0 &&
-        (coordinate[0] !== coordinates[index - 1]![0] ||
-          coordinate[1] !== coordinates[index - 1]![1]),
-    )
-  );
+  if (type !== 'polyline' || !isFiniteCoordinateList(coordinates)) return false;
+  return coordinates.some((point, index) => {
+    const previous = coordinates[index - 1];
+    return previous && (point[0] !== previous[0] || point[1] !== previous[1]);
+  });
 }
 
 function validateSelectedPolylines(
@@ -107,6 +94,23 @@ export async function splitSelected(
 
   const source = ctx.host._sources.get(sourceId);
   if (!source) return Err.notFound('source', sourceId);
+  const resume = suspendSourcePreviews([source]);
+  try {
+    if (ctx.host._sources.get(sourceId) !== source)
+      return Err.staleOperation(sourceId, 'Split selected features');
+    return await splitSourceSelection(ctx, source, refs, cutter);
+  } finally {
+    resume();
+  }
+}
+
+async function splitSourceSelection(
+  ctx: OpContext,
+  source: MutableTopologySource,
+  refs: readonly FeatureRef[],
+  cutter: SplitCutter,
+): Promise<OpResult<SplitSelectedResult>> {
+  const { source: sourceId, layer: layerId } = refs[0];
   const layer = ctx.host.layers.resolve(sourceId, layerId);
   if (!layer) return Err.notFound('layer', layerId);
   if (!isPathLayer(layer))

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
 import type * as maplibregl from 'maplibre-gl';
 import type { MapLibreOverlayStyleService } from './maplibre-service';
@@ -57,6 +58,23 @@ function createBaseStyle(glyphs?: string): maplibregl.StyleSpecification {
     sources: { base: { type: 'vector', url: 'https://base.example.test/tiles.json' } },
     layers: [{ id: 'base-background', type: 'background' }],
   } as maplibregl.StyleSpecification;
+}
+
+function evaluateIcon(
+  icon: unknown,
+  availableImages: string[],
+  properties: Record<string, string> = {},
+  zoom = 0,
+): string {
+  const resolveMapLibre = createRequire(
+    createRequire(import.meta.url).resolve('maplibre-gl/package.json'),
+  );
+  const { createPropertyExpression, latest } = resolveMapLibre('@maplibre/maplibre-gl-style-spec');
+  const result = createPropertyExpression(icon, 'icon-image', latest.layout_symbol['icon-image']);
+  expect(result.result, JSON.stringify(result.value)).toBe('success');
+  return String(
+    result.value.evaluate({ zoom }, { type: 1, properties }, undefined, undefined, availableImages),
+  );
 }
 
 describe('prepareMapLibreOverlayStyle', () => {
@@ -126,6 +144,68 @@ describe('prepareMapLibreOverlayStyle', () => {
     expect(prepared.style.layers[2]).toMatchObject({
       layout: { 'icon-image': `${PREFIX}:default:marker` },
     });
+  });
+
+  it('resolves image fallbacks against namespaced default and named sprites', () => {
+    const fixture = createFixture();
+    fixture.sprite = [
+      { id: 'default', url: './sprites/bright' },
+      { id: 'poi', url: './sprites/poi' },
+    ];
+    fixture.layers[3] = {
+      id: 'labels',
+      type: 'symbol',
+      source: 'earth',
+      layout: {
+        'icon-image': [
+          'step',
+          ['zoom'],
+          ['coalesce', ['image', ['get', 'kind']], ['image', 'poi:backup']],
+          10,
+          'marker',
+        ],
+      },
+    };
+
+    const prepared = prepareMapLibreOverlayStyle('bright/service', fixture, STYLE_URL);
+    const labels = prepared.style.layers[2];
+    const icon = labels?.type === 'symbol' && labels.layout?.['icon-image'];
+    const first = `${PREFIX}:default:first`;
+    const fallback = `${PREFIX}:poi:backup`;
+    const properties = { kind: 'first' };
+
+    expect(evaluateIcon(icon, [first, fallback], properties)).toBe(first);
+    expect(evaluateIcon(icon, [fallback], properties)).toBe(fallback);
+    expect(evaluateIcon(icon, [], properties)).toBe(first);
+    expect(evaluateIcon(icon, [fallback], { kind: 'poi:backup' })).toBe(fallback);
+    expect(evaluateIcon(icon, [fallback], properties, 11)).toBe(`${PREFIX}:default:marker`);
+  });
+
+  it('resolves images bound to variables before choosing a fallback', () => {
+    const fixture = createFixture();
+    fixture.layers[3] = {
+      id: 'labels',
+      type: 'symbol',
+      source: 'earth',
+      layout: {
+        'icon-image': [
+          'let',
+          'primary',
+          ['image', 'first'],
+          ['coalesce', ['var', 'primary'], ['image', 'backup']],
+        ],
+      },
+    };
+
+    const prepared = prepareMapLibreOverlayStyle('bright/service', fixture, STYLE_URL);
+    const labels = prepared.style.layers[2];
+    const icon = labels?.type === 'symbol' && labels.layout?.['icon-image'];
+    const first = `${PREFIX}:default:first`;
+    const fallback = `${PREFIX}:default:backup`;
+
+    expect(evaluateIcon(icon, [first, fallback])).toBe(first);
+    expect(evaluateIcon(icon, [fallback])).toBe(fallback);
+    expect(evaluateIcon(icon, [])).toBe(first);
   });
 
   it('prefixes step outputs without nesting a zoom expression', () => {
@@ -463,6 +543,27 @@ describe('loadMapLibreOverlayStyle', () => {
     ).rejects.toThrow('MapLibre overlay styles must use version 8');
   });
 
+  it.each([
+    [{ sources: { bad: null } }, 'style source "bad" must be an object'],
+    [{ layers: [null] }, 'style layer at index 0 must be an object'],
+    [{ sprite: [null] }, 'style sprite at index 0 must have string id and url'],
+  ])('reports the invalid style entry before normalizing the response', async (invalid, message) => {
+    const fetch = vi.fn().mockResolvedValue(
+      createResponse({
+        version: 8,
+        sources: {},
+        layers: [],
+        ...invalid,
+      }),
+    );
+    const options = { fetch, signal: new AbortController().signal };
+
+    await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(`MapLibre ${message}`);
+    await expect(loadMapLibreOverlayStyle(createStyleService(STYLE_URL), options)).rejects.toThrow(
+      `MapLibre overlay ${message}`,
+    );
+  });
+
   it('identifies a basemap style validation failure without attributing it to an overlay', async () => {
     await expect(
       loadMapLibreStyle(STYLE_URL, {
@@ -593,7 +694,10 @@ describe('loadMapLibreOverlayStyle', () => {
       expect(settled).toBe(true);
       await expect(outcome).resolves.toMatchObject({
         status: 'rejected',
-        reason: { message: 'MapLibre overlay style request timed out after 30000ms' },
+        reason: {
+          message: 'MapLibre overlay style request timed out after 30000ms',
+          cause: expect.objectContaining({ name: 'TimeoutError' }),
+        },
       });
     } finally {
       vi.useRealTimers();

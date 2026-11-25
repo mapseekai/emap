@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { EmapHostInternal } from '../emap-host';
-import { okValue } from '../op-result';
+import { okValue } from '../../../shared/op-result';
 import { Selection } from '../selection';
 import type { FeatureRef } from '../types';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';

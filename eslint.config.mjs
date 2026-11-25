@@ -13,6 +13,32 @@ export default defineConfig(
   ]),
   {
     files: [
+      'scripts/api-example-utils.mjs',
+      'scripts/audit-production-dependencies.mjs',
+      'scripts/browser-runtime-imports.mjs',
+      'scripts/check-bundle-smoke.mjs',
+      'scripts/check-example-artifacts.mjs',
+      'scripts/check-plugin-architecture.mjs',
+      'scripts/check-release-tag.mjs',
+      'scripts/generate-capability-schemas.mjs',
+    ],
+    languageOptions: {
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+        WebAssembly: 'readonly',
+      },
+    },
+    rules: {
+      'no-undef': 'error',
+      'no-unreachable': 'error',
+      'no-unsafe-finally': 'error',
+      'preserve-caught-error': 'error',
+    },
+  },
+  {
+    files: [
       'src/**/*.ts',
       'test/**/*.ts',
       'packages/examples/**/*.ts',
@@ -44,19 +70,17 @@ export default defineConfig(
     },
   },
   {
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['**/*.test.ts', '**/*.test.tsx', '**/*.d.ts'],
+    languageOptions: {
+      parserOptions: { project: ['./tsconfig.json'] },
+    },
+  },
+  {
     files: [
       'src/integrations/mapshaper/adapter.ts',
-      'src/integrations/mapshaper/binary.ts',
-      'src/engine/worker/mapshaper-worker.ts',
-      'src/engine/core/mapshaper-worker-pool.ts',
-      'src/integrations/tasklane/runtime.ts',
-      'src/integrations/luma/geometry-worker.ts',
-      'src/integrations/msdf/client.ts',
       'src/integrations/arrow/geometry-column.ts',
       'src/integrations/arrow/table-to-dataset.ts',
-      'src/integrations/arrow/dataset-to-table.ts',
-      'src/shared/types/iconv-shim.ts',
-      'packages/examples/src/mapshaper-global.ts',
     ],
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',

@@ -3,11 +3,10 @@ import mapshaper from 'mapshaper';
 import { afterAll, expect, it, vi } from 'vitest';
 import {
   getDefaultMapshaperAdapter,
-  type PackedSession,
   type ParsedCommand,
 } from '../../integrations/mapshaper/adapter';
 import {
-  decodeWorkerData,
+  decodeWorkerSession,
   encodeWorkerPacket,
   type WorkerDataPacket,
 } from '../../integrations/mapshaper/binary';
@@ -81,9 +80,7 @@ it.each([
   ];
   const request = mode === 'string' ? { cmd } : { commands: steps() };
   const out = await handlers.run!({ ...request, bytes: encodeWorkerPacket(packed) });
-  const { datasets } = await adapter.restoreSessionData(
-    await decodeWorkerData<PackedSession>(out.value),
-  );
+  const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(out.value));
   const localInput = (await adapter.restoreSessionData(packed)).datasets[0];
   const local =
     mode === 'string'

@@ -142,6 +142,44 @@ describe('FeatureEventDispatcher', () => {
   });
 
   describe('once', () => {
+    it('delivers a one-time registration once even when an earlier listener reenters', () => {
+      const d = new FeatureEventDispatcher(stubMap([[{ source: 's', layer: 'l', id: 1 }]]));
+      const calls: string[] = [];
+      d.on('feature:click', undefined, ({ point }) => {
+        calls.push(point.x === 0 ? 'on outer' : 'on inner');
+        if (point.x === 0) d.dispatch(ev('click', 1, 0));
+      });
+      d.once('feature:click', undefined, () => {
+        calls.push('once');
+      });
+      d.on('feature:click', undefined, ({ point }) => {
+        calls.push(point.x === 0 ? 'last outer' : 'last inner');
+      });
+
+      d.dispatch(ev('click', 0, 0));
+
+      expect(calls).toEqual(['on outer', 'on inner', 'once', 'last inner', 'last outer']);
+    });
+
+    it.each([
+      'on/once',
+      'once/on',
+      'once/once',
+    ] as const)('delivers and removes each registration independently for %s', (order) => {
+      const d = new FeatureEventDispatcher(stubMap([[{ source: 's', layer: 'l', id: 1 }]]));
+      const listener = vi.fn();
+      if (order === 'on/once') d.on('feature:click', undefined, listener);
+      d.once('feature:click', { layers: ['l'] }, listener);
+      if (order === 'once/on') d.on('feature:click', undefined, listener);
+      if (order === 'once/once') d.once('feature:click', undefined, listener);
+
+      d.dispatch(ev('click', 0, 0));
+      expect(listener).toHaveBeenCalledTimes(2);
+      d.dispatch(ev('click', 1, 0));
+      expect(listener).toHaveBeenCalledTimes(order === 'once/once' ? 2 : 3);
+      expect(d.hasListeners()).toBe(order !== 'once/once');
+    });
+
     it('fires exactly once then auto-removes (dispatch twice → cb called once)', () => {
       const map = stubMap([
         [{ source: 's', layer: 'l', id: 1 }],

@@ -2,8 +2,9 @@ import { collectTransferables } from './transferables';
 import {
   encodeWorkerPacket,
   workerPacketTransfers,
-  decodeWorkerData,
-  type WorkerDataPacket,
+  decodeWorkerSession,
+  isWorkerRecord,
+  ownWorkerField,
 } from '../../integrations/mapshaper/binary';
 import {
   attachInputFiles,
@@ -24,16 +25,56 @@ import {
 } from '../../shared/types/mapshaper-commands';
 import { renameFieldsInRows } from '../../domain/source/field-rename';
 
-interface RunRequest {
-  cmd?: string;
-  commands?: ParsedCommand[];
-  bytes: Uint8Array | WorkerDataPacket;
-  inputFiles?: RunnerInputFiles;
+function isParsedCommand(value: unknown): value is ParsedCommand {
+  if (
+    !isWorkerRecord(value) ||
+    typeof ownWorkerField(value, 'name') !== 'string' ||
+    !isWorkerRecord(ownWorkerField(value, 'options'))
+  )
+    return false;
+
+  const plan = ownWorkerField(value, 'fieldRename');
+  if (plan === undefined) return true;
+  if (!isWorkerRecord(plan) || !Number.isSafeInteger(ownWorkerField(plan, 'layerIndex')))
+    return false;
+  const columns = ownWorkerField(plan, 'columns');
+  if (!Array.isArray(columns)) return false;
+  for (const column of columns) {
+    if (
+      !isWorkerRecord(column) ||
+      typeof ownWorkerField(column, 'from') !== 'string' ||
+      typeof ownWorkerField(column, 'to') !== 'string'
+    )
+      return false;
+  }
+  return true;
 }
 
-async function handleRun(req: RunRequest) {
-  const { cmd, commands: parsed, bytes, inputFiles } = req;
-  const packed = await decodeWorkerData<PackedSession>(bytes);
+function isParsedCommands(value: unknown): value is ParsedCommand[] {
+  if (!Array.isArray(value)) return false;
+  for (const command of value) {
+    if (!isParsedCommand(command)) return false;
+  }
+  return true;
+}
+
+function isInputFiles(value: unknown): value is RunnerInputFiles {
+  return (
+    isWorkerRecord(value) &&
+    Object.values(value).every((file) => typeof file === 'string' || file instanceof Uint8Array)
+  );
+}
+
+async function handleRun(request: unknown) {
+  if (!isWorkerRecord(request)) throw new TypeError('Invalid Mapshaper Worker request');
+  const cmd = ownWorkerField(request, 'cmd');
+  const parsed = ownWorkerField(request, 'commands');
+  const inputFiles = ownWorkerField(request, 'inputFiles');
+  if (parsed !== undefined && !isParsedCommands(parsed))
+    throw new TypeError('Invalid Mapshaper Worker commands');
+  if (inputFiles !== undefined && !isInputFiles(inputFiles))
+    throw new TypeError('Invalid Mapshaper Worker input files');
+  const packed = await decodeWorkerSession(ownWorkerField(request, 'bytes'));
   const runtime = mapshaper.internal;
   let commands: ParsedCommand[];
   if (parsed?.length) commands = parsed;
@@ -60,5 +101,5 @@ function encodeResult(packed: PackedSession, preserveSparseValues = false) {
 }
 
 serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
-  mapshaper: (payload) => handleRun(payload as RunRequest),
+  mapshaper: handleRun,
 });

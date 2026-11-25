@@ -81,16 +81,16 @@ export async function initParquetWasm(
   }
 
   if (!loadPromise) {
-    loadPromise = (async () => {
+    const attempt = (async () => {
       let mod: ParquetWasmEsmModule;
       try {
         mod = (await import('parquet-wasm')) as unknown as ParquetWasmEsmModule;
       } catch (err) {
-        loadPromise = null;
         throw new Error(
           'Failed to load parquet-wasm. Install it as a dependency (bundled apps), ' +
             'or call setParquetWasm(module) / set window.parquetWasm before use ' +
             `(script-tag environments). Original error: ${err}`,
+          { cause: err },
         );
       }
       if (typeof mod.default === 'function') {
@@ -98,6 +98,10 @@ export async function initParquetWasm(
       }
       return mod;
     })();
+    loadPromise = attempt;
+    void attempt.catch(() => {
+      if (loadPromise === attempt) loadPromise = null;
+    });
   }
   return loadPromise;
 }

@@ -6,16 +6,12 @@ import { Selection } from '../../map/selection';
 import { type MutableTopologySource } from '../../../domain/source/source';
 
 export class WorkspaceDocument {
-  _sources: globalThis.Map<string, MutableTopologySource> = new globalThis.Map<
+  readonly _sources: globalThis.Map<string, MutableTopologySource> = new globalThis.Map<
     string,
     MutableTopologySource
   >();
 
-  _layersCache?: LayerRegistry;
-
-  get layers(): LayerRegistry {
-    return this._layersCache ?? (this._layersCache = new LayerRegistry(this._sources));
-  }
+  readonly layers = new LayerRegistry(this._sources);
 
   _crsEstablished = false;
 

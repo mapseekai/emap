@@ -1,3 +1,5 @@
+import type { FormatRegistryContract } from '../../domain/source/format-registry';
+import { releaseSourcePreviewSuspensions } from '../../domain/edit/edit-previews';
 import type {
   NormalizedDatasetCommit,
   MutableTopologySource,
@@ -245,4 +247,37 @@ export function consumeReadySourceLoadPlan(
   }
   state.consumed = true;
   return state;
+}
+
+const sourceOwners = new WeakMap<MutableTopologySource, symbol>();
+
+/** @internal Register the single workspace owner for the lifetime of this binding. */
+export function acquireSource(
+  source: MutableTopologySource,
+  formats: FormatRegistryContract,
+): () => void {
+  if (sourceOwners.has(source))
+    throw new Error(`TopologySource "${source.id}" already belongs to a workspace`);
+  const owner = Symbol(source.id);
+  sourceOwners.set(source, owner);
+  try {
+    const release = source.bindFormatRegistry?.(formats);
+    return () => {
+      if (sourceOwners.get(source) !== owner) return;
+      try {
+        release?.();
+      } finally {
+        sourceOwners.delete(source);
+        releaseSourcePreviewSuspensions(source);
+      }
+    };
+  } catch (error) {
+    sourceOwners.delete(source);
+    throw error;
+  }
+}
+
+/** @internal Read the registration identity independently of dataset edits. */
+export function sourceRegistration(source: MutableTopologySource | undefined): symbol | undefined {
+  return source && sourceOwners.get(source);
 }

@@ -136,7 +136,10 @@ describe('EditToolbar', () => {
 
     const root = toolbar.onAdd(map as unknown as Emap);
 
-    expect(root.querySelectorAll('button')).toHaveLength(4);
+    const buttons = root.querySelectorAll('button');
+    expect(buttons).toHaveLength(4);
+    expect(map.drawFeature.setOptions).not.toHaveBeenCalled();
+    buttons[1]?.click();
     expect(map.drawFeature.setOptions).toHaveBeenCalledWith(
       expect.objectContaining({
         source: 'source-a',
@@ -144,6 +147,7 @@ describe('EditToolbar', () => {
         type: 'polygon',
       }),
     );
+    buttons[2]?.click();
     expect(map.drawFeature.setOptions).toHaveBeenCalledWith(
       expect.objectContaining({
         source: 'source-a',
@@ -151,6 +155,7 @@ describe('EditToolbar', () => {
         type: 'polyline',
       }),
     );
+    buttons[3]?.click();
     expect(map.drawFeature.setOptions).toHaveBeenCalledWith(
       expect.objectContaining({
         source: 'source-a',

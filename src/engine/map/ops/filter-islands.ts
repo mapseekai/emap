@@ -1,7 +1,7 @@
 // Operates on polygon layers; on polylines mapshaper accepts the
 // command but it's typically a no-op.
 
-import { Err } from '../op-result';
+import { Err } from '../../../shared/op-result';
 import type { FilterIslandsOptions } from '../types';
 import { defineLayerOp } from './_define';
 

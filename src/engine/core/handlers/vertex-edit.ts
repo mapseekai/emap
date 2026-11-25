@@ -1,4 +1,5 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import type { EmapEventMap } from '../event-map';
 import type { EditVertexShape, EditVertexArcs } from '../../map/types';
 import { Selection } from '../../map/selection';
@@ -11,6 +12,7 @@ import {
 import { AtomicCompositeCommand, CompositeCommand } from '../../../domain/edit/commands/composite';
 import { WithSelectionCommand } from '../../../domain/edit/commands/_shared';
 import type { EditCommand } from '../../../domain/edit/edit-command';
+import { canPreviewSources, suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import {
   absArcId,
   bumpEditVersion,
@@ -86,7 +88,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   readonly name = 'vertexEdit';
   private readonly _map: EditHandlerHost;
   private _enabled = false;
-  _manager?: { refreshCursor(): void };
   private _polygonFillColor: string | null;
   private _layers: string[] | undefined;
 
@@ -158,7 +159,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._map.on('historychange', this._onHistoryChangeBound);
     this._map.on('selectionchange', this._onSelectionChangeBound);
     this._map.setEditMode('vertex');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
   }
 
   getCursor(): string | null {
@@ -196,7 +197,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._map.clearEditVertexState();
     this._restoreDragPreview();
     if (clearMode && !this._enabled) this._map.setEditMode('none');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 
@@ -421,71 +422,82 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     reportInvalid: boolean,
   ): void {
     if (this._dragging || this._map._editScope?.().isOpen === false) return;
-    const plans = new Map<string, TopologyNodeDeletion>();
-    for (const [sourceId, vertexIds] of vertexIdsBySource) {
+    const sources = [];
+    for (const sourceId of vertexIdsBySource.keys()) {
       const source = this._map.getSource(sourceId);
       if (!source) return;
-      const plan = planTopologyNodeDeletion(source, vertexIds, source.getLayers());
-      if (!plan) {
-        if (reportInvalid) {
-          this._map.fire('error', {
-            error: new Error('vertexEdit: selection contains non-deletable nodes'),
-          });
+      sources.push(source);
+    }
+    const resume = suspendSourcePreviews(sources);
+    try {
+      const plans = new Map<string, TopologyNodeDeletion>();
+      for (const [sourceId, vertexIds] of vertexIdsBySource) {
+        const source = this._map.getSource(sourceId);
+        if (!source) return;
+        const plan = planTopologyNodeDeletion(source, vertexIds, source.getLayers());
+        if (!plan) {
+          if (reportInvalid) {
+            this._map.fire('error', {
+              error: new Error('vertexEdit: selection contains non-deletable nodes'),
+            });
+          }
+          return;
         }
+        plans.set(sourceId, plan);
+      }
+
+      const children = Array.from(plans.values(), ({ command }) => command);
+      const geometry =
+        children.length === 1 && label === children[0]?.label
+          ? children[0]!
+          : new AtomicCompositeCommand(children, label);
+      let command: EditCommand = geometry;
+      if (Array.from(plans.values()).some((plan) => plan.deletedFeatureCount > 0)) {
+        const map = this._map;
+        const selection = map._selection ?? new Selection();
+        if (!map._selection) selection.apply(map.getSelection(), 'replace');
+        const afterSelection = selection.getAll().flatMap((ref) => {
+          const plan = plans.get(ref.source);
+          if (!plan?.deletedFeatureCount) return [ref];
+          const layer = this._map.layers.resolve(ref.source, ref.layer);
+          const ids = layer && plan.deletedFeatures.get(layer);
+          if (!ids) return [ref];
+          let shift = 0;
+          for (const id of ids) {
+            if (id === ref.id) return [];
+            if (id > ref.id) break;
+            shift++;
+          }
+          return [{ ...ref, id: ref.id - shift }];
+        });
+        command = new WithSelectionCommand(geometry, label, {
+          selection,
+          beforeSelection: selection.snapshot(),
+          afterSelection,
+          publishSelection: (diff) => {
+            if (map._selection) map._fireSelectionChange?.(diff);
+            else map.select(selection.getAll(), { mode: 'replace' });
+          },
+        });
+      }
+
+      try {
+        command.do();
+      } catch (error) {
+        this._map.fire('error', { error });
         return;
       }
-      plans.set(sourceId, plan);
+      this._map.pushCommand(command);
+      command.publish?.();
+      this._dismissContextMenu();
+      this._detachedNode = null;
+      const hadSelectedNodes = this._selectedNodes.length > 0;
+      this._clearSelectedNodes();
+      if (!this._clearHoverState() && hadSelectedNodes) this._map.clearEditVertexState();
+      this._map.render();
+    } finally {
+      resume();
     }
-
-    const children = Array.from(plans.values(), ({ command }) => command);
-    const geometry =
-      children.length === 1 && label === children[0]?.label
-        ? children[0]!
-        : new AtomicCompositeCommand(children, label);
-    let command: EditCommand = geometry;
-    if (Array.from(plans.values()).some((plan) => plan.deletedFeatureCount > 0)) {
-      const map = this._map;
-      const selection = map._selection ?? new Selection();
-      if (!map._selection) selection.apply(map.getSelection(), 'replace');
-      const afterSelection = selection.getAll().flatMap((ref) => {
-        const plan = plans.get(ref.source);
-        if (!plan?.deletedFeatureCount) return [ref];
-        const layer = this._map.layers.resolve(ref.source, ref.layer);
-        const ids = layer && plan.deletedFeatures.get(layer);
-        if (!ids) return [ref];
-        let shift = 0;
-        for (const id of ids) {
-          if (id === ref.id) return [];
-          if (id > ref.id) break;
-          shift++;
-        }
-        return [{ ...ref, id: ref.id - shift }];
-      });
-      command = new WithSelectionCommand(geometry, label, {
-        selection,
-        beforeSelection: selection.snapshot(),
-        afterSelection,
-        publishSelection: (diff) => {
-          if (map._selection) map._fireSelectionChange?.(diff);
-          else map.select(selection.getAll(), { mode: 'replace' });
-        },
-      });
-    }
-
-    try {
-      command.do();
-    } catch (error) {
-      this._map.fire('error', { error });
-      return;
-    }
-    this._map.pushCommand(command);
-    command.publish?.();
-    this._dismissContextMenu();
-    this._detachedNode = null;
-    const hadSelectedNodes = this._selectedNodes.length > 0;
-    this._clearSelectedNodes();
-    if (!this._clearHoverState() && hadSelectedNodes) this._map.clearEditVertexState();
-    this._map.render();
   }
 
   private _refreshSourceDisplayArcs(sourceId: string): void {
@@ -891,9 +903,20 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   }
 
   private _onMouseDown(_px: number, _py: number): void {
-    if (!this._hoverVertexCoords || !this._hoveredFeature) return;
+    if (this._dragging || !this._hoverVertexCoords || !this._hoveredFeature) return;
     const scope = this._map._editScope?.();
     if (scope?.isOpen === false) return;
+    const hovered = this._hoveredFeature;
+    const source = this._map.getSource(hovered.source);
+    if (!source || source.getArcs() !== hovered.arcs) return;
+    const batch = this._isSelectedNode(hovered.source, this._hoverVertexIds);
+    const sources = batch
+      ? this._selectedNodes.flatMap((node) => {
+          const selected = this._map.getSource(node.source);
+          return selected ? [selected] : [];
+        })
+      : [source];
+    if (!canPreviewSources(sources)) return;
     this._releaseDragScope();
     this._releaseEditScope = scope?.onClose(() => {
       this._releaseDragScope();
@@ -905,9 +928,9 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       this._restoreDragPreview();
       this._clearHoverState();
       this._map.render();
-    });
+    }, sources);
 
-    if (this._isSelectedNode(this._hoveredFeature.source, this._hoverVertexIds)) {
+    if (batch) {
       this._batchDragging = true;
       this._dragging = true;
       this._batchDragFrom = [this._hoverVertexCoords[0], this._hoverVertexCoords[1]];

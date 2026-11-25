@@ -1,4 +1,4 @@
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { UnionOptions } from '../types';
 import type { OpContext } from './_context';
 import { validateFieldList } from './_fields';

@@ -2,7 +2,7 @@
 // argument may be a bare field name or a JS expression — mapshaper
 // auto-detects.
 
-import { Err } from '../op-result';
+import { Err } from '../../../shared/op-result';
 import type { SplitLayerOptions } from '../types';
 import { defineLayerOp } from './_define';
 

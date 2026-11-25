@@ -4,7 +4,6 @@ import {
   type WorkerRuntime,
   type RuntimeScope,
   type WorkerSession,
-  type TaskHandle,
 } from '@mapseekai/tasklane';
 import {
   standaloneRuntime,
@@ -13,7 +12,8 @@ import {
 } from '../../../../src/integrations/tasklane/runtime';
 import {
   decodeWorkerData,
-  type WorkerDataPacket,
+  isWorkerRecord,
+  ownWorkerField,
 } from '../../../../src/integrations/mapshaper/binary';
 import { groundBounds } from '../../../../src/domain/geo/perspective-transform';
 import type {
@@ -56,6 +56,10 @@ type Response = {
   buildMs?: number;
   triangulationStats?: Record<string, number>;
 };
+
+function isTriangulationStats(value: unknown): value is Record<string, number> {
+  return isWorkerRecord(value) && Object.values(value).every((count) => typeof count === 'number');
+}
 
 export class BenchmarkFileWorker implements ChunkGeometryAccess {
   readonly chunks: SpatialChunk[] = [];
@@ -119,12 +123,21 @@ export class BenchmarkFileWorker implements ChunkGeometryAccess {
         else this.progress(data.message ?? '构建显示缓存');
       },
       prepare: () => ({ payload: { type, ...args } }),
-    }) as TaskHandle<WorkerDataPacket>;
+    });
     return taskValue(handle, async (bytes) => {
-      const data = await decodeWorkerData<Response>(bytes);
-      this.workerBuildMs += data.buildMs ?? 0;
-      if (data.triangulationStats) this.triangulationStats = data.triangulationStats;
-      return type === 'import' ? data : data.result;
+      const data = await decodeWorkerData(bytes);
+      const expectedType = type === 'import' ? 'result' : 'response';
+      if (!isWorkerRecord(data) || ownWorkerField(data, 'type') !== expectedType)
+        throw new TypeError('Invalid benchmark Worker response');
+      const buildMs = ownWorkerField(data, 'buildMs');
+      const stats = ownWorkerField(data, 'triangulationStats');
+      if (buildMs !== undefined && typeof buildMs !== 'number')
+        throw new TypeError('Invalid benchmark Worker build time');
+      if (stats !== undefined && !isTriangulationStats(stats))
+        throw new TypeError('Invalid benchmark Worker triangulation stats');
+      this.workerBuildMs += buildMs ?? 0;
+      if (stats) this.triangulationStats = stats;
+      return type === 'import' ? data : ownWorkerField(data, 'result');
     });
   }
   async initialize(signal: AbortSignal, progress?: (message: string) => void): Promise<void> {

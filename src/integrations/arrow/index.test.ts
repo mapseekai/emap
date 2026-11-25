@@ -5,11 +5,13 @@ import { registerArrowFormats } from './index';
 import { setArrowTable, toArrowTableFromSource } from './index';
 import { FormatRegistry } from '../../domain/source/format-registry';
 import { TopologySource } from '../../domain/source/topology-source';
-import { datasetFromGeoJSON } from '../../../test/utils/arrow';
+import { datasetFromGeoJSON, injectParquetWasmForTests } from '../../../test/utils/arrow';
 import { toArrowTable } from './dataset-to-table';
 import { Emap } from '../../engine/map/map';
 import { Selection } from '../../engine/map/selection';
 import { EditHistory } from '../../domain/edit/edit-history';
+import { exportGeoParquet } from './geoparquet-io';
+import { setParquetWasm } from './parquet-wasm-loader';
 function setPrivate(target: object, key: string, value: unknown): void {
   fixtureSet(target, key, value);
 }
@@ -145,33 +147,6 @@ describe('Arrow module registration', () => {
     expect(back.numRows).toBe(1);
     expect(back.getChild('id')!.get(0)).toBe(9);
   });
-  it('setArrowTable rejects a source without the internal mutation contract', async () => {
-    const dataset = await datasetFromGeoJSON({
-      type: 'Feature',
-      properties: {},
-      geometry: { type: 'Point', coordinates: [1, 2] },
-    });
-    const table = toArrowTable(dataset);
-    const source = new TopologySource('readonly');
-    Reflect.set(source, 'replaceDataset', undefined);
-    Reflect.set(source, 'setDataset', undefined);
-    await expect(setArrowTable(source, table)).rejects.toThrow(
-      'setArrowTable requires a mutable TopologySource',
-    );
-  });
-  it('keeps the legacy mutable-hook fallback for detached custom sources', async () => {
-    const incoming = await pointDataset([1, 2], 'EPSG:4326');
-    const source = new TopologySource('detached-custom');
-    Reflect.set(source, 'replaceDataset', undefined);
-    const setDataset = vi.spyOn(source, 'setDataset');
-    await setArrowTable(source, toArrowTable(incoming));
-    expect(setDataset).toHaveBeenCalledOnce();
-    expect(source.getLayers()[0].shapes?.[0]).toEqual([[1, 2]]);
-    const map = await createBareMap('EPSG:4326');
-    await expect(map.addSource('detached-custom', source)).rejects.toMatchObject({
-      code: 'source-load-rejected',
-    });
-  });
   it('normalizes an Arrow table to the owning map CRS before committing it', async () => {
     const map = await createBareMap('EPSG:3857');
     const source = new TopologySource('managed');
@@ -184,6 +159,44 @@ describe('Arrow module registration', () => {
     expect(source.getLayers()[0].shapes?.[0]).toEqual([
       [expect.closeTo(111319.49, 2), expect.closeTo(222684.21, 2)],
     ]);
+  });
+  it('requires a sourceCrs before adding explicit unknown GeoParquet coordinates to a map', async () => {
+    await injectParquetWasmForTests();
+    try {
+      const dataset = await pointDataset([1, 2]);
+      dataset.info = {};
+      const source = new TopologySource('unknown-crs', { formats });
+      await source.setData({
+        filename: 'unknown.parquet',
+        content: await exportGeoParquet(dataset),
+      });
+      const map = await createBareMap('EPSG:3857');
+      await expect(map.preflightSource({ id: 'unknown-crs', source })).resolves.toMatchObject({
+        status: 'needs-input',
+        requirements: [{ code: 'source-crs', reason: 'missing' }],
+      });
+      expect(source.getCRS()).toBe('unknown');
+      expect(source.getLayers()[0].shapes?.[0]).toEqual([[1, 2]]);
+
+      await map.addSource('unknown-crs', source, { sourceCrs: 'EPSG:4326' });
+      expect(source.getCRS()).toBe('EPSG:3857');
+      expect(source.getDataset()?.info?.crs_unknown).toBeUndefined();
+      expect(source.getLayers()[0].shapes?.[0]).toEqual([
+        [expect.closeTo(111319.49, 2), expect.closeTo(222684.21, 2)],
+      ]);
+    } finally {
+      setParquetWasm(null);
+    }
+  });
+  it('requires an explicit CRS before reprojecting a detached source with unknown Arrow CRS', async () => {
+    const dataset = await pointDataset([1, 2]);
+    dataset.info = {};
+    const source = new TopologySource('detached-unknown-crs');
+    await setArrowTable(source, toArrowTable(dataset));
+    expect(source.getCRS()).toBe('unknown');
+
+    await expect(source.reproject('EPSG:3857')).rejects.toThrow(/explicit source CRS/);
+    expect(source.getLayers()[0].shapes?.[0]).toEqual([[1, 2]]);
   });
   it('keeps the previous dataset when the owning map rejects the final commit', async () => {
     const source = new TopologySource('managed');

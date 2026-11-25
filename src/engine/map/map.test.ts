@@ -392,7 +392,7 @@ describe('Emap rendering', () => {
     setPrivate(map, '_canvas', { style });
     setPrivate(map, '_viewport', { transform: new AffineTransform(1, -1, 12, 3) });
     setPrivate(map, '_scheduler', { lastFrameMs: cpu });
-    setPrivate(map, '_painter', { renderNavigation, navigationFrameMs: gpu });
+    setPrivate(map, '_painter', { renderNavigation, pollNavigationFrameMs: () => gpu });
     setPrivate(map, '_renderEditOverlay', overlay);
     callPrivate(map, '_applyFastTransform', { tx: 12, ty: 3, sx: 1, sy: 1 });
     expect(renderNavigation).toHaveBeenCalledTimes(replay ? 1 : 0);
@@ -7827,9 +7827,12 @@ describe('Emap.remove() teardown', () => {
       }),
     };
     const goodB = { onAdd: vi.fn(), onRemove: vi.fn() };
+    const elements = [];
     for (const control of [goodA, bad, goodB]) {
-      control.onAdd.mockReturnValue({ style: {}, remove: vi.fn() });
-      await map.addControl(control as any);
+      const element = { style: {}, remove: vi.fn() };
+      elements.push(element);
+      control.onAdd.mockReturnValue(element);
+      await map.addControl(control);
     }
     const errors: any[] = [];
     map.on('error', (e: any) => errors.push(e));
@@ -7838,7 +7841,7 @@ describe('Emap.remove() teardown', () => {
     expect(goodB.onRemove).toHaveBeenCalled();
     expect(errors).toHaveLength(1);
     expect(errors[0].error.message).toBe('boom');
-    expect((getPrivate(map, '_controls') as unknown[]).length).toBe(0);
+    for (const element of elements) expect(element.remove).toHaveBeenCalledOnce();
   });
 });
 describe('Phase-6 integration', () => {

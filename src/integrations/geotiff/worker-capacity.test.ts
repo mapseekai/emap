@@ -73,7 +73,12 @@ describe('bounded parallel worker leases', () => {
     try {
       expect(first.resize(200 * 1024 ** 2)).toBe(200 * 1024 ** 2);
       expect(second.resize(128 * 1024 ** 2)).toBe(56 * 1024 ** 2);
-      expect(() => acquireRasterBlockCache(scope, runtime, 1)).toThrow(/RASTER_CACHE_BUDGET/);
+      expect(() => acquireRasterBlockCache(scope, runtime, 1)).toThrow(
+        expect.objectContaining({
+          code: 'RASTER_CACHE_BUDGET',
+          cause: expect.objectContaining({ code: 'BUDGET_EXCEEDED' }),
+        }),
+      );
       first.release();
       expect(second.resize(128 * 1024 ** 2)).toBe(128 * 1024 ** 2);
     } finally {

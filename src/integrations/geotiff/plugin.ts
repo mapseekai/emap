@@ -2,7 +2,7 @@ import type { Plugin } from 'cordis';
 import '../../runtime/plugins/raster/plugin';
 import { pluginSignal } from '../../runtime/context/cancellation';
 import { RasterError } from '../../domain/raster/policy';
-import type { RasterMetadata, RasterStyle, RasterReference } from '../../domain/raster/types';
+import type { RasterMetadata, RasterStyle } from '../../domain/raster/types';
 import { createAbortScope } from '../../shared/abort-scope';
 import { openGeoTIFF, openGeoTIFFHandle, type OpenGeoTIFFOptions } from './source';
 
@@ -12,7 +12,6 @@ export interface GeoTIFFPluginOptions {
 }
 export interface GeoTIFFAddOptions extends OpenGeoTIFFOptions {
   readonly style?: RasterStyle;
-  readonly expected?: RasterReference;
 }
 export interface GeoTIFFContract {
   addFile(id: string, file: File, options?: GeoTIFFAddOptions): Promise<RasterMetadata>;

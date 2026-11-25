@@ -1,5 +1,6 @@
 import { bindModalEdit } from './modal-edit';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import type {
   DragSessionOptions,
   FeatureTranslateSession,
@@ -34,7 +35,6 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
   private _affine: FeatureAffineSession | null = null;
   private _lastMap: [number, number] | null = null;
   private _hoveringSelected = false;
-  _manager?: { refreshCursor(): void };
   private _prevAngle = 0;
   private _prevDist = 1;
   private _onKeyDownBound = (e: KeyboardEvent) => this._onKeyDown(e);
@@ -61,7 +61,7 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
       this._onKeyDownBound,
     );
     this._map.setEditMode('transform');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
   }
 
   disable(): void {
@@ -72,7 +72,7 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
     this._cancelSession();
     this._hoveringSelected = false;
     this._map.setEditMode('none');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 
@@ -82,7 +82,7 @@ export class TransformFeatureHandler implements Handler<TransformFeatureOptions>
     this._unbindModal = undefined;
     this._cancelSession();
     this._hoveringSelected = false;
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 

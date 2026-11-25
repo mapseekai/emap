@@ -1,4 +1,9 @@
-import { canStartEdit, getEditScope } from '../../domain/edit/transaction';
+import { canStartEdit } from '../../domain/edit/transaction';
+import {
+  canPreviewSources,
+  getEditScope,
+  suspendSourcePreviews,
+} from '../../domain/edit/edit-previews';
 import {
   applyEditCommands,
   AtomicCompositeCommand,
@@ -30,7 +35,7 @@ import type { MutableTopologySource } from '../../domain/source/source';
 import { absArcId, isPathLayer, type PathLayer } from '../../shared/types/mapshaper-types';
 import { normalizePointShape } from '../../domain/source/layer-utils';
 import type { EmapHostInternal } from './emap-host';
-import { Err, OK, type OpResult } from './op-result';
+import { Err, OK, type OpResult } from '../../shared/op-result';
 import type {
   DragSessionOptions,
   FeatureAffineSession,
@@ -72,20 +77,26 @@ export class EditSessions {
   splitSharedNode(ref: FeatureRef, vertexId: number): number[] | null {
     if (!canStartEdit(this._emap)) return null;
     const source = this._emap._sources.get(ref.source);
-    const layer = this._emap.layers.resolve(ref.source, ref.layer);
-    if (!source || !layer) return null;
-    const plan = planSharedNodeSplit(source, layer, ref.id, vertexId, source.getLayers());
-    if (!plan) return null;
+    if (!source) return null;
+    const resume = suspendSourcePreviews([source]);
+    try {
+      const layer = this._emap.layers.resolve(ref.source, ref.layer);
+      if (!layer || this._emap._sources.get(ref.source) !== source) return null;
+      const plan = planSharedNodeSplit(source, layer, ref.id, vertexId, source.getLayers());
+      if (!plan) return null;
 
-    if (plan.appendedArcs.length > 0) {
-      const command = new SplitSharedNodeCommand(plan);
-      command.do();
-      this._emap._history.push(command);
-      this._emap._fireHistoryChange();
-      this._emap._invalidateShapeCachesForSources([ref.source]);
-      this._emap._scheduleRender();
+      if (plan.appendedArcs.length > 0) {
+        const command = new SplitSharedNodeCommand(plan);
+        command.do();
+        this._emap._history.push(command);
+        this._emap._fireHistoryChange();
+        this._emap._invalidateShapeCachesForSources([ref.source]);
+        this._emap._scheduleRender();
+      }
+      return plan.detachedVertexIds.slice();
+    } finally {
+      resume();
     }
-    return plan.detachedVertexIds.slice();
   }
 
   translateSelected(dx: number, dy: number): OpResult {
@@ -97,22 +108,27 @@ export class EditSessions {
     const refs = this._emap._selection.getAll();
     if (refs.length === 0) return Err.validation('selection', 'selection is empty');
 
-    const built = this._buildSelectionBuckets(false);
-    if (!built) return Err.validation('selection', 'no resolvable layers in selection');
+    const resume = this._suspendSelectionPreviews(refs);
+    try {
+      const built = this._buildSelectionBuckets(false);
+      if (!built) return Err.validation('selection', 'no resolvable layers in selection');
 
-    return this._applySelectionCommands(
-      built.buckets,
-      `Translate ${refs.length} features`,
-      (bucket) =>
-        new FeatureTranslateCommand({
-          source: bucket.source,
-          arcs: bucket.source.getArcs(),
-          dx,
-          dy,
-          arcIds: bucket.arcIds,
-          pointFeatures: bucket.pointFeatures,
-        }),
-    );
+      return this._applySelectionCommands(
+        built.buckets,
+        `Translate ${refs.length} features`,
+        (bucket) =>
+          new FeatureTranslateCommand({
+            source: bucket.source,
+            arcs: bucket.source.getArcs(),
+            dx,
+            dy,
+            arcIds: bucket.arcIds,
+            pointFeatures: bucket.pointFeatures,
+          }),
+      );
+    } finally {
+      resume();
+    }
   }
 
   /**
@@ -140,7 +156,10 @@ export class EditSessions {
    * must push them onto a composite at commit and call `undo()` on
    * cancel.
    */
-  _buildSelectionBuckets(splitShared: boolean): {
+  _buildSelectionBuckets(
+    splitShared: boolean,
+    preview = false,
+  ): {
     buckets: SelectionBucket[];
     splitCmds: SplitSharedArcsCommand[];
   } | null {
@@ -185,6 +204,9 @@ export class EditSessions {
     }
 
     if (bySource.size === 0) return null;
+    if (preview && !canPreviewSources(Array.from(bySource.values(), (bucket) => bucket.source))) {
+      return null;
+    }
 
     const splitCmds: SplitSharedArcsCommand[] = [];
     const splitSources: string[] = [];
@@ -326,13 +348,16 @@ export class EditSessions {
       },
       getCumulative: () => accum,
     };
-    const unsubscribe = scope.onClose(session.cancel);
+    const unsubscribe = scope.onClose(
+      session.cancel,
+      buckets.map((bucket) => bucket.source),
+    );
     this._activeSessions.add(session);
     return session;
   }
 
   beginTranslateSession(opts?: DragSessionOptions): FeatureTranslateSession | null {
-    const built = this._buildSelectionBuckets(opts?.splitSharedArcs !== false);
+    const built = this._buildSelectionBuckets(opts?.splitSharedArcs !== false, true);
     if (!built) return null;
     const session = this._beginDragSession<[number, number]>(built, {
       initial: [0, 0],
@@ -377,7 +402,7 @@ export class EditSessions {
     origin?: [number, number],
     opts?: DragSessionOptions,
   ): FeatureAffineSession | null {
-    const built = this._buildSelectionBuckets(opts?.splitSharedArcs !== false);
+    const built = this._buildSelectionBuckets(opts?.splitSharedArcs !== false, true);
     if (!built) return null;
 
     let ox: number;
@@ -478,52 +503,66 @@ export class EditSessions {
     const refs = this._emap._selection.getAll();
     if (refs.length === 0) return Err.validation('selection', 'selection is empty');
 
-    const built = this._buildSelectionBuckets(false);
-    if (!built) {
-      return Err.validation('selection', 'no resolvable layers in selection');
-    }
-    const buckets = built.buckets;
-
-    let ox: number;
-    let oy: number;
-    if (origin) {
-      ox = origin[0];
-      oy = origin[1];
-    } else {
-      const centroid = this._computeSelectionCentroid(buckets);
-      if (!centroid) {
-        return Err.validation('origin', 'no vertices in selection; cannot compute centroid');
+    const resume = this._suspendSelectionPreviews(refs);
+    try {
+      const built = this._buildSelectionBuckets(false);
+      if (!built) {
+        return Err.validation('selection', 'no resolvable layers in selection');
       }
-      [ox, oy] = centroid;
-    }
+      const buckets = built.buckets;
 
-    if (!Number.isFinite(ox) || !Number.isFinite(oy)) {
-      return Err.validation('origin', 'computed origin is not finite');
-    }
+      let ox: number;
+      let oy: number;
+      if (origin) {
+        ox = origin[0];
+        oy = origin[1];
+      } else {
+        const centroid = this._computeSelectionCentroid(buckets);
+        if (!centroid) {
+          return Err.validation('origin', 'no vertices in selection; cannot compute centroid');
+        }
+        [ox, oy] = centroid;
+      }
 
-    const matrix = matrixForOrigin(ox, oy);
-    const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
-    if (
-      !Number.isFinite(determinant) ||
-      determinant === 0 ||
-      !Object.values(matrix).every(Number.isFinite) ||
-      !Object.values(invertMatrix(matrix)).every(Number.isFinite)
-    ) {
-      return Err.validation('transform', 'transform must have a finite inverse');
-    }
+      if (!Number.isFinite(ox) || !Number.isFinite(oy)) {
+        return Err.validation('origin', 'computed origin is not finite');
+      }
 
-    return this._applySelectionCommands(
-      buckets,
-      labelFor(refs.length),
-      (bucket) =>
-        new FeatureAffineCommand({
-          source: bucket.source,
-          arcs: bucket.source.getArcs(),
-          matrix,
-          arcIds: bucket.arcIds,
-          pointFeatures: bucket.pointFeatures,
-        }),
-    );
+      const matrix = matrixForOrigin(ox, oy);
+      const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
+      if (
+        !Number.isFinite(determinant) ||
+        determinant === 0 ||
+        !Object.values(matrix).every(Number.isFinite) ||
+        !Object.values(invertMatrix(matrix)).every(Number.isFinite)
+      ) {
+        return Err.validation('transform', 'transform must have a finite inverse');
+      }
+
+      return this._applySelectionCommands(
+        buckets,
+        labelFor(refs.length),
+        (bucket) =>
+          new FeatureAffineCommand({
+            source: bucket.source,
+            arcs: bucket.source.getArcs(),
+            matrix,
+            arcIds: bucket.arcIds,
+            pointFeatures: bucket.pointFeatures,
+          }),
+      );
+    } finally {
+      resume();
+    }
+  }
+
+  private _suspendSelectionPreviews(refs: readonly FeatureRef[]): () => void {
+    const sources = new Set<MutableTopologySource>();
+    for (const ref of refs) {
+      const source = this._emap._sources.get(ref.source);
+      if (source) sources.add(source);
+    }
+    return suspendSourcePreviews(sources);
   }
 
   private _applySelectionCommands(

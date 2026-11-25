@@ -11,7 +11,7 @@ import { splitSelected } from './split-selected';
 import { makeStubCtx } from '../../../../test/utils/map-ops';
 
 import { EditHistory } from '../../../domain/edit/edit-history';
-import { Transaction } from '../../../domain/edit/transaction';
+import { beginEditTransaction } from '../../../domain/edit/transaction';
 import { VertexMoveCommand } from '../../../domain/edit/commands/vertex-move';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { EmapHostInternal } from '../emap-host';
@@ -997,6 +997,105 @@ describe('MapshaperOps.splitSelected integration', () => {
     });
     expectNoSplitSideEffects(missingSource, dataset, missingSourceSelection);
   });
+  it.each<[string, [number, number][]]>([
+    [
+      'closed',
+      [
+        [-5, 5],
+        [15, 5],
+        [15, 15],
+        [-5, 15],
+        [-5, 5],
+      ],
+    ],
+    [
+      'rotated',
+      [
+        [15, 15],
+        [-5, 15],
+        [-5, 5],
+        [15, 5],
+        [15, 15],
+      ],
+    ],
+    [
+      'reversed',
+      [
+        [-5, 5],
+        [-5, 15],
+        [15, 15],
+        [15, 5],
+        [-5, 5],
+      ],
+    ],
+    [
+      'boundary seam',
+      [
+        [0, 5],
+        [15, 5],
+        [15, 15],
+        [-5, 15],
+        [-5, 5],
+        [0, 5],
+      ],
+    ],
+    [
+      'open',
+      [
+        [-5, 5],
+        [15, 5],
+      ],
+    ],
+  ])('splits the same square with a %s cutter and preserves area', async (_, coordinates) => {
+    const dataset = await importDataset([
+      polygon(
+        [
+          [
+            [0, 0],
+            [10, 0],
+            [10, 10],
+            [0, 10],
+            [0, 0],
+          ],
+        ],
+        { name: 'parcel' },
+      ),
+    ]);
+    const { ops, source } = harness(dataset, [0]);
+
+    await expect(
+      ops.splitSelected({ cutter: { type: 'polyline', coordinates } }),
+    ).resolves.toMatchObject({ ok: true, value: { splitTargetCount: 1 } });
+    const areas = exportFeatures(source.getDataset()).map((feature) =>
+      polygonArea(feature.geometry.coordinates as number[][][]),
+    );
+    expect(areas).toEqual([50, 50]);
+  });
+
+  it('rejects a cutter with a missing coordinate without editing the selection', async () => {
+    const dataset = await importDataset([
+      polygon([
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+          [0, 10],
+          [0, 0],
+        ],
+      ]),
+    ]);
+    const state = harness(dataset, [0]);
+    const before = state.selection.getAll();
+    const coordinates: [number, number][] = [];
+    coordinates[1] = [-5, 5];
+    coordinates[2] = [15, 5];
+
+    await expect(
+      state.ops.splitSelected({ cutter: { type: 'polyline', coordinates } }),
+    ).resolves.toMatchObject({ ok: false, error: { kind: 'validation', field: 'cutter' } });
+    expectNoSplitSideEffects(state, dataset, before);
+  });
+
   it('splits a real polygon through the facade, returning refs whose exported pieces preserve area', async () => {
     const dataset = await importDataset([
       polygon(
@@ -1204,7 +1303,7 @@ describe('MapshaperOps.splitSelected integration', () => {
     Reflect.set(rollback.host, '_history', rollbackHistory);
     const rollbackBefore = snapshotSplitState(original, rollback.selection);
 
-    const rollbackTx = new Transaction(rollback.host);
+    const rollbackTx = beginEditTransaction(rollback.host);
     await expect(
       rollback.ops.reshapeSelected({
         line: [
@@ -1236,7 +1335,7 @@ describe('MapshaperOps.splitSelected integration', () => {
     const committedHistory = new EditHistory();
     Reflect.set(committed.host, '_history', committedHistory);
     const committedBefore = snapshotSplitState(committedOriginal, committed.selection);
-    const commitTx = new Transaction(committed.host);
+    const commitTx = beginEditTransaction(committed.host);
     await expect(
       committed.ops.reshapeSelected({
         line: [

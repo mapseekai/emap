@@ -74,6 +74,58 @@ describe('PointerEventDispatcher', () => {
     expect(c2).not.toHaveBeenCalled();
   });
 
+  it('delivers a one-time registration once even when an earlier listener reenters', () => {
+    const d = new PointerEventDispatcher(stubHost());
+    const calls: string[] = [];
+    d.on('mousemove', ({ point }) => {
+      calls.push(point.x === 0 ? 'on outer' : 'on inner');
+      if (point.x === 0) d.dispatch(ev('move', 1, 0));
+    });
+    d.once('mousemove', () => {
+      calls.push('once');
+    });
+    d.on('mousemove', ({ point }) => {
+      calls.push(point.x === 0 ? 'last outer' : 'last inner');
+    });
+
+    d.dispatch(ev('move', 0, 0));
+
+    expect(calls).toEqual(['on outer', 'on inner', 'once', 'last inner', 'last outer']);
+  });
+
+  it.each([
+    'on/once',
+    'once/on',
+    'once/once',
+  ] as const)('delivers and removes each registration independently for %s', (order) => {
+    const d = new PointerEventDispatcher(stubHost());
+    const listener = vi.fn();
+    if (order === 'on/once') d.on('mousemove', listener);
+    d.once('mousemove', listener);
+    if (order === 'once/on') d.on('mousemove', listener);
+    if (order === 'once/once') d.once('mousemove', listener);
+
+    d.dispatch(ev('move', 0, 0));
+    expect(listener).toHaveBeenCalledTimes(2);
+    d.dispatch(ev('move', 1, 0));
+    expect(listener).toHaveBeenCalledTimes(order === 'once/once' ? 2 : 3);
+    expect(d.hasListeners()).toBe(order !== 'once/once');
+  });
+
+  it('off removes all registrations of the same listener before dispatch', () => {
+    const d = new PointerEventDispatcher(stubHost());
+    const listener = vi.fn();
+    d.once('mousemove', listener);
+    d.on('mousemove', listener);
+    d.once('mousemove', listener);
+    d.off('mousemove', listener);
+
+    d.dispatch(ev('move', 0, 0));
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(d.hasListeners()).toBe(false);
+  });
+
   it('setOnChange fires on every on/once/off', () => {
     const d = new PointerEventDispatcher(stubHost());
     const onChange = vi.fn();

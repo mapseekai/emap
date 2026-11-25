@@ -28,7 +28,7 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: bounded styles and 
   device.createVertexArray=function(props){vaoCreations++;return createVAO(props);};
   const before={...g.textStats};const r=auditMap.ctx.render;
   Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
-  Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:0});
+  Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
   r.beginNavigation();
   for(let i=0;i<20;i++){auditMap.ctx.view._viewport.transform.translate(1,0);r.updateNavigation();await new Promise(requestAnimationFrame);}
   await g.waitForIdle();const after={...g.textStats};

@@ -13,7 +13,7 @@ import {
   vectorFromArray,
 } from 'apache-arrow';
 import type { DuckDBBundles } from '@duckdb/duckdb-wasm/blocking';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportGeoParquet } from '../../arrow/geoparquet-io';
 import { datasetFromGeoJSON, injectParquetWasmForTests } from '../../../../test/utils/arrow';
 import { DuckDbOperationError } from '../errors';
@@ -214,6 +214,50 @@ describe('queryGeoParquetWithDuckDb', () => {
     expect(runtime.conn.queries.filter((query) => query.startsWith('DROP VIEW'))).toHaveLength(1);
     expect(runtime.conn.closed).toBe(true);
     expect(runtime.droppedFiles).toEqual([runtime.registeredFiles[0]!.name]);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('shares all source cleanup when dropping the view fails: %s', async (fails) => {
+    const runtime = new FakeRuntime();
+    const source = await createDuckDbGeoParquetQuerySource(new Uint8Array([1]), runtime);
+    const viewDrop = Promise.withResolvers<Table>();
+    const error = new Error('drop view failed');
+    const dropView = vi.spyOn(runtime.conn, 'query').mockReturnValueOnce(viewDrop.promise);
+    const closeConnection = vi.spyOn(runtime.conn, 'close');
+    const first = source.close();
+    const second = source.close();
+    const completion = Promise.allSettled([first, second]);
+    let secondSettled = false;
+    const onSettled = () => {
+      secondSettled = true;
+    };
+    void second.then(onSettled, onSettled);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const settledBeforeViewDrop = secondSettled;
+    const filesBeforeViewDrop = [...runtime.droppedFiles];
+    if (fails) viewDrop.reject(error);
+    else viewDrop.resolve(schemaOnlyTable());
+    const outcomes = await completion;
+
+    expect(settledBeforeViewDrop).toBe(false);
+    expect(filesBeforeViewDrop).toEqual([]);
+    expect(dropView).toHaveBeenCalledTimes(1);
+    expect(closeConnection).toHaveBeenCalledTimes(1);
+    expect(runtime.droppedFiles).toEqual([runtime.registeredFiles[0]!.name]);
+    if (fails) {
+      const [firstOutcome, secondOutcome] = outcomes;
+      expect(firstOutcome).toEqual({
+        status: 'rejected',
+        reason: expect.objectContaining({ cause: error }),
+      });
+      expect(secondOutcome).toEqual(firstOutcome);
+      await expect(source.close()).rejects.toMatchObject({ cause: error });
+    } else {
+      expect(outcomes).toEqual(Array(2).fill({ status: 'fulfilled', value: undefined }));
+    }
   });
 
   it('maps a null runtime to runtime-unavailable', async () => {

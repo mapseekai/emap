@@ -1,3 +1,5 @@
+export type { FeatureRef } from '../../domain/edit/selection-types';
+
 export interface QueryFeaturesOptions {
   layers?: string[];
 }
@@ -8,12 +10,6 @@ export interface QueriedFeature {
   layer: string;
   geometryType: string;
   properties: Record<string, unknown>;
-}
-
-export interface FeatureRef {
-  id: number;
-  source: string;
-  layer: string;
 }
 
 export interface HighlightStyle {

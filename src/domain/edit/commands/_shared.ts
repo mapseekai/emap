@@ -7,9 +7,8 @@ import {
 import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
 import { normalizePointShape } from '../../source/layer-utils';
-import type { EditCommand } from '../edit-command';
-import type { FeatureRef } from '../../../engine/map/types';
-import type { Selection, SelectionDiff, SelectionSnapshot } from '../../../engine/map/selection';
+import { runEditCommand, type EditCommand, type EditCompensation } from '../edit-command';
+import type { FeatureRef, SelectionDiff, SelectionSnapshot } from '../selection-types';
 
 export function findArcIdForVertex(vertexId: number, data: ArcVertexData): number {
   let low = 0;
@@ -58,16 +57,34 @@ export interface AffineMatrixLike {
   ty: number;
 }
 
-export function applyAffineToFeatures(target: AffineFeatureTarget, m: AffineMatrixLike): void {
+export function applyAffineToFeatures(
+  target: AffineFeatureTarget,
+  m: AffineMatrixLike,
+  onFailure?: EditCompensation,
+): void {
   const { arcs, arcIds, pointFeatures, source } = target;
+  let touched = false;
+  onFailure?.(() => {
+    if (touched) markSourceChanged(source);
+  });
   if (arcs && arcIds.length > 0) {
     const data = arcs.getVertexData?.();
     if (data) {
       const { xx, yy, ii, nn } = data;
       for (const arcId of arcIds) {
         const start = ii[arcId];
-        const len = nn[arcId];
-        for (let i = start; i < start + len; i++) {
+        const end = start + nn[arcId];
+        if (onFailure) {
+          const beforeX = xx.slice(start, end);
+          const beforeY = yy.slice(start, end);
+          onFailure(() => {
+            xx.set(beforeX, start);
+            yy.set(beforeY, start);
+            arcs.updateArcBounds?.(arcId);
+          });
+          touched = true;
+        }
+        for (let i = start; i < end; i++) {
           const x = xx[i];
           const y = yy[i];
           xx[i] = m.a * x + m.c * y + m.tx;
@@ -84,6 +101,13 @@ export function applyAffineToFeatures(target: AffineFeatureTarget, m: AffineMatr
       if (coord && coord.length >= 2) {
         const x = coord[0];
         const y = coord[1];
+        if (onFailure) {
+          onFailure(() => {
+            coord[0] = x;
+            coord[1] = y;
+          });
+          touched = true;
+        }
         coord[0] = m.a * x + m.c * y + m.tx;
         coord[1] = m.b * x + m.d * y + m.ty;
       }
@@ -93,7 +117,10 @@ export function applyAffineToFeatures(target: AffineFeatureTarget, m: AffineMatr
 }
 
 export interface SelectionEditOptions {
-  selection: Selection;
+  selection: {
+    apply(refs: readonly FeatureRef[], mode: 'replace'): SelectionDiff;
+    restore(snapshot: SelectionSnapshot): SelectionDiff;
+  };
   beforeSelection: SelectionSnapshot;
   afterSelection: FeatureRef[];
   publishSelection: (diff: SelectionDiff) => void;
@@ -122,12 +149,12 @@ export class WithSelectionCommand implements EditCommand {
   }
 
   do(): void {
-    this.inner.do();
+    runEditCommand(this.inner, 'do');
     this.pending = this.opts.selection.apply(this.opts.afterSelection, 'replace');
   }
 
   undo(): void {
-    this.inner.undo();
+    runEditCommand(this.inner, 'undo');
     this.pending = this.opts.selection.restore(this.opts.beforeSelection);
   }
 

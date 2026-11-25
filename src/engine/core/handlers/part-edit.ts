@@ -1,5 +1,6 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
-import type { OpResult } from '../../map/op-result';
+import { getHandlerManager } from '../handler-manager';
+import type { OpResult } from '../../../shared/op-result';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit, SketchSubmission } from './modal-edit';
 import { SketchSession, type SketchSnapTarget } from './sketch-session';
@@ -32,7 +33,6 @@ export class PartEditHandler implements Handler<PartEditOptions> {
   private _selectionKey: string | null = null;
   private _snapContext: SnapSelectionContext | null = null;
   private _session: SketchSession | null = null;
-  _manager?: { refreshCursor(): void };
 
   private readonly _onKeyDownBound = (event: KeyboardEvent) => this._session?.handleKeyDown(event);
   private readonly _onSelectionChangeBound = () => this._onSelectionChange();
@@ -70,7 +70,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
     );
     this._map.on('selectionchange', this._onSelectionChangeBound);
     this._map.setEditMode('part');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
   }
 
   disable(): void {
@@ -86,7 +86,7 @@ export class PartEditHandler implements Handler<PartEditOptions> {
     this._session?.clear();
     this._map.off('selectionchange', this._onSelectionChangeBound);
     if (clearMode) this._map.setEditMode('none');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 

@@ -1,4 +1,5 @@
 import { unzip, unzipSync, strFromU8, type Unzipped } from 'fflate';
+import { resolveShapefilePrj } from '../geo/crs-resolver';
 
 /**
  * Resource ceilings applied by a topology source when extracting a ZIP
@@ -141,21 +142,33 @@ export async function extractShapefileArchive(
   }
 
   const shapefiles = Object.keys(result).filter((filename) => /\.shp$/i.test(filename));
-  let firstPrj: string | undefined;
+  let archiveCrs: { path: string; original: string; prj: string; signature: string } | undefined;
   for (const filename of shapefiles) {
-    const prjName = pathsByBasename.get(filename.replace(/\.shp$/i, '.prj').toLowerCase());
-    const prj = prjName && result[prjName.split('/').pop()!];
-    if (typeof prj === 'string' && prj.trim()) {
-      firstPrj = prj;
-      break;
+    const path = pathsByBasename.get(filename.replace(/\.shp$/i, '.prj').toLowerCase());
+    if (path === undefined) continue;
+    const content = result[path.split('/').pop() || path];
+    if (typeof content !== 'string') continue;
+    const original = content.trim();
+    if (!original || original === archiveCrs?.original) continue;
+
+    let projection: ReturnType<typeof resolveShapefilePrj>;
+    try {
+      projection = resolveShapefilePrj(original);
+    } catch (cause) {
+      throw new Error(`Invalid or unsupported Shapefile CRS in "${path}"`, { cause });
     }
+    if (archiveCrs && archiveCrs.signature !== projection.signature) {
+      throw new Error(`Shapefile ZIP has conflicting CRS in "${archiveCrs.path}" and "${path}"`);
+    }
+    archiveCrs ??= { path, original, ...projection };
   }
   for (const filename of Object.keys(result)) {
     if (/\.prj$/i.test(filename)) delete result[filename];
   }
-  if (firstPrj !== undefined) {
+  if (archiveCrs) {
+    // Use the agreed CRS for layers with a missing or blank sidecar.
     for (const filename of shapefiles) {
-      result[filename.replace(/\.shp$/i, '.prj')] = firstPrj;
+      result[filename.replace(/\.shp$/i, '.prj')] = archiveCrs.prj;
     }
   }
   return result;

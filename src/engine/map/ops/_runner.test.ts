@@ -1,12 +1,13 @@
+import type { EditCompensation } from '../../../domain/edit/edit-command';
 import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { DatasetReplaceSelectionCommand } from '../../../domain/edit/commands/dataset-replace-selection';
 import { EditHistory } from '../../../domain/edit/edit-history';
 import { Selection } from '../selection';
-import { Err } from '../op-result';
+import { Err } from '../../../shared/op-result';
 import { TopologySource } from '../../../domain/source/topology-source';
-import { Transaction } from '../../../domain/edit/transaction';
+import { beginEditTransaction } from '../../../domain/edit/transaction';
 import { LayerRegistry } from '../layer-registry';
 import { MapshaperOps } from '../mapshaper-ops';
 import { scopedOperationHost } from '../operation-scope';
@@ -61,7 +62,7 @@ describe('dataset command selection history', () => {
 
   it('commits already queued edits and rejects edits submitted while committing', async () => {
     const { source, history, host, ops } = setup();
-    const tx = new Transaction(host);
+    const tx = beginEditTransaction(host);
     const filter = () =>
       ops.filterFeatures({ source: 's', target: 'points', expression: 'rank === 1' });
     const accepted = filter();
@@ -90,7 +91,7 @@ describe('dataset command selection history', () => {
     TasklaneTestWorker.instances = [];
     Object.assign(host, { _workerPool: pool, _workerMode: true });
     const original = source.getDataset();
-    const tx = new Transaction(host);
+    const tx = beginEditTransaction(host);
     try {
       const sort = () => ops.sortFeatures({ source: 's', target: 'points', expression: 'rank' });
       const running = sort();
@@ -207,7 +208,7 @@ describe('dataset command selection history', () => {
   it('restores filtered feature selection through a committed transaction', async () => {
     const { source, selection, history, host, ops } = setup();
     selection.apply([ref], 'replace');
-    const transaction = new Transaction(host);
+    const transaction = beginEditTransaction(host);
     expect(
       (await ops.filterFeatures({ source: 's', target: 'points', expression: 'rank === 1' })).ok,
     ).toBe(true);
@@ -601,8 +602,8 @@ describe('_runPreparedEditCommand', () => {
     const host = makeHost({ getDataset: () => dataset });
     host._activeTransaction = {
       isOpen: true,
-      _captureFirstTouch: vi.fn(),
-      _trackOperation: vi.fn(),
+      captureFirstTouch: vi.fn(),
+      trackOperation: vi.fn(),
     };
     const command = { do: vi.fn(), undo: vi.fn(), publish: vi.fn() };
 
@@ -613,7 +614,7 @@ describe('_runPreparedEditCommand', () => {
     }));
 
     expect(result).toMatchObject({ ok: false, error: { kind: 'validation', field: 'source' } });
-    expect(host._activeTransaction._captureFirstTouch).not.toHaveBeenCalled();
+    expect(host._activeTransaction.captureFirstTouch).not.toHaveBeenCalled();
     expect(command.do).not.toHaveBeenCalled();
     expect(command.publish).not.toHaveBeenCalled();
     expect(host._history.size()).toBe(0);
@@ -656,12 +657,18 @@ describe('_runPreparedEditCommand', () => {
     expect(result).toMatchObject({ ok: false, error: { kind: 'stale-operation' } });
   });
 
-  it('undoes a throwing do() and reports a mapshaper error without pushing history', async () => {
+  it('compensates a throwing edit and reports a mapshaper error without pushing history', async () => {
     const dataset = { layers: [], arcs: null };
     const source = { getDataset: () => dataset };
     const host = makeHost(source);
+    let applied = false;
+    const restore = vi.fn(() => {
+      applied = false;
+    });
     const command = {
-      do: vi.fn(() => {
+      do: vi.fn((onFailure?: EditCompensation) => {
+        onFailure?.(restore);
+        applied = true;
         throw new Error('boom');
       }),
       undo: vi.fn(),
@@ -672,7 +679,9 @@ describe('_runPreparedEditCommand', () => {
       affectedSourceIds: ['s'],
     }));
     expect(result).toMatchObject({ ok: false, error: { kind: 'mapshaper' } });
-    expect(command.undo).toHaveBeenCalledTimes(1);
+    expect(restore).toHaveBeenCalledOnce();
+    expect(applied).toBe(false);
+    expect(command.undo).not.toHaveBeenCalled();
     expect(host._history.size()).toBe(0);
   });
 
@@ -683,8 +692,8 @@ describe('_runPreparedEditCommand', () => {
     host._history.beginCapture();
     host._activeTransaction = {
       isOpen: true,
-      _captureFirstTouch: vi.fn(),
-      _trackOperation: vi.fn(),
+      captureFirstTouch: vi.fn(),
+      trackOperation: vi.fn(),
     };
     const command = { do: vi.fn(), undo: vi.fn(), publish: vi.fn() };
     const result = await _runPreparedEditCommand(host as any, 's', 'X', () => ({
@@ -696,7 +705,7 @@ describe('_runPreparedEditCommand', () => {
     expect(host._history.size()).toBe(0);
     expect(host._history.endCapture()).toEqual([command]);
     expect(host._fireHistoryChange).not.toHaveBeenCalled();
-    expect(host._activeTransaction._captureFirstTouch).toHaveBeenCalledWith('s', dataset);
+    expect(host._activeTransaction.captureFirstTouch).toHaveBeenCalledWith('s', dataset);
   });
 });
 
@@ -764,6 +773,47 @@ describe('multi-source direct edit runner', () => {
     expect(events).toEqual(['first:start', 'first:end', 'second:start']);
   });
 
+  it('leaves all sources unchanged when one queued registration is replaced', async () => {
+    const datasetA = { layers: [], arcs: null };
+    const datasetB = { layers: [], arcs: null };
+    const state = { a: 0, b: 0 };
+    const host = makeHost(
+      new Map([
+        ['a', { getDataset: () => datasetA }],
+        ['b', { getDataset: () => datasetB }],
+      ]),
+    );
+    const gate = Promise.withResolvers<void>();
+    const preceding = enqueueMultiSourceOperation(host, ['b'], () => gate.promise);
+    const edit = _runPreparedEditCommandMany(host, ['a', 'b'], 'Edit both', (sourceId) => {
+      const key = sourceId === 'a' ? 'a' : 'b';
+      return {
+        value: sourceId,
+        command: {
+          do() {
+            state[key] = 1;
+          },
+          undo() {
+            state[key] = 0;
+          },
+        },
+        affectedSourceIds: [sourceId],
+      };
+    });
+    host._sources.set('b', new TopologySource('b'));
+    const replacement = host._sources.get('b');
+    replacement?.setDataset(datasetB, false);
+    gate.resolve();
+    await preceding;
+
+    await expect(edit).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'stale-operation', sourceId: 'b' },
+    });
+    expect(state).toEqual({ a: 0, b: 0 });
+    expect(host._history.canUndo()).toBe(false);
+  });
+
   it('checks every unique source after planning before any child command runs', async () => {
     const datasetA: any = { layers: [], arcs: null, editVersion: 0 };
     const datasetB = { layers: [], arcs: null, editVersion: 0 };
@@ -799,17 +849,21 @@ describe('multi-source direct edit runner', () => {
     expect(host._history.size()).toBe(0);
   });
 
-  it('restores completed children even when the failing child cannot undo', async () => {
+  it('restores completed children after a failed compensation', async () => {
     const datasetA = { layers: [], arcs: null };
     const datasetB = { layers: [], arcs: null };
     const commandA = { do: vi.fn(), undo: vi.fn(), publish: vi.fn() };
+    const original = new Error('boom');
+    const failedRestore = new Error('cannot restore');
+    const compensate = vi.fn(() => {
+      throw failedRestore;
+    });
     const commandB = {
-      do: vi.fn(() => {
-        throw new Error('boom');
+      do: vi.fn((onFailure?: EditCompensation) => {
+        onFailure?.(compensate);
+        throw original;
       }),
-      undo: vi.fn(() => {
-        throw new Error('never ran');
-      }),
+      undo: vi.fn(),
       publish: vi.fn(),
     };
     const host = makeHost(
@@ -825,9 +879,13 @@ describe('multi-source direct edit runner', () => {
       affectedSourceIds: [sourceId],
     }));
 
-    expect(result).toMatchObject({ ok: false, error: { kind: 'mapshaper' } });
-    expect(commandA.undo).toHaveBeenCalledTimes(1);
-    expect(commandB.undo).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'mapshaper', cause: { errors: [original, failedRestore] } },
+    });
+    expect(commandA.undo).toHaveBeenCalledOnce();
+    expect(compensate).toHaveBeenCalledOnce();
+    expect(commandB.undo).not.toHaveBeenCalled();
     expect(host._history.size()).toBe(0);
     expect(host._fireHistoryChange).not.toHaveBeenCalled();
   });
@@ -846,7 +904,11 @@ describe('multi-source direct edit runner', () => {
       }),
     };
     const commandB = {
-      do: vi.fn(() => {
+      do: vi.fn((onFailure?: EditCompensation) => {
+        const before = state.b;
+        onFailure?.(() => {
+          state.b = before;
+        });
         state.b = true;
         if (failRedo) throw new Error('redo boom');
       }),
@@ -917,8 +979,8 @@ describe('multi-source direct edit runner', () => {
     const host = makeHost(new Map([['a', { getDataset: () => dataset }]]));
     host._activeTransaction = {
       isOpen: true,
-      _captureFirstTouch: vi.fn(),
-      _trackOperation: vi.fn(),
+      captureFirstTouch: vi.fn(),
+      trackOperation: vi.fn(),
     };
 
     const result = await _runPreparedEditCommandMany(host, ['a'], 'Reshape', () => null);
@@ -926,7 +988,7 @@ describe('multi-source direct edit runner', () => {
     expect(result).toMatchObject({ ok: false, error: { kind: 'validation' } });
     expect(host._history.size()).toBe(0);
     expect(host._fireHistoryChange).not.toHaveBeenCalled();
-    expect(host._activeTransaction._captureFirstTouch).not.toHaveBeenCalled();
+    expect(host._activeTransaction.captureFirstTouch).not.toHaveBeenCalled();
   });
 
   it('continues past a validation-only plan and commits another source', async () => {
@@ -963,16 +1025,16 @@ describe('multi-source direct edit runner', () => {
     );
     host._activeTransaction = {
       isOpen: true,
-      _captureFirstTouch: vi.fn(),
-      _trackOperation: vi.fn(),
+      captureFirstTouch: vi.fn(),
+      trackOperation: vi.fn(),
     };
 
     await _runPreparedEditCommandMany(host, ['a', 'b'], 'Reshape', (sourceId) =>
       sourceId === 'a' ? { value: undefined, command, affectedSourceIds: ['a'] } : null,
     );
 
-    expect(host._activeTransaction._captureFirstTouch).toHaveBeenCalledTimes(1);
-    expect(host._activeTransaction._captureFirstTouch).toHaveBeenCalledWith('a', datasetA);
+    expect(host._activeTransaction.captureFirstTouch).toHaveBeenCalledTimes(1);
+    expect(host._activeTransaction.captureFirstTouch).toHaveBeenCalledWith('a', datasetA);
   });
 
   it('rejects an affected source that was not locked before any child runs', async () => {

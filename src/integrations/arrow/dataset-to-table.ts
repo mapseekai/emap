@@ -669,34 +669,35 @@ function buildAttributeColumn(
   const values: unknown[] = new Array<unknown>(rowCount);
   let sample: unknown = null;
   for (let i = 0; i < rowCount; i++) {
-    const v = records[i]?.[name];
-    values[i] = v === undefined ? null : v;
-    if (sample === null && values[i] !== null) sample = values[i];
+    const record = records[i];
+    const value = record && Object.hasOwn(record, name) ? record[name] : null;
+    values[i] = value ?? null;
+    if (sample === null) sample = values[i];
   }
 
   let type: Float64 | Utf8 | Bool | DateMillisecond;
-  if (typeof sample === 'number') {
+  if (typeof sample === 'number' && values.every((v) => v === null || typeof v === 'number')) {
     type = new Float64();
-  } else if (typeof sample === 'boolean') {
+  } else if (
+    typeof sample === 'boolean' &&
+    values.every((v) => v === null || typeof v === 'boolean')
+  ) {
     type = new Bool();
-  } else if (sample instanceof Date) {
+  } else if (sample instanceof Date && values.every((v) => v === null || v instanceof Date)) {
     type = new DateMillisecond();
   } else {
     type = new Utf8();
     for (let i = 0; i < rowCount; i++) {
-      const v = values[i];
-      if (v !== null && typeof v !== 'string') {
-        values[i] = typeof v === 'object' ? JSON.stringify(v) : String(v);
-      }
-    }
-  }
-  if (type instanceof Float64) {
-    const mixed = values.some((v) => v !== null && typeof v !== 'number');
-    if (mixed) {
-      type = new Utf8();
-      for (let i = 0; i < rowCount; i++) {
-        const v = values[i];
-        if (v !== null && typeof v !== 'string') values[i] = String(v);
+      const value = values[i];
+      if (value === null || typeof value === 'string') continue;
+      try {
+        const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+        if (text === undefined) throw new TypeError('Value has no JSON representation');
+        values[i] = text;
+      } catch (cause) {
+        throw new TypeError(`Cannot serialize Arrow attribute "${name}" at row ${i + 1}`, {
+          cause,
+        });
       }
     }
   }

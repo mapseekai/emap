@@ -308,7 +308,7 @@ export class LumaPainter implements EditPainter {
       geometryPages: this.gpu.pageStats,
       renderCommands: this.gpu.commandStats,
       presentation: { ...this.presentation },
-      navigationFrameMs: this.navigationFrameMs,
+      navigationFrameMs: this.navigationCost(performance.now()),
       navigationTiming: {
         cpuMs: this.navigationCpuMs,
         gpuMs: null,
@@ -322,7 +322,7 @@ export class LumaPainter implements EditPainter {
   }
   prefersFastNavigation(lastFrameMs: number): boolean {
     const chunked = this.drawnEntries.size > 0 || !this.frameComplete;
-    const cost = this.navigationFrameMs;
+    const cost = this.pollNavigationFrameMs();
     if (chunked)
       return lastFrameMs > SLOW_FRAME_MS || cost > SLOW_FRAME_MS || !this.hasViewportPolygon;
     const slow = lastFrameMs > SLOW_FRAME_MS;
@@ -333,11 +333,11 @@ export class LumaPainter implements EditPainter {
       (this.completionSample !== null && (this.queueBusyMs ?? 0) > SLOW_FRAME_MS)
     );
   }
-  get navigationPending(): boolean {
-    void this.navigationFrameMs;
+  hasNavigationPending(): boolean {
+    this.pollNavigationFrameMs();
     return this.completionSample !== null;
   }
-  get navigationFrameMs(): number {
+  pollNavigationFrameMs(): number {
     if (this.disposed) return 0;
     const now = performance.now();
     const sample = this.completionSample;
@@ -352,6 +352,10 @@ export class LumaPainter implements EditPainter {
         this.completionSample = null;
       }
     }
+    return this.navigationCost(now);
+  }
+  private navigationCost(now: number): number {
+    if (this.disposed) return 0;
     if (!this.completionSample && now - this.completionSampleAt > 1000) return Infinity;
     return Math.max(this.navigationCpuMs, this.queueBusyMs ?? Infinity);
   }
@@ -1625,7 +1629,7 @@ export class LumaPainter implements EditPainter {
       () => this.cache.clear(),
       () => this.colors.dispose(),
       () => this.gpu.dispose(),
-      () => this.decoration?.painter.clearIcons(),
+      () => this.decoration?.painter.dispose(),
     ]) {
       try {
         cleanup();

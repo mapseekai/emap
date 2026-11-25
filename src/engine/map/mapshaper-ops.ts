@@ -1,7 +1,7 @@
 import { scopedOperationHost } from './operation-scope';
 
 import type { EmapHostInternal } from './emap-host';
-import type { OpResult } from './op-result';
+import type { OpResult } from '../../shared/op-result';
 import { autoCompletePolygon } from './ops/auto-complete-polygon';
 import type { AutoCompletePolygonOptions, AutoCompletePolygonResult } from './types';
 import type { OpContext } from './ops/_context';

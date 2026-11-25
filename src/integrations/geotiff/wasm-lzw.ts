@@ -2,6 +2,7 @@ const WASM_BLOCK_LIMIT = 4 * 1024 ** 2;
 type WasmLzw = typeof import('@developmentseed/lzw-tiff-decoder');
 let wasmModule: Promise<WasmLzw | null> | undefined;
 
+// Keep the JavaScript decoder for this module instance if WASM cannot load or pass its probe.
 function loadWasmLzw(): Promise<WasmLzw | null> {
   return (wasmModule ??= import('@developmentseed/lzw-tiff-decoder')
     .then(async (module) => {

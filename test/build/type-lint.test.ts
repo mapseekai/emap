@@ -52,6 +52,21 @@ describe('type-aware lint gate', () => {
   }, 30_000);
 });
 
+describe('release script lint gate', () => {
+  const eslint = new ESLint();
+
+  it.each([
+    'scripts/audit-production-dependencies.mjs',
+    'scripts/browser-runtime-imports.mjs',
+    'scripts/check-plugin-architecture.mjs',
+    'scripts/check-release-tag.mjs',
+  ])('checks undefined names in %s', async (filePath) => {
+    const [result] = await eslint.lintText('process.exitCode = syntaxProbe;', { filePath });
+    expect(result.messages.map((message) => message.ruleId)).toEqual(['no-undef']);
+    expect(result.messages[0]?.message).toContain("'syntaxProbe'");
+  });
+});
+
 describe('semantic TypeScript coverage', () => {
   function config(path: string) {
     const filename = resolve(path);

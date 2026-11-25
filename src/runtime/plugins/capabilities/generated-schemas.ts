@@ -4836,21 +4836,368 @@ export const operationSchemas = {
             type: 'string',
           },
           name: {
-            anyOf: [],
-          },
-          value: {
             anyOf: [
               {
-                type: 'null',
+                type: 'string',
+                enum: ['visibility'],
               },
               {
-                anyOf: [],
+                type: 'string',
+                enum: ['text-field'],
+              },
+              {
+                type: 'string',
+                enum: ['text-size'],
+              },
+              {
+                type: 'string',
+                enum: ['text-font'],
+              },
+              {
+                type: 'string',
+                enum: ['text-offset'],
+              },
+              {
+                type: 'string',
+                enum: ['text-allow-overlap'],
+              },
+              {
+                type: 'string',
+                enum: ['text-padding'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-image'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-size'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-anchor'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-rotate'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-offset'],
               },
             ],
           },
+          value: {},
         },
         required: ['id', 'name', 'value'],
         additionalProperties: false,
+        anyOf: [
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['visibility'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    anyOf: [
+                      {
+                        type: 'string',
+                        enum: ['visible'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['none'],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-field'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    anyOf: [
+                      {
+                        type: 'string',
+                      },
+                      {
+                        type: 'array',
+                        items: {},
+                      },
+                    ],
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-size'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'number',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-font'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'array',
+                    items: {
+                      type: 'string',
+                    },
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-offset'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'array',
+                    prefixItems: [
+                      {
+                        type: 'number',
+                      },
+                      {
+                        type: 'number',
+                      },
+                    ],
+                    minItems: 2,
+                    maxItems: 2,
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-allow-overlap'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'boolean',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-padding'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'number',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-image'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'string',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-size'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'number',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-anchor'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    anyOf: [
+                      {
+                        type: 'string',
+                        enum: ['left'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['right'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['center'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['top'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['bottom'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['top-left'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['top-right'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['bottom-left'],
+                      },
+                      {
+                        type: 'string',
+                        enum: ['bottom-right'],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-rotate'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'number',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-offset'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'array',
+                    prefixItems: [
+                      {
+                        type: 'number',
+                      },
+                      {
+                        type: 'number',
+                      },
+                    ],
+                    minItems: 2,
+                    maxItems: 2,
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+        ],
       },
     },
     setSymbolPaintProperty: {
@@ -4863,21 +5210,130 @@ export const operationSchemas = {
             type: 'string',
           },
           name: {
-            anyOf: [],
-          },
-          value: {
             anyOf: [
               {
-                type: 'null',
+                type: 'string',
+                enum: ['text-color'],
               },
               {
-                anyOf: [],
+                type: 'string',
+                enum: ['text-halo-color'],
+              },
+              {
+                type: 'string',
+                enum: ['text-halo-width'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-opacity'],
+              },
+              {
+                type: 'string',
+                enum: ['icon-color'],
               },
             ],
           },
+          value: {},
         },
         required: ['id', 'name', 'value'],
         additionalProperties: false,
+        anyOf: [
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-color'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'string',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-halo-color'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'string',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['text-halo-width'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'number',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-opacity'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'number',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                enum: ['icon-color'],
+              },
+              value: {
+                anyOf: [
+                  {
+                    type: 'string',
+                  },
+                  {
+                    type: 'null',
+                  },
+                ],
+              },
+            },
+          },
+        ],
       },
     },
     setLayerIcon: {

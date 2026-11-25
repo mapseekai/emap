@@ -1,4 +1,4 @@
-import type { EditCommand } from '../edit-command';
+import type { EditCommand, EditCompensation } from '../edit-command';
 import { type ArcCollection, type MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { TopologySource } from '../../source/source';
 import { applyAffineToFeatures, MERGE_WINDOW_MS } from './_shared';
@@ -56,12 +56,12 @@ export class FeatureTranslateCommand implements EditCommand {
     this.label = `Translate ${n} feature${n === 1 ? '' : 's'}`;
   }
 
-  do(): void {
-    this._apply(this.opts.dx, this.opts.dy);
+  do(onFailure?: EditCompensation): void {
+    this._apply(this.opts.dx, this.opts.dy, onFailure);
   }
 
-  undo(): void {
-    this._apply(-this.opts.dx, -this.opts.dy);
+  undo(onFailure?: EditCompensation): void {
+    this._apply(-this.opts.dx, -this.opts.dy, onFailure);
   }
 
   mergeable(prev: EditCommand): boolean {
@@ -89,7 +89,7 @@ export class FeatureTranslateCommand implements EditCommand {
     this._mergeAt = Date.now();
   }
 
-  private _apply(dx: number, dy: number): void {
-    applyAffineToFeatures(this.opts, { a: 1, b: 0, c: 0, d: 1, tx: dx, ty: dy });
+  private _apply(dx: number, dy: number, onFailure?: EditCompensation): void {
+    applyAffineToFeatures(this.opts, { a: 1, b: 0, c: 0, d: 1, tx: dx, ty: dy }, onFailure);
   }
 }

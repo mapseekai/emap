@@ -6,7 +6,8 @@ import type {
   CapabilityRegistryContract,
   CapabilityRun,
 } from '../services/capabilities';
-import { freezeJson, validateCapabilityInput } from './schema';
+import { awaitWithSignal } from '../../shared/await-with-signal';
+import { freezeJson, snapshotCapabilityInput } from './schema';
 
 interface Entry {
   descriptor: CapabilityDescriptor;
@@ -86,11 +87,11 @@ export class CapabilityRegistry implements CapabilityRegistryContract {
     this.entries.clear();
   }
 
-  async execute<T = unknown>(
+  async execute(
     id: string,
     input: Readonly<Record<string, unknown>> = {},
     invocation: CapabilityInvocation = {},
-  ): Promise<T> {
+  ): Promise<unknown> {
     if (this.disposed) throw new Error('Capability registry is disposed');
     const entry = this.entries.get(id);
     if (!entry) throw new Error(`Unknown capability: ${id}`);
@@ -116,16 +117,19 @@ export class CapabilityRegistry implements CapabilityRegistryContract {
         releases.push(() => signal.removeEventListener('abort', abort));
       }
     }
-    const assertActive = () => {
-      if (controller.signal.aborted)
-        throw controller.signal.reason ?? new DOMException('Capability cancelled', 'AbortError');
+    const assertRegistered = () => {
+      entry.controller.signal.throwIfAborted();
       if (this.entries.get(id) !== entry)
         throw new DOMException('Capability was replaced', 'AbortError');
     };
+    const assertActive = () => {
+      controller.signal.throwIfAborted();
+      assertRegistered();
+    };
     try {
       assertActive();
-      validateCapabilityInput(entry.descriptor.inputSchema, input);
-      const args = freezeJson(structuredClone(input));
+      const args = snapshotCapabilityInput(entry.descriptor.inputSchema, input);
+      const mutates = entry.descriptor.effects.some((effect) => effect !== 'read');
       const execute = async () => {
         assertActive();
         const allowed = this.authorize
@@ -137,20 +141,22 @@ export class CapabilityRegistry implements CapabilityRegistryContract {
           : origin !== 'agent' || entry.descriptor.effects.every((effect) => effect === 'read');
         if (!allowed) throw new Error(`Capability requires host authorization: ${id}`);
         assertActive();
+        let committed = false;
         const result = await entry.execute(args, {
           signal: controller.signal,
           origin,
           assertActive,
+          markCommitted() {
+            if (mutates) committed = true;
+          },
         });
-        assertActive();
+        if (committed) assertRegistered();
+        else assertActive();
         return result;
       };
-      const mutates = entry.descriptor.effects.some((effect) => effect !== 'read');
-      const pending = mutates ? this.queue.then(execute, execute) : execute();
-      if (mutates) this.queue = pending.catch(() => undefined);
-      const result = await pending;
+      const result = await (mutates ? this.enqueue(execute, controller.signal) : execute());
       run.status = 'succeeded';
-      return result as T;
+      return result;
     } catch (error) {
       run.status = controller.signal.aborted ? 'cancelled' : 'failed';
       run.error = error instanceof Error ? error.message : String(error);
@@ -159,5 +165,23 @@ export class CapabilityRegistry implements CapabilityRegistryContract {
       run.durationMs = Date.now() - run.startedAt;
       for (const release of releases) release();
     }
+  }
+
+  private enqueue(run: () => Promise<unknown>, signal: AbortSignal): Promise<unknown> {
+    const waiting = new AbortController();
+    let start: (() => Promise<unknown>) | undefined = run;
+    const cancelWaiting = () => {
+      start = undefined;
+      waiting.abort(signal.reason);
+    };
+    if (signal.aborted) cancelWaiting();
+    else signal.addEventListener('abort', cancelWaiting, { once: true });
+
+    const pending = this.queue.then(() => {
+      signal.removeEventListener('abort', cancelWaiting);
+      return start?.();
+    });
+    this.queue = pending.catch(() => undefined);
+    return awaitWithSignal(pending, waiting.signal);
   }
 }

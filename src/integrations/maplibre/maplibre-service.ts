@@ -1,3 +1,5 @@
+/// <reference types="geojson" preserve="true" />
+
 import type * as maplibregl from 'maplibre-gl';
 
 export type MapLibreService = MapLibreBasemapService | MapLibreOverlayService;
@@ -80,6 +82,7 @@ export interface MapLibreServiceManager {
   setBasemap(id: string | null): Promise<void>;
   setOverlayVisibility(id: string, visible: boolean): Promise<void>;
   getServices(): readonly MapLibreService[];
+  /** Reads the current service state, including a startup failure after its error event. */
   getServiceState(id: string): MapLibreServiceState | undefined;
   getMapLibreMap(): maplibregl.Map | null;
   on<K extends keyof MapLibreServiceEventMap>(

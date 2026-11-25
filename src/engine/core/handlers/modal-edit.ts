@@ -1,5 +1,5 @@
 import type { EditMode } from '../../map/edit-state-store';
-import type { OpResult } from '../../map/op-result';
+import type { OpResult } from '../../../shared/op-result';
 import { bindEditorKeydown } from '../edit-keyboard';
 import type { EditHandlerHost } from './edit-handler-host';
 

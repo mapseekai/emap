@@ -109,8 +109,8 @@ export { FeatureQuery } from './engine/map/feature-query';
 export { FeatureAccessor } from './engine/map/feature-accessor';
 export type { Feature } from './engine/map/feature-accessor';
 
-export { Err, OK, okValue } from './engine/map/op-result';
-export type { OpError, OpResult } from './engine/map/op-result';
+export { Err, OK, okValue } from './shared/op-result';
+export type { OpError, OpResult } from './shared/op-result';
 export { isValidFieldName, findInvalidFieldName } from './engine/map/command-args';
 
 export type {
@@ -284,10 +284,10 @@ export type { MeasureOptions, MeasureResult } from './engine/core/handlers/measu
 export { TransformFeatureHandler } from './engine/core/handlers/transform-feature';
 export type { TransformFeatureOptions } from './engine/core/handlers/transform-feature';
 
-export type { EditCommand } from './domain/edit/edit-command';
+export type { EditCommand, EditCompensation } from './domain/edit/edit-command';
 export { EditHistory } from './domain/edit/edit-history';
 export type { HistoryStateSnapshot, EditHistoryOptions } from './domain/edit/edit-history';
-export { Transaction } from './domain/edit/transaction';
+export type { Transaction } from './domain/edit/transaction';
 
 export { ValidatorRegistry } from './engine/map/validation/registry';
 export type {

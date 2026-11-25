@@ -178,7 +178,7 @@ export class SimplifyControl implements Control {
       }
     };
 
-    applyButton.onclick = () => void this._apply();
+    applyButton.onclick = () => void this._apply(applyButton);
 
     return popup;
   }
@@ -209,8 +209,15 @@ export class SimplifyControl implements Control {
     if (this._statusEl) this._statusEl.textContent = msg;
   }
 
-  private async _apply(): Promise<void> {
-    if (!this._map || !this._percentageInput || !this._methodSel) return;
+  private async _apply(applyButton: HTMLButtonElement): Promise<void> {
+    if (
+      this._applyBtn !== applyButton ||
+      applyButton.disabled ||
+      !this._map ||
+      !this._percentageInput ||
+      !this._methodSel
+    )
+      return;
 
     const percentage = Number(this._percentageInput.value);
     const method = METHODS.find((option) => option.value === this._methodSel?.value)?.value;
@@ -224,11 +231,12 @@ export class SimplifyControl implements Control {
     if (this._keepShapes?.checked) opts.keepShapes = true;
     if (this._planar?.checked) opts.planar = true;
 
-    if (this._applyBtn) this._applyBtn.disabled = true;
+    applyButton.disabled = true;
     this._setStatus('Running…');
 
     try {
       const result = await this._map.ops.simplifyLayer(opts);
+      if (this._applyBtn !== applyButton) return;
       if (result?.ok) {
         this._setStatus(`Simplified at ${percentage}%`);
       } else {
@@ -239,9 +247,11 @@ export class SimplifyControl implements Control {
         this._setStatus(`Failed: ${detail}`);
       }
     } catch (err: unknown) {
-      this._setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      if (this._applyBtn === applyButton) {
+        this._setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
-      if (this._applyBtn) this._applyBtn.disabled = false;
+      if (this._applyBtn === applyButton) applyButton.disabled = false;
     }
   }
 }

@@ -1,37 +1,18 @@
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import { Err, okValue, type OpResult } from '../op-result';
+import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import type { ReshapeSelectedOptions, ReshapeSelectedResult } from '../types';
-import { normalizeConsecutiveCoordinates, type Coordinate } from './geometry-2d';
+import { isFiniteCoordinateList, normalizeConsecutiveCoordinates } from './geometry-2d';
 import { planReshapeSource } from './_reshape-plan';
 import type { OpContext } from './_context';
-
-function isFiniteCoordinate(value: unknown): value is [number, number] {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === 'number' &&
-    Number.isFinite(value[0]) &&
-    typeof value[1] === 'number' &&
-    Number.isFinite(value[1])
-  );
-}
-
-function isReshapeLine(value: unknown): value is Array<[number, number]> {
-  return (
-    Array.isArray(value) &&
-    value.length >= 2 &&
-    value.every(isFiniteCoordinate) &&
-    normalizeConsecutiveCoordinates(value).length >= 2
-  );
-}
 
 export async function reshapeSelected(
   ctx: OpContext,
   options: ReshapeSelectedOptions,
 ): Promise<OpResult<ReshapeSelectedResult>> {
   const line: unknown = options.line;
-  if (!isReshapeLine(line)) return Err.validation('line', 'line coordinates are invalid');
-  const normalizedLine = normalizeConsecutiveCoordinates(line as Coordinate[]);
+  if (!isFiniteCoordinateList(line)) return Err.validation('line', 'line coordinates are invalid');
+  const normalizedLine = normalizeConsecutiveCoordinates(line);
+  if (normalizedLine.length < 2) return Err.validation('line', 'line coordinates are invalid');
   const adapter = getDefaultMapshaperAdapter();
   const sourceIds = [...ctx.host._sources]
     .filter(([, source]) => !!source.getDataset()?.arcs)

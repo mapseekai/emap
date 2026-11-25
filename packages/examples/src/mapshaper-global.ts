@@ -9,7 +9,7 @@ function getLoadedMapshaper(): Mapshaper {
 }
 
 const mapshaper = new Proxy({} as Mapshaper, {
-  get(_target, property) {
+  get(_target, property): unknown {
     const loaded = getLoadedMapshaper();
     const value = Reflect.get(loaded, property, loaded) as unknown;
     return typeof value === 'function' ? value.bind(loaded) : value;

@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
 import { Emap, TopologySource } from '../../../src/index';
 import { describeAgentTools, invokeAgentTool } from '../../../src/runtime/ai';
+import { Err } from '../../../src/shared/op-result';
 
 async function addPointSource(map: Emap): Promise<TopologySource> {
   const source = await TopologySource.fromBytes(
@@ -125,6 +127,99 @@ describe('built-in capability metadata', () => {
       expect(map.getSource('s')).toBeUndefined();
       expect(map.getSelection()).toEqual([]);
       expect(map.undo()).toBe(false);
+    } finally {
+      await map.dispose();
+    }
+  });
+
+  it('reports a failed operation returned by a Promise from another realm', async () => {
+    const map = await Emap.create({ preset: 'headless' });
+    try {
+      const result = Err.validation('name', 'invalid layer name');
+      const foreign: Promise<typeof result> = runInNewContext('Promise.resolve(result)', {
+        result,
+      });
+      expect(foreign instanceof Promise).toBe(false);
+      const scoped = map.ops.withSignal(new AbortController().signal);
+      vi.spyOn(scoped, 'renameLayer').mockReturnValue(foreign);
+      vi.spyOn(map.ops, 'withSignal').mockReturnValue(scoped);
+
+      await expect(
+        map.capabilities.execute('mapshaper.renameLayer', {
+          source: 's',
+          target: 'points',
+          name: 'renamed',
+        }),
+      ).rejects.toMatchObject({ message: 'GIS operation failed' });
+      expect(map.capabilities.history().at(-1)?.status).toBe('failed');
+    } finally {
+      await map.dispose();
+    }
+  });
+
+  it('reports a selected feature as committed when a listener cancels the call', async () => {
+    const map = await Emap.create({ preset: 'headless' });
+    try {
+      await addPointSource(map);
+      const feature = { source: 's', layer: 'points', id: 0 };
+      const input = { features: [feature] };
+      const aborted = new AbortController();
+      aborted.abort();
+      await expect(
+        map.capabilities.execute('selection.select', input, { signal: aborted.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(map.getSelection()).toEqual([]);
+
+      const controller = new AbortController();
+      map.once('selectionchange', () => controller.abort());
+      await expect(
+        map.capabilities.execute('selection.select', input, { signal: controller.signal }),
+      ).resolves.toBeUndefined();
+      expect(controller.signal.aborted).toBe(true);
+      expect(map.getSelection()).toEqual([feature]);
+      expect(map.capabilities.history().map((run) => run.status)).toEqual([
+        'cancelled',
+        'succeeded',
+      ]);
+    } finally {
+      await map.dispose();
+    }
+  });
+
+  it('validates symbol property names together with their corresponding values', async () => {
+    const map = await Emap.create({ preset: 'headless' });
+    try {
+      await addPointSource(map);
+      map.addLayer({ id: 'labels', source: 's', type: 'circle' });
+      await map.capabilities.execute('layers.setSymbolLayoutProperty', {
+        id: 'labels',
+        name: 'text-size',
+        value: 24,
+      });
+      await map.capabilities.execute('layers.setSymbolPaintProperty', {
+        id: 'labels',
+        name: 'text-color',
+        value: '#ff0000',
+      });
+      expect(map.getLayer('labels')?.symbol).toMatchObject({
+        layout: { 'text-size': 24 },
+        paint: { 'text-color': '#ff0000' },
+      });
+      for (const [method, name, value] of [
+        ['setSymbolLayoutProperty', 'text-size', 'large'],
+        ['setSymbolLayoutProperty', 'unknown-property', 24],
+        ['setSymbolPaintProperty', 'text-color', 24],
+      ] as const) {
+        await expect(
+          map.capabilities.execute(`layers.${method}`, { id: 'labels', name, value }),
+        ).rejects.toThrow('allowed schema');
+      }
+      await map.capabilities.execute('layers.setSymbolLayoutProperty', {
+        id: 'labels',
+        name: 'text-size',
+        value: null,
+      });
+      expect(map.getLayer('labels')?.symbol?.layout?.['text-size']).toBeUndefined();
     } finally {
       await map.dispose();
     }

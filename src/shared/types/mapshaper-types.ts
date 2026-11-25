@@ -265,6 +265,8 @@ export interface MapshaperDataset<Row extends DataTableRow = Record<string, unkn
   arcs?: ArcCollection;
   info?: {
     crs_string?: string;
+    /** The input explicitly declared an unknown CRS. */
+    crs_unknown?: true;
     prj?: string;
     /** WKT1 CRS string, sometimes set by importers (e.g. FlatGeobuf, GeoPackage) */
     wkt1?: string;
@@ -304,6 +306,7 @@ export interface ReadonlyMapshaperDataset<Row extends DataTableRow = Record<stri
   readonly arcs?: ReadonlyArcCollection;
   readonly info?: {
     readonly crs_string?: string;
+    readonly crs_unknown?: true;
     readonly prj?: string;
     readonly wkt1?: string;
     readonly input_files?: readonly string[];

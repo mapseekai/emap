@@ -11,7 +11,7 @@ import {
   type PathLayer,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
-import { Err, OK, type OpResult } from '../op-result';
+import { Err, OK, type OpResult } from '../../../shared/op-result';
 import { resolveLayerInList } from '../layer-registry';
 import type { AddPartOptions, DeletePartOptions, FeatureRef } from '../types';
 import type { OpContext } from './_context';

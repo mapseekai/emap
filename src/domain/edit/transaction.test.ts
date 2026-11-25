@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Transaction } from './transaction';
+import { beginEditTransaction } from './transaction';
 import { EditHistory } from './edit-history';
 import { Selection } from '../../engine/map/selection';
 import { CompositeCommand } from './commands/composite';
@@ -89,7 +89,7 @@ function makeCmd(label: string): EditCommand & {
 describe('Transaction', () => {
   it('captures pushed commands without growing the undo stack', () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
 
     expect(ctx.host._activeTransaction).toBe(tx);
     expect(ctx.history.isCapturing()).toBe(true);
@@ -102,7 +102,7 @@ describe('Transaction', () => {
 
   it('commit drains the buffer into one CompositeCommand', async () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     ctx.history.push(makeCmd('a'));
     ctx.history.push(makeCmd('b'));
     ctx.history.push(makeCmd('c'));
@@ -118,7 +118,7 @@ describe('Transaction', () => {
 
   it('commit with empty buffer is a no-op (no history entry, no event)', async () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     const r = await tx.commit('Empty');
     expect(r.ok).toBe(true);
     expect(ctx.history.size()).toBe(0);
@@ -127,7 +127,7 @@ describe('Transaction', () => {
 
   it('committed CompositeCommand keeps the supplied label', async () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     ctx.history.push(makeCmd('child'));
     await tx.commit('Outer');
     const top = (ctx.history as any)._undoStack.at(-1) as CompositeCommand;
@@ -140,10 +140,10 @@ describe('Transaction', () => {
     const before = ds('before');
     ctx.registerSource('s1', before);
 
-    const tx = new Transaction(ctx.host);
-    tx._captureFirstTouch('s1', before);
+    const tx = beginEditTransaction(ctx.host);
+    tx.captureFirstTouch('s1', before);
     ctx.host._sources.get('s1')!.setDataset(ds('after-1'));
-    tx._captureFirstTouch('s1', ds('after-1'));
+    tx.captureFirstTouch('s1', ds('after-1'));
     ctx.host._sources.get('s1')!.setDataset(ds('after-2'));
 
     tx.rollback();
@@ -164,7 +164,7 @@ describe('Transaction', () => {
     );
     expect(ctx.selection.size).toBe(2);
 
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     ctx.selection.clear();
     expect(ctx.selection.size).toBe(0);
 
@@ -175,7 +175,7 @@ describe('Transaction', () => {
 
   it('rollback discards the capture buffer', () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     ctx.history.push(makeCmd('a'));
     ctx.history.push(makeCmd('b'));
     tx.rollback();
@@ -185,24 +185,24 @@ describe('Transaction', () => {
 
   it('throws on nested begin', () => {
     const ctx = makeHost();
-    new Transaction(ctx.host);
-    expect(() => new Transaction(ctx.host)).toThrow(/already active/);
+    beginEditTransaction(ctx.host);
+    expect(() => beginEditTransaction(ctx.host)).toThrow(/already active/);
   });
 
   it('throws when commit/rollback is called twice', async () => {
     const ctx = makeHost();
-    const tx1 = new Transaction(ctx.host);
+    const tx1 = beginEditTransaction(ctx.host);
     await tx1.commit('first');
     await expect(tx1.commit('again')).rejects.toThrow(/already committed/);
 
-    const tx2 = new Transaction(ctx.host);
+    const tx2 = beginEditTransaction(ctx.host);
     tx2.rollback();
     expect(() => tx2.rollback()).toThrow(/already committed/);
   });
 
   it('isOpen flips on commit / rollback', async () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     expect(tx.isOpen).toBe(true);
     await tx.commit('x');
     expect(tx.isOpen).toBe(false);
@@ -210,8 +210,8 @@ describe('Transaction', () => {
 
   it('settles rejected pending operations without leaking an unhandled rejection', async () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
-    tx._trackOperation(Promise.reject(new Error('operation failed')));
+    const tx = beginEditTransaction(ctx.host);
+    tx.trackOperation(Promise.reject(new Error('operation failed')));
 
     const result = await tx.commit('failed operation');
 
@@ -219,13 +219,13 @@ describe('Transaction', () => {
     expect(tx.isOpen).toBe(false);
   });
 
-  it('_captureFirstTouch only records the FIRST snapshot per source', () => {
+  it('captureFirstTouch only records the FIRST snapshot per source', () => {
     const ctx = makeHost();
-    const tx = new Transaction(ctx.host);
+    const tx = beginEditTransaction(ctx.host);
     const a = ds('a');
     const b = ds('b');
-    tx._captureFirstTouch('s1', a);
-    tx._captureFirstTouch('s1', b);
+    tx.captureFirstTouch('s1', a);
+    tx.captureFirstTouch('s1', b);
     ctx.registerSource('s1', b);
     tx.rollback();
     expect((ctx.host._sources.get('s1') as any).current).toBe(a);
@@ -285,9 +285,9 @@ describe('rollback with in-place (direct) commands', () => {
     const dataset: any = { layers: [], arcs: null, editVersion: 0, marker: 0 };
     const source = { getDataset: () => dataset, setDataset: vi.fn() };
     const host = makeRollbackHost(source);
-    const t = new Transaction(host);
+    const t = beginEditTransaction(host);
     host._activeTransaction = t;
-    t._captureFirstTouch('s', dataset);
+    t.captureFirstTouch('s', dataset);
     const order: string[] = [];
     const directA = {
       label: 'A',
@@ -324,11 +324,11 @@ describe('rollback with in-place (direct) commands', () => {
     const dataset: MapshaperDataset = { layers: [], editVersion: 0 };
     const source = { getDataset: () => dataset, setDataset: vi.fn() };
     const host = makeRollbackHost(source);
-    const t = new Transaction(host);
+    const t = beginEditTransaction(host);
     const order: string[] = [];
     const failure = new Error('undo failed');
     host._activeTransaction = t;
-    t._captureFirstTouch('s', dataset);
+    t.captureFirstTouch('s', dataset);
     host._history.push({
       label: 'succeeds',
       do: () => undefined,
@@ -368,9 +368,9 @@ describe('rollback with in-place (direct) commands', () => {
       }),
     };
     const host = makeRollbackHost(source);
-    const t = new Transaction(host);
+    const t = beginEditTransaction(host);
     host._activeTransaction = t;
-    t._captureFirstTouch('s', before);
+    t.captureFirstTouch('s', before);
     const replacement = {
       label: 'R',
       invalidatesPriorCommands: true,

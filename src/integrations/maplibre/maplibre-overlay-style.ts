@@ -8,7 +8,7 @@ export interface PreparedMapLibreOverlayStyle {
   style: maplibregl.StyleSpecification;
   sourceIds: readonly string[];
   layerIds: readonly string[];
-  layerVisibility: ReadonlyMap<string, 'visible' | 'none' | undefined>;
+  layerVisibility: ReadonlyMap<string, LayerVisibility>;
   spriteIds: readonly string[];
   glyphs?: string;
   resourceUrls: ReadonlySet<string>;
@@ -25,6 +25,19 @@ const IMAGE_PROPERTIES = [
 type StyleObject = Record<string, unknown>;
 
 type SpriteEntry = { id: string; url: string };
+type LayerVisibility = NonNullable<
+  Extract<maplibregl.LayerSpecification, { type: 'symbol' }>['layout']
+>['visibility'];
+
+interface SpriteNamespace {
+  prefix: string;
+  defaultPrefix: string;
+  namedPrefixes: readonly string[];
+}
+
+function isStyleObject(value: unknown): value is StyleObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 function overlayPrefix(serviceId: string): string {
   return `emap-overlay:${encodeURIComponent(serviceId)}`;
@@ -50,11 +63,12 @@ function normalizeSprite(
   prefix: string,
   baseUrl: string | undefined,
   resourceUrls: Set<string>,
-): { sprites: SpriteEntry[]; imagePrefix?: string } {
+): { sprites: SpriteEntry[]; namespace?: SpriteNamespace } {
   if (!sprite) return { sprites: [] };
 
   const input: SpriteEntry[] =
     typeof sprite === 'string' ? [{ id: 'default', url: sprite }] : sprite;
+  if (input.length === 0) return { sprites: [] };
   const sprites = input.map(({ id, url }) => {
     const normalizedUrl = resolveUrl(url, baseUrl);
     resourceUrls.add(normalizedUrl);
@@ -62,55 +76,112 @@ function normalizeSprite(
   });
   assertUnique(sprites.map((item) => item.id));
 
+  const hasDefault = input.some(({ id }) => id === 'default');
   return {
     sprites,
-    imagePrefix: typeof sprite === 'string' ? `${prefix}:default:` : `${prefix}:`,
+    namespace: {
+      prefix: `${prefix}:`,
+      defaultPrefix: hasDefault ? `${prefix}:default:` : `${prefix}:`,
+      namedPrefixes: hasDefault
+        ? input.filter(({ id }) => id !== 'default').map(({ id }) => `${id}:`)
+        : [],
+    },
   };
 }
 
-function prefixImageOutput(value: unknown, imagePrefix: string): unknown {
-  if (value === '' || value === null || value === undefined) return value;
-  if (typeof value === 'string') return `${imagePrefix}${value}`;
-  if (Array.isArray(value)) return ['concat', imagePrefix, value];
-  return value;
+function prefixImageName(
+  value: unknown,
+  namespace: SpriteNamespace,
+  preserveEmpty: boolean,
+): unknown {
+  if (typeof value === 'string') {
+    if (value === '') return value;
+    const named = namespace.namedPrefixes.some((prefix) => value.startsWith(prefix));
+    return `${named ? namespace.prefix : namespace.defaultPrefix}${value}`;
+  }
+  if (!Array.isArray(value)) return value;
+  if (!preserveEmpty && namespace.namedPrefixes.length === 0) {
+    return ['concat', namespace.defaultPrefix, value];
+  }
+  const name = ['var', 'emap_image_name'];
+  const namedSprite = namespace.namedPrefixes.map((prefix) => [
+    '==',
+    ['index-of', prefix, name],
+    0,
+  ]);
+  const prefix =
+    namedSprite.length > 0
+      ? ['case', ['any', ...namedSprite], namespace.prefix, namespace.defaultPrefix]
+      : namespace.defaultPrefix;
+  return [
+    'let',
+    'emap_image_name',
+    ['to-string', value],
+    ['case', ['==', name, ''], '', ['concat', prefix, name]],
+  ];
 }
 
-function rewriteImageExpression(reference: unknown[], imagePrefix: string): unknown[] {
-  const operator = reference[0];
-  if (operator === 'step') {
-    const rewritten = [...reference];
-    rewritten[2] = prefixImageOutput(rewritten[2], imagePrefix);
-    for (let index = 4; index < rewritten.length; index += 2) {
-      rewritten[index] = prefixImageOutput(rewritten[index], imagePrefix);
-    }
-    return rewritten;
+function rewriteImageOutput(
+  value: unknown,
+  namespace: SpriteNamespace,
+  position: 'property' | 'fallback' | 'binding' = 'property',
+): unknown {
+  const prefixOutput = () =>
+    position === 'binding' ? value : prefixImageName(value, namespace, position === 'fallback');
+  if (!Array.isArray(value)) return prefixOutput();
+  const expression: unknown[] = value;
+  const operator = expression[0];
+  if (operator === 'image') {
+    return [operator, prefixImageName(expression[1], namespace, true), ...expression.slice(2)];
   }
-  if (
+  if (operator === 'coalesce') {
+    const candidate = position === 'binding' ? position : 'fallback';
+    return [
+      operator,
+      ...expression.slice(1).map((arg) => rewriteImageOutput(arg, namespace, candidate)),
+    ];
+  }
+  if (operator === 'var' && position !== 'binding') {
+    return ['case', ['==', ['typeof', value], 'resolvedImage'], value, prefixOutput()];
+  }
+
+  const rewritten = [...expression];
+  const rewriteBranch = (index: number) => {
+    rewritten[index] = rewriteImageOutput(rewritten[index], namespace, position);
+  };
+  if (operator === 'let') {
+    for (let index = 2; index < rewritten.length - 1; index += 2) {
+      rewritten[index] = rewriteImageOutput(rewritten[index], namespace, 'binding');
+    }
+    rewriteBranch(rewritten.length - 1);
+  } else if (operator === 'step') {
+    for (let index = 2; index < rewritten.length; index += 2) rewriteBranch(index);
+  } else if (
     operator === 'interpolate' ||
     operator === 'interpolate-hcl' ||
     operator === 'interpolate-lab'
   ) {
-    const rewritten = [...reference];
-    for (let index = 4; index < rewritten.length; index += 2) {
-      rewritten[index] = prefixImageOutput(rewritten[index], imagePrefix);
+    for (let index = 4; index < rewritten.length; index += 2) rewriteBranch(index);
+  } else if (operator === 'case' || operator === 'match') {
+    for (let index = operator === 'case' ? 2 : 3; index < rewritten.length - 1; index += 2) {
+      rewriteBranch(index);
     }
-    return rewritten;
+    rewriteBranch(rewritten.length - 1);
+  } else {
+    return prefixOutput();
   }
-  return ['concat', imagePrefix, reference];
+  return rewritten;
 }
 
-function rewriteImageReferences(layer: StyleObject, imagePrefix: string | undefined): void {
-  if (!imagePrefix) return;
+function rewriteImageReferences(
+  layer: maplibregl.LayerSpecification,
+  namespace: SpriteNamespace | undefined,
+): void {
+  if (!namespace || !isStyleObject(layer)) return;
   for (const [section, property] of IMAGE_PROPERTIES) {
-    const values = layer[section];
-    if (!values || typeof values !== 'object' || Array.isArray(values)) continue;
-    const sectionValues = values as StyleObject;
-    const reference = sectionValues[property];
-    if (typeof reference === 'string') {
-      sectionValues[property] = prefixImageOutput(reference, imagePrefix);
-    } else if (Array.isArray(reference)) {
-      sectionValues[property] = rewriteImageExpression(reference, imagePrefix);
-    }
+    const values: unknown = layer[section];
+    if (!isStyleObject(values) || !Object.hasOwn(values, property)) continue;
+    values[property] = rewriteImageOutput(values[property], namespace);
   }
 }
 
@@ -145,33 +216,30 @@ export function normalizeMapLibreStyleUrls(
   style: maplibregl.StyleSpecification,
   baseUrl: string,
 ): maplibregl.StyleSpecification {
-  const input = style as unknown as StyleObject;
-  const sources: Record<string, maplibregl.SourceSpecification> = {};
-  for (const [sourceId, source] of Object.entries(input.sources as StyleObject)) {
-    const normalizedSource = structuredClone(source) as StyleObject;
-    normalizeSourceUrls(normalizedSource, baseUrl, new Set());
-    sources[sourceId] = normalizedSource as maplibregl.SourceSpecification;
-  }
+  const sources = Object.fromEntries(
+    Object.entries(style.sources).map(([sourceId, source]) => {
+      const normalizedSource = structuredClone(source);
+      if (isStyleObject(normalizedSource)) {
+        normalizeSourceUrls(normalizedSource, baseUrl, new Set());
+      }
+      return [sourceId, normalizedSource];
+    }),
+  );
   const sprite =
-    typeof input.sprite === 'string'
-      ? resolveUrl(input.sprite, baseUrl)
-      : Array.isArray(input.sprite)
-        ? input.sprite.map((entry) => ({
-            ...(entry as SpriteEntry),
-            url: resolveUrl((entry as SpriteEntry).url, baseUrl),
-          }))
-        : input.sprite;
-  const glyphs =
-    typeof input.glyphs === 'string' ? resolveUrl(input.glyphs, baseUrl) : input.glyphs;
+    typeof style.sprite === 'string'
+      ? resolveUrl(style.sprite, baseUrl)
+      : style.sprite?.map((entry) => ({ ...entry, url: resolveUrl(entry.url, baseUrl) }));
+  const glyphs = style.glyphs && resolveUrl(style.glyphs, baseUrl);
 
   return {
     ...style,
     sources,
     ...(sprite ? { sprite } : {}),
     ...(glyphs ? { glyphs } : {}),
-  } as maplibregl.StyleSpecification;
+  };
 }
 
+/** Fetches styles used by the MapLibre manager. */
 export type MapLibreStyleFetch = (
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -217,15 +285,12 @@ export async function loadMapLibreStyle(
     if (!response.ok) {
       throw new Error(`MapLibre style request failed: HTTP ${response.status}`);
     }
-    const style = (await awaitWithSignal(
-      response.json(),
-      scope.signal,
-    )) as maplibregl.StyleSpecification;
+    const style: unknown = await awaitWithSignal(response.json(), scope.signal);
     assertMapLibreStyle(style, 'MapLibre');
     return normalizeMapLibreStyleUrls(style, response.url);
   } catch (error) {
     if (error === timeoutReason) {
-      throw new Error(`MapLibre style request timed out after ${timeoutMs}ms`);
+      throw new Error(`MapLibre style request timed out after ${timeoutMs}ms`, { cause: error });
     }
     throw error;
   } finally {
@@ -254,15 +319,39 @@ export async function loadMapLibreOverlayStyle(
 }
 
 function assertMapLibreStyle(
-  style: maplibregl.StyleSpecification,
+  style: unknown,
   owner = 'MapLibre overlay',
-): void {
-  const input = style as unknown as StyleObject;
-  if (input?.version !== 8) throw new Error(`${owner} styles must use version 8`);
-  if (!input.sources || typeof input.sources !== 'object' || Array.isArray(input.sources)) {
-    throw new Error(`${owner} style sources must be an object`);
+): asserts style is maplibregl.StyleSpecification {
+  if (!isStyleObject(style) || style.version !== 8) {
+    throw new Error(`${owner} styles must use version 8`);
   }
-  if (!Array.isArray(input.layers)) throw new Error(`${owner} style layers must be an array`);
+  if (!isStyleObject(style.sources)) throw new Error(`${owner} style sources must be an object`);
+  if (!Array.isArray(style.layers)) throw new Error(`${owner} style layers must be an array`);
+  for (const [id, source] of Object.entries(style.sources)) {
+    if (!isStyleObject(source)) throw new Error(`${owner} style source "${id}" must be an object`);
+  }
+  for (const [index, layer] of style.layers.entries()) {
+    if (!isStyleObject(layer))
+      throw new Error(`${owner} style layer at index ${index} must be an object`);
+    if (typeof layer.id !== 'string') throw new Error(`${owner} style layers require string IDs`);
+  }
+  if (style.glyphs !== undefined && typeof style.glyphs !== 'string') {
+    throw new Error(`${owner} style glyphs must be a string`);
+  }
+  if (style.sprite !== undefined && typeof style.sprite !== 'string') {
+    if (!Array.isArray(style.sprite)) {
+      throw new Error(`${owner} style sprite must be a string or an array`);
+    }
+    for (const [index, sprite] of style.sprite.entries()) {
+      if (
+        !isStyleObject(sprite) ||
+        typeof sprite.id !== 'string' ||
+        typeof sprite.url !== 'string'
+      ) {
+        throw new Error(`${owner} style sprite at index ${index} must have string id and url`);
+      }
+    }
+  }
 }
 
 export function prepareMapLibreOverlayStyle(
@@ -271,57 +360,32 @@ export function prepareMapLibreOverlayStyle(
   baseUrl?: string,
 ): PreparedMapLibreOverlayStyle {
   assertMapLibreStyle(style);
-  const input = structuredClone(style) as unknown as StyleObject;
-  const inputLayerIds = (input.layers as unknown[]).map((layer) => {
-    const id = (layer as StyleObject).id;
-    if (typeof id !== 'string') throw new Error('MapLibre overlay style layers require string IDs');
-    return `${overlayPrefix(serviceId)}:${id}`;
-  });
-  assertUnique(inputLayerIds);
-
+  const input = structuredClone(style);
   const prefix = overlayPrefix(serviceId);
+  assertUnique(input.layers.map((layer) => layer.id));
+
   const resourceUrls = new Set<string>();
   const sources: Record<string, maplibregl.SourceSpecification> = {};
-  const sourceIds = Object.keys(input.sources as StyleObject).map((id) => `${prefix}:${id}`);
-  assertUnique(sourceIds);
-  for (const [sourceId, source] of Object.entries(input.sources as StyleObject)) {
-    const clonedSource = source as StyleObject;
-    normalizeSourceUrls(clonedSource, baseUrl, resourceUrls);
-    sources[`${prefix}:${sourceId}`] = clonedSource as maplibregl.SourceSpecification;
+  for (const [sourceId, source] of Object.entries(input.sources)) {
+    if (isStyleObject(source)) normalizeSourceUrls(source, baseUrl, resourceUrls);
+    sources[`${prefix}:${sourceId}`] = source;
   }
-
-  const sprite = normalizeSprite(
-    input.sprite as maplibregl.StyleSpecification['sprite'],
-    prefix,
-    baseUrl,
-    resourceUrls,
-  );
-  const glyphs = typeof input.glyphs === 'string' ? resolveUrl(input.glyphs, baseUrl) : undefined;
+  const sourceIds = Object.keys(sources);
+  const sprite = normalizeSprite(input.sprite, prefix, baseUrl, resourceUrls);
+  const glyphs = input.glyphs && resolveUrl(input.glyphs, baseUrl);
   if (glyphs) resourceUrls.add(glyphs);
 
-  const layerVisibility = new Map<string, 'visible' | 'none' | undefined>();
-  const layers = (input.layers as unknown[])
-    .filter((layer) => (layer as StyleObject).type !== 'background')
-    .map((layer) => {
-      const clonedLayer = layer as StyleObject;
-      const originalId = clonedLayer.id;
-      if (typeof originalId !== 'string')
-        throw new Error('MapLibre overlay style layers require string IDs');
-      layerVisibility.set(
-        `${prefix}:${originalId}`,
-        (clonedLayer.layout as StyleObject | undefined)?.visibility as
-          | 'visible'
-          | 'none'
-          | undefined,
-      );
-      clonedLayer.id = `${prefix}:${originalId}`;
-      if (typeof clonedLayer.source === 'string')
-        clonedLayer.source = `${prefix}:${clonedLayer.source}`;
-      rewriteImageReferences(clonedLayer, sprite.imagePrefix);
-      return clonedLayer as maplibregl.LayerSpecification;
-    });
+  const layerVisibility = new Map<string, LayerVisibility>();
+  const layers = input.layers.filter((layer) => layer.type !== 'background');
+  for (const layer of layers) {
+    layer.id = `${prefix}:${layer.id}`;
+    layerVisibility.set(layer.id, 'layout' in layer ? layer.layout?.visibility : undefined);
+    if ('source' in layer && typeof layer.source === 'string') {
+      layer.source = `${prefix}:${layer.source}`;
+    }
+    rewriteImageReferences(layer, sprite.namespace);
+  }
   const layerIds = layers.map((layer) => layer.id);
-  assertUnique(layerIds);
 
   return {
     serviceId,
@@ -331,7 +395,7 @@ export function prepareMapLibreOverlayStyle(
       layers,
       ...(sprite.sprites.length > 0 ? { sprite: sprite.sprites } : { sprite: undefined }),
       ...(glyphs ? { glyphs } : {}),
-    } as maplibregl.StyleSpecification,
+    },
     sourceIds,
     layerIds,
     layerVisibility,

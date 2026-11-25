@@ -154,8 +154,9 @@
     "examples:previews": "node scripts/capture-example-previews.mjs",
     "examples:build:cdn": "node scripts/build-examples-cdn.mjs",
     "examples:check": "node scripts/check-examples.mjs",
+    "examples:check-artifacts": "node scripts/check-example-artifacts.mjs",
     "release:verify": "npm run release:verify:local && npm run browser:check",
-    "release:verify:local": "npm run runtime:check && npm run format:check && npm run lint && npm run typecheck && npm run typecheck:tests && npm run typecheck:contracts && npm run typecheck:examples && npm run typecheck:tooling && npm run test-layout:check && npm run api:check-surface && npm run architecture:check && npm run capabilities:check && npm run build && npm run bundle:smoke && npm run test:run && npm run test:duckdb && npm run examples:build && npm run api:build && npm run examples:check && pnpm pack --dry-run && npm run audit:prod",
+    "release:verify:local": "npm run runtime:check && npm run format:check && npm run lint && npm run typecheck && npm run typecheck:tests && npm run typecheck:contracts && npm run typecheck:examples && npm run typecheck:tooling && npm run test-layout:check && npm run api:check-surface && npm run architecture:check && npm run capabilities:check && npm run build && npm run bundle:smoke && npm run test:run && npm run test:duckdb && npm run examples:build && npm run examples:check-artifacts && npm run api:build && npm run examples:check && pnpm pack --dry-run && npm run audit:prod",
     "prepublishOnly": "npm run release:verify:local",
     "capabilities:generate": "node scripts/generate-capability-schemas.mjs",
     "capabilities:check": "node scripts/generate-capability-schemas.mjs --check",
@@ -181,7 +182,7 @@
     "lint:types": "eslint . --max-warnings 0",
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json",
     "typecheck:tooling": "tsc --noEmit -p tsconfig.tooling.json",
-    "examples:verify": "npm run typecheck && npm run typecheck:contracts && npm run typecheck:examples && npm run typecheck:tooling && npm run test-layout:check && npm run api:check-surface && npm run build && npm run examples:build && npm run api:build && npm run examples:check"
+    "examples:verify": "npm run typecheck && npm run typecheck:contracts && npm run typecheck:examples && npm run typecheck:tooling && npm run test-layout:check && npm run api:check-surface && npm run build && npm run examples:build && npm run examples:check-artifacts && npm run api:build && npm run examples:check"
   },
   "keywords": [
     "mapshaper",
@@ -245,6 +246,7 @@
     "@luma.gl/webgpu": "10.0.0-alpha.4",
     "@mapseekai/tasklane": "0.2.0-beta.2",
     "@tmcw/togeojson": "^5.8.1",
+    "@types/geojson": "7946.0.16",
     "bidi-js": "1.0.3",
     "cordis": "4.0.0-rc.10",
     "earcut": "3.2.3",

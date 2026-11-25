@@ -12,6 +12,104 @@ async function engine() {
   );
   return MsdfFontEngine.create(pathToFileURL(resolve('dist/msdf') + '/').href);
 }
+const FIXTURE_BASE = 'https://sdk.test/msdf/';
+const FALLBACK_ASSET = { url: 'fonts/latin.woff', ranges: [[0, 0xff]] };
+const VALID_MANIFEST = {
+  'sans-serif:400': [FALLBACK_ASSET],
+  'sans-serif:700': [FALLBACK_ASSET],
+};
+
+function manifestFixture(manifest: string) {
+  return async (url: string): Promise<ArrayBuffer> => {
+    const file = new URL(url).pathname;
+    if (file === '/msdf/fonts.json') return new TextEncoder().encode(manifest).buffer;
+    if (file === '/msdf/hb.wasm')
+      return new Uint8Array(await readFile('node_modules/harfbuzzjs/hb.wasm')).buffer;
+    if (file === '/msdf/fonts/latin.woff')
+      return new Uint8Array(
+        await readFile(
+          'node_modules/@fontsource/noto-sans-sc/files/noto-sans-sc-latin-400-normal.woff',
+        ),
+      ).buffer;
+    throw new Error('Unexpected MSDF fixture request');
+  };
+}
+
+describe('MSDF font manifest', () => {
+  it.each([
+    ['malformed JSON', '{'],
+    ['missing normal fallback', JSON.stringify({ 'sans-serif:700': [FALLBACK_ASSET] })],
+    ['missing bold fallback', JSON.stringify({ 'sans-serif:400': [FALLBACK_ASSET] })],
+    [
+      'missing Latin fallback',
+      JSON.stringify({
+        ...VALID_MANIFEST,
+        'sans-serif:700': [{ ...FALLBACK_ASSET, ranges: [[200, 300]] }],
+      }),
+    ],
+    [
+      'reversed range',
+      JSON.stringify({
+        ...VALID_MANIFEST,
+        'serif:400': [{ ...FALLBACK_ASSET, ranges: [[100, 50]] }],
+      }),
+    ],
+    [
+      'out of bounds range',
+      JSON.stringify({
+        ...VALID_MANIFEST,
+        'serif:400': [{ ...FALLBACK_ASSET, ranges: [[0, 0x110000]] }],
+      }),
+    ],
+    [
+      'invalid URL',
+      JSON.stringify({
+        ...VALID_MANIFEST,
+        'monospace:700': [{ ...FALLBACK_ASSET, url: 'https://' }],
+      }),
+    ],
+  ])('reports %s at initialization', async (_name, manifest) => {
+    const error = await MsdfFontEngine.create(FIXTURE_BASE, manifestFixture(manifest)).then(
+      (engine) => {
+        engine.dispose();
+        return undefined;
+      },
+      (error: unknown) => error,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toHaveProperty(
+      'message',
+      expect.stringMatching(/Invalid MSDF font manifest.*fonts\.json/),
+    );
+  });
+
+  it('reports the original load error and retries with a valid manifest', async () => {
+    const loadError = new Error('Asset server unavailable');
+    const fixture = manifestFixture(JSON.stringify(VALID_MANIFEST));
+    let fail = true;
+    const read = async (url: string) => {
+      if (fail && url.endsWith('/fonts.json')) throw loadError;
+      return fixture(url);
+    };
+    await expect(MsdfFontEngine.create(FIXTURE_BASE, read)).rejects.toMatchObject({
+      message: expect.stringMatching(/MSDF font manifest.*fonts\.json/),
+      cause: loadError,
+    });
+    fail = false;
+    const engine = await MsdfFontEngine.create(FIXTURE_BASE, read);
+    try {
+      const shaped = await engine.shape(
+        { key: 'fallback', text: 'A', font: { family: 'serif', weight: 700 } },
+        signal(),
+      );
+      expect(shaped.missing).toBe(0);
+      expect(shaped.glyphs).toMatchObject([{ font: FIXTURE_BASE + FALLBACK_ASSET.url }]);
+    } finally {
+      engine.dispose();
+    }
+  });
+});
+
 describe('MSDF shaping and outline identity', () => {
   it('shapes Chinese/Latin with metrics independent of paint/size and owns font memory', async () => {
     const e = await engine();

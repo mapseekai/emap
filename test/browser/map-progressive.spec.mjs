@@ -91,7 +91,7 @@ for(const renderer of ['webgl2','webgpu']){
   })).toBe(true);
   await page.evaluate(()=>{
    const r=progressMap.ctx.render;
-   Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:50});
+   Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 50});
    r.beginNavigation();progressMap.ctx.view._viewport.pan(20,0);r.updateNavigation();
   });
   await page.evaluate(async()=>{for(let i=0;i<3;i++)await new Promise(requestAnimationFrame);});
@@ -102,7 +102,7 @@ for(const renderer of ['webgl2','webgpu']){
   const green=await pixels(page,'pixel');
   expect(green[0]).toBeLessThan(80);expect(green[1]).toBeGreaterThan(130);
   expect(await page.evaluate(()=>progressMap.ctx.render._navSnapshotTransform!==null)).toBe(true);
-  await page.evaluate(()=>{delete progressMap.ctx.render._painter.navigationFrameMs;progressMap.ctx.render.endNavigation();});
+  await page.evaluate(()=>{delete progressMap.ctx.render._painter.pollNavigationFrameMs;progressMap.ctx.render.endNavigation();});
   await settled(page);await dispose(page);
  });
  test(`${renderer}: a huge multipart polygon culls internal triangles without new geometry uploads or missing pixels`,async({page})=>{
@@ -167,7 +167,7 @@ for(const renderer of ['webgl2','webgpu']){
   const before=await pixels(page,'text'),uploads=await page.evaluate(()=>progressMap.ctx.render._painter.stats.text.textureUploads);
   await page.evaluate(()=>{const r=progressMap.ctx.render;
    Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
-   Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:0});
+   Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
    r.beginNavigation();progressMap.ctx.view._viewport.transform.scale(2,400,300);r.updateNavigation();});
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._painter.stats.presentation.replays)).toBeGreaterThan(0);
   const after=await pixels(page,'text');expect(after.n).toBeGreaterThan(10);expect(Math.abs(after.height-before.height)).toBeLessThanOrEqual(1);
@@ -190,7 +190,7 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: cached screen strok
   const batch=worker.buildBatch.bind(worker);
   for(const [method,run] of [['build',build],['buildBatch',batch]])worker[method]=(packet,signal)=>new Promise((resolve,reject)=>{window.releaseStroke=()=>{worker.build=build;worker.buildBatch=batch;run(packet,signal).then(resolve,reject);};});
   Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
-  Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:0});
+  Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
   r.beginNavigation();r.deps.view._viewport.transform.scale(2,400,300);r.deps.view._viewport.transform.translate(50,30);r.updateNavigation();
  });
  await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._painter.stats.presentation.replays)).toBeGreaterThan(0);

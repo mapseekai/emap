@@ -1,9 +1,11 @@
 import { projectPointOnSegment } from '../../../domain/geo/segment-projection';
 import { bindEditorKeydown } from '../edit-keyboard';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import type { DrawOverlaySnapKind } from '../../rendering/painter';
 import { getLayerId } from '../../../domain/source/layer-utils';
 import { createLayerRecord } from '../../../domain/source/create-layer';
+import type { MutableTopologySource } from '../../../domain/source/source';
 import { FeatureCreateCommand } from '../../../domain/edit/commands/feature-create';
 import type {
   MapshaperLayer,
@@ -15,7 +17,8 @@ import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adap
 import type { EditHandlerHost } from './edit-handler-host';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { markShapeCountChanged } from '../../../domain/edit/commands/_shared';
-import { Err } from '../../map/op-result';
+import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
+import { Err } from '../../../shared/op-result';
 import { validatePolygon } from '../../map/ops/geometry-2d';
 import { SplitGeometryValidationError } from '../../map/ops/split-selected-error';
 
@@ -48,6 +51,61 @@ export interface DrawFeatureOptions {
   drawColor?: string;
 }
 
+interface ControlledDrawing {
+  readonly options: DrawFeatureOptions;
+  finish(): void;
+}
+
+interface DrawControlActivation {
+  release(): boolean;
+  onModeExit?: () => void;
+}
+
+const controlledDrawings = new WeakMap<Handler<DrawFeatureOptions>, ControlledDrawing>();
+
+/** @internal Starts a drawing owned by one control and returns its release handle. */
+export function activateDrawFeatureControl(
+  handler: Handler<DrawFeatureOptions>,
+  options: DrawFeatureOptions,
+  onEnd: () => void,
+): DrawControlActivation | undefined {
+  const previous = controlledDrawings.get(handler);
+  if (handler.isEnabled()) handler.disable();
+  previous?.finish();
+  if (handler.isEnabled() || controlledDrawings.has(handler)) return;
+
+  const builtin = handler instanceof DrawFeatureHandler;
+  if (!builtin) handler.setOptions(options);
+  const drawing: ControlledDrawing = {
+    options: { ...options },
+    finish() {
+      if (controlledDrawings.get(handler) !== drawing) return;
+      controlledDrawings.delete(handler);
+      onEnd();
+    },
+  };
+  controlledDrawings.set(handler, drawing);
+  try {
+    handler.enable();
+  } catch (error) {
+    drawing.finish();
+    throw error;
+  }
+  if (!handler.isEnabled()) drawing.finish();
+  if (controlledDrawings.get(handler) !== drawing) return;
+
+  return {
+    release() {
+      if (controlledDrawings.get(handler) !== drawing) return false;
+      const enabled = handler.isEnabled();
+      if (enabled) handler.disable();
+      drawing.finish();
+      return enabled;
+    },
+    onModeExit: builtin ? undefined : () => drawing.finish(),
+  };
+}
+
 const DEFAULT_SNAP_THRESHOLD = 10;
 
 const CLOSE_THRESHOLD = 12;
@@ -56,8 +114,7 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   readonly name = 'drawFeature';
   private readonly _map: EditHandlerHost;
   private _enabled = false;
-  private _opts: DrawFeatureOptions;
-  _manager?: { refreshCursor(): void };
+  private _configuredOptions: DrawFeatureOptions;
 
   private _releaseEditScope?: () => void;
   private _unbindKeys?: () => void;
@@ -65,7 +122,6 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   private _cursorCoord: [number, number] | null = null;
   private _snapCoord: [number, number] | null = null;
   private _snapKind: DrawOverlaySnapKind = null;
-  private _snapThreshold: number;
 
   private _onMapMoveBound = () => this._onMapMove();
   private _onKeyDownBound = (e: KeyboardEvent) => this._onKeyDown(e);
@@ -78,8 +134,11 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
 
   constructor(map: EditHandlerHost, opts?: Partial<DrawFeatureOptions>) {
     this._map = map;
-    this._opts = { ...(opts ?? {}) } as DrawFeatureOptions;
-    this._snapThreshold = this._opts.snapThreshold ?? DEFAULT_SNAP_THRESHOLD;
+    this._configuredOptions = { ...(opts ?? {}) } as DrawFeatureOptions;
+  }
+
+  private get _opts(): DrawFeatureOptions {
+    return controlledDrawings.get(this)?.options ?? this._configuredOptions;
   }
 
   isEnabled(): boolean {
@@ -87,8 +146,7 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   }
 
   setOptions(o: Partial<DrawFeatureOptions>): void {
-    this._opts = { ...this._opts, ...o };
-    if (o.snapThreshold !== undefined) this._snapThreshold = o.snapThreshold;
+    this._configuredOptions = { ...this._configuredOptions, ...o };
   }
 
   getCursor(): string | null {
@@ -109,7 +167,7 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     this._unbindKeys = bindEditorKeydown(this._map, this._onKeyDownBound);
     this._map.on('move', this._onMapMoveBound);
     this._map.setEditMode('draw');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
   }
 
   disable(): void {
@@ -123,14 +181,15 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   private _disable(clearMode: boolean): void {
     if (!this._enabled) return;
     this._enabled = false;
+    controlledDrawings.get(this)?.finish();
     this._map.off('editmodechange', this._onEditModeChange);
     this._clearDrawState();
     this._unbindKeys?.();
     this._unbindKeys = undefined;
     this._map.off('move', this._onMapMoveBound);
-    if (clearMode) this._map.setEditMode('none');
     this._map.clearEditDrawState();
-    this._manager?.refreshCursor();
+    if (clearMode) this._map.setEditMode('none');
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 
@@ -232,15 +291,16 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     py: number,
   ): { coord: [number, number]; kind: DrawOverlaySnapKind } | null {
     const map = this._map;
-    const sources = this._opts.snapSources ?? [this._opts.source];
-    const snapToVertex = this._opts.snapToVertex !== false;
-    const snapToEdge = this._opts.snapToEdge !== false;
+    const options = this._opts;
+    const sources = options.snapSources ?? [options.source];
+    const snapToVertex = options.snapToVertex !== false;
+    const snapToEdge = options.snapToEdge !== false;
 
-    let bestDist = this._snapThreshold;
+    const T = options.snapThreshold ?? DEFAULT_SNAP_THRESHOLD;
+    let bestDist = T;
     let bestCoord: [number, number] | null = null;
     let bestKind: DrawOverlaySnapKind = null;
 
-    const T = this._snapThreshold;
     const c0 = map.unproject(px - T, py - T);
     const c1 = map.unproject(px + T, py + T);
     const wMinX = Math.min(c0[0], c1[0]);
@@ -337,13 +397,26 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   private _commitFeature(): void {
     if (this._vertices.length === 0 || this._map._editScope?.().isOpen === false) return;
 
-    const source = this._map.getSource(this._opts.source);
+    const options = this._opts;
+    const source = this._map.getSource(options.source);
     if (!source) return;
 
+    const resume = suspendSourcePreviews([source]);
+    try {
+      if (this._opts !== options || this._map.getSource(options.source) !== source) return;
+      if (!this._vertices.length) return;
+      this._appendFeature(source, options);
+    } finally {
+      resume();
+    }
+  }
+
+  private _appendFeature(source: MutableTopologySource, options: DrawFeatureOptions): void {
+    const { source: sourceId, type } = options;
     const dataset = source.getDataset();
     if (!dataset) return;
 
-    const layer = this._resolveTargetLayer(dataset.layers);
+    const layer = this._resolveTargetLayer(dataset.layers, options);
     if (!layer) return;
     const layerIndex = dataset.layers.indexOf(layer);
 
@@ -351,20 +424,18 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     let arcVertices: [number, number][] | undefined;
     let arcs: ArcCollection | undefined;
 
-    if (this._opts.type === 'point') {
+    if (type === 'point') {
       appendedShape = [this._vertices[0]];
     } else {
       arcVertices =
-        this._opts.type === 'polygon'
-          ? [...this._vertices, this._vertices[0]]
-          : [...this._vertices];
+        type === 'polygon' ? [...this._vertices, this._vertices[0]] : [...this._vertices];
 
       arcs = dataset.arcs;
       if (!arcs) {
         return;
       }
 
-      if (this._opts.type === 'polygon') {
+      if (type === 'polygon') {
         const adapter = getDefaultMapshaperAdapter();
         try {
           if (!arcVertices.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)))
@@ -416,7 +487,7 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
 
     this._map.pushCommand(
       new FeatureCreateCommand({
-        geometryType: this._opts.type,
+        geometryType: type,
         layer,
         source,
         appendedShape,
@@ -431,9 +502,9 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
 
     this._map.fire('feature_created', {
       id: featureId,
-      source: this._opts.source,
+      source: sourceId,
       layer: layerId,
-      geometryType: this._opts.type,
+      geometryType: type,
       properties: { ...appendedRecord },
     });
 
@@ -442,24 +513,20 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     source.fire('data', { reason: 'edit' });
   }
 
-  private _resolveTargetLayer(layers: MapshaperLayer[]): MapshaperLayer | null {
+  private _resolveTargetLayer(
+    layers: MapshaperLayer[],
+    { sourceLayer, type }: DrawFeatureOptions,
+  ): MapshaperLayer | null {
     if (!layers.length) return null;
 
-    if (this._opts.sourceLayer) {
+    if (sourceLayer) {
       for (let i = 0; i < layers.length; i++) {
-        const lid = getLayerId(layers[i], i);
-        if (lid === this._opts.sourceLayer) return layers[i];
+        if (getLayerId(layers[i], i) === sourceLayer) return layers[i];
       }
     }
 
-    const mapshaperType =
-      this._opts.type === 'polygon'
-        ? 'polygon'
-        : this._opts.type === 'polyline'
-          ? 'polyline'
-          : 'point';
     for (const layer of layers) {
-      if (layer.geometry_type === mapshaperType) return layer;
+      if (layer.geometry_type === type) return layer;
     }
 
     return layers[0];

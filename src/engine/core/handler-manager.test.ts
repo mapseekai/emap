@@ -32,6 +32,93 @@ describe('HandlerManager', () => {
     expect(m.get('nope')).toBeUndefined();
   });
 
+  it('replaces a handler with a frozen handler and retains ownership of the new registration', () => {
+    const manager = new HandlerManager();
+    const previous = fake('tool');
+    const removePrevious = manager.register(previous);
+    let enabled = true;
+    const next = Object.freeze<Handler>({
+      ...fake('tool'),
+      enable() {
+        enabled = true;
+      },
+      disable() {
+        enabled = false;
+      },
+      isEnabled: () => enabled,
+    });
+
+    const removeNext = manager.register(next);
+    removePrevious();
+    expect(manager.get('tool')).toBe(next);
+    expect(previous.isEnabled()).toBe(false);
+    expect(next.isEnabled()).toBe(true);
+    removeNext();
+    expect(manager.get('tool')).toBeUndefined();
+    expect(next.isEnabled()).toBe(false);
+  });
+
+  it('rejects a handler owned by another manager before replacing a registration', () => {
+    const first = new HandlerManager();
+    const second = new HandlerManager();
+    const handler = fake('tool');
+    const previous = fake('tool');
+    const release = first.register(handler);
+    second.register(previous);
+
+    expect(() => second.register(handler)).toThrow(/already registered with another manager/);
+    expect(first.get('tool')).toBe(handler);
+    expect(second.get('tool')).toBe(previous);
+    expect(previous.isEnabled()).toBe(true);
+
+    release();
+    const releaseSecond = second.register(handler);
+    expect(second.get('tool')).toBe(handler);
+    releaseSecond();
+  });
+
+  it('rejects a nested registry change and keeps the previous registration', () => {
+    const manager = new HandlerManager();
+    const sibling = fake('sibling');
+    const previous = fake('tool');
+    const disable = previous.disable;
+    previous.disable = () => {
+      disable.call(previous);
+      manager.register(sibling);
+    };
+    manager.register(previous);
+
+    expect(() => manager.register(fake('tool'))).toThrow(/Cannot modify handler registrations/);
+    expect(manager.get('tool')).toBe(previous);
+    expect(previous.isEnabled()).toBe(true);
+    expect(manager.get('sibling')).toBeUndefined();
+
+    const releaseSibling = manager.register(sibling);
+    expect(manager.get('sibling')).toBe(sibling);
+    releaseSibling();
+    expect(manager.get('sibling')).toBeUndefined();
+  });
+
+  it('rechecks candidate ownership after disabling the previous handler', () => {
+    const manager = new HandlerManager();
+    const other = new HandlerManager();
+    const previous = fake('tool');
+    const candidate = fake('tool');
+    const disable = previous.disable;
+    previous.disable = () => {
+      disable.call(previous);
+      other.register(candidate);
+    };
+    manager.register(previous);
+
+    expect(() => manager.register(candidate)).toThrow(/already registered with another manager/);
+    expect(manager.get('tool')).toBe(previous);
+    expect(previous.isEnabled()).toBe(true);
+    expect(other.get('tool')).toBe(candidate);
+    expect(candidate.isEnabled()).toBe(true);
+    other.unregister('tool');
+  });
+
   it('rejects a non-Handler', () => {
     const m = new HandlerManager();
     expect(() => m.register({ name: 'x' } as any)).toThrow(/not a valid Handler/);
@@ -77,6 +164,77 @@ describe('HandlerManager pointer arbitration', () => {
       calls,
     };
   }
+
+  it.each([
+    'cursor',
+    'disable',
+  ])('retains the active handler and cursor when replacement fails during %s', (failure) => {
+    const manager = new HandlerManager();
+    const element = document.createElement('div');
+    const { h: previous, calls } = recordingHandler('tool', 'exclusive');
+    let enabled = true;
+    const error = new Error('replacement failed');
+    previous.enable = () => {
+      enabled = true;
+    };
+    previous.disable = () => {
+      enabled = false;
+      manager.refreshCursor();
+      if (failure === 'disable') throw error;
+    };
+    previous.isEnabled = () => enabled;
+    previous.getCursor = () => 'crosshair';
+    manager.attach(element);
+
+    try {
+      manager.register(previous);
+      element.dispatchEvent(new PointerEvent('pointerdown'));
+      expect(() =>
+        manager.register({
+          ...fake('tool'),
+          getCursor: () => {
+            if (failure === 'cursor') throw error;
+            return 'help';
+          },
+        }),
+      ).toThrow(error);
+      expect(manager.get('tool')).toBe(previous);
+      expect(previous.isEnabled()).toBe(true);
+      expect(element.style.cursor).toBe('crosshair');
+
+      const seen: string[] = [];
+      manager.setPointerSink((event) => {
+        seen.push(event.kind);
+      });
+      window.dispatchEvent(new PointerEvent('pointermove'));
+      expect(calls.map((event) => event.kind)).toEqual(['down', 'move']);
+      expect(seen).toEqual([]);
+    } finally {
+      manager.detach();
+    }
+  });
+
+  it('uses the cursor of a sibling re-enabled by successful replacement cleanup', () => {
+    const manager = new HandlerManager();
+    const element = document.createElement('div');
+    const sibling = { ...fake('sibling'), getCursor: () => 'crosshair' };
+    sibling.disable();
+    manager.register(sibling);
+    manager.register({
+      ...fake('tool'),
+      disable() {
+        sibling.enable();
+      },
+    });
+    manager.attach(element);
+
+    try {
+      manager.register(fake('tool'));
+      expect(element.style.cursor).toBe('crosshair');
+    } finally {
+      manager.detach();
+    }
+  });
 
   it('attach() normalizes pointerdown and dispatches a NormalizedPointerEvent', () => {
     const el = document.createElement('div');

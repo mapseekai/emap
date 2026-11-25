@@ -219,7 +219,7 @@ export class SessionOwner {
   get currentSession(): WorkerSession | undefined {
     return this.current;
   }
-  get session(): WorkerSession {
+  ensureSession(): WorkerSession {
     if (this.current?.state === 'lost' || this.current?.state === 'closed')
       void this.close().catch(reportWorkerCleanupFailure);
     if (!this.current) {

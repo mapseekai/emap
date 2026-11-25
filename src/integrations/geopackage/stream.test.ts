@@ -141,7 +141,7 @@ it('retains one planned native chunk until the real worker take acknowledges it'
       'geopackage',
       new URL('https://example.test/emap-geopackage-worker.js'),
     );
-    const session = owner.session as WorkerSession<GeoPackageTasks>;
+    const session = owner.ensureSession() as WorkerSession<GeoPackageTasks>;
     const next = () =>
       taskValue(
         session.enqueue('next', {
@@ -156,7 +156,7 @@ it('retains one planned native chunk until the real worker take acknowledges it'
           budget: { inputBytes: 1024, scratchBytes: 1024, outputBytes: descriptor.outputBytes },
           prepare: () => ({ payload: descriptor.token }),
         }),
-        decodeWorkerData<GeoPackageStreamMessage>,
+        decodeWorkerData,
       );
     };
     const receiver = new GeoPackageStreamReceiver(DEFAULT_GEOPACKAGE_LIMITS);
@@ -178,7 +178,7 @@ it('retains one planned native chunk until the real worker take acknowledges it'
     expect(await next()).toEqual(header);
     expect(slices).not.toHaveBeenCalled();
     const headerMessage = await take(header);
-    expect(headerMessage.type).toBe('header');
+    expect(headerMessage).toMatchObject({ type: 'header' });
     expect(receiver.accept(headerMessage)).toBeUndefined();
 
     const firstBatch = await next();
@@ -197,7 +197,7 @@ it('retains one planned native chunk until the real worker take acknowledges it'
     expect(receiver.accept(secondMessage)).toBeUndefined();
 
     const resultMessage = await take(await next());
-    expect(resultMessage.type).toBe('result');
+    expect(resultMessage).toMatchObject({ type: 'result' });
     const result = receiver.accept(resultMessage);
     expect(await next()).toEqual({ done: true });
     expect(result?.layers[0].shapes).toEqual(expectedShapes);

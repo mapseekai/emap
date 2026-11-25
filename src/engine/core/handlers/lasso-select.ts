@@ -1,5 +1,6 @@
 import { EventDispatcher } from '../events';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import { comboHeld, resolveMode, type ModifierCombo } from './select-mode';
 import { featureMatchesLasso, pathBBox } from './select-geometry';
 import type { SelectHandlerOptions } from './click-select';
@@ -45,14 +46,13 @@ export class LassoSelectHandler
   private _path: Array<[number, number]> | null = null;
   private _svg: SVGSVGElement | null = null;
   private _poly: SVGPolylineElement | null = null;
-  _manager?: { isEnabledByName(name: string): boolean };
 
   constructor(private _map: SelectionHandlerHost) {
     super();
   }
 
   enable(): void {
-    if (this._manager?.isEnabledByName('boxSelect')) {
+    if (getHandlerManager(this)?.isEnabledByName('boxSelect')) {
       throw new Error(
         'cannot enable lassoSelect: boxSelect is enabled (both consume selection drag gestures); disable it first',
       );
@@ -61,7 +61,10 @@ export class LassoSelectHandler
   }
   disable(): void {
     this._enabled = false;
-    if (this._path) this._cancel();
+    this._path = null;
+    this._svg?.remove();
+    this._svg = null;
+    this._poly = null;
   }
   isEnabled(): boolean {
     return this._enabled;

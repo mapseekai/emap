@@ -470,6 +470,8 @@ interface MapshaperProjectionInternals {
 
 interface MprojInternals {
   get_normalized_proj_defn(projection: unknown): string;
+  wkt2_to_proj4(wkt: string): string;
+  wkt_from_proj4(definition: string): string;
 }
 
 export interface GeographicCoordinateTransformer {
@@ -526,6 +528,20 @@ export function proj4FromWkt1(wkt: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function proj4FromWkt2(wkt: string): string | null {
+  const api = mproj as unknown as { internal: MprojInternals };
+  try {
+    return api.internal.wkt2_to_proj4(wkt) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function wkt1FromProj4(definition: string): string {
+  const api = mproj as unknown as { internal: MprojInternals };
+  return api.internal.wkt_from_proj4(definition);
 }
 
 export function createGeographicCoordinateTransformer(
@@ -629,7 +645,7 @@ function createCoordinateTransformer(
 export function resolveMapshaperCrsSignature(crs: string): string {
   const mprojApi = mproj as unknown as { internal: MprojInternals };
   const projection = parseMapshaperCrs(crs);
-  return mprojApi.internal
+  const tokens = mprojApi.internal
     .get_normalized_proj_defn(projection)
     .split(/\s+/)
     .filter(Boolean)
@@ -639,8 +655,16 @@ export function resolveMapshaperCrsSignature(crs: string): string {
       const value = token.slice(separator + 1);
       if (!PROJECTION_NUMBER_RE.test(value)) return token;
       return `${token.slice(0, separator + 1)}${Number(value)}`;
-    })
-    .join(' ');
+    });
+  const hasDifferentScale = tokens.some(
+    (token) =>
+      (token.startsWith('+k=') && token !== '+k=1') ||
+      (token.startsWith('+k_0=') && token !== '+k_0=1'),
+  );
+  if (tokens.includes('+proj=merc') && !hasDifferentScale) {
+    return tokens.filter((token) => token !== '+lat_ts=0').join(' ');
+  }
+  return tokens.join(' ');
 }
 
 function createStandaloneArcCollection(arcsToAppend: AppendedArc[]): ArcCollection {

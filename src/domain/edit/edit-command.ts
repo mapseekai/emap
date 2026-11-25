@@ -1,3 +1,6 @@
+/** Registers a restoration to run if the current edit step throws. */
+export type EditCompensation = (restore: () => void) => void;
+
 /**
  * An undoable edit memento. NOT to be confused with a mapshaper
  * "operation" (`emap.ops.*`) — those wrap a CLI / parsed-command run
@@ -16,10 +19,14 @@
  * both `do()` and `undo()` can run multiple times without diverging.
  */
 export interface EditCommand {
-  /** Re-apply the operation. Called by `EditHistory.redo()`. */
-  do(): void;
-  /** Reverse the operation. Called by `EditHistory.undo()`. */
-  undo(): void;
+  /**
+   * Re-apply the operation. Register a compensation before any change that
+   * may be followed by an exception. History runs compensations in reverse
+   * order on failure.
+   */
+  do(onFailure?: EditCompensation): void;
+  /** Reverse the operation with the same failure contract as `do`. */
+  undo(onFailure?: EditCompensation): void;
   /** Notify observers after the command and its history entry have been applied. */
   publish?(): void;
   /** Optional human-readable label, surfaced in `historychange` events. */
@@ -74,4 +81,42 @@ export interface EditCommand {
    * the list, but un-replayable.
    */
   stale?: boolean;
+}
+
+/** @internal */
+export function runEditCommand(command: EditCommand, phase: 'do' | 'undo'): void {
+  attemptEdit((onFailure) => command[phase](onFailure));
+}
+
+/** @internal */
+export function attemptEdit(apply: (onFailure: EditCompensation) => void): void {
+  const compensations: Array<() => void> = [];
+  try {
+    apply((restore) => {
+      compensations.push(restore);
+    });
+  } catch (error) {
+    throwAfterEditCompensation(compensations, error);
+  }
+}
+
+/** @internal */
+export function throwAfterEditCompensation(
+  compensations: readonly (() => void)[],
+  original: unknown,
+): never {
+  const failures: unknown[] = [];
+  for (let index = compensations.length - 1; index >= 0; index--) {
+    try {
+      compensations[index]();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) {
+    throw new AggregateError([original, ...failures], 'Edit failed and rollback was incomplete', {
+      cause: original,
+    });
+  }
+  throw original;
 }

@@ -1,4 +1,4 @@
-import type { EditCommand } from '../edit-command';
+import type { EditCommand, EditCompensation } from '../edit-command';
 import type { MapshaperLayer, PathShape } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
 import {
@@ -77,9 +77,9 @@ export class ArcTopologyPatchCommand implements EditCommand {
     }
   }
 
-  do(): void {
+  do(onFailure?: EditCompensation): void {
     this.canUndo = false;
-    this.apply('do');
+    this.apply('do', onFailure);
   }
 
   undo(): void {
@@ -88,7 +88,7 @@ export class ArcTopologyPatchCommand implements EditCommand {
     this.canUndo = false;
   }
 
-  private apply(phase: 'do' | 'undo'): void {
+  private apply(phase: 'do' | 'undo', onFailure?: EditCompensation): void {
     const { originalArcCount, adapter = getDefaultMapshaperAdapter() } = this.opts;
     const source = asMutableTopologySource(this.opts.source);
     const arcs = source.getArcs();
@@ -110,11 +110,19 @@ export class ArcTopologyPatchCommand implements EditCommand {
       }
     }
 
-    if (forward) this.canUndo = true;
+    let changingShapes = false;
+    if (forward) {
+      this.canUndo = true;
+      onFailure?.(() => {
+        if (changingShapes || arcs.size() !== originalArcCount) this.undo();
+        this.canUndo = false;
+      });
+    }
     if (editArcs) {
       if (forward) adapter.appendArcs(arcs, this.arcs);
       else adapter.truncateArcs(arcs, originalArcCount);
     }
+    changingShapes = true;
     for (const patch of this.patches) {
       patch.layer.shapes![patch.featureId] = clonePathShape(forward ? patch.after : patch.before);
     }

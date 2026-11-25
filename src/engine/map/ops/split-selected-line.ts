@@ -2,6 +2,7 @@ import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type {
   MapshaperDataset,
   MapshaperLayer,
+  PathLayer,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
 import type { SplitCutter } from '../types';
@@ -413,11 +414,17 @@ export function splitSelectedPolylines(
   adapter.appendEmptyArc(arcs);
   for (const coordinate of cutterCoordinates)
     adapter.appendVertex(arcs, [coordinate[0], coordinate[1]]);
-  const cutterLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[cutterArcId]]] };
+  const cutterLayer: PathLayer = { geometry_type: 'polyline', shapes: [[[cutterArcId]]] };
   dataset.layers.push(cutterLayer);
   adapter.addIntersectionCuts(dataset, { no_snap: true, rebuild_topology: true });
-  const cutCoordinates = cutterEndpointKeys(cutterLayer.shapes![0] as PathShape, arcs),
-    pieces: SplitPieces[] = [];
+  const cutterShape = cutterLayer.shapes?.[0];
+  if (!cutterShape?.length)
+    throw new SplitGeometryValidationError(
+      'cutter',
+      'line cutter has no geometry after intersection cuts',
+    );
+  const cutCoordinates = cutterEndpointKeys(cutterShape, arcs);
+  const pieces: SplitPieces[] = [];
   for (const featureId of selectedIds) {
     const shape = layer.shapes[featureId] as PathShape | null;
     const cutsByPart = properCutsByFeature.get(featureId);

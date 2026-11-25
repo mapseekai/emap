@@ -17,11 +17,9 @@
  * GeoParquet use.
  */
 import type { Table } from 'apache-arrow';
-import {
-  asMutableTopologySource,
-  type ReplaceableTopologySource,
-  type TopologySource,
-} from '../../domain/source/source';
+import type { ReplaceableTopologySource, TopologySource } from '../../domain/source/source';
+import { suspendSourcePreviews } from '../../domain/edit/edit-previews';
+import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { fromArrowTable, type FromArrowTableOptions } from './table-to-dataset';
 import { toArrowTable, type ToArrowTableOptions } from './dataset-to-table';
 import { exportGeoArrow, importGeoArrow } from './geoarrow-io';
@@ -50,20 +48,6 @@ export type { GeoMetadata, GeoColumnMetadata, GeoEncoding } from './geoparquet-m
 export { detectGeometryColumn } from './geometry-column';
 export type { GeometryColumnInfo } from './geometry-column';
 
-interface DetachedMutableSource extends TopologySource {
-  setDataset(dataset: ReturnType<typeof fromArrowTable>): void;
-}
-
-function isReplaceableTopologySource(source: TopologySource): source is ReplaceableTopologySource {
-  const candidate = source as unknown as Partial<ReplaceableTopologySource>;
-  return typeof candidate.replaceDataset === 'function';
-}
-
-function isDetachedMutableSource(source: TopologySource): source is DetachedMutableSource {
-  const candidate = source as unknown as Partial<DetachedMutableSource>;
-  return typeof candidate.setDataset === 'function';
-}
-
 /**
  * Replace `source`'s dataset with the contents of an in-memory Arrow table
  * (e.g. a duckdb-wasm query result). Fires the source's `data` event so an
@@ -71,27 +55,24 @@ function isDetachedMutableSource(source: TopologySource): source is DetachedMuta
  * final commit validation complete.
  */
 export async function setArrowTable(
-  source: TopologySource,
+  source: ReplaceableTopologySource,
   table: Table,
   opts?: FromArrowTableOptions,
 ): Promise<void> {
-  const dataset = fromArrowTable(table, opts);
-  if (isReplaceableTopologySource(source)) {
-    await source.replaceDataset(dataset);
-    return;
-  }
-  if (isDetachedMutableSource(source)) {
-    source.setDataset(dataset);
-    return;
-  }
-  throw new TypeError('setArrowTable requires a mutable TopologySource');
+  await source.replaceDataset(fromArrowTable(table, opts));
 }
 
-/** Convert `source`'s current dataset to an in-memory Arrow table. */
+/** Convert the committed dataset to an in-memory Arrow table. */
 export function toArrowTableFromSource(source: TopologySource, opts?: ToArrowTableOptions): Table {
-  const dataset = asMutableTopologySource(source).getDataset();
-  if (!dataset) throw new Error('TopologySource has no dataset');
-  return toArrowTable(dataset, opts);
+  const resume = suspendSourcePreviews([source]);
+  try {
+    // The view is zero-copy. The encoder restores the native arc collection's retained interval.
+    const dataset = source.getDataset() as MapshaperDataset | undefined;
+    if (!dataset) throw new Error('TopologySource has no dataset');
+    return toArrowTable(dataset, opts);
+  } finally {
+    resume();
+  }
 }
 
 export { registerArrowFormats } from './formats';

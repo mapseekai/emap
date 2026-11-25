@@ -1,6 +1,7 @@
 import { listenForPopupDismissal } from './popup-dismissal';
 import type {
   MapLibreBasemapService,
+  MapLibreService,
   MapLibreServiceErrorEvent,
   MapLibreServiceManager,
 } from '../integrations/maplibre/maplibre-service';
@@ -80,10 +81,22 @@ function isAbortError(error: unknown): boolean {
     : error instanceof Error && error.name === 'AbortError';
 }
 
+function styleSignature(style: MapLibreBasemapService['style']): string {
+  return JSON.stringify(style, (_key, value: unknown) => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, Reflect.get(value, key)]),
+    );
+  });
+}
+
 export class BasemapControl implements Control {
   readonly inject = ['mapLibre'];
 
-  private readonly _legacyStyles: readonly BasemapStyle[];
+  private readonly _legacyServices: readonly MapLibreBasemapService[];
+  private readonly _legacyRegistrations = new WeakMap<MapLibreServiceManager, Promise<unknown>>();
   private readonly _defaultStyle: string | undefined;
   private readonly _hasLegacyOptions: boolean;
   private readonly _instanceId: number;
@@ -152,9 +165,10 @@ export class BasemapControl implements Control {
   constructor(options: BasemapOptions = {}) {
     this._hasLegacyOptions =
       Object.hasOwn(options, 'styles') || Object.hasOwn(options, 'defaultStyle');
-    this._legacyStyles = Object.hasOwn(options, 'styles')
+    const styles = Object.hasOwn(options, 'styles')
       ? (options.styles ?? DEFAULT_STYLES)
       : DEFAULT_STYLES;
+    this._legacyServices = styles.map(toLegacyBasemapService);
     this._defaultStyle = options.defaultStyle;
     this._instanceId = ++basemapControlSequence;
   }
@@ -162,7 +176,11 @@ export class BasemapControl implements Control {
   onAdd(map: ControlContext): HTMLElement {
     const manager = map.mapLibreServices;
     const registeredServices = manager.getServices();
-    if (this._hasLegacyOptions && registeredServices.length > 0) {
+    if (
+      this._hasLegacyOptions &&
+      registeredServices.length > 0 &&
+      !this._ownsLegacyServices(manager, registeredServices)
+    ) {
       throw new Error(
         'BasemapControl legacy options conflict with the existing MapLibre service registry',
       );
@@ -173,7 +191,7 @@ export class BasemapControl implements Control {
     manager.on('change', this._handleManagerChange);
     manager.on('error', this._handleManagerError);
 
-    if (registeredServices.length === 0) this._registerLegacyStyles();
+    if (registeredServices.length === 0) this._registerLegacyStyles(manager);
     this._render();
     return this._container!;
   }
@@ -249,16 +267,41 @@ export class BasemapControl implements Control {
     this._container.append(this._trigger, this._panel);
   }
 
-  private _registerLegacyStyles(): void {
-    if (!this._manager) return;
-    const services = this._legacyStyles.map(toLegacyBasemapService);
-    const registration = Promise.all(services.map((service) => this._manager!.addService(service)));
-    const defaultIndex = this._legacyStyles.findIndex((style) => style.name === this._defaultStyle);
-    const operation =
-      defaultIndex === -1
-        ? registration
-        : registration.then(() => this._manager?.setBasemap(`${LEGACY_ID_PREFIX}${defaultIndex}`));
-    this._observeManagerOperation(operation);
+  private _ownsLegacyServices(
+    manager: MapLibreServiceManager,
+    registered: readonly MapLibreService[],
+  ): boolean {
+    if (!this._legacyRegistrations.has(manager) || this._legacyServices.length === 0) return false;
+    return this._legacyServices.every((owned) => {
+      const service = registered.find((entry) => entry.id === owned.id);
+      return (
+        service?.role === 'basemap' &&
+        service.name === owned.name &&
+        styleSignature(service.style) === styleSignature(owned.style)
+      );
+    });
+  }
+
+  private _registerLegacyStyles(manager: MapLibreServiceManager): void {
+    const mounted = this._container;
+    const registration = Promise.all(
+      this._legacyServices.map((service) => manager.addService(service)),
+    );
+    this._legacyRegistrations.set(manager, registration);
+    const defaultService = this._legacyServices.find(({ name }) => name === this._defaultStyle);
+    this._observeManagerOperation(
+      registration.then(
+        () => {
+          if (defaultService && this._container === mounted)
+            return manager.setBasemap(defaultService.id);
+        },
+        (error: unknown) => {
+          if (this._legacyRegistrations.get(manager) === registration)
+            this._legacyRegistrations.delete(manager);
+          throw error;
+        },
+      ),
+    );
   }
 
   private _render(transientError?: Error): void {

@@ -6,7 +6,7 @@ import { FieldRemoveCommand } from '../../domain/edit/commands/field-remove';
 import { FieldRenameCommand } from '../../domain/edit/commands/field-rename';
 import type { FeatureRef } from './types';
 import type { EmapHostInternal } from './emap-host';
-import { Err, OK, type OpResult } from './op-result';
+import { Err, OK, type OpResult } from '../../shared/op-result';
 
 /**
  * Attribute-editing manager. Owned by Emap and exposed as `emap.attributes`.

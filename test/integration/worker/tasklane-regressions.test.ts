@@ -5,7 +5,11 @@ import { MapshaperWorkerPool } from '../../../src/engine/core/mapshaper-worker-p
 import { MsdfClient } from '../../../src/integrations/msdf/client';
 import { openGeoTIFF } from '../../../src/integrations/geotiff/source';
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from '../../../src/integrations/geotiff/worker-protocol';
-import { encodeWorkerData, decodeWorkerData } from '../../../src/integrations/mapshaper/binary';
+import {
+  encodeWorkerData,
+  decodeWorkerData,
+  decodeWorkerSession,
+} from '../../../src/integrations/mapshaper/binary';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { TasklaneTestWorker, flushTasks } from '../../utils/tasklane-worker';
 const runtimes: any[] = [];
@@ -156,7 +160,7 @@ it('reports whether ordinary Mapshaper date fields are already packed as binary'
     info: {},
   };
   const packed = await a.exportDatasetsToPack([dataset] as any, { compact: false });
-  const result = await a.restoreSessionData(await decodeWorkerData(encodeWorkerData(packed)));
+  const result = await a.restoreSessionData(await decodeWorkerSession(encodeWorkerData(packed)));
   expect(result.datasets[0].layers[0].data?.getRecords?.()[0].when).toEqual(
     new Date('2026-09-25T00:00:00Z'),
   );
@@ -252,7 +256,7 @@ it('SessionOwner retries failed cleanup instead of retaining an unreachable scop
   const r = runtime();
   const owner = new SessionOwner('msdf', 'ignored.js', r);
   await taskValue(
-    owner.session.enqueue('msdf', {
+    owner.ensureSession().enqueue('msdf', {
       budget: { inputBytes: 8, outputBytes: 8, scratchBytes: 8 },
       prepare: () => ({ payload: null }),
     }),

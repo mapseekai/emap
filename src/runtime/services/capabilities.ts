@@ -36,6 +36,8 @@ export interface CapabilityCallContext {
   readonly signal: AbortSignal;
   readonly origin: CapabilityOrigin;
   assertActive(): void;
+  /** Records a completed write so a later caller abort cannot hide its result. */
+  markCommitted(): void;
 }
 export interface CapabilityDefinition extends CapabilityDescriptor {
   execute(
@@ -68,11 +70,11 @@ export interface CapabilityRegistryContract {
   list(category?: string): readonly CapabilityDescriptor[];
   get(id: string): CapabilityDescriptor | undefined;
   search(query: string): readonly CapabilityDescriptor[];
-  execute<T = unknown>(
+  execute(
     id: string,
     input?: Readonly<Record<string, unknown>>,
     invocation?: CapabilityInvocation,
-  ): Promise<T>;
+  ): Promise<unknown>;
   history(): readonly CapabilityRun[];
   dispose(): void;
 }

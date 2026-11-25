@@ -87,20 +87,25 @@ it('isolates Session resources, releases result leases, and never disposes a bor
   runtimes.push(runtime);
   const a = new SessionOwner('geometry', 'ignored.js', runtime),
     b = new SessionOwner('geometry', 'ignored.js', runtime);
+  expect(a.currentSession).toBeUndefined();
+  expect(runtime.stats.scopes).toBe(0);
+  const session = a.ensureSession();
+  expect(a.currentSession).toBe(session);
+  expect(a.ensureSession()).toBe(session);
   const options = {
     budget: { inputBytes: 8, scratchBytes: 0, outputBytes: 8 },
     prepare: () => ({ payload: null }),
   };
   await Promise.all([
-    taskValue(a.session.enqueue('geometry', options)),
-    taskValue(b.session.enqueue('geometry', options)),
+    taskValue(a.ensureSession().enqueue('geometry', options)),
+    taskValue(b.ensureSession().enqueue('geometry', options)),
   ]);
   expect(runtime.stats.leases).toBe(0);
   expect(runtime.stats.workers).toBe(2);
   await a.close();
   expect(released).toHaveBeenCalledTimes(1);
   expect(runtime.stats.scopes).toBe(1);
-  await taskValue(b.session.enqueue('geometry', options));
+  await taskValue(b.ensureSession().enqueue('geometry', options));
   expect(runtime.stats.completed).toBe(3);
   await b.close();
   await runtime.dispose();
@@ -122,7 +127,7 @@ it('keeps cancelled cooperative work physically occupied until its host finishes
   runtimes.push(runtime);
   const owner = new SessionOwner('msdf', 'ignored.js', runtime),
     controller = new AbortController();
-  const handle = owner.session.enqueue('msdf', {
+  const handle = owner.ensureSession().enqueue('msdf', {
     budget: { inputBytes: 8, outputBytes: 8, scratchBytes: 8 },
     prepare: () => ({ payload: null }),
     signal: controller.signal,

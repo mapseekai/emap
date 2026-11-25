@@ -22,6 +22,13 @@ export async function alignSecondaryDatasetCrs(
 ): Promise<MapshaperDataset> {
   const primaryCrs = resolveDatasetCRS(primary);
   const secondaryCrs = resolveDatasetCRS(secondary);
+  if (primaryCrs === 'unknown' || secondaryCrs === 'unknown') {
+    throw new DuckDbOperationError(
+      'validation',
+      'An explicit source CRS is required before aligning datasets.',
+      { field: 'crs' },
+    );
+  }
   const [resolvedPrimary, resolvedSecondary] = await Promise.all([
     resolveProjectCrs(primaryCrs),
     resolveProjectCrs(secondaryCrs),
@@ -49,6 +56,8 @@ export function inheritPrimaryDatasetCrs(
   const primaryCrs = resolveDatasetCRSMetadata(primary);
   if (primaryCrs) {
     setDatasetCrsMetadata(result, normalizeProjectCrsMetadata(primaryCrs) ?? primaryCrs);
+  } else if (primary.info?.crs_unknown) {
+    setDatasetCrsMetadata(result, null);
   }
   return result;
 }

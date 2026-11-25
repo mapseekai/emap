@@ -1,9 +1,9 @@
-import type { EditCommand } from './edit-command';
+import { runEditCommand, type EditCommand } from './edit-command';
 
 export interface EditHistoryOptions {
   /**
    * Maximum number of commands retained in the undo stack. Older commands
-   * are evicted when this is exceeded. Defaults to 200.
+   * are evicted when this is exceeded. Must be a positive safe integer. Defaults to 200.
    */
   maxSize?: number;
 }
@@ -47,14 +47,14 @@ export interface HistoryStateSnapshot {
 export class EditHistory {
   private _undoStack: EditCommand[] = [];
   private _redoStack: EditCommand[] = [];
-  private _maxSize: number;
+  private readonly _maxSize: number;
   private _lastSkippedStale = false;
   private _captureBuffer: EditCommand[] | null = null;
 
   constructor(options: EditHistoryOptions = {}) {
     this._maxSize = options.maxSize ?? 200;
-    if (this._maxSize < 1) {
-      throw new Error('EditHistory: maxSize must be >= 1');
+    if (!Number.isSafeInteger(this._maxSize) || this._maxSize < 1) {
+      throw new RangeError('EditHistory: maxSize must be a positive safe integer');
     }
   }
 
@@ -156,7 +156,7 @@ export class EditHistory {
     if (cmd.stale) {
       this._lastSkippedStale = true;
     } else {
-      cmd.undo();
+      runEditCommand(cmd, 'undo');
       this._lastSkippedStale = false;
     }
     this._undoStack.pop();
@@ -179,7 +179,7 @@ export class EditHistory {
     if (cmd.stale) {
       this._lastSkippedStale = true;
     } else {
-      cmd.do();
+      runEditCommand(cmd, 'do');
       this._lastSkippedStale = false;
     }
     this._redoStack.pop();

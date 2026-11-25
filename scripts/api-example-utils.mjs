@@ -44,6 +44,25 @@ export async function collectFiles(dir, extensions) {
   return nested.flat().sort();
 }
 
+export async function checkMapLibreWorkerArtifacts(dist) {
+  const assets = resolve(dist, 'assets');
+  const files = await readdir(assets);
+  const entry = files.find(name => /^maplibre-gl-.+\.js$/.test(name));
+  if (!entry) throw new Error('Missing lazy MapLibre chunk in built examples');
+
+  const load = (name) => readFile(resolve(assets, name), 'utf8');
+  if (!(await load(entry)).includes('maplibre-gl-worker.mjs')) {
+    throw new Error('The built MapLibre chunk does not load its sibling worker');
+  }
+  const worker = await load('maplibre-gl-worker.mjs');
+  if (!/\bfrom\s*['"]\.\/maplibre-gl-shared\.mjs['"]/.test(worker)) {
+    throw new Error('The built MapLibre worker does not import its sibling shared module');
+  }
+  if (!(await load('maplibre-gl-shared.mjs')).length) {
+    throw new Error('The built MapLibre shared module is empty');
+  }
+}
+
 export async function readExamples(root) {
   const catalogPath = resolve(root, 'docs-meta/examples.ts');
   const moduleUrl = `${pathToFileURL(catalogPath).href}?check=${Date.now()}`;

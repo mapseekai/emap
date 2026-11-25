@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { tableFromArrays, tableToIPC, type Table } from 'apache-arrow';
-import type { AsyncDuckDB, AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
-import { runPendingQuery } from './pending-query';
+import { tableFromArrays, tableToIPC } from 'apache-arrow';
+import { runPendingQuery, type DuckDbPendingQueryConnection } from './pending-query';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -21,8 +20,8 @@ function setup() {
     cancelPendingQuery: vi.fn(async () => true),
     runQuery: vi.fn(async () => new Uint8Array()),
   };
-  const connection: Pick<AsyncDuckDBConnection, 'useUnsafe'> = {
-    useUnsafe: (callback) => callback(bindings as unknown as AsyncDuckDB, 42),
+  const connection: DuckDbPendingQueryConnection = {
+    useUnsafe: (callback) => callback(bindings, 42),
   };
   const controller = new AbortController();
   return { table, bytes, bindings, connection, controller };
@@ -122,13 +121,13 @@ describe('cancellable pending queries', () => {
   it('revokes delivery if cancellation arrives after result cleanup', async () => {
     const { bindings, connection, controller } = setup();
     const reason = new Error('cancel at delivery');
-    const delayed = {
-      async useUnsafe(callback: (bindings: AsyncDuckDB, id: number) => Promise<Table>) {
+    const delayed: DuckDbPendingQueryConnection = {
+      async useUnsafe(callback) {
         const result = await connection.useUnsafe(callback);
         controller.abort(reason);
         return result;
       },
-    } as unknown as Pick<AsyncDuckDBConnection, 'useUnsafe'>;
+    };
     await expect(runPendingQuery(delayed, 'SELECT 1', controller.signal)).rejects.toBe(reason);
     expect(bindings.cancelPendingQuery).not.toHaveBeenCalled();
   });

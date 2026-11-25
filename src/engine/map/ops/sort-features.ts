@@ -1,4 +1,4 @@
-import { Err } from '../op-result';
+import { Err } from '../../../shared/op-result';
 import type { SortFeaturesOptions } from '../types';
 import { defineLayerOp } from './_define';
 

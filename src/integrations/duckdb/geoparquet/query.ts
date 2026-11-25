@@ -133,34 +133,38 @@ export async function createDuckDbGeoParquetQuerySource(
   const bytes = normalizeBytes(data);
   const { fileName, viewName } = nextQueryNames();
   let conn: Awaited<ReturnType<DuckDbRuntime['connect']>> | undefined;
-  let closed = false;
 
   try {
     await runtime.registerFileBuffer(fileName, bytes);
-    conn = await runtime.connect();
-    await conn.query(
+    const connection = await runtime.connect();
+    conn = connection;
+    await connection.query(
       `CREATE VIEW ${quoteIdentifier(viewName)} AS SELECT * FROM read_parquet(${quoteSqlString(
         fileName,
       )})`,
     );
 
-    const schemaTable = await conn.query(`SELECT * FROM ${quoteIdentifier(viewName)} LIMIT 0`);
+    const schemaTable = await connection.query(
+      `SELECT * FROM ${quoteIdentifier(viewName)} LIMIT 0`,
+    );
     const availableColumns = tableFieldNames(schemaTable);
+    let closing: Promise<void> | undefined;
 
     return {
       async query(opts): Promise<MapshaperDataset> {
-        if (closed) {
+        if (closing) {
           throw new DuckDbOperationError(
             'runtime-unavailable',
             'DuckDB GeoParquet query source is closed',
           );
         }
-        return queryGeoParquetView(conn!, viewName, availableColumns, opts);
+        return queryGeoParquetView(connection, viewName, availableColumns, opts);
       },
-      async close(): Promise<void> {
-        if (closed) return;
-        closed = true;
-        await cleanupGeoParquetQuerySource(runtime, conn, fileName, viewName);
+      close(): Promise<void> {
+        closing ??= Promise.resolve().then(() =>
+          cleanupGeoParquetQuerySource(runtime, connection, fileName, viewName),
+        );
+        return closing;
       },
     };
   } catch (err) {

@@ -79,6 +79,7 @@ function assertValidFilter(id: string, filter: StyleExpression | undefined): voi
   } catch (err) {
     throw new Error(
       `Layer "${id}" filter: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+      { cause: err },
     );
   }
 }

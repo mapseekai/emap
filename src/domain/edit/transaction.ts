@@ -1,78 +1,83 @@
 import { CompositeCommand } from './commands/composite';
-import { Err, OK, type OpResult } from '../../engine/map/op-result';
-import type { EmapHostInternal } from '../../engine/map/emap-host';
+import { closeHistoryPreviews } from './edit-previews';
+import { Err, OK, type OpResult } from '../../shared/op-result';
+import type { EditHistory } from './edit-history';
+import { runEditCommand } from './edit-command';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
-import type { SelectionSnapshot } from '../../engine/map/selection';
+import type { SelectionDiff, SelectionSnapshot } from './selection-types';
 
-type EditHost = Pick<EmapHostInternal, '_activeTransaction' | '_history'>;
-const previews = new WeakMap<EditHost['_history'], Set<() => void>>();
+export { getEditScope } from './edit-previews';
 
-export function canStartEdit(host: Pick<EditHost, '_activeTransaction'>): boolean {
-  return host._activeTransaction?.isOpen !== false;
+interface TransactionHost {
+  readonly _removed: boolean;
+  readonly _sources: ReadonlyMap<string, { setDataset(dataset: MapshaperDataset): void }>;
+  readonly _history: EditHistory;
+  readonly _selection: {
+    snapshot(): SelectionSnapshot;
+    restore(snapshot: SelectionSnapshot): SelectionDiff;
+    diffFrom(snapshot: SelectionSnapshot): SelectionDiff;
+  };
+  _activeTransaction: TransactionInternal | null;
+  _scheduleRender(): void;
+  _fireHistoryChange(): void;
+  _fireSelectionChange(diff: SelectionDiff): void;
 }
 
-/** A gesture may preview and publish only between the same two transaction boundaries. */
-export function getEditScope(host: EditHost) {
-  const history = host._history;
-  const transaction = host._activeTransaction;
-  const callbacks = previews.get(history) ?? new Set<() => void>();
-  previews.set(history, callbacks);
-  return {
-    get isOpen(): boolean {
-      return (
-        transaction?.isOpen !== false &&
-        host._activeTransaction === transaction &&
-        previews.get(history) === callbacks
-      );
-    },
-    onClose(cancel: () => void): () => void {
-      callbacks.add(cancel);
-      return () => callbacks.delete(cancel);
-    },
-  };
+export function canStartEdit(host: Pick<TransactionHost, '_activeTransaction'>): boolean {
+  return host._activeTransaction?.isOpen !== false;
 }
 
 /** Internal surface of a Transaction consumed by the host and op runner. */
 export interface TransactionInternal {
   readonly isOpen: boolean;
   /** @internal */
-  readonly _rollbackSignal?: AbortSignal;
-  _captureFirstTouch(sourceId: string, before: MapshaperDataset): void;
-  _trackOperation(operation: Promise<unknown>): void;
+  readonly rollbackSignal?: AbortSignal;
+  captureFirstTouch(sourceId: string, before: MapshaperDataset): void;
+  trackOperation(operation: Promise<unknown>): void;
 }
 
 /**
- * Atomic multi-step edit unit. Stages every command pushed during its
- * lifetime; `commit()` collapses them into one history entry and
- * `rollback()` restores the dataset + selection to the state at
- * construction.
- *
- * Construct via `Emap.beginTransaction()` — direct construction is
- * supported for tests but bypasses the Emap host wiring.
+ * An open edit transaction created by `Emap.beginTransaction()`.
+ * Commit groups the captured edits into one undo entry. Rollback restores the
+ * datasets and selection captured before the transaction.
  */
-export class Transaction implements TransactionInternal {
-  private readonly _host: EmapHostInternal;
-  private readonly _datasetSnapshots = new globalThis.Map<string, MapshaperDataset>();
-  private readonly _selectionSnapshot: SelectionSnapshot;
-  private _closed = false;
-  private readonly _rollbackController = new AbortController();
+export interface Transaction {
+  /** Whether the transaction can still accept edits. */
+  readonly isOpen: boolean;
+  /** Commit the captured edits as one history entry. */
+  commit(label: string): Promise<OpResult>;
+  /** Close the transaction and undo its captured edits. */
+  rollback(): void;
+}
 
-  private readonly _pendingOperations = new Set<Promise<unknown>>();
+/** @internal */
+export function beginEditTransaction(host: TransactionHost): Transaction & TransactionInternal {
+  return new EditTransaction(host);
+}
+
+class EditTransaction implements Transaction, TransactionInternal {
+  private readonly host: TransactionHost;
+  private readonly datasetSnapshots = new globalThis.Map<string, MapshaperDataset>();
+  private readonly selectionSnapshot: SelectionSnapshot;
+  private closed = false;
+  private readonly rollbackController = new AbortController();
+
+  private readonly pendingOperations = new Set<Promise<unknown>>();
 
   /** @internal */
-  get _rollbackSignal(): AbortSignal {
-    return this._rollbackController.signal;
+  get rollbackSignal(): AbortSignal {
+    return this.rollbackController.signal;
   }
 
-  constructor(host: EmapHostInternal) {
+  constructor(host: TransactionHost) {
     if (host._activeTransaction) {
       throw new Error('Transaction: another transaction is already active');
     }
-    this._host = host;
-    this._selectionSnapshot = host._selection.snapshot();
+    this.host = host;
+    this.selectionSnapshot = host._selection.snapshot();
     host._history.beginCapture();
     host._activeTransaction = this;
-    this._cancelEditPreviews();
+    this.cancelEditPreviews();
   }
 
   /**
@@ -83,22 +88,22 @@ export class Transaction implements TransactionInternal {
    * restore the source to its true pre-transaction state regardless of
    * how many ops touched it later.
    */
-  _captureFirstTouch(sourceId: string, before: MapshaperDataset): void {
-    if (!this._datasetSnapshots.has(sourceId)) {
-      this._datasetSnapshots.set(sourceId, before);
+  captureFirstTouch(sourceId: string, before: MapshaperDataset): void {
+    if (!this.datasetSnapshots.has(sourceId)) {
+      this.datasetSnapshots.set(sourceId, before);
     }
   }
 
-  _trackOperation(operation: Promise<unknown>): void {
-    if (this._closed) throw new Error('Transaction: already committed or rolled back');
-    this._pendingOperations.add(operation);
-    const settle = () => this._pendingOperations.delete(operation);
+  trackOperation(operation: Promise<unknown>): void {
+    if (this.closed) throw new Error('Transaction: already committed or rolled back');
+    this.pendingOperations.add(operation);
+    const settle = () => this.pendingOperations.delete(operation);
     void operation.then(settle, settle);
   }
 
   /** True iff `commit()` / `rollback()` has not been called yet. */
   get isOpen(): boolean {
-    return !this._closed;
+    return !this.closed;
   }
 
   /**
@@ -111,23 +116,23 @@ export class Transaction implements TransactionInternal {
    * applied as each child was originally captured.
    */
   async commit(label: string): Promise<OpResult> {
-    this._close();
-    if (this._pendingOperations.size > 0) {
-      await Promise.allSettled(this._pendingOperations);
+    this.close();
+    if (this.pendingOperations.size > 0) {
+      await Promise.allSettled(this.pendingOperations);
     }
-    this._host._activeTransaction = null;
-    const cmds = this._host._history.endCapture();
-    this._datasetSnapshots.clear();
+    this.host._activeTransaction = null;
+    const cmds = this.host._history.endCapture();
+    this.datasetSnapshots.clear();
     if (cmds.length === 0) {
-      if (this._host._history.canUndo() || this._host._history.canRedo()) {
-        this._host._fireHistoryChange();
+      if (this.host._history.canUndo() || this.host._history.canRedo()) {
+        this.host._fireHistoryChange();
       }
-      return this._host._removed ? Err.hostRemoved() : OK;
+      return this.host._removed ? Err.hostRemoved() : OK;
     }
     const composite = new CompositeCommand(cmds, label);
-    this._host._history.push(composite);
-    this._host._fireHistoryChange();
-    return this._host._removed ? Err.hostRemoved() : OK;
+    this.host._history.push(composite);
+    this.host._fireHistoryChange();
+    return this.host._removed ? Err.hostRemoved() : OK;
   }
 
   /**
@@ -140,17 +145,18 @@ export class Transaction implements TransactionInternal {
    * the transaction is closed it cannot be re-used.
    */
   rollback(): void {
-    this._close();
-    this._rollback();
+    this.close();
+    this.rollbackEdits();
   }
 
-  private _rollback(): void {
-    this._host._activeTransaction = null;
-    const cmds = this._host._history.endCapture();
-    this._rollbackController.abort();
+  private rollbackEdits(): void {
+    const selectionBeforeRollback = this.host._selection.snapshot();
+    this.host._activeTransaction = null;
+    const cmds = this.host._history.endCapture();
+    this.rollbackController.abort();
     for (let i = cmds.length - 1; i >= 0; i--) {
       try {
-        cmds[i]!.undo();
+        runEditCommand(cmds[i], 'undo');
       } catch (error) {
         console.error(
           `emap: rollback could not undo "${cmds[i]!.label}"; in-place state may be partially reverted`,
@@ -158,43 +164,33 @@ export class Transaction implements TransactionInternal {
         );
       }
     }
-    for (const [sourceId, before] of this._datasetSnapshots) {
-      const source = this._host._sources.get(sourceId);
+    for (const [sourceId, before] of this.datasetSnapshots) {
+      const source = this.host._sources.get(sourceId);
       if (source) source.setDataset(before);
     }
-    this._datasetSnapshots.clear();
-    const diff = this._host._selection.restore(this._selectionSnapshot);
-    if (diff.changed) this._host._fireSelectionChange(diff);
-    this._host._fireHistoryChange();
-    this._host._scheduleRender();
+    this.datasetSnapshots.clear();
+    this.host._selection.restore(this.selectionSnapshot);
+    const diff = this.host._selection.diffFrom(selectionBeforeRollback);
+    if (diff.changed) this.host._fireSelectionChange(diff);
+    this.host._fireHistoryChange();
+    this.host._scheduleRender();
   }
 
-  private _cancelEditPreviews(): void {
-    const history = this._host._history;
-    const callbacks = previews.get(history);
-    if (!callbacks) return;
-    previews.delete(history);
-    const failures: unknown[] = [];
-    // Release nested previews in reverse registration order.
-    for (const cancel of [...callbacks].reverse()) {
-      try {
-        cancel();
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    if (failures.length) {
-      this._closed = true;
-      this._rollback();
-      throw new AggregateError(failures, 'Failed to release transaction edit previews');
+  private cancelEditPreviews(): void {
+    try {
+      closeHistoryPreviews(this.host._history);
+    } catch (error) {
+      this.closed = true;
+      this.rollbackEdits();
+      throw error;
     }
   }
 
-  private _close(): void {
-    if (this._closed) {
+  private close(): void {
+    if (this.closed) {
       throw new Error('Transaction: already committed or rolled back');
     }
-    this._closed = true;
-    this._cancelEditPreviews();
+    this.closed = true;
+    this.cancelEditPreviews();
   }
 }

@@ -8,6 +8,7 @@ import {
 } from './feature-affine';
 import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { TopologySource } from '../../source/source';
+import { EditHistory } from '../edit-history';
 
 function makeArcs(xx: number[], yy: number[], nn: number[]) {
   const ii: number[] = [];
@@ -123,6 +124,37 @@ describe('invertMatrix', () => {
 });
 
 describe('FeatureAffineCommand', () => {
+  it.each(['undo', 'redo'] as const)('restores both arcs if %s fails updating bounds', (action) => {
+    const { arcs, xx, yy, updateArcBounds } = makeArcs([1, 3, 7, 9], [2, 4, 8, 10], [2, 2]);
+    const command = new FeatureAffineCommand({
+      source: makeSource(),
+      arcs,
+      arcIds: [0, 1],
+      matrix: scaleMatrix(2, 3, 0, 0),
+      pointFeatures: [],
+    });
+    const history = new EditHistory();
+    command.do();
+    history.push(command);
+    if (action === 'redo') history.undo();
+
+    const beforeX = xx.slice();
+    const beforeY = yy.slice();
+    let fail = true;
+    updateArcBounds.mockImplementation((id: number) => {
+      if (id === 1 && fail) {
+        fail = false;
+        throw new Error('bounds failed');
+      }
+    });
+
+    expect(() => history[action]()).toThrow('bounds failed');
+    expect(xx).toEqual(beforeX);
+    expect(yy).toEqual(beforeY);
+    expect(history.canUndo()).toBe(action === 'undo');
+    expect(history.canRedo()).toBe(action === 'redo');
+  });
+
   it('applies an identity-translate matrix to arc xx/yy', () => {
     const { arcs, xx, yy } = makeArcs([0, 1], [0, 1], [2]);
     const source = makeSource();

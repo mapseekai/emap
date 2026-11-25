@@ -1,7 +1,7 @@
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { resolveLayerInList } from '../layer-registry';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { OpContext } from './_context';
 
 export interface LayerOpDefinition<O extends { source: string; target?: string }> {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import type { ControlContext } from '../runtime/services/controls';
-import { OK, Err, type OpResult } from '../engine/map/op-result';
+import { OK, Err, type OpResult } from '../shared/op-result';
 import { SimplifyControl } from './simplify-control';
 
 interface FakeMap {
@@ -113,6 +113,45 @@ describe('SimplifyControl', () => {
     pending.resolve(OK);
     await Promise.resolve();
     await Promise.resolve();
+    expect(apply.disabled).toBe(false);
+  });
+
+  it.each([
+    'older success first',
+    'older success last',
+    'older failure',
+  ] as const)('ignores a previous mount result (%s)', async (order) => {
+    const older = Promise.withResolvers<OpResult>();
+    const newer = Promise.withResolvers<OpResult>();
+    map.ops.simplifyLayer.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    el.querySelector<HTMLButtonElement>('button.apply')?.click();
+    ctrl.onRemove();
+    el = ctrl.onAdd(map);
+    const apply = el.querySelector<HTMLButtonElement>('button.apply')!;
+    const slider = el.querySelector<HTMLInputElement>('input[type=range]')!;
+    const status = el.querySelector('.status');
+    slider.value = '40';
+    apply.click();
+    expect(status?.textContent).toBe('Running…');
+    expect(apply.disabled).toBe(true);
+
+    if (order === 'older success last') {
+      newer.resolve(OK);
+      await newer.promise;
+    }
+    if (order === 'older failure') older.reject(new Error('old connection closed'));
+    else older.resolve(OK);
+    await older.promise.catch(() => {});
+
+    if (order !== 'older success last') {
+      expect(status?.textContent).toBe('Running…');
+      expect(apply.disabled).toBe(true);
+      apply.click();
+      expect(map.ops.simplifyLayer).toHaveBeenCalledTimes(2);
+      newer.resolve(OK);
+      await newer.promise;
+    }
+    expect(status?.textContent).toBe('Simplified at 40%');
     expect(apply.disabled).toBe(false);
   });
 

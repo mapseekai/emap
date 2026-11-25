@@ -1268,7 +1268,9 @@ describe('TopologySource._extractZip — resource limits', () => {
     const buf = zipSync({
       'a.shp': new Uint8Array([1, 2, 3]),
       'a.dbf': new Uint8Array([4, 5]),
-      'a.prj': new TextEncoder().encode('GEOGCS[]'),
+      'a.prj': new TextEncoder().encode(
+        'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]',
+      ),
     });
     const source = new TopologySource('t');
     const out = await callExtract(source, buf);

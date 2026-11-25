@@ -1,4 +1,8 @@
-import type { DrawFeatureOptions, DrawGeometryType } from '../engine/core/handlers/draw-feature';
+import {
+  activateDrawFeatureControl,
+  type DrawFeatureOptions,
+  type DrawGeometryType,
+} from '../engine/core/handlers/draw-feature';
 import type { ControlContext } from '../runtime/services/controls';
 import type { Control } from './control';
 import { createControlButton, createControlIcon, type ControlIconName } from './control-icons';
@@ -22,20 +26,15 @@ const DEFAULT_TITLES: Record<DrawGeometryType, string> = {
 };
 
 export class DrawFeatureControl implements Control {
-  private _opts: DrawFeatureControlOptions;
   private _map: ControlContext | null = null;
   private _container: HTMLElement | null = null;
   private _btn: HTMLButtonElement | null = null;
-  private _onEditModeChange = (e: { mode: string }) => {
-    if (e.mode !== 'draw') {
-      this._btn?.classList.remove('active');
-      this._btn?.setAttribute('aria-pressed', 'false');
-    }
+  private _drawing?: ReturnType<typeof activateDrawFeatureControl>;
+  private readonly _onEditModeChange = (event: { mode: string }) => {
+    if ((this._map?.getEditMode?.() ?? event.mode) !== 'draw') this._drawing?.onModeExit?.();
   };
 
-  constructor(options: DrawFeatureControlOptions) {
-    this._opts = options;
-  }
+  constructor(private readonly _opts: DrawFeatureControlOptions) {}
 
   onAdd(map: ControlContext): HTMLElement {
     this._map = map;
@@ -51,56 +50,42 @@ export class DrawFeatureControl implements Control {
     });
     this._container.appendChild(this._btn);
 
-    this._applyOptions();
-
     map.on('editmodechange', this._onEditModeChange);
 
     return this._container;
   }
 
   onRemove(): void {
-    if (this._map && this._map.drawFeature.isEnabled()) {
-      this._map.drawFeature.disable();
-    }
+    const drawing = this._drawing;
     this._map?.off('editmodechange', this._onEditModeChange);
-    if (this._container?.parentNode) {
-      this._container.parentNode.removeChild(this._container);
-    }
+    this._container?.remove();
+    this._drawing = undefined;
     this._map = null;
     this._container = null;
     this._btn = null;
+    drawing?.release();
   }
 
   private _toggle(): void {
-    if (!this._map) return;
-    const df = this._map.drawFeature;
-    if (df.isEnabled() && this._btn?.classList.contains('active')) {
-      df.disable();
-      this._btn?.classList.remove('active');
-      this._btn?.setAttribute('aria-pressed', 'false');
+    const button = this._btn;
+    if (!this._map || !button) return;
+    if (this._drawing?.release()) return;
+    const { icon: _icon, ...handlerOpts } = this._opts;
+    const drawing = activateDrawFeatureControl(this._map.drawFeature, handlerOpts, () => {
+      if (this._btn !== button) return;
+      this._drawing = undefined;
+      this._setPressed(false);
+    });
+    if (drawing && this._btn === button) {
+      this._drawing = drawing;
+      this._setPressed(true);
     } else {
-      if (df.isEnabled()) df.disable();
-      this._applyOptions();
-      df.enable();
-      this._clearPeerActiveButtons();
-      this._btn?.classList.add('active');
-      this._btn?.setAttribute('aria-pressed', 'true');
+      drawing?.release();
     }
   }
 
-  private _applyOptions(): void {
-    if (!this._map) return;
-    const { icon: _icon, ...handlerOpts } = this._opts;
-    this._map.drawFeature.setOptions(handlerOpts);
-  }
-
-  private _clearPeerActiveButtons(): void {
-    const group = this._btn?.closest('.emap-edit-toolbar, .emap-ctrl-group');
-    group?.querySelectorAll('.emap-ctrl-draw.active').forEach((button) => {
-      if (button !== this._btn) {
-        button.classList.remove('active');
-        button.setAttribute('aria-pressed', 'false');
-      }
-    });
+  private _setPressed(pressed: boolean): void {
+    this._btn?.classList.toggle('active', pressed);
+    this._btn?.setAttribute('aria-pressed', String(pressed));
   }
 }

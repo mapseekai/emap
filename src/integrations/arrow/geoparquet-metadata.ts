@@ -165,9 +165,8 @@ export function buildGeoMetadata(opts: {
       },
     };
   }
-  // GeoParquet: a missing `crs` key means the default OGC:CRS84. We still
-  // write `crs:null` when the caller deliberately marks the export CRS as
-  // unknown; the import path treats both forms as EPSG:4326 for compatibility.
+  // GeoParquet's omitted CRS defaults to OGC:CRS84. An explicit null
+  // records that the coordinate system is unknown.
   if (opts.crs !== undefined) column.crs = opts.crs;
   const geo: GeoMetadata = {
     version: '1.1.0',
@@ -200,20 +199,19 @@ export function extensionNameFromEncoding(encoding: GeoEncoding): string {
 
 /**
  * Map a PROJJSON CRS object to emap's `dataset.info.crs_string` convention.
- * Only authority-coded CRSs translate ("EPSG:nnnn"). A null CRS is treated
- * like the GeoParquet default CRS for import compatibility; a missing CRS key
- * is handled by the caller the same way.
+ * A supplied CRS without a usable authority maps to null (unknown).
+ * An omitted CRS defaults to WGS 84 longitude/latitude.
  */
 export function projjsonToCrsString(crs: unknown): string | null {
-  if (crs == null) return 'EPSG:4326';
-  if (typeof crs !== 'object') return null;
+  if (crs === undefined) return 'EPSG:4326';
+  if (crs === null || typeof crs !== 'object') return null;
   const id = (crs as { id?: { authority?: string; code?: number | string } }).id;
   if (id?.authority && id.code != null) {
     const authority = String(id.authority).toUpperCase();
     if (authority === 'OGC' && String(id.code).toUpperCase() === 'CRS84') return 'EPSG:4326';
     return `${authority}:${id.code}`;
   }
-  console.warn('emap formats: geometry CRS has no authority id; leaving dataset CRS unset');
+  console.warn('emap formats: geometry CRS has no authority id; marking dataset CRS unknown');
   return null;
 }
 

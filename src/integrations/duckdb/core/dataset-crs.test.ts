@@ -28,6 +28,22 @@ const POLYGON = {
 const WEB_MERCATOR_WKT = 'PROJCS["Web Mercator",AUTHORITY["EPSG","3857"]]';
 
 describe('alignSecondaryDatasetCrs', () => {
+  it.each([
+    'primary',
+    'secondary',
+  ] as const)('requires explicit CRS when the %s CRS is unknown', async (unknown) => {
+    const primary = await datasetFromGeoJSON(POLYGON);
+    const secondary = await datasetFromGeoJSON(POLYGON);
+    primary.info = unknown === 'primary' ? { crs_unknown: true } : { crs_string: 'EPSG:3857' };
+    secondary.info = unknown === 'secondary' ? { crs_unknown: true } : { crs_string: 'EPSG:3857' };
+
+    await expect(alignSecondaryDatasetCrs(primary, secondary)).rejects.toMatchObject({
+      kind: 'validation',
+      field: 'crs',
+      message: expect.stringMatching(/explicit source CRS/),
+    });
+  });
+
   it('returns the secondary dataset unchanged when both CRS values match', async () => {
     const primary = await datasetFromGeoJSON(POLYGON);
     const secondary = await datasetFromGeoJSON(POLYGON);

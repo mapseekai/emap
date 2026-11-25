@@ -25,7 +25,7 @@ export const mapLibrePlugin: Plugin.Object = {
       );
       yield ctx.effect(() => () => manager.destroy());
       yield ctx.provide('mapLibre', manager);
-      if (options) void manager.initialize().catch(() => undefined);
+      if (options) void manager.initialize();
     });
   },
 };

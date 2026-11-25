@@ -19,7 +19,7 @@ export class StatusControl implements Control {
 
   private _onMoveBound: (e: PointerMoveEvent) => void;
   private _onUpdateEPSGBound: () => void;
-  private _rafPending = false;
+  private _frame: number | null = null;
 
   constructor(options: StatusOptions = {}) {
     this._options = {
@@ -59,17 +59,15 @@ export class StatusControl implements Control {
   }
 
   private _onMove(e: PointerMoveEvent): void {
-    if (!this._map || !this._mousePosEl || !this._options.showMousePos) return;
-
-    if (this._rafPending) return;
-    this._rafPending = true;
+    const position = this._mousePosEl;
+    if (!position || this._frame !== null) return;
 
     const [mx, my] = e.mapCoord;
 
-    requestAnimationFrame(() => {
-      this._rafPending = false;
-      if (!this._map || !this._mousePosEl) return;
-      this._mousePosEl.textContent = ` ${mx.toFixed(4)}, ${my.toFixed(4)}`;
+    this._frame = requestAnimationFrame(() => {
+      if (this._mousePosEl !== position) return;
+      this._frame = null;
+      position.textContent = ` ${mx.toFixed(4)}, ${my.toFixed(4)}`;
     });
   }
 
@@ -80,14 +78,17 @@ export class StatusControl implements Control {
   }
 
   onRemove(): void {
-    if (this._map) {
-      if (this._options.showMousePos) this._map.off('mousemove', this._onMoveBound);
-      this._map.off('crschange', this._onUpdateEPSGBound);
-    }
-    if (this._container?.parentNode) {
-      this._container.parentNode.removeChild(this._container);
-    }
+    const map = this._map;
+    if (this._frame !== null) cancelAnimationFrame(this._frame);
+    this._frame = null;
+    this._container?.remove();
     this._map = null;
     this._container = null;
+    this._mousePosEl = null;
+    this._epsgEl = null;
+    if (map) {
+      if (this._options.showMousePos) map.off('mousemove', this._onMoveBound);
+      map.off('crschange', this._onUpdateEPSGBound);
+    }
   }
 }

@@ -67,4 +67,39 @@ describe('StatusControl (thin-shell over map.on(mousemove))', () => {
     expect(map.off).toHaveBeenCalledWith('mousemove', expect.any(Function));
     expect(map._count('mousemove')).toBe(0);
   });
+
+  it('cancels the old animation frame and accepts a move immediately after remount', () => {
+    const frames: FrameRequestCallback[] = [];
+    const request = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length - 1;
+    });
+    const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {});
+    const map = stubMap();
+    const ctrl = new StatusControl({ showEPSG: false });
+    const emit = (mapCoord: [number, number]) => {
+      map._emit('mousemove', { mapCoord });
+    };
+    try {
+      const oldRoot = ctrl.onAdd(map as unknown as Parameters<StatusControl['onAdd']>[0]);
+      emit([1, 2]);
+      ctrl.onRemove();
+      const newRoot = ctrl.onAdd(map as unknown as Parameters<StatusControl['onAdd']>[0]);
+      emit([3, 4]);
+
+      expect(cancel).toHaveBeenCalledWith(0);
+      expect(request).toHaveBeenCalledTimes(2);
+      frames[0]?.(1);
+      expect(oldRoot.textContent).toBe('');
+      expect(newRoot.textContent).toBe('');
+      emit([5, 6]);
+      expect(request).toHaveBeenCalledTimes(2);
+      frames[1]?.(2);
+      expect(newRoot.textContent).toBe(' 3.0000, 4.0000');
+    } finally {
+      ctrl.onRemove();
+      request.mockRestore();
+      cancel.mockRestore();
+    }
+  });
 });

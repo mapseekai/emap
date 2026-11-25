@@ -4,6 +4,7 @@ import type { MutableTopologySource } from '../../domain/source/source';
 import type { MapshaperWorkerPool } from '../core/mapshaper-worker-pool';
 import type { EditHistory } from '../../domain/edit/edit-history';
 import type { TransactionInternal } from '../../domain/edit/transaction';
+import type { SelectionDiff } from '../../domain/edit/selection-types';
 import type { Selection } from './selection';
 import type { LayerRegistry } from './layer-registry';
 
@@ -27,7 +28,7 @@ export interface EmapHostInternal {
 
   _scheduleRender(): void;
   _fireHistoryChange(): void;
-  _fireSelectionChange(diff: import('./selection').SelectionDiff): void;
+  _fireSelectionChange(diff: SelectionDiff): void;
   _invalidateShapeCachesForSources(sourceIds: Iterable<string>): void;
   _clearSpatialIndexesForSources(sourceIds: Iterable<string>): void;
 

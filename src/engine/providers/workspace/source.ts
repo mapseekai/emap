@@ -1,6 +1,7 @@
 import type { FormatRegistryContract } from '../../../runtime/services/formats';
 import type { SourceFactoryContract } from '../../../runtime/services/source-factory';
 import { EventDispatcher, type EventListener } from '../../core/events';
+import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import {
   normalizeProjectCrsMetadata,
   resolveDatasetCRSMetadata,
@@ -10,6 +11,7 @@ import {
 import type { UnpackedSnapshot } from '../../map/snapshot';
 import { type LayerSpecification } from '../../map/layer';
 import {
+  acquireSource,
   consumeReadySourceLoadPlan,
   createReadySourceLoadPlan,
   createSourceLoadDraft,
@@ -17,6 +19,7 @@ import {
   getSourceLoadDraftState,
   matchesDatasetRevision,
   SourceLoadError,
+  sourceRegistration,
   type DatasetRevision,
   type PreparedDatasetCommit,
   type ReadySourceLoadPlan,
@@ -53,30 +56,6 @@ interface PreparedSourceRegistration {
 }
 
 type SourceListener = EventListener<{ reason?: 'edit' | 'load' | 'replace' | 'reproject' }>;
-
-// Optional source implementations share the same single-owner lifecycle as TopologySource.
-const sourceOwners = new WeakMap<MutableTopologySource, symbol>();
-
-function acquireSource(source: MutableTopologySource, formats: FormatRegistryContract): () => void {
-  if (sourceOwners.has(source))
-    throw new Error(`TopologySource "${source.id}" already belongs to a workspace`);
-  const owner = Symbol(source.id);
-  sourceOwners.set(source, owner);
-  try {
-    const release = source.bindFormatRegistry?.(formats);
-    return () => {
-      if (sourceOwners.get(source) !== owner) return;
-      try {
-        release?.();
-      } finally {
-        sourceOwners.delete(source);
-      }
-    };
-  } catch (error) {
-    sourceOwners.delete(source);
-    throw error;
-  }
-}
 
 interface SourceBinding {
   source: MutableTopologySource;
@@ -708,27 +687,27 @@ export class SourceServiceImpl {
       ReturnType<SourceServiceImpl['bindSource']> & { original: MapshaperDataset }
     >();
     let committed = false;
+    let resume: (() => void) | undefined;
     for (const id of ids) this._pendingSourceCommits.set(id, token);
     try {
-      const incumbents = resolvedIds.map((id) => {
+      const existing = resolvedIds.map((id) => {
         const source = document._sources.get(id);
         const binding = source && {
           source,
           listener: this._sourceListeners.get(id),
           releaseFormat: this.formatReleases.get(id),
         };
-        return { id, source, revision: datasetRevision(source?.getDataset()), binding };
+        return { id, source, registration: sourceRegistration(source), binding };
       });
-      const { prepared, targetCrs } = await this.prepareSnapshotSources(
-        snapshot,
-        established ? initialCrs : undefined,
-        assertActive,
-        signal,
-      );
+      resume = suspendSourcePreviews(existing.flatMap(({ source }) => (source ? [source] : [])));
+      const incumbents = existing.map((entry) => ({
+        ...entry,
+        revision: datasetRevision(entry.source?.getDataset()),
+      }));
       const assertCurrent = () => {
-        for (const { id, source, revision } of incumbents) {
+        for (const { id, source, registration, revision } of incumbents) {
           assertRevision(id, source, revision);
-          if (document._sources.get(id) !== source)
+          if (document._sources.get(id) !== source || sourceRegistration(source) !== registration)
             throw sourceLoadError(
               'source-plan-stale',
               `Source "${id}" changed during snapshot restore`,
@@ -742,6 +721,13 @@ export class SourceServiceImpl {
           throw sourceLoadError('source-plan-stale', 'Map CRS changed during snapshot restore');
         assertActive();
       };
+      assertCurrent();
+      const { prepared, targetCrs } = await this.prepareSnapshotSources(
+        snapshot,
+        established ? initialCrs : undefined,
+        assertActive,
+        signal,
+      );
       assertCurrent();
       for (const { id, source, original, revision, dataset } of prepared) {
         assertRevision(id, source, revision);
@@ -805,6 +791,7 @@ export class SourceServiceImpl {
         for (const binding of bindings.values()) this.detach(binding, binding.original);
       for (const id of ids)
         if (this._pendingSourceCommits.get(id) === token) this._pendingSourceCommits.delete(id);
+      resume?.();
     }
   }
 
@@ -928,30 +915,43 @@ export class SourceServiceImpl {
     this._pendingSourceCommits?.delete(id);
     const source = this.deps.document._sources.get(id);
     if (!source) return;
-    const renderedLayersBefore = this.deps.layers.getRenderedLayers();
+    const registration = sourceRegistration(source);
+    const resume = suspendSourcePreviews([source]);
+    try {
+      if (
+        this.deps.document._sources.get(id) !== source ||
+        sourceRegistration(source) !== registration
+      )
+        return;
+      if (this.deps.document._activeTransaction)
+        throw new Error('Cannot remove a source during an active transaction');
+      const renderedLayersBefore = this.deps.layers.getRenderedLayers();
 
-    this.deps.document._sources.delete(id);
-    this.releaseBinding(id, source);
+      this.deps.document._sources.delete(id);
+      this.releaseBinding(id, source);
 
-    this.deps.layers._layers = this.deps.layers._layers.filter((layer) => layer.source !== id);
-    this.deps.layers._filterResolver.clear();
-    this.deps.layers._defaultLayersDirty = true;
-    this.deps.cache._featureQuery.clear(id);
-    this.deps.events.fire('rendercacheclear', { sourceId: id });
-    this.deps.cache._invalidateShapeCachesForSources([id]);
-    this.deps.document._highlightManager.removeSource(id);
-    const renderedLayersAfter = this.deps.layers.getRenderedLayers();
-    if (!renderedLayersEqual(renderedLayersBefore, renderedLayersAfter)) {
-      this.deps.layers._fireLayerChange('effective', undefined, renderedLayersAfter);
+      this.deps.layers._layers = this.deps.layers._layers.filter((layer) => layer.source !== id);
+      this.deps.layers._filterResolver.clear();
+      this.deps.layers._defaultLayersDirty = true;
+      this.deps.cache._featureQuery.clear(id);
+      this.deps.events.fire('rendercacheclear', { sourceId: id });
+      this.deps.cache._invalidateShapeCachesForSources([id]);
+      this.deps.document._highlightManager.removeSource(id);
+      const renderedLayersAfter = this.deps.layers.getRenderedLayers();
+      if (!renderedLayersEqual(renderedLayersBefore, renderedLayersAfter)) {
+        this.deps.layers._fireLayerChange('effective', undefined, renderedLayersAfter);
+      }
+
+      const selected = this.deps.document._selection.getAll().filter((ref) => ref.source === id);
+      if (selected.length > 0) {
+        this.deps.selection._fireSelectionChange(this.deps.document._selection.remove(selected));
+      }
+
+      this.deps.history._clearHistory();
+      this.deps.signals.requestRender();
+    } finally {
+      resume();
     }
-
-    const selected = this.deps.document._selection.getAll().filter((ref) => ref.source === id);
-    if (selected.length > 0) {
-      this.deps.selection._fireSelectionChange(this.deps.document._selection.remove(selected));
-    }
-
-    this.deps.history._clearHistory();
-    this.deps.signals.requestRender();
   }
 
   public getSource(id: string): TopologySource | undefined {
@@ -967,7 +967,13 @@ export class SourceServiceImpl {
   }
 
   dispose(): void {
-    for (const [id, source] of this.deps.document._sources) this.releaseBinding(id, source);
+    for (const [id, source] of this.deps.document._sources) {
+      this.reportFailure(() => {
+        const resume = suspendSourcePreviews([source]);
+        resume();
+      });
+      this.releaseBinding(id, source);
+    }
     for (const release of this.formatReleases.values()) this.reportFailure(release);
     this.formatReleases.clear();
     this._sourceListeners.clear();

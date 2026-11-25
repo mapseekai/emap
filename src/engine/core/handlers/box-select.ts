@@ -1,5 +1,6 @@
 import { EventDispatcher } from '../events';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import { comboHeld, resolveMode, type ModifierCombo } from './select-mode';
 import { dedupeRefs } from './select-geometry';
 import type { SelectHandlerOptions } from './click-select';
@@ -37,14 +38,13 @@ export class BoxSelectHandler extends EventDispatcher implements Handler<BoxSele
   private _opts: BoxSelectHandlerOptions = {};
   private _start: { x: number; y: number } | null = null;
   private _overlay: HTMLDivElement | null = null;
-  _manager?: { isEnabledByName(name: string): boolean };
 
   constructor(private _map: SelectionHandlerHost) {
     super();
   }
 
   enable(): void {
-    if (this._manager?.isEnabledByName('lassoSelect')) {
+    if (getHandlerManager(this)?.isEnabledByName('lassoSelect')) {
       throw new Error(
         'cannot enable boxSelect: lassoSelect is enabled (both consume selection drag gestures); disable it first',
       );
@@ -53,7 +53,9 @@ export class BoxSelectHandler extends EventDispatcher implements Handler<BoxSele
   }
   disable(): void {
     this._enabled = false;
-    if (this._start) this._cancel();
+    this._start = null;
+    this._overlay?.remove();
+    this._overlay = null;
   }
   isEnabled(): boolean {
     return this._enabled;

@@ -1,5 +1,6 @@
 import { getDefaultMapshaperAdapter } from './adapter';
 import { yieldToHost } from '../../shared/yield-to-host';
+import type { PackedSession } from '../../shared/types/mapshaper-commands';
 
 const ARRAY_CHUNK_LENGTH = 2048;
 const ARRAY_CHUNK_THRESHOLD = 4096;
@@ -7,12 +8,14 @@ const ARRAY_HOLE_KEY = '~';
 const NEGATIVE_ZERO_KEY = '-';
 const ARRAY_HOLE = { [ARRAY_HOLE_KEY]: true };
 const NEGATIVE_ZERO = { [NEGATIVE_ZERO_KEY]: true };
+type WorkerPath = Array<string | number>;
+
 interface BinaryChunk {
   attachment?: number;
   bytes?: Uint8Array;
 }
 interface ChunkedArray {
-  path: Array<string | number>;
+  path: WorkerPath;
   length: number;
   chunks: BinaryChunk[];
 }
@@ -24,17 +27,18 @@ export function encodeWorkerData(
   preserveSparseValues = false,
 ): Uint8Array {
   const views: Array<{
-    path: Array<string | number>;
+    path: WorkerPath;
     type: string;
     bytes?: Uint8Array;
     attachment?: number;
   }> = [];
   const attached = new Map<ArrayBufferLike, Map<string, number>>();
-  const dates: Array<{ path: Array<string | number>; time: number }> = [];
+  const dates: Array<{ path: WorkerPath; time: number }> = [];
   const arrays: ChunkedArray[] = [];
   const ancestors = new Set<object>();
-  const visitArray = (item: any[], path: Array<string | number>, start: number, end: number) => {
-    const result = new Array(end - start);
+  const visitArray = (item: unknown[], path: WorkerPath, start: number, end: number) => {
+    const result: unknown[] = [];
+    result.length = end - start;
     for (let i = start; i < end; i++) {
       const descriptor = Object.getOwnPropertyDescriptor(item, String(i));
       if (!descriptor) {
@@ -47,7 +51,7 @@ export function encodeWorkerData(
     }
     return result;
   };
-  const visit = (item: any, path: Array<string | number>): any => {
+  const visit = (item: unknown, path: WorkerPath): unknown => {
     if (preserveSparseValues && Object.is(item, -0)) return NEGATIVE_ZERO;
     if (item instanceof Date) {
       dates.push({ path, time: Date.prototype.getTime.call(item) });
@@ -63,7 +67,7 @@ export function encodeWorkerData(
           : new Uint8Array(item.buffer, item.byteOffset, item.byteLength);
       if (attachments && bytes.byteLength >= 64 * 1024 && attachments.length < 4000) {
         let entries = attached.get(bytes.buffer);
-        if (!entries) attached.set(bytes.buffer, (entries = new Map()));
+        if (!entries) attached.set(bytes.buffer, (entries = new Map<string, number>()));
         const key = `${bytes.byteOffset}:${bytes.byteLength}`;
         let attachment = entries.get(key);
         if (attachment === undefined) {
@@ -77,8 +81,7 @@ export function encodeWorkerData(
     }
     if (item && typeof item === 'object') {
       if (ancestors.has(item)) throw new TypeError('Cyclic Worker binary data is unsupported');
-      const proto = Object.getPrototypeOf(item);
-      if (!Array.isArray(item) && proto !== Object.prototype && proto !== null)
+      if (!Array.isArray(item) && !isWorkerRecord(item))
         throw new TypeError('Unsupported Worker binary object');
       ancestors.add(item);
       try {
@@ -94,16 +97,13 @@ export function encodeWorkerData(
                 Math.min(item.length, i + ARRAY_CHUNK_LENGTH),
               );
               const first = payload[0];
-              const keys =
-                first && typeof first === 'object' && !Array.isArray(first)
-                  ? Object.keys(first)
-                  : null;
+              const keys = isWorkerRecord(first) ? Object.keys(first) : null;
               const tabular =
                 keys !== null &&
                 keys.every((key) => key.startsWith(':')) &&
                 Object.keys(payload).length === payload.length &&
-                payload.every((row) => {
-                  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+                payload.every((row): row is Record<string, unknown> => {
+                  if (!isWorkerRecord(row)) return false;
                   const names = Object.keys(row);
                   return names.length === keys.length && names.every((name, i) => name === keys[i]);
                 });
@@ -126,8 +126,8 @@ export function encodeWorkerData(
         // Escape every payload key: mapshaper's codec rewrites __proto__ keys.
         return Object.fromEntries(
           Object.keys(item).map((key) => {
-            const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
-            if (!('value' in descriptor))
+            const descriptor = Object.getOwnPropertyDescriptor(item, key);
+            if (!descriptor || !('value' in descriptor))
               throw new TypeError('Worker binary data must not contain accessors');
             return [':' + key, visit(descriptor.value, [...path, key])];
           }),
@@ -150,84 +150,162 @@ export function encodeWorkerData(
     }),
   );
 }
-export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): Promise<T> {
-  const bytes = data instanceof Uint8Array ? data : data.bytes;
-  const attachments = data instanceof Uint8Array ? [] : data.buffers;
-  const envelope = await getDefaultMapshaperAdapter().unpackSessionData(bytes);
-  const restoreKeys = (item: any): any => {
-    if (Array.isArray(item)) {
-      for (let i = 0; i < item.length; i++) {
-        if (item[i]?.[ARRAY_HOLE_KEY] === true) Reflect.deleteProperty(item, String(i));
-        else item[i] = restoreKeys(item[i]);
-      }
-      return item;
-    }
-    if (item && typeof item === 'object') {
-      if (item[NEGATIVE_ZERO_KEY] === true) return -0;
-      return Object.fromEntries(
-        Object.entries(item).map(([key, value]) => [key.slice(1), restoreKeys(value)]),
-      );
+export function isWorkerRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function ownWorkerField(value: object, key: string | number): unknown {
+  return Object.getOwnPropertyDescriptor(value, key)?.value;
+}
+
+function isArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function readWorkerPacket(value: unknown): WorkerDataPacket {
+  if (value instanceof Uint8Array) return { bytes: value, buffers: [] };
+  if (!isWorkerRecord(value)) throw new TypeError('Invalid Worker data packet');
+  const bytes = ownWorkerField(value, 'bytes');
+  const buffers = ownWorkerField(value, 'buffers');
+  if (
+    !(bytes instanceof Uint8Array) ||
+    !isArray(buffers) ||
+    !buffers.every((buffer) => buffer instanceof Uint8Array)
+  )
+    throw new TypeError('Invalid Worker data packet');
+  return { bytes, buffers };
+}
+
+async function readEnvelope(bytes: Uint8Array): Promise<Record<string, unknown>> {
+  const envelope: unknown = await getDefaultMapshaperAdapter().unpackSessionData(bytes);
+  if (!isWorkerRecord(envelope) || !Object.hasOwn(envelope, 'payload'))
+    throw new TypeError('Invalid Worker binary envelope');
+  return envelope;
+}
+
+function restoreKeys(item: unknown): unknown {
+  if (isArray(item)) {
+    for (let i = 0; i < item.length; i++) {
+      if (!Object.hasOwn(item, i)) continue;
+      const value = item[i];
+      if (isWorkerRecord(value) && ownWorkerField(value, ARRAY_HOLE_KEY) === true)
+        Reflect.deleteProperty(item, String(i));
+      else item[i] = restoreKeys(value);
     }
     return item;
-  };
-  let result = restoreKeys(envelope.payload);
-  const assign = (path: Array<string | number>, value: unknown) => {
-    if (!path.length) result = value;
-    else {
-      let target = result as Record<string | number, any>;
-      for (const key of path.slice(0, -1)) target = target[key];
-      Object.defineProperty(target, path.at(-1)!, {
-        value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
+  }
+  if (item === null || typeof item !== 'object') return item;
+  if (!isWorkerRecord(item)) throw new TypeError('Invalid Worker binary object');
+  if (ownWorkerField(item, NEGATIVE_ZERO_KEY) === true) return -0;
+  return Object.fromEntries(
+    Object.entries(item).map(([key, value]) => {
+      if (!key.startsWith(':')) throw new TypeError('Invalid Worker record key');
+      return [key.slice(1), restoreKeys(value)];
+    }),
+  );
+}
+
+function readAttachment(
+  entry: Record<string, unknown>,
+  attachments: readonly Uint8Array[],
+  kind: 'array' | 'binary',
+): { bytes: Uint8Array; attached: boolean } {
+  const index = ownWorkerField(entry, 'attachment');
+  let bytes: unknown;
+  if (index === undefined) bytes = ownWorkerField(entry, 'bytes');
+  else if (typeof index === 'number' && Number.isSafeInteger(index) && index >= 0)
+    bytes = ownWorkerField(attachments, index);
+  if (!(bytes instanceof Uint8Array)) throw new TypeError(`Invalid Worker ${kind} attachment`);
+  return { bytes, attached: index !== undefined };
+}
+
+export async function decodeWorkerData(data: unknown): Promise<unknown> {
+  const { bytes, buffers } = readWorkerPacket(data);
+  const envelope = await readEnvelope(bytes);
+  const views = ownWorkerField(envelope, 'views');
+  const dates = ownWorkerField(envelope, 'dates') ?? [];
+  const arrays = ownWorkerField(envelope, 'arrays') ?? [];
+  if (!isArray(views) || !isArray(dates) || !isArray(arrays))
+    throw new TypeError('Invalid Worker binary envelope');
+
+  let result = restoreKeys(ownWorkerField(envelope, 'payload'));
+  const assign = (path: unknown, value: unknown) => {
+    if (!isArray(path)) throw new TypeError('Invalid Worker binary path');
+    if (!path.length) {
+      if (result !== null) throw new TypeError('Invalid Worker binary path');
+      result = value;
+      return;
+    }
+    let target = result;
+    for (let i = 0; i < path.length; i++) {
+      const key = ownWorkerField(path, i);
+      if (isArray(target)) {
+        if (typeof key !== 'number' || !Number.isInteger(key) || key < 0 || key >= target.length)
+          throw new TypeError('Invalid Worker binary path');
+      } else if (typeof key !== 'string' || !isWorkerRecord(target)) {
+        throw new TypeError('Invalid Worker binary path');
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (!descriptor || !('value' in descriptor))
+        throw new TypeError('Invalid Worker binary path');
+      const member: unknown = descriptor.value;
+      if (i === path.length - 1) {
+        if (member !== null) throw new TypeError('Invalid Worker binary path');
+        Object.defineProperty(target, key, { ...descriptor, value });
+        return;
+      }
+      target = member;
     }
   };
-  const arrays = (envelope.arrays ?? []) as ChunkedArray[];
+
   if (arrays.length) await yieldToHost({ timerTurn: true });
   let slice = performance.now();
   for (const array of arrays) {
-    const values = new Array(array.length);
-    assign(array.path, values);
+    if (!isWorkerRecord(array)) throw new TypeError('Invalid Worker chunked array');
+    const length = ownWorkerField(array, 'length');
+    const chunks = ownWorkerField(array, 'chunks');
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      length > 0xffffffff ||
+      !isArray(chunks) ||
+      chunks.length !== Math.ceil(length / ARRAY_CHUNK_LENGTH)
+    )
+      throw new TypeError('Invalid Worker chunked array');
+    const values: unknown[] = [];
+    values.length = length;
+    assign(ownWorkerField(array, 'path'), values);
     let offset = 0;
-    for (const chunk of array.chunks) {
-      const bytes = chunk.attachment === undefined ? chunk.bytes : attachments[chunk.attachment];
-      if (!(bytes instanceof Uint8Array)) throw new TypeError('Invalid Worker array attachment');
-      const decoded = await getDefaultMapshaperAdapter().unpackSessionData(bytes);
-      let items = restoreKeys(decoded.payload);
-      if (decoded.keys !== undefined) {
-        const keys = decoded.keys as string[];
-        if (
-          !Array.isArray(keys) ||
-          keys.some((key) => typeof key !== 'string' || !key.startsWith(':')) ||
-          !Array.isArray(items) ||
-          items.some((row: unknown) => !Array.isArray(row) || row.length !== keys.length)
-        )
-          throw new TypeError('Invalid Worker record chunk');
-        items = items.map((row: unknown[]) => {
-          const record: Record<string, unknown> = {};
-          for (let i = 0; i < keys.length; i++) {
-            const name = keys[i].slice(1),
-              value = row[i];
-            if (name === '__proto__')
-              Object.defineProperty(record, name, {
-                value,
-                enumerable: true,
-                configurable: true,
-                writable: true,
-              });
-            else record[name] = value;
-          }
-          return record;
-        });
-      }
+    for (const chunk of chunks) {
+      if (!isWorkerRecord(chunk)) throw new TypeError('Invalid Worker array chunk');
+      const { bytes: chunkBytes } = readAttachment(chunk, buffers, 'array');
+      const decoded = await readEnvelope(chunkBytes);
+      const payload = restoreKeys(ownWorkerField(decoded, 'payload'));
       if (
-        !Array.isArray(items) ||
-        items.length > ARRAY_CHUNK_LENGTH ||
-        offset + items.length > values.length
+        !isArray(payload) ||
+        payload.length > ARRAY_CHUNK_LENGTH ||
+        offset + payload.length > values.length
       )
         throw new TypeError('Invalid Worker array chunk');
+      const keys = ownWorkerField(decoded, 'keys');
+      let items = payload;
+      if (keys !== undefined) {
+        if (
+          !isArray(keys) ||
+          !keys.every((key): key is string => typeof key === 'string' && key.startsWith(':'))
+        )
+          throw new TypeError('Invalid Worker record chunk');
+        items = items.map((row) => {
+          if (!isArray(row) || row.length !== keys.length)
+            throw new TypeError('Invalid Worker record chunk');
+          return Object.fromEntries(
+            keys.map((key, i) => [key.slice(1), Object.hasOwn(row, i) ? row[i] : undefined]),
+          );
+        });
+      }
       for (let i = 0; i < items.length; i++, offset++) {
         if (Object.hasOwn(items, i)) values[offset] = items[i];
       }
@@ -238,11 +316,12 @@ export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): 
     }
     if (offset !== values.length) throw new TypeError('Incomplete Worker array chunks');
   }
-  for (const date of (envelope.dates ?? []) as Array<{
-    path: Array<string | number>;
-    time: number;
-  }>)
-    assign(date.path, new Date(date.time));
+  for (const date of dates) {
+    if (!isWorkerRecord(date)) throw new TypeError('Invalid Worker binary date');
+    const time = ownWorkerField(date, 'time');
+    if (typeof time !== 'number') throw new TypeError('Invalid Worker binary date');
+    assign(ownWorkerField(date, 'path'), new Date(time));
+  }
   const constructors: Record<string, new (buffer: ArrayBuffer) => ArrayBufferView> = {
     Int8Array,
     Uint8Array,
@@ -257,28 +336,32 @@ export async function decodeWorkerData<T>(data: Uint8Array | WorkerDataPacket): 
     BigUint64Array,
     DataView,
   };
-  for (const view of envelope.views as Array<{
-    path: Array<string | number>;
-    type: string;
-    bytes?: Uint8Array;
-    attachment?: number;
-  }>) {
-    const bytes = view.attachment === undefined ? view.bytes : attachments[view.attachment];
-    if (!(bytes instanceof Uint8Array)) throw new TypeError('Invalid Worker binary attachment');
+  for (const view of views) {
+    if (!isWorkerRecord(view)) throw new TypeError('Invalid Worker binary view');
+    const type = ownWorkerField(view, 'type');
+    if (typeof type !== 'string') throw new TypeError('Invalid Worker binary view');
+    const { bytes: viewBytes, attached } = readAttachment(view, buffers, 'binary');
     const buffer =
-      view.attachment !== undefined &&
-      bytes.byteOffset === 0 &&
-      bytes.byteLength === bytes.buffer.byteLength &&
-      bytes.buffer instanceof ArrayBuffer
-        ? bytes.buffer
-        : Uint8Array.from(bytes).buffer;
-    const Ctor = Object.hasOwn(constructors, view.type) ? constructors[view.type] : undefined;
-    if (!Ctor && view.type !== 'ArrayBuffer')
-      throw new Error(`Unsupported Worker binary view: ${view.type}`);
-    const value = Ctor ? new Ctor(buffer) : buffer;
-    assign(view.path, value);
+      attached &&
+      viewBytes.byteOffset === 0 &&
+      viewBytes.byteLength === viewBytes.buffer.byteLength &&
+      viewBytes.buffer instanceof ArrayBuffer
+        ? viewBytes.buffer
+        : Uint8Array.from(viewBytes).buffer;
+    const Ctor = Object.hasOwn(constructors, type) ? constructors[type] : undefined;
+    if (!Ctor && type !== 'ArrayBuffer') throw new Error(`Unsupported Worker binary view: ${type}`);
+    assign(ownWorkerField(view, 'path'), Ctor ? new Ctor(buffer) : buffer);
   }
-  return result as T;
+  return result;
+}
+
+export async function decodeWorkerSession(data: unknown): Promise<PackedSession> {
+  const session = await decodeWorkerData(data);
+  if (!isWorkerRecord(session)) throw new TypeError('Invalid Mapshaper Worker session');
+  const datasets = ownWorkerField(session, 'datasets');
+  if (datasets !== undefined && !isArray(datasets))
+    throw new TypeError('Invalid Mapshaper Worker datasets');
+  return session;
 }
 
 export interface WorkerDataPacket {
@@ -314,7 +397,7 @@ export function workerPacketTransfers(packet: WorkerDataPacket): ArrayBuffer[] {
 export function workerDataByteBound(value: unknown, limit = 2 * 1024 ** 3): number {
   let bytes = 1024 ** 2;
   const ancestors = new Set<object>();
-  const visit = (item: any, pathBytes: number, depth: number): void => {
+  const visit = (item: unknown, pathBytes: number, depth: number): void => {
     if (bytes >= limit) return;
     if (depth > 128) throw new RangeError('Worker binary data exceeds maximum depth');
     if (item instanceof Date) {
@@ -337,9 +420,7 @@ export function workerDataByteBound(value: unknown, limit = 2 * 1024 ** 3): numb
     }
     if (ancestors.has(item)) throw new TypeError('Cyclic Worker binary data is unsupported');
     const array = Array.isArray(item);
-    const proto = Object.getPrototypeOf(item);
-    if (!array && proto !== Object.prototype && proto !== null)
-      throw new TypeError('Unsupported Worker binary object');
+    if (!array && !isWorkerRecord(item)) throw new TypeError('Unsupported Worker binary object');
     ancestors.add(item);
     bytes += 16;
     try {

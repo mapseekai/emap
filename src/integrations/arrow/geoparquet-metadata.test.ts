@@ -38,7 +38,7 @@ describe('GeoParquet CRS metadata semantics', () => {
     expect(geo.columns.geometry).not.toHaveProperty('crs');
   });
 
-  it('treats crs:null as the GeoParquet default CRS on import', () => {
+  it('preserves explicit crs:null as unknown', () => {
     const geo = JSON.parse(
       buildGeoMetadata({
         columnName: 'geometry',
@@ -49,7 +49,7 @@ describe('GeoParquet CRS metadata semantics', () => {
     );
 
     expect(geo.columns.geometry.crs).toBeNull();
-    expect(projjsonToCrsString(null)).toBe('EPSG:4326');
+    expect(projjsonToCrsString(null)).toBeNull();
   });
 
   it('resolves EPSG codes to full PROJJSON', async () => {

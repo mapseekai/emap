@@ -4,6 +4,7 @@ import { createLayerDataset, type CreateLayerOptions } from './create-layer';
 import { bindLayerFields } from './layer-fields';
 import type { TopologySource as ITopologySource } from './source';
 import { Bounds } from '../geo/bounds';
+import { suspendSourcePreviews } from '../edit/edit-previews';
 import { strFromU8, zipSync } from 'fflate';
 import { fetchSourceFile } from './source-file';
 import { extractShapefileArchive, type ZipExtractionLimits } from './shapefile-archive';
@@ -113,6 +114,16 @@ export interface TopologySourceFromBytesOptions extends Omit<TopologySourceOptio
   filename?: string;
 }
 
+interface ImportCompletion {
+  resolve(source: TopologySource): void;
+  reject(error: unknown): void;
+}
+
+interface DatasetWrite {
+  readonly controller: AbortController;
+  readonly completion: ImportCompletion | undefined;
+}
+
 export class TopologySource extends EventDispatcher implements ITopologySource {
   /** Create a detached empty layer with a name, CRS and optional field defaults. */
   static async create(id: string, options: CreateLayerOptions): Promise<TopologySource> {
@@ -129,14 +140,8 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
   private _displayArcs: DisplayArcs | null = null;
   private _displayArcsRevision: number | undefined = -1;
   private _options: TopologySourceOptions;
-  private _data: TopologySourceInput | undefined;
-  private _loadVersion: number = 0;
-  private _abortController: AbortController | null = null;
-  private _pending: {
-    version: number;
-    resolve: (s: TopologySource) => void;
-    reject: (e: unknown) => void;
-  } | null = null;
+  private _writeVersion = 0;
+  private _pendingWrite: DatasetWrite | null = null;
   /**
    * Sticky simplification floor. mapshaper's `-simplify` writes a
    * `retainedInterval` into the resulting `ArcCollection`; we cache that
@@ -168,46 +173,82 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
 
   /** @internal Install the map-owned pre-commit dataset normalization hook. */
   setDatasetNormalizer(normalizer: DatasetNormalizer | null): void {
+    const detached = this._datasetNormalizer !== null && normalizer === null;
     this._datasetNormalizer = normalizer;
+    if (detached) {
+      this._supersedeDatasetWrite(
+        null,
+        new Error(`TopologySource "${this.id}" was detached during data import`),
+      );
+    }
+  }
+
+  private _beginDatasetWrite(completion?: ImportCompletion): DatasetWrite {
+    const write = { controller: new AbortController(), completion };
+    this._supersedeDatasetWrite(write);
+    return write;
+  }
+
+  private _supersedeDatasetWrite(write: DatasetWrite | null, error?: Error): void {
+    this._writeVersion++;
+    const pending = this._pendingWrite;
+    this._pendingWrite = write;
+    if (pending) {
+      if (error) pending.completion?.reject(error);
+      else pending.completion?.resolve(this);
+      pending.controller.abort(error);
+    }
   }
 
   private _captureRevision(candidate?: MapshaperDataset): () => boolean {
     const current = this._dataset;
-    const loadVersion = this._loadVersion;
+    const writeVersion = this._writeVersion;
     const editVersion = current?.editVersion ?? 0;
     const attributeVersion = current?.attributeVersion ?? 0;
     const candidateEditVersion = candidate?.editVersion;
     const candidateAttributeVersion = candidate?.attributeVersion;
     return () =>
       this._dataset === current &&
-      this._loadVersion === loadVersion &&
+      this._writeVersion === writeVersion &&
       (current?.editVersion ?? 0) === editVersion &&
       (current?.attributeVersion ?? 0) === attributeVersion &&
       candidate?.editVersion === candidateEditVersion &&
       candidate?.attributeVersion === candidateAttributeVersion;
   }
 
-  /** Replace external input, invalidating history tied to the previous dataset. */
+  /**
+   * Replace external input, invalidating history tied to the previous dataset.
+   * Rejects if a newer import or replacement supersedes this write.
+   */
   async replaceDataset(dataset: MapshaperDataset<DataTableRow>): Promise<void>;
   async replaceDataset(dataset: MapshaperDataset): Promise<void>;
   async replaceDataset(input: MapshaperDataset<DataTableRow>): Promise<void> {
     // The existing engine and adapter contracts use Mapshaper's legacy row view.
     const dataset = input as MapshaperDataset;
-    const isCurrent = this._captureRevision(dataset);
-    const normalizer = this._datasetNormalizer;
-    const normalized = normalizer ? await normalizer(dataset) : dataset;
+    const write = this._beginDatasetWrite();
+    let resume: (() => void) | undefined;
+    try {
+      resume = suspendSourcePreviews([this], write.controller.signal);
+      const isCurrent = this._captureRevision(dataset);
+      const normalizer = this._datasetNormalizer;
+      const normalized = normalizer ? await normalizer(dataset) : dataset;
 
-    if (!isCurrent() || this._datasetNormalizer !== normalizer) {
-      throw new Error(`TopologySource "${this.id}" changed during dataset replacement`);
-    }
+      if (this._pendingWrite !== write || !isCurrent() || this._datasetNormalizer !== normalizer) {
+        throw new Error(`TopologySource "${this.id}" changed during dataset replacement`);
+      }
 
-    if (isNormalizedDatasetCommit(normalized)) {
-      normalized.assertCommittable();
-      this.setDataset(normalized.dataset, false);
-    } else {
-      this.setDataset(normalized, false);
+      if (isNormalizedDatasetCommit(normalized)) {
+        normalized.assertCommittable();
+        this.setDataset(normalized.dataset, false);
+      } else {
+        this.setDataset(normalized, false);
+      }
+      this._pendingWrite = null;
+      this.fire('data', { reason: 'replace', origin: 'external' });
+    } finally {
+      if (this._pendingWrite === write) this._pendingWrite = null;
+      resume?.();
     }
-    this.fire('data', { reason: 'replace', origin: 'external' });
   }
 
   /** @internal Set or clear the owning map's authoritative CRS provider. */
@@ -233,13 +274,10 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     this.id = id;
     const { data, adapter, formats, ...sourceOptions } = options ?? {};
     this._options = sourceOptions;
-    this._data = data;
     this._adapter = adapter ?? getDefaultMapshaperAdapter();
     this._formats = formats ?? new FormatRegistry();
 
-    if (this._data) {
-      void this._updateData();
-    }
+    if (data) void this.setData(data);
   }
 
   /**
@@ -306,40 +344,29 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * canonical way to wait for the dataset. The `data` / `error` events still
    * fire for event-driven consumers.
    *
-   * Last-write-wins: rapid back-to-back calls supersede each other. Only the
-   * latest call's outcome fires `data` / `error`; in-flight URL fetches from
-   * superseded calls are aborted. A superseded call's promise resolves early
-   * (the newer call owns the next outcome) so awaiting it never hangs.
+   * A new import or replacement supersedes this call, aborts its URL fetch,
+   * and resolves its promise early without a `data` or `error` event.
+   * A pending import rejects if its workspace detaches the source.
    */
   setData(data: TopologySourceInput): Promise<TopologySource> {
-    this._loadVersion++;
-    const version = this._loadVersion;
-    this._abortController?.abort();
-    this._abortController = null;
-    this._data = data;
-
-    this._pending?.resolve(this);
-
     const promise = new Promise<TopologySource>((resolve, reject) => {
-      this._pending = { version, resolve, reject };
+      const write = this._beginDatasetWrite({ resolve, reject });
+      if (this._pendingWrite === write) void this._updateData(data, write);
     });
     promise.catch(() => {});
-
-    void this._updateData();
     return promise;
   }
 
-  private async _updateData(): Promise<void> {
-    const data = this._data;
-    if (data === undefined) return;
-
-    const version = this._loadVersion;
-    const controller = new AbortController();
-    this._abortController = controller;
-
+  private async _updateData(data: TopologySourceInput, write: DatasetWrite): Promise<void> {
+    const {
+      controller: { signal },
+      completion,
+    } = write;
     this.fire('dataloading');
 
+    let resume: (() => void) | undefined;
     try {
+      if (signal.aborted) return;
       const inputFiles: Record<string, Uint8Array | string> = {};
       const primaryFiles: string[] = [];
       const resourceLimits = resolveImportResourceLimits(this._options.resourceLimits);
@@ -349,7 +376,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
           ? [
               await fetchSourceFile(
                 data,
-                controller.signal,
+                signal,
                 resourceLimits.maxInputBytes,
                 this._options.zipLimits,
                 (name) => this._hasSupportedExtension(name),
@@ -412,6 +439,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       let dataset: MapshaperDataset = pluginImport
         ? await pluginImport
         : await this._adapter.runImport(cmd, inputFiles);
+      if (signal.aborted) return;
       for (const layer of dataset.layers) bindLayerFields(layer);
 
       const inputFormats = dataset.info?.input_formats ?? [];
@@ -439,12 +467,14 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
         dataset.info.crs_string = 'EPSG:4326';
       }
 
+      resume = suspendSourcePreviews([this], signal);
+      if (signal.aborted) return;
       let normalized: MapshaperDataset | NormalizedDatasetCommit | undefined;
       if (this._datasetNormalizer) {
         normalized = await this._datasetNormalizer(dataset);
       }
 
-      if (version !== this._loadVersion) return;
+      if (this._pendingWrite !== write) return;
 
       if (normalized !== undefined) {
         if (isNormalizedDatasetCommit(normalized)) {
@@ -455,33 +485,18 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
         }
       }
 
-      this._dataset = dataset;
-      this.refreshDisplayArcs();
-      this._captureSimplifyFloor();
-      this._data = undefined;
-
+      this.setDataset(dataset, false);
+      this._pendingWrite = null;
       this.fire('data', { reason: 'load' });
-      this._resolvePending(version);
-    } catch (err: unknown) {
-      if (version !== this._loadVersion) return;
-      this._data = undefined;
-      this.fire('error', { error: err });
-      this._rejectPending(version, err);
+      completion?.resolve(this);
+    } catch (error: unknown) {
+      if (this._pendingWrite !== write) return;
+      this._pendingWrite = null;
+      this.fire('error', { error });
+      completion?.reject(error);
+    } finally {
+      resume?.();
     }
-  }
-
-  private _resolvePending(version: number): void {
-    if (this._pending?.version !== version) return;
-    const pending = this._pending;
-    this._pending = null;
-    pending.resolve(this);
-  }
-
-  private _rejectPending(version: number, error: unknown): void {
-    if (this._pending?.version !== version) return;
-    const pending = this._pending;
-    this._pending = null;
-    pending.reject(error);
   }
 
   private _resolvePluginImport(
@@ -531,6 +546,16 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     targetCrs: string,
     targetCrsMetadata?: string,
   ): Promise<MapshaperDataset> {
+    if (
+      dataset.info &&
+      'crs_unknown' in dataset.info &&
+      dataset.info.crs_unknown === true &&
+      !dataset.info.crs_string
+    ) {
+      throw new Error(
+        `TopologySource "${this.id}" requires an explicit source CRS before reprojection`,
+      );
+    }
     const isCurrent = this._captureRevision(dataset);
     const owner = this._managedCrs;
     const assertCurrent = () => {
@@ -603,35 +628,40 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * Use `map.reproject()` to change the CRS of a registered source.
    */
   public async reproject(targetCrs: string, targetCrsMetadata?: string): Promise<void> {
-    const managedCrsProvider = this._managedCrs;
-    const managedCrs = managedCrsProvider?.();
-    const isCurrent = this._captureRevision();
-    let resolvedManaged: string | undefined;
-    if (managedCrs) {
-      const [resolvedTarget, managed] = await Promise.all([
-        resolveProjectCrs(targetCrs),
-        resolveProjectCrs(managedCrs),
-      ]);
-      if (resolvedTarget !== managed) {
-        throw new Error(
-          `TopologySource "${this.id}" is managed by a map; use map.reproject() to change its CRS`,
-        );
+    const resume = suspendSourcePreviews([this]);
+    try {
+      const managedCrsProvider = this._managedCrs;
+      const managedCrs = managedCrsProvider?.();
+      const isCurrent = this._captureRevision();
+      let resolvedManaged: string | undefined;
+      if (managedCrs) {
+        const [resolvedTarget, managed] = await Promise.all([
+          resolveProjectCrs(targetCrs),
+          resolveProjectCrs(managedCrs),
+        ]);
+        if (resolvedTarget !== managed) {
+          throw new Error(
+            `TopologySource "${this.id}" is managed by a map; use map.reproject() to change its CRS`,
+          );
+        }
+        resolvedManaged = managed;
+        targetCrs = managedCrs;
+        targetCrsMetadata = normalizeProjectCrsMetadata(managedCrs) ?? managedCrs;
       }
-      resolvedManaged = managed;
-      targetCrs = managedCrs;
-      targetCrsMetadata = normalizeProjectCrsMetadata(managedCrs) ?? managedCrs;
-    }
-    const prepared = await this.prepareReproject(targetCrs, targetCrsMetadata);
-    if (managedCrs) {
-      const currentManaged = this._managedCrs?.();
-      if (!currentManaged || (await resolveProjectCrs(currentManaged)) !== resolvedManaged) {
-        throw new Error(`Map CRS changed during reprojection of source "${this.id}"`);
+      const prepared = await this.prepareReproject(targetCrs, targetCrsMetadata);
+      if (managedCrs) {
+        const currentManaged = this._managedCrs?.();
+        if (!currentManaged || (await resolveProjectCrs(currentManaged)) !== resolvedManaged) {
+          throw new Error(`Map CRS changed during reprojection of source "${this.id}"`);
+        }
       }
+      if (!isCurrent() || this._managedCrs !== managedCrsProvider) {
+        throw new Error(`TopologySource "${this.id}" changed during reprojection`);
+      }
+      await this.replaceDataset(prepared);
+    } finally {
+      resume();
     }
-    if (!isCurrent() || this._managedCrs !== managedCrsProvider) {
-      throw new Error(`TopologySource "${this.id}" changed during reprojection`);
-    }
-    await this.replaceDataset(prepared);
   }
 
   getExtent(): Bounds {
@@ -695,21 +725,26 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * @internal
    */
   public setDataset(dataset: MapshaperDataset, notify = true): void {
-    if (dataset === this._dataset) bumpEditVersion(dataset);
-    for (const layer of dataset.layers) bindLayerFields(layer);
-    const keepDisplay =
-      !notify &&
-      dataset !== this._dataset &&
-      dataset.layers === this._dataset?.layers &&
-      dataset.arcs !== undefined &&
-      this._displayArcs?.getArcs() === dataset.arcs &&
-      this._displayArcsRevision === dataset.editVersion;
-    this._dataset = dataset;
-    if (!keepDisplay) this.refreshDisplayArcs();
-    this._displayArcsRevision = dataset.editVersion;
-    this._captureSimplifyFloor();
-    if (notify) {
-      this.fire('data', { reason: 'replace' });
+    const resume = suspendSourcePreviews([this]);
+    try {
+      if (dataset === this._dataset) bumpEditVersion(dataset);
+      for (const layer of dataset.layers) bindLayerFields(layer);
+      const keepDisplay =
+        !notify &&
+        dataset !== this._dataset &&
+        dataset.layers === this._dataset?.layers &&
+        dataset.arcs !== undefined &&
+        this._displayArcs?.getArcs() === dataset.arcs &&
+        this._displayArcsRevision === dataset.editVersion;
+      this._dataset = dataset;
+      if (!keepDisplay) this.refreshDisplayArcs();
+      this._displayArcsRevision = dataset.editVersion;
+      this._captureSimplifyFloor();
+      if (notify) {
+        this.fire('data', { reason: 'replace' });
+      }
+    } finally {
+      resume();
     }
   }
 
@@ -753,12 +788,18 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     }
 
     const adapter = this._adapter;
-    const snapshot = snapshotDatasetForExport(
-      source,
-      adapter,
-      !pluginHandler && (format === 'shapefile' || format === 'dbf'),
-      pluginHandler ? undefined : format,
-    );
+    const resume = suspendSourcePreviews([this]);
+    let snapshot: MapshaperDataset;
+    try {
+      snapshot = snapshotDatasetForExport(
+        source,
+        adapter,
+        !pluginHandler && (format === 'shapefile' || format === 'dbf'),
+        pluginHandler ? undefined : format,
+      );
+    } finally {
+      resume();
+    }
     if (pluginHandler) {
       (source as DatasetWithExportSnapshotCache)[transferExportSnapshotCache]?.(snapshot);
       const files = await pluginHandler(snapshot, options);

@@ -389,7 +389,7 @@ for (const renderer of ['webgl2','webgpu']) {
     await page.evaluate(()=>{
       const r=formalMap.ctx.render;
       Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
-      Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:0});
+      Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
     });
     const before=await page.evaluate(()=>({...formalMap.ctx.render._painter.stats,cpu:formalMap.ctx.render._scheduler.lastFrameMs}));
     await page.mouse.move(690,540);await page.mouse.down();
@@ -430,7 +430,7 @@ for (const renderer of ['webgl2','webgpu']) {
     await page.evaluate(() => {
       const r = formalMap.ctx.render;
       r._scheduler.recordFrame(40, r._captureRenderSnapshot());
-      Object.defineProperty(r._painter, 'navigationFrameMs', { configurable: true, value: 0 });
+      Object.defineProperty(r._painter, 'pollNavigationFrameMs', { configurable: true, value: () => 0 });
       r.beginNavigation(); r.deps.view._viewport.transform.scale(.3,400,300); r.updateNavigation();
     });
     await settleRequests(page);
@@ -481,7 +481,7 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: consecutive gesture
     const r=formalMap.ctx.render;
     Object.defineProperty(r._painter,'prefersFastNavigation',{configurable:true,value:()=>true});
     Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
-    Object.defineProperty(r._painter,'navigationFrameMs',{configurable:true,value:0});
+    Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
   });
   const before=await page.evaluate(()=>({...formalMap.ctx.render._painter.stats}));
   await page.evaluate(()=>{

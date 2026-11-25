@@ -534,7 +534,7 @@ describe('navigation timing samples', () => {
       pending = false;
       f.frame(draw);
       expect(f.gpu.begin).toHaveBeenCalledOnce();
-      expect(f.painter.navigationFrameMs).toBeGreaterThan(33.3);
+      expect(f.painter.pollNavigationFrameMs()).toBeGreaterThan(33.3);
       expect(f.painter.prefersFastNavigation(1)).toBe(false);
       expect(f.painter.prefersFastNavigation(40)).toBe(false);
       f.frame(draw);
@@ -546,16 +546,29 @@ describe('navigation timing samples', () => {
     }
   });
 
-  it('does not mistake late observation of a completed fence for GPU execution time', async () => {
+  it('leaves the completed fence untouched until timing is explicitly polled', async () => {
     const f = await fixture();
     let time = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => time);
-    f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
-    time = 150;
-    expect(f.painter.navigationFrameMs).toBeLessThan(33.3);
-    expect(f.painter.stats.navigationTiming.completionMs).toBe(150);
-    expect(f.painter.stats.navigationTiming.gpuMs).toBeNull();
-    f.painter.dispose();
+    const probe = { poll: vi.fn(() => 'complete' as const), dispose: vi.fn() };
+    f.gpu.probeCompletion.mockReturnValue(probe);
+    try {
+      f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
+      time = 150;
+      expect(f.painter.stats.navigationTiming).toMatchObject({ pending: true, completionMs: null });
+      expect(probe.poll).not.toHaveBeenCalled();
+      expect(probe.dispose).not.toHaveBeenCalled();
+
+      expect(f.painter.pollNavigationFrameMs()).toBeLessThan(33.3);
+      expect(f.painter.stats.navigationTiming).toMatchObject({
+        pending: false,
+        completionMs: 150,
+        gpuMs: null,
+      });
+      expect(probe.dispose).toHaveBeenCalledOnce();
+    } finally {
+      f.painter.dispose();
+    }
   });
 
   it('backs off while the GPU queue really remains pending, then expires the slow sample', async () => {
@@ -570,17 +583,17 @@ describe('navigation timing samples', () => {
     });
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
     time = 60;
-    expect(f.painter.navigationFrameMs).toBeGreaterThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeGreaterThan(33.3);
     time = 80;
     ready = true;
-    expect(f.painter.navigationFrameMs).toBeGreaterThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeGreaterThan(33.3);
     expect(dispose).toHaveBeenCalledOnce();
     time = 1500;
-    expect(f.painter.navigationFrameMs).toBe(Infinity);
+    expect(f.painter.pollNavigationFrameMs()).toBe(Infinity);
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
-    expect(f.painter.navigationFrameMs).toBe(Infinity);
+    expect(f.painter.pollNavigationFrameMs()).toBe(Infinity);
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 2 }));
-    expect(f.painter.navigationFrameMs).toBeLessThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeLessThan(33.3);
     f.painter.dispose();
   });
 
@@ -592,10 +605,10 @@ describe('navigation timing samples', () => {
     f.gpu.probeCompletion.mockReturnValueOnce(old);
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
     time = 100;
-    expect(f.painter.navigationFrameMs).toBeGreaterThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeGreaterThan(33.3);
     f.frame(() => f.painter.drawPoints([[[1, 1]]], { radius: 4 }));
     expect(old.dispose).toHaveBeenCalledOnce();
-    expect(f.painter.navigationFrameMs).toBeLessThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeLessThan(33.3);
     f.painter.dispose();
   });
 
@@ -604,7 +617,7 @@ describe('navigation timing samples', () => {
     let time = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => time);
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
-    expect(f.painter.navigationFrameMs).toBeLessThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeLessThan(33.3);
     for (let i = 1; i <= 10; i++) {
       time = i * 16;
       f.painter.renderNavigation(f.view.transform);
@@ -616,7 +629,7 @@ describe('navigation timing samples', () => {
     });
     f.painter.renderNavigation(f.view.transform);
     expect(f.gpu.probeCompletion).toHaveBeenCalledTimes(2);
-    expect(f.painter.navigationFrameMs).toBeGreaterThan(33.3);
+    expect(f.painter.pollNavigationFrameMs()).toBeGreaterThan(33.3);
     expect(f.painter.stats.navigationTiming.cpuMs).toBe(40);
     f.painter.dispose();
   });
@@ -641,7 +654,7 @@ describe('navigation timing samples', () => {
     const f = await fixture();
     f.gpu.probeCompletion.mockReturnValue({ poll: () => 'unavailable', dispose: vi.fn() });
     f.frame(() => f.painter.drawArcs(f.arcs, { width: 1 }));
-    expect(f.painter.navigationFrameMs).toBe(Infinity);
+    expect(f.painter.pollNavigationFrameMs()).toBe(Infinity);
     expect(f.painter.stats.navigationTiming.gpuMs).toBeNull();
     f.painter.dispose();
   });

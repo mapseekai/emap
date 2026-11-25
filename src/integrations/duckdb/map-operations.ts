@@ -1,6 +1,6 @@
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
-import { Err, okValue, type OpResult } from '../../engine/map/op-result';
+import { Err, okValue, type OpResult } from '../../shared/op-result';
 import { DuckDbOperationError } from './errors';
 import type { DuckDbRuntime } from './runtime';
 import { attributeFilter, type AttributeFilterOptions } from './selection/attribute-filter';

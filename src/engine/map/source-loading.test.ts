@@ -39,7 +39,6 @@ async function createBareMap(): Promise<{
   setPrivate(map, '_removed', false);
   setPrivate(map, '_rafId', 0);
   setPrivate(map, '_wheelSettleTimer', null);
-  setPrivate(map, '_controls', []);
   setPrivate(map, '_controlContainers', new globalThis.Map());
   return { map, scheduleRender, viewportSetCrs };
 }

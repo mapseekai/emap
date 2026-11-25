@@ -44,7 +44,6 @@ export interface FontAsset {
   url: string;
   ranges: [number, number][];
 }
-export type FontManifest = Record<string, FontAsset[]>;
 export interface WorkerStats {
   fontBytes: number;
   fonts: number;

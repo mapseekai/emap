@@ -59,6 +59,36 @@ function schema(type, seen = new Set()) {
   return { anyOf: [] };
 }
 
+function symbolPropertyInput(method, inputSchema) {
+  const [, name, value] = method.parameters;
+  const keyType = checker.getBaseConstraintOfType(checker.getTypeAtLocation(name));
+  const valueType = checker.getTypeAtLocation(value);
+  const variants = valueType.isUnion() ? valueType.types : [valueType];
+  const indexed = variants.find(type => type.flags & ts.TypeFlags.IndexedAccess);
+  if (!keyType || !indexed) throw new Error('Expected a keyed symbol property setter');
+  const keys = keyType.isUnion() ? keyType.types : [keyType];
+  const additionalValues = variants
+    .filter(type => type !== indexed && !(type.flags & ts.TypeFlags.Undefined))
+    .map(type => schema(type));
+  return {
+    ...inputSchema,
+    properties: { ...inputSchema.properties, name: schema(keyType), value: {} },
+    anyOf: keys.map(key => {
+      if (!key.isStringLiteral()) throw new Error('Expected a named symbol property');
+      const member = checker.getPropertyOfType(indexed.objectType, key.value);
+      if (!member) throw new Error('Missing symbol property ' + key.value);
+      const memberSchema = schema(checker.getTypeOfSymbolAtLocation(member, value));
+      return {
+        type: 'object',
+        properties: {
+          name: schema(key),
+          value: additionalValues.length ? { anyOf: [memberSchema, ...additionalValues] } : memberSchema,
+        },
+      };
+    }),
+  };
+}
+
 const catalogs = {};
 for (const [file, name] of [['src/engine/map/mapshaper-ops.ts', 'MapshaperOps'], ['src/engine/map/attribute-ops.ts', 'AttributeOps'], ['src/engine/map/edit-sessions.ts', 'EditSessions'], ['src/engine/providers/workspace/layers.ts', 'LayerServiceImpl'], ['src/engine/providers/workspace/source.ts', 'SourceServiceImpl'], ['src/engine/providers/workspace/projection.ts', 'ProjectionServiceImpl'], ['src/engine/providers/workspace/view.ts', 'ViewServiceImpl'], ['src/engine/providers/workspace/selection.ts', 'SelectionServiceImpl'], ['src/engine/providers/workspace/history.ts', 'HistoryServiceImpl'], ['src/engine/providers/workspace/query.ts', 'QueryServiceImpl']]) {
   const source = program.getSourceFile(file);
@@ -74,12 +104,15 @@ for (const [file, name] of [['src/engine/map/mapshaper-ops.ts', 'MapshaperOps'],
       schema: schema(checker.getTypeAtLocation(parameter)),
     }));
     const flatten = parameters.length === 1 && ['opts', 'options'].includes(parameters[0].name) && parameters[0].schema.type === 'object';
+    const inputSchema = flatten ? parameters[0].schema : {
+      type: 'object', properties: Object.fromEntries(parameters.map(p => [p.name, p.schema])),
+      required: parameters.filter(p => !p.optional).map(p => p.name), additionalProperties: false,
+    };
+    const keyedSymbolProperty = name === 'LayerServiceImpl' &&
+      (id === 'setSymbolLayoutProperty' || id === 'setSymbolPaintProperty');
     catalog[id] = {
       parameters: parameters.map(parameter => parameter.name), flatten,
-      inputSchema: flatten ? parameters[0].schema : {
-        type: 'object', properties: Object.fromEntries(parameters.map(p => [p.name, p.schema])),
-        required: parameters.filter(p => !p.optional).map(p => p.name), additionalProperties: false,
-      },
+      inputSchema: keyedSymbolProperty ? symbolPropertyInput(method, inputSchema) : inputSchema,
     };
   }
   catalogs[name] = catalog;

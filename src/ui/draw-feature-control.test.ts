@@ -30,14 +30,11 @@ function fakeMap() {
 }
 
 describe('DrawFeatureControl (thin shell)', () => {
-  it('onAdd forwards options (minus icon) to map.drawFeature.setOptions and renders the button', () => {
+  it('renders the button on mount and applies drawing options on activation', () => {
     const map = fakeMap();
     const c = new DrawFeatureControl({ source: 's', type: 'polygon', snapThreshold: 7, icon: '★' });
     const root = c.onAdd(map);
-    expect(map.drawFeature.setOptions).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 's', type: 'polygon', snapThreshold: 7 }),
-    );
-    expect(map.drawFeature.setOptions.mock.calls[0][0]).not.toHaveProperty('icon');
+    expect(map.drawFeature.setOptions).not.toHaveBeenCalled();
     const btn = root.querySelector('button') as HTMLButtonElement;
     expect(btn).toBeTruthy();
     expect(btn.className).toBe('emap-ctrl-draw');
@@ -45,6 +42,11 @@ describe('DrawFeatureControl (thin shell)', () => {
     expect(btn.querySelector('span.emap-ctrl-icon')?.textContent).toBe('★');
     expect(btn.getAttribute('aria-pressed')).toBe('false');
     btn.click();
+    expect(map.drawFeature.setOptions).toHaveBeenCalledWith({
+      source: 's',
+      type: 'polygon',
+      snapThreshold: 7,
+    });
     expect(map.drawFeature.enable).toHaveBeenCalledTimes(1);
     expect(btn.classList.contains('active')).toBe(true);
     expect(btn.getAttribute('aria-pressed')).toBe('true');

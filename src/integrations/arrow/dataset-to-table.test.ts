@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
+import { DataType } from 'apache-arrow';
 import { toArrowTable, toCachedArrowTable } from './dataset-to-table';
 import { fromArrowTable } from './table-to-dataset';
 import { parseGeoMetadata } from './geoparquet-metadata';
@@ -584,5 +585,84 @@ describe('toArrowTable', () => {
     const table = toArrowTable(dataset);
     expect(table.getChild('v')!.get(0)).toBe('1');
     expect(table.getChild('v')!.get(1)).toBe('two');
+  });
+
+  it.each([
+    false,
+    true,
+  ])('exports mixed columns independently of row order (reversed: %s)', async (reversed) => {
+    const dataset = await datasetFromGeoJSON({
+      type: 'MultiPoint',
+      coordinates: [
+        [0, 0],
+        [1, 1],
+        [2, 2],
+      ],
+    });
+    const date = new Date('2024-01-02T03:04:05.000Z');
+    const records = [
+      {
+        mixedNumber: 1,
+        mixedBoolean: false,
+        mixedDate: date,
+        count: 1,
+        active: false,
+        recordedAt: date,
+      },
+      {
+        mixedNumber: { id: 2 },
+        mixedBoolean: 'disabled',
+        mixedDate: 'unavailable',
+        count: 2,
+        active: true,
+        recordedAt: date,
+      },
+      {},
+    ];
+    const layer = dataset.layers[0];
+    layer.shapes = [[[0, 0]], [[1, 1]], [[2, 2]]];
+    layer.data = getDefaultMapshaperAdapter().createDataTable(
+      reversed ? [...records].reverse() : records,
+    );
+
+    const table = toArrowTable(dataset);
+    const expected = (values: unknown[]) => (reversed ? values.reverse() : values);
+    expect(table.schema.fields.map((field) => field.name)).toEqual([
+      'mixedNumber',
+      'mixedBoolean',
+      'mixedDate',
+      'count',
+      'active',
+      'recordedAt',
+      'geometry',
+    ]);
+    for (const [column, values] of Object.entries({
+      mixedNumber: ['1', '{"id":2}', null],
+      mixedBoolean: ['false', 'disabled', null],
+      mixedDate: ['"2024-01-02T03:04:05.000Z"', 'unavailable', null],
+    })) {
+      const vector = table.getChild(column)!;
+      expect(DataType.isUtf8(vector.type)).toBe(true);
+      expect([...vector]).toEqual(expected(values));
+    }
+    expect(DataType.isFloat(table.getChild('count')!.type)).toBe(true);
+    expect([...table.getChild('count')!]).toEqual(expected([1, 2, null]));
+    expect(DataType.isBool(table.getChild('active')!.type)).toBe(true);
+    expect([...table.getChild('active')!]).toEqual(expected([false, true, null]));
+    expect(DataType.isDate(table.getChild('recordedAt')!.type)).toBe(true);
+    expect([...table.getChild('recordedAt')!]).toEqual(
+      expected([date.getTime(), date.getTime(), null]),
+    );
+  });
+
+  it('treats a missing attribute as null even if its name exists on the record prototype', async () => {
+    const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);
+    const layer = dataset.layers[0];
+    layer.shapes = [[[0, 0]], [[1, 1]]];
+    layer.data = getDefaultMapshaperAdapter().createDataTable([{ toString: 'surveyed' }, {}]);
+
+    const table = toArrowTable(dataset);
+    expect(table.schema.fields.map((field) => field.name)).toEqual(['toString', 'geometry']);
+    expect([...table.getChild('toString')!]).toEqual(['surveyed', null]);
   });
 });

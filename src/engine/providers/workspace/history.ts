@@ -1,7 +1,12 @@
 import { EventDispatcher } from '../../core/events';
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { HistoryStateSnapshot } from '../../../domain/edit/edit-history';
-import { canStartEdit, Transaction } from '../../../domain/edit/transaction';
+import {
+  beginEditTransaction,
+  canStartEdit,
+  type Transaction,
+} from '../../../domain/edit/transaction';
+import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import type { EmapHostInternal } from '../../map/emap-host';
 import type { CacheContract as WorkspaceCache } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
@@ -32,23 +37,28 @@ export class HistoryServiceImpl {
   }
 
   public undo(): boolean {
-    const cmd = this.deps.document._history.undo();
-    if (!cmd) return false;
-    this.deps.cache._invalidateAllShapeCaches();
-    this.deps.signals.requestRender();
-    this._publishCommand(cmd);
-    this._fireHistoryChange('undo');
-    return true;
+    return this.replay('undo');
   }
 
   public redo(): boolean {
-    const cmd = this.deps.document._history.redo();
-    if (!cmd) return false;
-    this.deps.cache._invalidateAllShapeCaches();
-    this.deps.signals.requestRender();
-    this._publishCommand(cmd);
-    this._fireHistoryChange('redo');
-    return true;
+    return this.replay('redo');
+  }
+
+  private replay(action: 'undo' | 'redo'): boolean {
+    const history = this.deps.document._history;
+    if (!(action === 'undo' ? history.canUndo() : history.canRedo())) return false;
+    const resume = suspendSourcePreviews(this.deps.host._sources.values());
+    try {
+      const cmd = history[action]();
+      if (!cmd) return false;
+      this.deps.cache._invalidateAllShapeCaches();
+      this.deps.signals.requestRender();
+      this._publishCommand(cmd);
+      this._fireHistoryChange(action);
+      return true;
+    } finally {
+      resume();
+    }
   }
 
   _publishCommand(command: EditCommand): void {
@@ -73,7 +83,7 @@ export class HistoryServiceImpl {
   public beginTransaction(): Transaction {
     if (this.deps.document._removed || this.deps.signal.aborted)
       throw new Error('Cannot begin a transaction after map removal');
-    const transaction = new Transaction(this.deps.host);
+    const transaction = beginEditTransaction(this.deps.host);
     this._fireHistoryChange();
     return transaction;
   }

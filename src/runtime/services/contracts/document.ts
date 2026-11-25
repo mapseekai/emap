@@ -7,10 +7,8 @@ import type { MutableTopologySource } from '../../../domain/source/source';
 
 export interface DocumentContract {
   /** @internal */
-  _sources: globalThis.Map<string, MutableTopologySource>;
-  /** @internal */
-  _layersCache?: LayerRegistry;
-  get layers(): LayerRegistry;
+  readonly _sources: globalThis.Map<string, MutableTopologySource>;
+  readonly layers: LayerRegistry;
   /** @internal */
   _crsEstablished: boolean;
   /** @internal */

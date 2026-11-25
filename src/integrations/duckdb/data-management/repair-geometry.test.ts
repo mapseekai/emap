@@ -1,6 +1,7 @@
-import type { Table } from 'apache-arrow';
+import { Table } from 'apache-arrow';
 import { describe, expect, it } from 'vitest';
 import { toArrowTable } from '../../arrow/dataset-to-table';
+import { fromArrowTable } from '../../arrow/table-to-dataset';
 import { datasetFromGeoJSON } from '../../../../test/utils/arrow';
 import type { DuckDbConnection, DuckDbRuntime } from '../runtime';
 import { repairGeometry } from './repair-geometry';
@@ -59,6 +60,7 @@ class CaptureRuntime implements DuckDbRuntime {
 describe('repairGeometry', () => {
   it('runs ST_MakeValid through the shared geometry runner', async () => {
     const dataset = await datasetFromGeoJSON(POLYGON_FC);
+    dataset.info = { ...dataset.info, crs_string: 'EPSG:4326' };
     const runtime = new CaptureRuntime(toArrowTable(dataset, { encoding: 'wkb' }));
 
     const result = await repairGeometry(dataset, { outputLayer: 'repaired' }, runtime);
@@ -66,5 +68,17 @@ describe('repairGeometry', () => {
     expect(runtime.connection.queries[0]).toContain('ST_MakeValid("geometry")');
     expect(result.layers[0]?.name).toBe('repaired');
     expect(result.info?.crs_string).toBe('EPSG:4326');
+  });
+
+  it('preserves an explicitly unknown input CRS when DuckDB returns bare WKB', async () => {
+    const input = await datasetFromGeoJSON(POLYGON_FC);
+    input.info = {};
+    const table = toArrowTable(input, { encoding: 'wkb' });
+    const runtime = new CaptureRuntime(new Table({ geometry: table.getChild('geometry')! }));
+
+    const result = await repairGeometry(fromArrowTable(table), {}, runtime);
+
+    expect(result.info?.crs_string).toBeUndefined();
+    expect(result.info?.crs_unknown).toBe(true);
   });
 });

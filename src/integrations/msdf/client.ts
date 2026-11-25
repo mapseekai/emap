@@ -39,7 +39,7 @@ export class MsdfClient {
     signal.throwIfAborted();
     let session: WorkerSession | undefined;
     try {
-      session = this.owner.session;
+      session = this.owner.ensureSession();
       const handle = session.enqueue('msdf', {
         budget: {
           inputBytes: packetByteLength({ type, requests }),

@@ -1,7 +1,6 @@
 import type { Control, ControlPosition } from '../../../ui/control';
 
 export interface ControlsContract {
-  readonly _controls: Control[];
   addControl(control: Control, position?: ControlPosition): Promise<void>;
   removeControl(control: Control): Promise<void>;
   registerFactory(id: string, create: (options?: unknown) => Control): () => Promise<void>;

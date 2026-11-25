@@ -35,6 +35,7 @@ export function acquireRasterBlockCache(
     throw new RasterError(
       'RASTER_CACHE_BUDGET',
       'Open raster sources exceed the runtime resident budget.',
+      { cause: error },
     );
   }
   return {
@@ -85,6 +86,7 @@ export async function acquireRasterPrimary(
   } catch (error) {
     if (!isWorkerRuntimeError(error) || error.code !== 'CAPACITY_UNAVAILABLE')
       throw workerError(error);
+    let cause: unknown = error;
     const poolFull = (error as SessionAdmissionError).reasons.includes('pool-capacity');
     const reclaimable = runtime
       .diagnostics()
@@ -116,6 +118,7 @@ export async function acquireRasterPrimary(
               !['CAPACITY_UNAVAILABLE', 'QUEUE_TIMEOUT'].includes(failure.code)))
         )
           throw workerError(failure);
+        cause = failure;
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
@@ -124,6 +127,7 @@ export async function acquireRasterPrimary(
     throw new RasterError(
       'RASTER_WORKER_CAPACITY',
       'GeoTIFF Worker capacity is occupied. Close a source or increase runtime limits.',
+      { cause },
     );
   }
 }

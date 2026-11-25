@@ -133,7 +133,7 @@ export class GeometryWorker {
     const recycledBytes = geometryBatchBytes(recycling.map((item) => item.packet));
     let session: WorkerSession | undefined;
     try {
-      session = this.owner.session;
+      session = this.owner.ensureSession();
       const message = { ...payload, retainSources: [...this.sources] };
       const handle = session.enqueue('geometry', {
         budget: {

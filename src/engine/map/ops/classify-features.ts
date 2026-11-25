@@ -2,7 +2,7 @@ import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { bumpAttributeVersion } from '../../../shared/types/mapshaper-types';
 import { resolveLayerInList } from '../layer-registry';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { ClassificationResult, ClassifyFeaturesOptions } from '../types';
 import type { OpContext } from './_context';
 import {

@@ -1,4 +1,4 @@
-import type { WorkerRuntime, RuntimeScope, TaskHandle } from '@mapseekai/tasklane';
+import type { WorkerRuntime, RuntimeScope } from '@mapseekai/tasklane';
 import { createAbortScope } from '../../shared/abort-scope';
 import {
   getFieldRenamePlan,
@@ -9,8 +9,7 @@ import {
   encodeWorkerPacket,
   workerPacketTransfers,
   workerDataByteBound,
-  decodeWorkerData,
-  type WorkerDataPacket,
+  decodeWorkerSession,
 } from '../../integrations/mapshaper/binary';
 import {
   IMPORT_BYTES,
@@ -165,14 +164,14 @@ export class MapshaperWorkerPool {
             transfer: workerPacketTransfers(bytes),
           };
         },
-      }) as TaskHandle<Uint8Array | WorkerDataPacket>;
+      });
       let finish!: () => void;
       const settled = new Promise<void>((resolve) => {
         finish = resolve;
       });
       this.tasks.set(id, { controller, settled });
       try {
-        const result = await taskValue(handle, decodeWorkerData<PackedSession>);
+        const result = await taskValue(handle, decodeWorkerSession);
         taskSignal.throwIfAborted();
         return result;
       } finally {

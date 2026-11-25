@@ -1,4 +1,5 @@
 import { getDefaultMapshaperAdapter } from '../mapshaper/adapter';
+import { isWorkerRecord, ownWorkerField } from '../mapshaper/binary';
 import {
   restoreGeoPackageDataset,
   transferGeoPackageDataset,
@@ -84,6 +85,44 @@ export async function* geoPackageChunks(
   };
 }
 
+function isGeoPackageStreamMessage(value: unknown): value is GeoPackageStreamMessage {
+  if (!isWorkerRecord(value) || !Number.isSafeInteger(ownWorkerField(value, 'sequence')))
+    return false;
+
+  switch (ownWorkerField(value, 'type')) {
+    case 'header': {
+      const layers = ownWorkerField(value, 'layers');
+      return (
+        Array.isArray(layers) &&
+        layers.every((layer) => isWorkerRecord(layer)) &&
+        isWorkerRecord(ownWorkerField(value, 'info'))
+      );
+    }
+    case 'batch': {
+      const layer = ownWorkerField(value, 'value');
+      return (
+        Number.isSafeInteger(ownWorkerField(value, 'layer')) &&
+        Number.isSafeInteger(ownWorkerField(value, 'offset')) &&
+        isWorkerRecord(layer) &&
+        Array.isArray(ownWorkerField(layer, 'records'))
+      );
+    }
+    case 'result': {
+      const arcs = ownWorkerField(value, 'arcs');
+      if (arcs === undefined) return true;
+      if (!isWorkerRecord(arcs)) return false;
+      const counts = ownWorkerField(arcs, 'nn');
+      return (
+        (counts instanceof Uint32Array || counts instanceof Int32Array) &&
+        ownWorkerField(arcs, 'xx') instanceof Float64Array &&
+        ownWorkerField(arcs, 'yy') instanceof Float64Array
+      );
+    }
+    default:
+      return false;
+  }
+}
+
 export class GeoPackageStreamReceiver {
   private sequence = 0;
   private info?: GeoPackageDataset['info'];
@@ -91,7 +130,9 @@ export class GeoPackageStreamReceiver {
   private received: number[] = [];
   private completed = false;
   constructor(private readonly limits: GeoPackageLimits) {}
-  accept(message: GeoPackageStreamMessage): GeoPackageDataset | undefined {
+  accept(message: unknown): GeoPackageDataset | undefined {
+    if (!isGeoPackageStreamMessage(message))
+      throw new TypeError('Invalid GeoPackage Worker response');
     if (this.completed || message.sequence !== this.sequence++)
       throw new Error('Out-of-order GeoPackage Worker response');
     if (message.type === 'header') {

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AutoCompletePolygonHandler } from './auto-complete-polygon';
 import type { EditHandlerHost } from './edit-handler-host';
 import type { NormalizedPointerEvent } from '../handler';
-import { OK } from '../../map/op-result';
+import { OK } from '../../../shared/op-result';
 import { HandlerManager } from '../handler-manager';
 
 function fixture() {

@@ -12,8 +12,10 @@ import {
   Struct,
   Table,
   TimestampMillisecond,
+  Uint64,
   Utf8,
   makeData,
+  tableToIPC,
   vectorFromArray,
   type Data,
 } from 'apache-arrow';
@@ -23,6 +25,7 @@ import {
   resetTableImportWarnings,
 } from './table-to-dataset';
 import { WkbWriter } from './wkb';
+import { importGeoArrow } from './geoarrow-io';
 import { getSeededArrowTable } from './table-cache';
 import { toArrowTable, toCachedArrowTable } from './dataset-to-table';
 
@@ -144,6 +147,49 @@ describe('recordsFromArrowTable', () => {
 describe('fromArrowTable', () => {
   beforeEach(() => resetTableImportWarnings());
   afterEach(() => vi.restoreAllMocks());
+
+  it('preserves signed and unsigned 64-bit IDs through both record readers and an Arrow round trip', async () => {
+    const signedValues = [
+      9007199254740991n,
+      9007199254740992n,
+      9007199254740993n,
+      -9007199254740993n,
+      null,
+    ];
+    const unsignedValues = [1n, 9007199254740992n, 9007199254740993n, 18446744073709551615n, null];
+    const table = tableFromColumns([
+      wkbColumn('geometry', (writer) => {
+        for (let row = 0; row < signedValues.length; row++) {
+          writer.writePoint(row, row);
+          writer.endRow();
+        }
+      }),
+      {
+        field: new Field('id', new Int64(), true),
+        data: vectorFromArray(signedValues, new Int64()).data[0],
+      },
+      {
+        field: new Field('unsignedId', new Uint64(), true),
+        data: vectorFromArray(unsignedValues, new Uint64()).data[0],
+      },
+      {
+        field: new Field('safeId', new Int64(), true),
+        data: vectorFromArray([9007199254740991n, -9007199254740991n, 0n, 1n, null], new Int64())
+          .data[0],
+      },
+    ]);
+    const expected = [
+      { id: '9007199254740991', unsignedId: '1', safeId: 9007199254740991 },
+      { id: '9007199254740992', unsignedId: '9007199254740992', safeId: -9007199254740991 },
+      { id: '9007199254740993', unsignedId: '9007199254740993', safeId: 0 },
+      { id: '-9007199254740993', unsignedId: '18446744073709551615', safeId: 1 },
+      { id: null, unsignedId: null, safeId: null },
+    ];
+    const dataset = await importGeoArrow(tableToIPC(table));
+    expect.soft(dataset.layers[0].data!.getRecords!()).toEqual(expected);
+    expect.soft(recordsFromArrowTable(table, { skipColumns: ['geometry'] })).toEqual(expected);
+    expect(fromArrowTable(toArrowTable(dataset)).layers[0].data!.getRecords!()).toEqual(expected);
+  });
 
   it.each([
     ['wkb', false],
@@ -527,7 +573,21 @@ describe('fromArrowTable', () => {
 
     const dataset = fromArrowTable(tableFromColumns([geom], metadata));
     expect(dataset.layers[0].shapes).toEqual([[[5, 6]]]);
-    expect(dataset.info?.crs_string).toBe('EPSG:4326');
+    expect(dataset.info?.crs_string).toBeUndefined();
+    expect(dataset.info?.crs_unknown).toBe(true);
+  });
+
+  it('keeps an explicit unknown CRS from GeoArrow field metadata', () => {
+    const geom = wkbColumn('shape', (writer) => {
+      writer.writePoint(5, 6);
+      writer.endRow();
+    });
+    geom.field.metadata.set('ARROW:extension:name', 'geoarrow.wkb');
+    geom.field.metadata.set('ARROW:extension:metadata', '{"crs":null}');
+
+    const dataset = fromArrowTable(tableFromColumns([geom]));
+    expect(dataset.info?.crs_string).toBeUndefined();
+    expect(dataset.info?.crs_unknown).toBe(true);
   });
 
   it('keeps WKB name detection with null geo metadata and unrelated Arrow extensions', () => {

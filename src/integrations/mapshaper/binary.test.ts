@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { encodeWorkerData, decodeWorkerData } from './binary';
+import { assert, expect, it } from 'vitest';
+import { encodeWorkerData, decodeWorkerData, isWorkerRecord } from './binary';
 it('preserves signed IDs, fractional coordinates, view offsets and hostile record keys', async () => {
   const bytes = new Uint8Array([9, 1, 255, 8]);
   const value = {
@@ -9,10 +9,12 @@ it('preserves signed IDs, fractional coordinates, view offsets and hostile recor
     blob: bytes.subarray(1, 3),
     records: [JSON.parse('{"__proto__":"safe","constructor":"attribute"}')],
   };
-  const result = await decodeWorkerData<typeof value>(encodeWorkerData(value));
+  const result = await decodeWorkerData(encodeWorkerData(value));
   expect(result).toEqual(value);
+  assert(isWorkerRecord(result));
   expect(result.coordinates).toBeInstanceOf(Float64Array);
   expect(result.ids).toBeInstanceOf(Int32Array);
+  assert(result.blob instanceof Uint8Array);
   expect(result.blob.byteLength).toBe(2);
   expect(({} as Record<string, unknown>).safe).toBeUndefined();
 });
@@ -22,10 +24,12 @@ it('preserves epoch, invalid and nested dates including special attribute keys',
     epoch: new Date(0),
     invalid: new Date(NaN),
     nested: [{ when: new Date('2026-09-25T00:00:00Z') }],
+    constructor: { prototype: [new Date(2026), Uint8Array.of(1, 2)] },
     ...Object.fromEntries([['__proto__', new Date(123)]]),
   };
   expect(await decodeWorkerData(encodeWorkerData(input))).toEqual(input);
   expect(await decodeWorkerData(encodeWorkerData(new Date(0)))).toEqual(new Date(0));
+  expect(await decodeWorkerData(encodeWorkerData(undefined))).toBeUndefined();
 });
 it('rejects unsupported objects and cycles rather than silently corrupting data', () => {
   for (const value of [new Map(), new Set(), /pattern/, () => {}, Symbol('attribute')])
@@ -59,8 +63,11 @@ it('keeps large buffers outside MessagePack and preserves caller ownership', asy
   expect(packetByteLength(packet)).toBeLessThanOrEqual(workerDataByteBound(value));
   const received = structuredClone(packet, { transfer: workerPacketTransfers(packet) });
   expect(coordinates.byteLength).toBe(320000);
-  const result = await decodeWorkerData<typeof value>(received);
+  const result = await decodeWorkerData(received);
   expect(result).toEqual(value);
+  assert(isWorkerRecord(result));
+  assert(result.coordinates instanceof Float64Array);
+  assert(result.alias instanceof Float64Array);
   expect(result.coordinates.buffer).toBe(received.buffers[0].buffer);
   expect(result.alias.buffer).toBe(result.coordinates.buffer);
 });
@@ -72,7 +79,10 @@ it('directly transfers explicitly owned full buffers', async () => {
   expect(packet.buffers[0].buffer).toBe(values.buffer);
   const received = structuredClone(packet, { transfer: workerPacketTransfers(packet) });
   expect(values.byteLength).toBe(0);
-  expect((await decodeWorkerData<{ values: Float64Array }>(received)).values[3]).toBe(1.25);
+  const result = await decodeWorkerData(received);
+  assert(isWorkerRecord(result));
+  assert(result.values instanceof Float64Array);
+  expect(result.values[3]).toBe(1.25);
 });
 
 it('copies partial views exactly and packs thousands of tiny blobs without attachment overflow', async () => {
@@ -125,12 +135,16 @@ it('decodes large shape/record arrays in bounded packets while preserving nested
   const timer = setTimeout(() => {
     yielded = true;
   }, 0);
-  const result = await decodeWorkerData<typeof input>(packet);
+  const result = await decodeWorkerData(packet);
   clearTimeout(timer);
   expect(yielded).toBe(true);
   expect(result).toEqual(input);
-  expect(Object.keys(result.records[0])).toEqual(Object.keys(records[0]));
-  expect(Object.getPrototypeOf(result.records[0])).toBe(Object.prototype);
+  assert(isWorkerRecord(result));
+  assert(Array.isArray(result.records));
+  const row: unknown = result.records[0];
+  assert(isWorkerRecord(row));
+  expect(Object.keys(row)).toEqual(Object.keys(records[0]));
+  expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
 });
 
 it('rejects cycles and accessors inside chunked arrays without invoking them', async () => {
@@ -170,10 +184,14 @@ it('preserves heterogeneous record schemas, key order and non-finite values', as
       ? { constructor: 'attribute', value: NaN, a: Infinity }
       : { a: -Infinity, value: undefined, constructor: 'attribute' },
   );
-  const result = await decodeWorkerData<typeof rows>(encodeWorkerPacket(rows));
+  const result = await decodeWorkerData(encodeWorkerPacket(rows));
   expect(result).toEqual(rows);
-  expect(Object.keys(result[0])).toEqual(Object.keys(rows[0]));
-  expect(Object.keys(result[1])).toEqual(Object.keys(rows[1]));
+  assert(Array.isArray(result));
+  for (const i of [0, 1]) {
+    const row: unknown = result[i];
+    assert(isWorkerRecord(row));
+    expect(Object.keys(row)).toEqual(Object.keys(rows[i]));
+  }
 });
 
 it('retains the legacy representation of holes in large sparse arrays', async () => {
@@ -194,11 +212,15 @@ it('preserves absent slots and signed zero across field-rename packet chunks', a
   const rows = new Array(5000);
   rows[0] = null;
   rows[4999] = { nested, '~': 'literal key' };
-  const result = await decodeWorkerData<typeof rows>(encodeWorkerPacket(rows, [], true));
+  const result = await decodeWorkerData(encodeWorkerPacket(rows, [], true));
+  assert(Array.isArray(result));
   expect(result[0]).toBeNull();
   expect(Object.hasOwn(result, 1)).toBe(false);
-  expect(result[4999]['~']).toBe('literal key');
-  const array = result[4999].nested;
+  const row: unknown = result[4999];
+  assert(isWorkerRecord(row));
+  expect(row['~']).toBe('literal key');
+  const array = row.nested;
+  assert(Array.isArray(array));
   expect(Object.hasOwn(array, 0)).toBe(false);
   expect(Object.hasOwn(array, 1)).toBe(true);
   expect(array[1]).toBeUndefined();

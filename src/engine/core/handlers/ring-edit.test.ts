@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RingEditHandler } from './ring-edit';
 import type { NormalizedPointerEvent } from '../handler';
 import type { EditHandlerHost } from './edit-handler-host';
-import { Err, OK } from '../../map/op-result';
+import { Err, OK } from '../../../shared/op-result';
 
 const selected = { source: 'source', layer: 'polygons', id: 0 };
 const modifiers = { shift: false, ctrl: false, alt: false, meta: false };

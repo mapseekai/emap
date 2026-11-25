@@ -39,7 +39,11 @@ function operationPlugins<Name extends string>(
       ctx.effect(function* () {
         // eslint-disable-next-line @typescript-eslint/unbound-method -- The Cordis proxy forwards members with Reflect.apply below.
         const service = ctx[key] as unknown as Record<string, (...args: unknown[]) => unknown>;
+        if (typeof service[name] !== 'function') {
+          throw new TypeError(`Missing capability method ${prefix}.${name}`);
+        }
         const metadata = overrides[name as Name] ?? defaults;
+        const mutates = metadata.effects.some((effect) => effect !== 'read');
         const title = name.replace(/([a-z])([A-Z])/g, '$1 $2');
         yield ctx.effect(() =>
           ctx.capabilities.register({
@@ -52,7 +56,7 @@ function operationPlugins<Name extends string>(
             cost: prefix === 'mapshaper' ? 'high' : 'low',
             crs: 'any',
             keywords: [name, prefix],
-            execute(input, call) {
+            async execute(input, call) {
               call.assertActive();
               const selected =
                 prefix === 'mapshaper'
@@ -61,8 +65,10 @@ function operationPlugins<Name extends string>(
               const args = schema.flatten
                 ? [input]
                 : schema.parameters.map((parameter) => input[parameter]);
-              const result = Reflect.apply(selected[name], selected, args);
-              return result instanceof Promise ? result.then(unwrap) : unwrap(result);
+              const result = await Reflect.apply(selected[name], selected, args);
+              const value = unwrap(result);
+              if (mutates) call.markCommitted();
+              return value;
             },
           }),
         );

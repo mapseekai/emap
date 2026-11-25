@@ -57,6 +57,8 @@ import {
 import { addRenderCounters, createRenderCounters } from './render-counters';
 
 export interface OpenGeoTIFFOptions extends GeoTIFFOpenOptions {
+  /** Validate the original file and any referenced overview before reading. */
+  readonly expected?: RasterReference;
   /** Tiled-reader routing. Cache-aware uses idle replicas and their bounded resident footprint.
    * Row-striped levels always stay on the primary. Default: spatial. */
   readonly workerScheduling?: 'spatial' | 'cache-aware';
@@ -755,6 +757,30 @@ export async function openGeoTIFF(
   options: OpenGeoTIFFOptions = {},
 ): Promise<RasterSource> {
   options.signal?.throwIfAborted();
+  const { expected, overviewFile } = options;
+  if (
+    expected &&
+    (file.name !== expected.filename ||
+      file.size !== expected.fileSize ||
+      file.lastModified !== expected.lastModified)
+  ) {
+    throw new RasterError(
+      'RASTER_FILE_CHANGED',
+      '原始栅格已变化；请重新关联文件并重新验证金字塔。',
+    );
+  }
+  if (
+    expected?.overviewFile &&
+    (!overviewFile ||
+      overviewFile.name !== expected.overviewFile.filename ||
+      overviewFile.size !== expected.overviewFile.fileSize ||
+      overviewFile.lastModified !== expected.overviewFile.lastModified)
+  ) {
+    throw new RasterError(
+      'OVERVIEW_FILE_CHANGED',
+      '外部金字塔已变化或未关联；请重新选择原始 .ovr 文件。',
+    );
+  }
   if (
     options.blockCacheBytes !== undefined &&
     (!Number.isSafeInteger(options.blockCacheBytes) ||
@@ -772,7 +798,7 @@ export async function openGeoTIFF(
     options.workerScheduling,
   );
   try {
-    await source.open(file, options);
+    await source.open(file, { ...options, crs: options.crs ?? expected?.crs });
     return source;
   } catch (error) {
     source.dispose();
@@ -784,33 +810,9 @@ export async function openGeoTIFF(
 /** Restore a host-owned external reference. Permission prompts remain a user-gesture concern. */
 export async function openGeoTIFFHandle(
   handle: FileSystemFileHandle,
-  options: OpenGeoTIFFOptions & { expected?: RasterReference } = {},
+  options: OpenGeoTIFFOptions = {},
 ): Promise<RasterSource> {
   options.signal?.throwIfAborted();
   const file = await handle.getFile();
-  const expected = options.expected;
-  if (
-    expected &&
-    (file.name !== expected.filename ||
-      file.size !== expected.fileSize ||
-      file.lastModified !== expected.lastModified)
-  ) {
-    throw new RasterError(
-      'RASTER_FILE_CHANGED',
-      '原始栅格已变化；请重新关联文件并重新验证金字塔。',
-    );
-  }
-  if (
-    expected?.overviewFile &&
-    (!options.overviewFile ||
-      options.overviewFile.name !== expected.overviewFile.filename ||
-      options.overviewFile.size !== expected.overviewFile.fileSize ||
-      options.overviewFile.lastModified !== expected.overviewFile.lastModified)
-  ) {
-    throw new RasterError(
-      'OVERVIEW_FILE_CHANGED',
-      '外部金字塔已变化或未关联；请重新选择原始 .ovr 文件。',
-    );
-  }
-  return openGeoTIFF(file, { ...options, crs: options.crs ?? expected?.crs });
+  return openGeoTIFF(file, options);
 }

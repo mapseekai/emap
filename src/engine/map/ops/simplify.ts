@@ -5,7 +5,7 @@
 // replaces the previous one — the original vertex data is preserved on
 // the arc collection.
 
-import { Err } from '../op-result';
+import { Err } from '../../../shared/op-result';
 import type { SimplifyOptions } from '../types';
 import { defineLayerOp } from './_define';
 

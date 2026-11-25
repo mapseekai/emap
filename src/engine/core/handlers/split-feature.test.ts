@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SplitFeatureHandler } from './split-feature';
 import type { NormalizedPointerEvent } from '../handler';
 import type { EditHandlerHost } from './edit-handler-host';
-import { OK, Err, type OpResult } from '../../map/op-result';
+import { OK, Err, type OpResult } from '../../../shared/op-result';
 import { EventDispatcher } from '../events';
 
 const selected = { source: 'source', layer: 'lines', id: 0 };

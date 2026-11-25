@@ -38,7 +38,7 @@ import {
   type PreparedMapLibreOverlayStyle,
 } from './maplibre-overlay-style';
 
-/** @internal */
+/** Map services required by a standalone MapLibre manager. */
 export interface MapLibreServiceHost {
   getCanvasContainer(): HTMLElement;
   getCRS(): string;
@@ -49,7 +49,7 @@ export interface MapLibreServiceHost {
   off(type: 'move' | 'resize' | 'crschange', listener: () => void): unknown;
 }
 
-/** @internal */
+/** Loads the MapLibre GL module used to create the underlying map. */
 export type MapLibreModuleLoader = () => Promise<typeof import('maplibre-gl')>;
 
 interface StylePreparation {
@@ -140,11 +140,17 @@ function cloneState(state: MapLibreServiceState): MapLibreServiceState {
 }
 
 function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value));
+  return value instanceof Error || value instanceof DOMException ? value : new Error(String(value));
+}
+
+class MapLibreRequestAbort extends DOMException {
+  constructor(message: string) {
+    super(message, 'AbortError');
+  }
 }
 
 function abortError(message: string): DOMException {
-  return new DOMException(message, 'AbortError');
+  return new MapLibreRequestAbort(message);
 }
 
 function isAbortError(value: unknown): boolean {
@@ -521,6 +527,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       resolvePromise = resolve;
       rejectPromise = reject;
     });
+    // Style failure handlers publish state and events even for requests with no awaiting caller.
     void promise.catch(() => undefined);
     return {
       resourceOwners: createStyleRequestResourceOwners(),
@@ -713,7 +720,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           this._startDesiredStyleIfIdle();
         } catch (value) {
           const error = toError(value);
-          if (this._desiredRequest !== request || isAbortError(error)) return;
+          if (this._desiredRequest !== request || request.settled) return;
           this._handleDesiredSetupFailure(request, error);
         }
       })();
@@ -726,13 +733,16 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         if (typeof request.style === 'string') {
           const controller = new AbortController();
           request.styleController = controller;
-          request.style = await loadMapLibreStyle(request.style, {
-            signal: controller.signal,
-            transformRequest: this._options.mapOptions?.transformRequest ?? undefined,
-            fetch: this._fetchStyle,
-            timeoutMs: 30_000,
-          });
-          if (request.styleController === controller) request.styleController = undefined;
+          try {
+            request.style = await loadMapLibreStyle(request.style, {
+              signal: controller.signal,
+              transformRequest: this._options.mapOptions?.transformRequest ?? undefined,
+              fetch: this._fetchStyle,
+              timeoutMs: 30_000,
+            });
+          } finally {
+            if (request.styleController === controller) request.styleController = undefined;
+          }
         }
         if (request.requiresProjection) await this._ensureWebMercator();
         if (this._desiredRequest !== request) return;
@@ -758,7 +768,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       } catch (value) {
         const error = toError(value);
         if (hasActiveStyleOverlay) this._errorPhases.set(error, 'style');
-        if (this._desiredRequest !== request || isAbortError(error)) return;
+        if (this._desiredRequest !== request || request.settled) return;
         this._handleDesiredSetupFailure(request, error);
       }
     })();
@@ -876,35 +886,18 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       }
     } catch (value) {
       const error = toError(value);
-      let failure = error;
+      if (error instanceof MapLibreRequestAbort) throw error;
       for (const [record, operationRevision] of initialRecords) {
-        if (
-          !this._isCurrentOperation(record, operationRevision) ||
-          record.definition.role !== 'overlay' ||
-          !record.state.active
-        ) {
-          continue;
-        }
-        try {
-          this._publishTransitionFailure(record, operationRevision, error);
-        } catch (publishValue) {
-          const publishError = toError(publishValue);
-          if (
-            publishError.name === 'AbortError' &&
-            !this._isCurrentOperation(record, operationRevision)
-          ) {
-            continue;
-          }
-          failure = publishError;
-          break;
-        }
+        if (record.state.active) this._publishTransitionFailure(record, operationRevision, error);
       }
       if (this._errorPhases.get(error) === 'style' && !this._map) {
         try {
           this._resetRuntime();
-        } catch {}
+        } catch {
+          // Report the original setup failure after the remaining runtime state is cleared.
+        }
       }
-      throw failure;
+      throw error;
     }
     const generation = this._readyStyle?.generation;
     if (generation === undefined) throw new Error('MapLibre style readiness is unavailable');
@@ -1075,7 +1068,12 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       } else if (pendingInitialization) {
         try {
           await pendingInitialization;
-        } catch {}
+        } catch (value) {
+          // A ready style remains usable if another overlay failed during initialization.
+          const styleReady =
+            this._readyStyle && this._readyStyle.requestRevision === this._desiredRequest?.revision;
+          if (!styleReady && !(value instanceof MapLibreRequestAbort)) throw value;
+        }
         this._assertCurrentOperation(record, operationRevision);
       }
       if (!this._map && !this._mapPromise) {
@@ -1092,7 +1090,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     } catch (error) {
       const originalError = toError(error);
       if (
-        originalError.name !== 'AbortError' &&
+        !(originalError instanceof MapLibreRequestAbort) &&
         this._isCurrentOperation(record, operationRevision)
       ) {
         this._emitFatalError(record.definition.id, originalError);
@@ -1161,27 +1159,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         this._assertCurrentOperation(record, operationRevision);
       } catch (value) {
         const error = toError(value);
-        if (
-          error.name === 'AbortError' &&
-          (!this._isCurrentOperation(record, operationRevision) || !record.state.active)
-        ) {
-          continue;
-        }
-        try {
-          this._handleTransitionFailure(record, operationRevision, error);
-        } catch (failureValue) {
-          const failure = toError(failureValue);
-          if (
-            failure.name === 'AbortError' &&
-            (!this._isCurrentOperation(record, operationRevision) || !record.state.active)
-          ) {
-            continue;
-          }
-          firstError ??= failure;
-        }
+        if (error instanceof MapLibreRequestAbort || !record.state.active) continue;
+        if (this._publishTransitionFailure(record, operationRevision, error)) firstError ??= error;
       }
     }
-    if (firstError) throw firstError;
+    if (publishStatus && firstError) throw firstError;
   }
 
   private async _reconcileOverlayForGeneration(
@@ -1605,7 +1587,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
 
     const generation = this._readyStyle?.generation;
     if (generation !== undefined) {
-      void this._reconcileVisibleOverlays(generation).catch(() => undefined);
+      void this._reconcileVisibleOverlays(generation);
     }
     this._syncVisibility();
   }
@@ -1627,8 +1609,8 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       } catch (value) {
         const error = toError(value);
         this._parsedRequest = null;
-        this._publishTransitionFailure(record, operationRevision, error);
         this._rejectStyleRequest(request, error);
+        this._publishTransitionFailure(record, operationRevision, error);
         return;
       }
     }
@@ -1700,8 +1682,8 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           request.preparedOverlays.some(({ record: candidate }) => candidate === record)
         ) {
           this._parsedRequest = null;
-          this._publishTransitionFailure(record, operationRevision, error);
           this._rejectStyleRequest(request, error);
+          this._publishTransitionFailure(record, operationRevision, error);
           return;
         }
         if (record.coordinatorLoadingRevision === operationRevision) {
@@ -1709,9 +1691,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         }
         this._reconciliationFailures.set(record, { generation, error });
         if (record.state.status !== 'idle' && !this._reconciliationJobs.has(record)) {
-          try {
-            this._publishTransitionFailure(record, operationRevision, error);
-          } catch {}
+          this._publishTransitionFailure(record, operationRevision, error);
         }
       }
     }
@@ -1828,7 +1808,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
             : record;
         this._emitFatalError(errorOwner.definition.id, error);
         this._emitChange(record.definition, 'update', record.state);
-        void this._requestCompositeStyle(record).catch(() => undefined);
+        void this._requestCompositeStyle(record);
         return;
       }
       if (trigger?.definition.role === 'overlay' && isStyleOverlayService(trigger.definition)) {
@@ -1859,6 +1839,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
     if (request.phase === 'initial' && request.basemapId === null) {
       for (const record of this._registry.values()) {
+        if (this._desiredRequest !== request) return;
         if (
           record.definition.role !== 'overlay' ||
           !record.state.active ||
@@ -1866,13 +1847,14 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         ) {
           continue;
         }
-        try {
-          this._publishTransitionFailure(record, record.operationRevision, error);
-        } catch {}
+        this._publishTransitionFailure(record, record.operationRevision, error);
       }
+      if (this._desiredRequest !== request) return;
       try {
         this._resetRuntime();
-      } catch {}
+      } catch {
+        // The request has already rejected and reset cleared the remaining runtime state.
+      }
       return;
     }
     if (request.basemapId !== null) {
@@ -2059,9 +2041,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
     if (sourceId && owner) {
       this._errorPhases.set(error, 'source');
-      try {
-        this._publishTransitionFailure(owner, owner.operationRevision, error);
-      } catch {}
+      this._publishTransitionFailure(owner, owner.operationRevision, error);
       return;
     }
     if (request && (this._appliedRequest === request || owner)) {
@@ -2189,7 +2169,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         ? error
         : abortError(`MapLibre service "${record.definition.id}" request was superseded`);
     }
-    this._publishTransitionFailure(record, operationRevision, error);
+    if (!this._publishTransitionFailure(record, operationRevision, error)) {
+      this._assertCurrentOperation(record, operationRevision);
+    }
     throw error;
   }
 
@@ -2197,9 +2179,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     record: ServiceRecord,
     operationRevision: number,
     error: Error,
-  ): void {
-    this._assertCurrentOperation(record, operationRevision);
-    if (record.state.status === 'error' && record.state.error === error) return;
+  ): boolean {
+    if (!this._isCurrentOperation(record, operationRevision)) return false;
+    if (record.state.status === 'error' && record.state.error === error) return true;
     record.state = {
       id: record.definition.id,
       active: record.state.active,
@@ -2207,8 +2189,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       error,
     };
     this._emitChange(record.definition, 'status', record.state);
-    this._assertCurrentOperation(record, operationRevision);
+    if (!this._isCurrentOperation(record, operationRevision)) return false;
     this._emitFatalError(record.definition.id, error);
+    return true;
   }
 
   private _emitFatalError(serviceId: string, error: Error): void {
@@ -2235,12 +2218,18 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
   }
 }
 
-/** @internal */
+/** MapLibre manager whose runtime lifecycle is owned by its caller. */
+export interface StandaloneMapLibreServiceManager extends MapLibreServiceManager {
+  initialize(): Promise<void>;
+  destroy(): void;
+}
+
+/** Creates a MapLibre service manager with a lifecycle owned by its caller. */
 export function createMapLibreServiceManager(
   host: MapLibreServiceHost,
   options: MapLibreIntegrationOptions = {},
   loadMapLibre: MapLibreModuleLoader = () => import('maplibre-gl'),
   fetchStyle: MapLibreStyleFetch = globalThis.fetch.bind(globalThis),
-): MapLibreServiceManagerImpl {
+): StandaloneMapLibreServiceManager {
   return new MapLibreServiceManagerImpl(host, options, loadMapLibre, fetchStyle);
 }

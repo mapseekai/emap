@@ -1,9 +1,5 @@
 import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import type {
-  MapshaperDataset,
-  MapshaperLayer,
-  PathShape,
-} from '../../../shared/types/mapshaper-types';
+import type { MapshaperDataset, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
 import type { SplitCutter } from '../types';
 import {
   arcEndpoints,
@@ -29,7 +25,13 @@ function properCrossings(
   const lengths = cutter
     .slice(1)
     .map((point, index) => Math.hypot(point[0] - cutter[index]![0], point[1] - cutter[index]![1]));
-  const offsets = lengths.reduce<number[]>((all, length) => [...all, all.at(-1)! + length], [0]);
+  const offsets = [0];
+  for (const [index, length] of lengths.entries()) {
+    const distance = offsets[index] + length;
+    if (!Number.isFinite(distance))
+      throw new SplitGeometryValidationError('cutter', 'line cutter length must be finite');
+    offsets.push(distance);
+  }
   const events: Array<{ point: Coordinate; distance: number }> = [];
   for (let index = 1; index < cutter.length; index++) {
     const start = cutter[index - 1]!,
@@ -54,49 +56,59 @@ function properCrossings(
     if (group?.distance === event.distance) group.events.push(event);
     else groups.push({ distance: event.distance, events: [event] });
   }
-  const totalLength = offsets.at(-1)!;
+  const totalLength = offsets[offsets.length - 1];
+  const firstPoint = cutter[0];
+  const lastPoint = cutter[cutter.length - 1];
   const pointAt = (distance: number): Coordinate => {
-    const clamped = Math.max(0, Math.min(totalLength, distance));
-    const segment = offsets.findIndex(
-      (_offset, index) => index + 1 < offsets.length && clamped <= offsets[index + 1]!,
-    );
-    const start = cutter[segment]!,
-      end = cutter[segment + 1]!,
-      length = lengths[segment]!;
-    const t = length === 0 ? 0 : (clamped - offsets[segment]!) / length;
-    return [start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1])];
+    for (let index = 0; index < lengths.length; index += 1) {
+      if (distance > offsets[index + 1]) continue;
+      const start = cutter[index];
+      const end = cutter[index + 1];
+      const length = lengths[index];
+      const fraction = length === 0 ? 0 : (distance - offsets[index]) / length;
+      return [start[0] + fraction * (end[0] - start[0]), start[1] + fraction * (end[1] - start[1])];
+    }
+    return lastPoint;
   };
-  const closed = cutter[0]![0] === cutter.at(-1)![0] && cutter[0]![1] === cutter.at(-1)![1];
+  const midpoint = (from: number, to: number, wraps: boolean): number => {
+    if (!wraps) return from + (to - from) / 2;
+    const toSeam = totalLength - from;
+    const half = toSeam / 2 + to / 2;
+    return half <= toSeam ? from + half : half - toSeam;
+  };
+
+  const closed = firstPoint[0] === lastPoint[0] && firstPoint[1] === lastPoint[1];
   const distanceError = EPSILON * Math.max(totalLength, 1);
-  const seamPoint = cutter[0]!;
-  const seam =
+  const firstGroup = groups[0];
+  const lastGroup = groups.at(-1);
+  if (
     closed &&
-    groups.length > 1 &&
-    Math.abs(groups[0]!.distance) <= distanceError &&
-    Math.abs(groups.at(-1)!.distance - totalLength) <= distanceError &&
-    groups[0]!.events.some(
-      (event) => event.point[0] === seamPoint[0] && event.point[1] === seamPoint[1],
+    firstGroup &&
+    lastGroup &&
+    firstGroup !== lastGroup &&
+    Math.abs(firstGroup.distance) <= distanceError &&
+    Math.abs(lastGroup.distance - totalLength) <= distanceError &&
+    firstGroup.events.some(
+      (event) => event.point[0] === firstPoint[0] && event.point[1] === firstPoint[1],
     ) &&
-    groups
-      .at(-1)!
-      .events.some((event) => event.point[0] === seamPoint[0] && event.point[1] === seamPoint[1]);
+    lastGroup.events.some(
+      (event) => event.point[0] === lastPoint[0] && event.point[1] === lastPoint[1],
+    )
+  ) {
+    for (const event of lastGroup.events) firstGroup.events.push(event);
+    groups.pop();
+  }
+
   const crossings = new Set<string>();
-  for (let index = 0; index < groups.length; index++) {
-    if (seam && index === groups.length - 1) continue;
-    const group = groups[index]!;
-    const previous =
-      index === 0 ? (closed ? groups.at(seam ? -2 : -1) : undefined) : groups[index - 1];
-    const next = index + 1 < groups.length ? groups[index + 1] : closed ? groups[0] : undefined;
-    const previousDistance = previous?.distance ?? 0;
-    const nextDistance = next?.distance ?? totalLength;
-    if (!closed && (group.distance === previousDistance || group.distance === nextDistance))
-      continue;
-    const beforeEnd = seam && index === 0 ? totalLength : group.distance;
-    const afterStart = seam && index === 0 ? 0 : group.distance;
-    const before = pointAt((previousDistance + beforeEnd) / 2);
-    const afterEnd =
-      next === groups[0] ? (seam ? totalLength : totalLength + nextDistance) : nextDistance;
-    const after = pointAt((afterStart + afterEnd) / 2);
+  if (groups.length < 2) return crossings;
+  for (const [index, group] of groups.entries()) {
+    if (!closed && (group.distance === 0 || group.distance === totalLength)) continue;
+    const wrapsBefore = closed && index === 0;
+    const wrapsAfter = closed && index === groups.length - 1;
+    const previous = wrapsBefore ? groups[groups.length - 1] : groups[index - 1];
+    const next = wrapsAfter ? groups[0] : groups[index + 1];
+    const before = pointAt(midpoint(previous?.distance ?? 0, group.distance, wrapsBefore));
+    const after = pointAt(midpoint(group.distance, next?.distance ?? totalLength, wrapsAfter));
     if (
       adapter.testPointInPolygon(before[0], before[1], shape, arcs) !==
       adapter.testPointInPolygon(after[0], after[1], shape, arcs)
@@ -147,11 +159,16 @@ export function splitSelectedPolygons(
   const cutterArcId = arcs.size();
   adapter.appendEmptyArc(arcs);
   for (const point of cutterCoordinates) adapter.appendVertex(arcs, [point[0], point[1]]);
-  const cutterLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[cutterArcId]]] };
+  const cutterLayer: PathLayer = { geometry_type: 'polyline', shapes: [[[cutterArcId]]] };
   dataset.layers.push(cutterLayer);
   adapter.addIntersectionCuts(dataset, { no_snap: true, rebuild_topology: true });
 
-  const cutterShape = cutterLayer.shapes![0] as PathShape;
+  const cutterShape = cutterLayer.shapes?.[0];
+  if (!cutterShape?.length)
+    throw new SplitGeometryValidationError(
+      'cutter',
+      'line cutter has no geometry after intersection cuts',
+    );
   const cutterIds = new Set(cutterShape.flat().map(unsignedArcId));
   const cutterNodes = endpointKeys(cutterShape, arcs);
   const results: SplitPieces[] = [];

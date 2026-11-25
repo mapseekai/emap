@@ -1,4 +1,4 @@
-import { Err, okValue, type OpResult } from '../op-result';
+import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { CheckGeometryOptions, GeometryCheckReport } from '../types';
 import type { OpContext } from './_context';

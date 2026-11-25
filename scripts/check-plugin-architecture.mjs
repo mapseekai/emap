@@ -29,14 +29,6 @@ const bridges = [
   ], ['src/integrations/mapshaper/adapter.ts']],
   [['src/domain/edit/commands/split-shared-arcs.ts'], ['src/integrations/mapshaper/adapter.ts'], 'type'],
   [['src/domain/source/display-arcs.ts'], ['src/integrations/mapshaper/display-lod.ts']],
-  // Edit commands share selection types. The workspace transaction also uses the engine host.
-  [['src/domain/edit/commands/'], ['src/engine/map/selection.ts', 'src/engine/map/types.ts'], 'type'],
-  [
-    ['src/domain/edit/transaction.ts'],
-    ['src/engine/map/emap-host.ts', 'src/engine/map/selection.ts'],
-    'type',
-  ],
-  [['src/domain/edit/transaction.ts'], ['src/engine/map/op-result.ts']],
   [
     ['src/engine/'],
     [
@@ -70,7 +62,6 @@ const bridges = [
     ['src/integrations/arrow/', 'src/integrations/duckdb/'],
     ['src/engine/map/layer-registry.ts'],
   ],
-  [['src/integrations/duckdb/'], ['src/engine/map/op-result.ts']],
   [
     ['src/integrations/mapshaper/plugin.ts'],
     ['src/engine/map/mapshaper-ops.ts', 'src/engine/map/operation-scope.ts'],

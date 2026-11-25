@@ -327,6 +327,29 @@ describe('BasemapControl legacy registration', () => {
       manager.setBasemap.mock.invocationCallOrder[0],
     );
   });
+  it('keeps a pending default selection from targeting a different manager after remount', async () => {
+    const previous = new FakeManager();
+    const current = new FakeManager();
+    const pending = Promise.withResolvers<void>();
+    const addService = previous.addService.getMockImplementation();
+    previous.addService.mockImplementationOnce(async (service) => {
+      await addService?.(service);
+      await pending.promise;
+    });
+    const { control } = mount(previous, { defaultStyle: 'OSM' });
+    control.onRemove();
+    const root = control.onAdd({ mapLibreServices: current } as unknown as Emap);
+    document.body.append(root);
+    await settlePromises();
+    expect(current.setBasemap).toHaveBeenCalledTimes(1);
+
+    pending.resolve();
+    await settlePromises();
+    await settlePromises();
+    expect(current.setBasemap).toHaveBeenCalledTimes(1);
+    expect(previous.setBasemap).not.toHaveBeenCalled();
+    control.onRemove();
+  });
   it('uses built-in styles for defaultStyle alone and rejects explicit legacy/map registry conflicts', async () => {
     const emptyManager = new FakeManager();
     mount(emptyManager, { defaultStyle: 'CartoDB Dark' });

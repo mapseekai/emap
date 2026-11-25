@@ -80,7 +80,8 @@ export interface TopologySource<Row extends DataTableRow = Record<string, unknow
   /**
    * Serialize the current in-memory dataset to a browser `Blob`.
    *
-   * Captures full-detail geometry when export starts and preserves the live render interval.
+   * Captures full-detail committed geometry when export starts and preserves the
+   * live render interval. An active vertex or feature transform preview is cancelled.
    * Data attributes must be snapshot-compatible. Opaque application handles and callbacks
    * cause export to reject before a formatter receives the dataset.
    *
@@ -162,17 +163,25 @@ export interface MutableTopologySource extends ReplaceableTopologySource {
 }
 
 export function isMutableTopologySource(source: TopologySource): source is MutableTopologySource {
-  const candidate = source as unknown as Partial<MutableTopologySource>;
   return (
-    typeof candidate.getDisplayArcs === 'function' &&
-    typeof candidate.refreshDisplayArcs === 'function' &&
-    typeof candidate.setDataset === 'function' &&
-    typeof candidate.replaceDataset === 'function' &&
-    typeof candidate.setDatasetNormalizer === 'function' &&
-    typeof candidate.getSimplifyFloor === 'function' &&
-    typeof candidate.prepareReproject === 'function' &&
-    typeof candidate.prepareReprojectDataset === 'function' &&
-    typeof candidate.setManagedCRS === 'function'
+    'getDisplayArcs' in source &&
+    typeof source.getDisplayArcs === 'function' &&
+    'refreshDisplayArcs' in source &&
+    typeof source.refreshDisplayArcs === 'function' &&
+    'setDataset' in source &&
+    typeof source.setDataset === 'function' &&
+    'replaceDataset' in source &&
+    typeof source.replaceDataset === 'function' &&
+    'setDatasetNormalizer' in source &&
+    typeof source.setDatasetNormalizer === 'function' &&
+    'getSimplifyFloor' in source &&
+    typeof source.getSimplifyFloor === 'function' &&
+    'prepareReproject' in source &&
+    typeof source.prepareReproject === 'function' &&
+    'prepareReprojectDataset' in source &&
+    typeof source.prepareReprojectDataset === 'function' &&
+    'setManagedCRS' in source &&
+    typeof source.setManagedCRS === 'function'
   );
 }
 

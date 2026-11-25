@@ -5,7 +5,7 @@ import { decodeFont } from './woff';
 import { MsdfGenerator } from './generator';
 import { fetchBytes } from './resource';
 import type {
-  FontManifest,
+  FontAsset,
   FontSelection,
   ShapeRequest,
   ShapedText,
@@ -15,6 +15,93 @@ import type {
 } from './protocol';
 
 type HB = ReturnType<typeof bindHarfBuzz>;
+
+type FallbackWeight = 400 | 700;
+
+interface FontManifest {
+  groups: ReadonlyMap<string, readonly FontAsset[]>;
+  fallback: Record<FallbackWeight, FontAsset>;
+}
+
+function isManifestRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isUnicodeRange(value: unknown): value is [number, number] {
+  if (!Array.isArray(value) || value.length !== 2) return false;
+  const range: unknown[] = value;
+  const [first, last] = range;
+  return (
+    typeof first === 'number' &&
+    typeof last === 'number' &&
+    Number.isInteger(first) &&
+    Number.isInteger(last) &&
+    first >= 0 &&
+    last <= 0x10ffff &&
+    first <= last
+  );
+}
+
+async function loadFontManifest(url: URL, readBytes: typeof fetchBytes): Promise<FontManifest> {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await readBytes(url.href);
+  } catch (cause: unknown) {
+    throw new Error(`Unable to load MSDF font manifest ${url.href}`, { cause });
+  }
+
+  const invalid = (detail: string, cause?: unknown) =>
+    new Error(`Invalid MSDF font manifest ${url.href}. ${detail}`, { cause });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch (cause: unknown) {
+    throw invalid('Expected UTF-8 JSON.', cause);
+  }
+
+  if (!isManifestRecord(raw)) throw invalid('Expected a map of font groups.');
+  const groups = new Map<string, FontAsset[]>();
+  for (const [group, entries] of Object.entries(raw)) {
+    if (!Array.isArray(entries)) throw invalid(`Expected a list of assets for ${group}.`);
+    const assets: FontAsset[] = [];
+    const rawAssets: unknown[] = entries;
+    for (const entry of rawAssets) {
+      if (!isManifestRecord(entry) || typeof entry.url !== 'string' || !entry.url.trim()) {
+        throw invalid(`Expected a font URL for ${group}.`);
+      }
+
+      let fontUrl: URL;
+      try {
+        fontUrl = new URL(entry.url, url);
+      } catch (cause: unknown) {
+        throw invalid(`Invalid font URL for ${group}.`, cause);
+      }
+      if (
+        fontUrl.protocol !== url.protocol &&
+        fontUrl.protocol !== 'http:' &&
+        fontUrl.protocol !== 'https:'
+      ) {
+        throw invalid(`Unsupported font URL protocol for ${group}.`);
+      }
+
+      const { ranges } = entry;
+      if (!Array.isArray(ranges) || ranges.length === 0 || !ranges.every(isUnicodeRange)) {
+        throw invalid(`Invalid Unicode ranges for ${group}.`);
+      }
+      assets.push({ url: fontUrl.href, ranges });
+    }
+    groups.set(group, assets);
+  }
+  const fallbackFor = (weight: FallbackWeight) => {
+    const asset = groups
+      .get(`sans-serif:${weight}`)
+      ?.find(({ ranges }) => ranges.some(([first, last]) => first <= 65 && last >= 65));
+    if (!asset) throw invalid(`Expected a Latin fallback for sans-serif:${weight}.`);
+    return asset;
+  };
+  return { groups, fallback: { 400: fallbackFor(400), 700: fallbackFor(700) } };
+}
+
 interface LoadedFont {
   url: string;
   bytes: Uint8Array;
@@ -55,17 +142,12 @@ export class MsdfFontEngine {
     private readBytes: typeof fetchBytes,
   ) {}
   static async create(base: string, readBytes = fetchBytes): Promise<MsdfFontEngine> {
-    const [hbBytes, manifestBytes] = await Promise.all(
-      ['hb.wasm', 'fonts.json'].map((p) => readBytes(new URL(p, base).href)),
-    );
+    const [hbBytes, manifest] = await Promise.all([
+      readBytes(new URL('hb.wasm', base).href),
+      loadFontManifest(new URL('fonts.json', base), readBytes),
+    ]);
     const module = await createHarfBuzz({ wasmBinary: hbBytes });
-    return new MsdfFontEngine(
-      bindHarfBuzz(module),
-      module,
-      JSON.parse(new TextDecoder().decode(manifestBytes)) as FontManifest,
-      base,
-      readBytes,
-    );
+    return new MsdfFontEngine(bindHarfBuzz(module), module, manifest, base, readBytes);
   }
   get stats(): WorkerStats {
     return {
@@ -147,17 +229,13 @@ export class MsdfFontEngine {
     if (previous?.url.includes(familyFile) && previous.unicodes.has(cp)) return previous;
     const weight = selection.weight >= 600 ? 700 : 400;
     for (const name of group === 'sans-serif' ? [group] : [group, 'sans-serif']) {
-      for (const asset of this.manifest[`${name}:${weight}`] ?? []) {
+      for (const asset of this.manifest.groups.get(`${name}:${weight}`) ?? []) {
         if (!asset.ranges.some(([a, b]) => cp >= a && cp <= b)) continue;
-        const font = await this.load(new URL(asset.url, this.base).href, signal);
+        const font = await this.load(asset.url, signal);
         if (font.unicodes.has(cp)) return font;
       }
     }
-    const fallback = this.manifest[`sans-serif:${weight}`].find((a) =>
-      a.ranges.some(([l, h]) => 65 >= l && 65 <= h),
-    );
-    if (!fallback) throw new Error('MSDF default font is missing.');
-    return this.load(new URL(fallback.url, this.base).href, signal);
+    return this.load(this.manifest.fallback[weight].url, signal);
   }
   async shape(request: ShapeRequest, signal: AbortSignal): Promise<ShapedText> {
     try {

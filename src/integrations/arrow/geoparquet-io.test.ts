@@ -5,9 +5,11 @@ import { setParquetWasm } from './parquet-wasm-loader';
 import { datasetFromGeoJSON, injectParquetWasmForTests } from '../../../test/utils/arrow';
 import {
   tableFromIPC,
+  tableToIPC,
   Field,
   FixedSizeList,
   Float64,
+  Int64,
   Struct,
   Table,
   Schema,
@@ -357,7 +359,10 @@ describe('GeoParquet round trip', () => {
   });
 
   it('writes unknown CRS metadata when the source has no explicit CRS', async () => {
-    const dataset = await datasetFromGeoJSON(FC);
+    const dataset = await datasetFromGeoJSON({
+      type: 'Point',
+      coordinates: [500000, 4500000],
+    });
     delete dataset.info?.crs_string;
     delete dataset.info?.prj;
     delete dataset.info?.wkt1;
@@ -367,7 +372,12 @@ describe('GeoParquet round trip', () => {
     const column = parseGeoMetadata(table.schema.metadata)?.columns.geometry;
 
     expect(column?.crs).toBeNull();
-    expect((await importGeoParquet(bytes)).info?.crs_string).toBe('EPSG:4326');
+    const back = await importGeoParquet(bytes);
+    expect(back.info?.crs_string).toBeUndefined();
+    expect(back.info?.crs_unknown).toBe(true);
+    expect(back.layers[0].shapes).toEqual([[[500000, 4500000]]]);
+    const reexported = tableFromIPC(wasm.readParquet(await exportGeoParquet(back)).intoIPCStream());
+    expect(parseGeoMetadata(reexported.schema.metadata)?.columns.geometry.crs).toBeNull();
   });
 
   it('supports compression options', async () => {
@@ -380,6 +390,28 @@ describe('GeoParquet round trip', () => {
     await expect(exportGeoParquet(dataset, { compression: 'bogus' as never })).rejects.toThrow(
       /compression/i,
     );
+  });
+
+  it('imports large integer IDs from Parquet and re-exports their exact values', async () => {
+    const ids = [8n, 9007199254740992n, 9007199254740993n, -9007199254740993n, null];
+    const points = await datasetFromGeoJSON({
+      type: 'FeatureCollection',
+      features: ids.map((_, index) => ({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates: [index, index] },
+      })),
+    });
+    const input = toArrowTable(points, { encoding: 'wkb' }).assign(
+      new Table({ id: vectorFromArray(ids, new Int64()) }),
+    );
+    const bytes = wasm.writeParquet(wasm.Table.fromIPCStream(tableToIPC(input, 'stream')));
+
+    const imported = await importGeoParquet(bytes);
+    const values = ['8', '9007199254740992', '9007199254740993', '-9007199254740993', null];
+    expect(imported.layers[0].data?.getRecords?.().map((record) => record.id)).toEqual(values);
+    const back = tableFromIPC(wasm.readParquet(await exportGeoParquet(imported)).intoIPCStream());
+    expect([...back.getChild('id')!]).toEqual(values);
   });
 
   it('reads duckdb-style tables: plain Binary geometry column, BigInt ids', async () => {

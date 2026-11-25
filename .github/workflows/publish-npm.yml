@@ -35,11 +35,12 @@ jobs:
             TAG="$INPUT_TAG"
           fi
           test -n "$TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          git check-ref-format "refs/tags/$TAG"
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v6
         with:
-          ref: ${{ steps.release-tag.outputs.tag }}
+          ref: refs/tags/${{ steps.release-tag.outputs.tag }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -51,15 +52,13 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
 
-      - name: Use npm trusted publishing
-        run: npm install --global npm@^11.15.0
-
       - name: Verify release tag
         env:
           RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
-        run: |
-          VERSION="$(node -p "require('./package.json').version")"
-          test "$RELEASE_TAG" = "v$VERSION"
+        run: node scripts/check-release-tag.mjs "$RELEASE_TAG"
+
+      - name: Use npm trusted publishing
+        run: npm install --global npm@^11.15.0
 
       - run: pnpm install --frozen-lockfile
       - name: Verify this release checkout and its publishable artifacts

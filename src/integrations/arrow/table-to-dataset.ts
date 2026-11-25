@@ -1,5 +1,6 @@
 import { DataType, DateUnit, Precision, type Table, type Vector } from 'apache-arrow';
 import { getDefaultMapshaperAdapter, type PathImporterHandle } from '../mapshaper/adapter';
+import { setDatasetCrsMetadata } from '../../domain/geo/crs-resolver';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { decodeWkbForImport } from './wkb';
 import { seedArrowTable } from './table-cache';
@@ -23,33 +24,15 @@ export interface RecordsFromArrowTableOptions {
   skipColumns?: readonly string[];
 }
 
-let warnedBigInt = false;
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 export function recordsFromArrowTable(
   table: Table,
   opts: RecordsFromArrowTableOptions = {},
 ): Array<Record<string, unknown>> {
-  const fields = table.schema.fields;
   const skipColumns = new Set(opts.skipColumns ?? []);
-  const records: Array<Record<string, unknown>> = new Array<Record<string, unknown>>(table.numRows);
-
-  for (let row = 0; row < table.numRows; row++) {
-    const record: Record<string, unknown> = {};
-    for (const [col, field] of fields.entries()) {
-      if (skipColumns.has(field.name)) continue;
-      const vector = table.getChildAt(col);
-      const wrapDate = DataType.isTimestamp(field.type) || DataType.isDate(field.type);
-      Object.defineProperty(record, field.name, {
-        configurable: true,
-        enumerable: true,
-        value: toRecordValue(vector?.get(row), wrapDate),
-        writable: true,
-      });
-    }
-    records[row] = record;
-  }
-
-  return records;
+  return buildRecords(table, (_index, name) => skipColumns.has(name));
 }
 
 /**
@@ -61,6 +44,8 @@ export function recordsFromArrowTable(
  *
  * This is also the duckdb-wasm bridge: a query result with an
  * `ST_AsWKB(geometry)` Binary column converts through the same path.
+ * Int64 and Uint64 columns containing unsafe integers use decimal strings
+ * for every non-null value. Columns within the safe range use numbers.
  */
 export function fromArrowTable(table: Table, opts: FromArrowTableOptions = {}): MapshaperDataset {
   const adapter = getDefaultMapshaperAdapter();
@@ -73,7 +58,10 @@ export function fromArrowTable(table: Table, opts: FromArrowTableOptions = {}): 
   }
 
   const coveringFields = getCoveringFieldIndexes(table, geom?.name);
-  const records = buildRecords(table, geom?.fieldIndex ?? -1, coveringFields);
+  const records = buildRecords(
+    table,
+    (index) => index === geom?.fieldIndex || coveringFields.has(index),
+  );
   const importer = adapter.createPathImporter({});
   const geomVector = geom ? table.getChildAt(geom.fieldIndex) : null;
   const state = {
@@ -112,11 +100,9 @@ export function fromArrowTable(table: Table, opts: FromArrowTableOptions = {}): 
   for (const lyr of dataset.layers) {
     if (!lyr.name) lyr.name = opts.layerName || 'layer';
   }
-  dataset.info = dataset.info || {};
-  (dataset.info as Record<string, unknown>).input_formats = ['geoarrow'];
-  if (geom?.crsString) {
-    dataset.info.crs_string = geom.crsString;
-  }
+  dataset.info ??= {};
+  dataset.info.input_formats = ['geoarrow'];
+  if (geom?.crsString || geom?.crsUnknown) setDatasetCrsMetadata(dataset, geom.crsString);
   if (
     state.lossless &&
     dataset.layers.length === 1 &&
@@ -285,24 +271,25 @@ function readCoordList(list: Vector, state: { lossless: boolean }): Array<[numbe
 
 function buildRecords(
   table: Table,
-  geometryIndex: number,
-  skipIndexes = new Set<number>(),
+  skipColumn: (index: number, name: string) => boolean,
 ): Array<Record<string, unknown>> {
   const fields = table.schema.fields;
   const records: Array<Record<string, unknown>> = new Array<Record<string, unknown>>(table.numRows);
   for (let i = 0; i < table.numRows; i++) records[i] = {};
 
-  for (let col = 0; col < fields.length; col++) {
-    if (col === geometryIndex || skipIndexes.has(col)) continue;
-    const field = fields[col];
+  for (const [col, field] of fields.entries()) {
+    if (skipColumn(col, field.name)) continue;
     const vector = table.getChildAt(col);
     if (!vector) continue;
     const wrapDate = DataType.isTimestamp(field.type) || DataType.isDate(field.type);
+    const type = DataType.isDictionary(field.type) ? field.type.dictionary : field.type;
+    const stringifyIntegers =
+      DataType.isInt(type) && type.bitWidth === 64 && containsUnsafeInteger(vector);
     for (let row = 0; row < table.numRows; row++) {
       Object.defineProperty(records[row], field.name, {
         configurable: true,
         enumerable: true,
-        value: toRecordValue(vector.get(row), wrapDate),
+        value: toRecordValue(vector.get(row), wrapDate, stringifyIntegers),
         writable: true,
       });
     }
@@ -326,17 +313,21 @@ function getCoveringFieldIndexes(table: Table, geometryColumn?: string): Set<num
   return indexes;
 }
 
-function toRecordValue(value: unknown, wrapDate: boolean): unknown {
+function isSafeBigInt(value: bigint): boolean {
+  return value >= MIN_SAFE_BIGINT && value <= MAX_SAFE_BIGINT;
+}
+
+function containsUnsafeInteger(vector: Vector): boolean {
+  for (const value of vector) {
+    if (typeof value === 'bigint' && !isSafeBigInt(value)) return true;
+  }
+  return false;
+}
+
+function toRecordValue(value: unknown, wrapDate: boolean, stringifyIntegers: boolean): unknown {
   if (value == null) return null;
   if (typeof value === 'bigint') {
-    if (
-      !warnedBigInt &&
-      (value > BigInt(Number.MAX_SAFE_INTEGER) || value < -BigInt(Number.MAX_SAFE_INTEGER))
-    ) {
-      warnedBigInt = true;
-      console.warn('emap formats: Int64 attribute values exceed 2^53; precision was lost');
-    }
-    return Number(value);
+    return stringifyIntegers || !isSafeBigInt(value) ? value.toString() : Number(value);
   }
   if (wrapDate && typeof value === 'number') return new Date(value);
   if (value instanceof Date) return value;
@@ -348,6 +339,5 @@ function toRecordValue(value: unknown, wrapDate: boolean): unknown {
 }
 
 export function resetTableImportWarnings(): void {
-  warnedBigInt = false;
   warnedNativeZ = false;
 }

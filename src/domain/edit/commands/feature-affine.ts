@@ -1,4 +1,4 @@
-import type { EditCommand } from '../edit-command';
+import type { EditCommand, EditCompensation } from '../edit-command';
 import type { ArcCollection } from '../../../shared/types/mapshaper-types';
 import type { TopologySource } from '../../source/source';
 import type { TranslatedPointFeature } from './feature-translate';
@@ -49,16 +49,12 @@ export class FeatureAffineCommand implements EditCommand {
     this.label = opts.label ?? `Transform ${n} feature${n === 1 ? '' : 's'}`;
   }
 
-  do(): void {
-    this._apply(this.opts.matrix);
+  do(onFailure?: EditCompensation): void {
+    applyAffineToFeatures(this.opts, this.opts.matrix, onFailure);
   }
 
-  undo(): void {
-    this._apply(invertMatrix(this.opts.matrix));
-  }
-
-  private _apply(m: AffineMatrix): void {
-    applyAffineToFeatures(this.opts, m);
+  undo(onFailure?: EditCompensation): void {
+    applyAffineToFeatures(this.opts, invertMatrix(this.opts.matrix), onFailure);
   }
 }
 

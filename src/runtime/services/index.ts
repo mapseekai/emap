@@ -20,7 +20,7 @@ export type { ControlsContract } from './contracts/controls';
 export type { EditStateContract } from './contracts/edit-state';
 export type { ExecutionContract } from './contracts/execution';
 export type { HistoryContract } from './contracts/history';
-export type { InteractionContract } from './contracts/interaction';
+export type { HandlerConstructor, InteractionContract } from './contracts/interaction';
 export type { LayerContract } from './contracts/layers';
 export type { MutationContract } from './contracts/mutation';
 export type { PolicyContract } from './contracts/policy';

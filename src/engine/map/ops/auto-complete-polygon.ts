@@ -6,10 +6,10 @@ import {
   isPathLayer,
   type MapshaperDataset,
   type ArcCollection,
-  type MapshaperLayer,
+  type PathLayer,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
-import { Err, type OpResult } from '../op-result';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { AutoCompletePolygonOptions, AutoCompletePolygonResult } from '../types';
 import { getLayerId } from '../../../domain/source/layer-utils';
 import type { OpContext } from './_context';
@@ -19,6 +19,7 @@ import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset, translateShapeFromMini } from './_mini-translate';
 import { reshapeLineBounds } from './_reshape-plan';
 import {
+  isFiniteCoordinateList,
   normalizeConsecutiveCoordinates,
   SegmentConflictIndex,
   unsignedArcId,
@@ -29,15 +30,7 @@ export async function autoCompletePolygon(
   ctx: OpContext,
   options: AutoCompletePolygonOptions,
 ): Promise<OpResult<AutoCompletePolygonResult>> {
-  if (
-    !Array.isArray(options.line) ||
-    !options.line.every(
-      (point) =>
-        Array.isArray(point) &&
-        point.length === 2 &&
-        point.every((value) => typeof value === 'number' && Number.isFinite(value)),
-    )
-  )
+  if (!isFiniteCoordinateList(options.line))
     return Err.validation('line', 'line coordinates are invalid');
   const line = normalizeConsecutiveCoordinates(options.line);
   if (line.length < 2)
@@ -71,11 +64,14 @@ export async function autoCompletePolygon(
         const working = mini.dataset;
         const arcs = working.arcs!;
         const sketchId = adapter.appendArc(arcs, line);
-        const sketchLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[sketchId]]] };
+        const sketchLayer: PathLayer = { geometry_type: 'polyline', shapes: [[[sketchId]]] };
         working.layers.push(sketchLayer);
         adapter.addIntersectionCuts(working, { no_snap: true, rebuild_topology: true });
         mini.arcs = working.arcs!;
-        const sketchIds = new Set((sketchLayer.shapes![0] as PathShape).flat().map(unsignedArcId));
+        const sketchShape = sketchLayer.shapes?.[0];
+        if (!sketchShape?.length)
+          return Err.validation('line', 'line has no geometry after intersection cuts');
+        const sketchIds = new Set(sketchShape.flat().map(unsignedArcId));
         working.layers.pop();
         for (let layerIndex = 0; layerIndex < original.layers.length; layerIndex++) {
           const layer = working.layers[layerIndex]!;

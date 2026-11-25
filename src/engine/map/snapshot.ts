@@ -1,4 +1,8 @@
-import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
+import { suspendSourcePreviews } from '../../domain/edit/edit-previews';
+import {
+  getDefaultMapshaperAdapter,
+  snapshotDatasetForExport,
+} from '../../integrations/mapshaper/adapter';
 import type { MutableTopologySource } from '../../domain/source/source';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 
@@ -47,17 +51,25 @@ export async function exportSnapshotFromSources(
   opts: ExportSnapshotOptions = {},
 ): Promise<Blob> {
   const compact = opts.compact !== false;
+  const adapter = getDefaultMapshaperAdapter();
   const ids: string[] = [];
   const datasets: MapshaperDataset[] = [];
-  for (const [id, source] of sources) {
-    if (source.type !== 'topology') continue;
-    const ds = source.getDataset?.();
-    if (!ds) continue;
-    ids.push(id);
-    datasets.push(ds);
+  const resume = suspendSourcePreviews(sources.values());
+  try {
+    for (const [id, source] of sources) {
+      if (source.type !== 'topology') continue;
+      const dataset = source.getDataset();
+      if (!dataset) continue;
+      const snapshot = snapshotDatasetForExport(dataset, adapter, false, 'msx');
+      const interval = dataset.arcs?.getRetainedInterval?.();
+      if (interval !== undefined) snapshot.arcs?.setRetainedInterval?.(interval);
+      ids.push(id);
+      datasets.push(snapshot);
+    }
+  } finally {
+    resume();
   }
 
-  const adapter = getDefaultMapshaperAdapter();
   const obj = await adapter.exportDatasetsToPack(datasets, { compact });
   obj.emap = {
     version: 1,

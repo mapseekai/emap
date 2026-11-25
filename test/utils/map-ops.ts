@@ -1,4 +1,4 @@
-import { OK } from '../../src/engine/map/op-result';
+import { OK } from '../../src/shared/op-result';
 import { TopologySource } from '../../src/domain/source/topology-source';
 import { asMutableTopologySource } from '../../src/domain/source/source';
 import { EditHistory } from '../../src/domain/edit/edit-history';

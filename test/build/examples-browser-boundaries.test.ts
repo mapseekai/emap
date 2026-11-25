@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { checkMapLibreWorkerArtifacts } from '../../scripts/api-example-utils.mjs';
 import { upstreamBrowserBuiltinsPlugin } from '../../packages/examples/build/upstream-browser-builtins-plugin';
 
 const root = process.cwd();
-const examplesDist = resolve(root, 'packages/examples/dist');
 
 describe('examples browser build boundaries', () => {
   it('guards Node-only branches only for upstream GeoPackage SQL.js wrappers', async () => {
@@ -35,22 +35,24 @@ describe('examples browser build boundaries', () => {
     }
   });
 
-  it.skipIf(!existsSync(resolve(examplesDist, 'index.html')))(
-    'ships the MapLibre worker module and its shared import beside the lazy chunk',
-    () => {
-      const assetsDir = resolve(examplesDist, 'assets');
-      const entry = readdirSync(assetsDir).find((name) => /^maplibre-gl-.+\.js$/.test(name));
-      if (!entry) throw new Error('Missing lazy MapLibre chunk in built examples');
-      const entryUrl = pathToFileURL(resolve(assetsDir, entry));
-      expect(readFileSync(entryUrl, 'utf8')).toContain('maplibre-gl-worker.mjs');
-
-      const workerUrl = new URL('./maplibre-gl-worker.mjs', entryUrl);
-      const worker = readFileSync(workerUrl, 'utf8');
-      expect(worker).toMatch(/\bfrom\s*['"]\.\/maplibre-gl-shared\.mjs['"]/);
-      const shared = readFileSync(new URL('./maplibre-gl-shared.mjs', workerUrl), 'utf8');
-      expect(shared.length).toBeGreaterThan(0);
-    },
-  );
+  it('requires fresh example Worker files at the artifact gate', async () => {
+    const dist = mkdtempSync(resolve(tmpdir(), 'emap-example-artifacts-'));
+    try {
+      await expect(checkMapLibreWorkerArtifacts(dist)).rejects.toMatchObject({ code: 'ENOENT' });
+      const assets = resolve(dist, 'assets');
+      mkdirSync(assets);
+      writeFileSync(resolve(assets, 'maplibre-gl-123.js'), 'new URL("./maplibre-gl-worker.mjs")');
+      await expect(checkMapLibreWorkerArtifacts(dist)).rejects.toMatchObject({ code: 'ENOENT' });
+      writeFileSync(
+        resolve(assets, 'maplibre-gl-worker.mjs'),
+        'import {} from "./maplibre-gl-shared.mjs"',
+      );
+      writeFileSync(resolve(assets, 'maplibre-gl-shared.mjs'), 'export {};');
+      await expect(checkMapLibreWorkerArtifacts(dist)).resolves.toBeUndefined();
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
 
   it('marks the packaged sibling GeoTIFF worker as an intentional runtime URL', () => {
     const source = readFileSync(resolve(root, 'src/integrations/geotiff/source.ts'), 'utf8');

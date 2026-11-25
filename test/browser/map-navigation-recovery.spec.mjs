@@ -64,11 +64,12 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
       r.endNavigation();
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
+      p.pollNavigationFrameMs?.();
       const final = { transform: r._canvas.style.transform, painted: { ...r._paintedTransform }, view: { ...v.transform }, timing: p.stats?.navigationTiming };
       Object.assign(v.transform, startView);
       r.render();
       await map.dispose();
-      return { during, final, glyphSizes, previewSizes, errors: recoveryErrors, pendingAfterDispose: p.navigationPending ?? false };
+      return { during, final, glyphSizes, previewSizes, errors: recoveryErrors, pendingAfterDispose: p.hasNavigationPending?.() ?? false };
     });
     await info.attach('navigation-recovery', { body: JSON.stringify(result, null, 2), contentType: 'application/json' });
     console.log(renderer, JSON.stringify({ during: result.during, final: result.final }));

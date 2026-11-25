@@ -524,7 +524,7 @@ export class CanvasRenderService {
     const view = this.deps.view._viewport;
     if (
       !this._canvas.style.transform &&
-      Math.max(this._scheduler.lastFrameMs, this._painter.navigationFrameMs ?? 0) <=
+      Math.max(this._scheduler.lastFrameMs, this._painter.pollNavigationFrameMs?.() ?? 0) <=
         SLOW_FRAME_MS &&
       this._painter.renderNavigation?.(
         view.transform,

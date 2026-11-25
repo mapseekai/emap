@@ -8,15 +8,23 @@ export interface HandlerRegistration {
 }
 
 interface RegisteredHandler {
+  handler: Handler;
   options: HandlerRegistration;
   sequence: number;
 }
 
+const handlerOwners = new WeakMap<Handler, HandlerManager>();
+
+/** @internal */
+export function getHandlerManager(handler: Handler): HandlerManager | undefined {
+  return handlerOwners.get(handler);
+}
+
 export class HandlerManager {
-  private _handlers = new Map<string, Handler>();
   private _registrations = new Map<string, RegisteredHandler>();
   private _order: string[] = [];
   private _sequence = 0;
+  private updatingRegistrations = false;
   private _element: HTMLElement | null = null;
   private _exclusive: Handler | null = null;
   private _pointerSink: ((ev: NormalizedPointerEvent) => void) | null = null;
@@ -35,59 +43,116 @@ export class HandlerManager {
 
   /** Register a handler with configuration-time ordering and owner-safe removal. */
   register(handler: Handler, options: HandlerRegistration = {}): () => void {
-    if (!isHandler(handler))
-      throw new Error('HandlerManager.register: argument is not a valid Handler');
-    const priority = options.priority ?? 0;
-    if (!Number.isFinite(priority)) throw new Error('Handler priority must be finite');
-    const record = {
-      options: {
-        ...options,
-        priority,
-        before: [...(options.before ?? [])],
-        after: [...(options.after ?? [])],
-      },
-      sequence: this._sequence++,
-    };
-    const next = new Map(this._registrations);
-    next.set(handler.name, record);
-    const order = this._resolveOrder(next);
-    const previous = this._handlers.get(handler.name);
-    if (previous && previous !== handler) this._release(previous);
-    this._registrations = next;
-    this._order = order;
-    this._handlers.set(handler.name, handler);
-    (handler as unknown as { _manager?: HandlerManager })._manager = this;
-    this.refreshCursor();
-    return () => {
-      if (this._registrations.get(handler.name) === record) this.unregister(handler.name);
-    };
+    return this.updateRegistrations(() => {
+      if (!isHandler(handler))
+        throw new Error('HandlerManager.register: argument is not a valid Handler');
+      this.assertHandlerAvailable(handler);
+      const priority = options.priority ?? 0;
+      if (!Number.isFinite(priority)) throw new Error('Handler priority must be finite');
+      const { name } = handler;
+      const record: RegisteredHandler = {
+        handler,
+        options: {
+          ...options,
+          priority,
+          before: [...(options.before ?? [])],
+          after: [...(options.after ?? [])],
+        },
+        sequence: this._sequence,
+      };
+      const next = new Map(this._registrations);
+      next.set(name, record);
+      const order = this._resolveOrder(next);
+      const previous = this.get(name);
+      const replaced = previous !== handler ? previous : undefined;
+      const readCursor = () => {
+        const exclusive = replaced === this._exclusive ? null : this._exclusive;
+        const cursor = this._element ? this.resolveCursor(next, order, exclusive) : undefined;
+        this.assertHandlerAvailable(handler);
+        return cursor;
+      };
+      // Validate the candidate before touching the previous handler. Cleanup can enable siblings.
+      let cursor = readCursor();
+      if (replaced) {
+        cursor = this.prepareReplacement(replaced, readCursor);
+        this.releaseOwnership(replaced);
+      }
+      this._registrations = next;
+      this._order = order;
+      this._sequence++;
+      handlerOwners.set(handler, this);
+      if (cursor !== undefined) this._applyCursor(cursor);
+      return () => {
+        if (this._registrations.get(name) === record) this.unregister(name);
+      };
+    });
   }
 
   unregister(name: string): void {
-    const handler = this._handlers.get(name);
-    if (!handler) return;
+    this.updateRegistrations(() => {
+      const handler = this.get(name);
+      if (!handler) return;
+      try {
+        handler.disable();
+      } finally {
+        this.releaseOwnership(handler);
+        this._registrations.delete(name);
+        this._order = this._resolveOrder(this._registrations);
+        this.refreshCursor();
+      }
+    });
+  }
+
+  private updateRegistrations<T>(update: () => T): T {
+    if (this.updatingRegistrations) {
+      throw new Error('Cannot modify handler registrations during a registration update');
+    }
+    this.updatingRegistrations = true;
     try {
-      this._release(handler);
+      return update();
     } finally {
-      this._handlers.delete(name);
-      this._registrations.delete(name);
-      this._order = this._resolveOrder(this._registrations);
-      this.refreshCursor();
+      this.updatingRegistrations = false;
     }
   }
 
-  private _release(handler: Handler): void {
+  private assertHandlerAvailable(handler: Handler): void {
+    const owner = handlerOwners.get(handler);
+    if (owner && owner !== this) {
+      throw new Error(`Handler ${handler.name} is already registered with another manager`);
+    }
+  }
+
+  private prepareReplacement(
+    handler: Handler,
+    readCursor: () => string | undefined,
+  ): string | undefined {
+    const enabled = handler.isEnabled();
+    const cursor = this._element?.style.cursor;
     try {
       handler.disable();
-    } finally {
-      if (this._exclusive === handler) {
-        this._exclusive = null;
-        this._exclusiveGestureMoved = false;
-        this._suppressNextClick = true;
+      return readCursor();
+    } catch (error: unknown) {
+      try {
+        if (enabled !== handler.isEnabled()) {
+          if (enabled) handler.enable();
+          else handler.disable();
+        }
+      } catch (rollbackError: unknown) {
+        throw new AggregateError([error, rollbackError], 'Failed to restore the replaced handler');
+      } finally {
+        if (cursor !== undefined) this._applyCursor(cursor);
       }
-      const owned = handler as unknown as { _manager?: HandlerManager };
-      if (owned._manager === this) delete owned._manager;
+      throw error;
     }
+  }
+
+  private releaseOwnership(handler: Handler): void {
+    if (this._exclusive === handler) {
+      this._exclusive = null;
+      this._exclusiveGestureMoved = false;
+      this._suppressNextClick = true;
+    }
+    handlerOwners.delete(handler);
   }
 
   private _resolveOrder(registrations: ReadonlyMap<string, RegisteredHandler>): string[] {
@@ -128,19 +193,17 @@ export class HandlerManager {
 
   /** Is a sibling handler currently registered AND enabled? */
   isEnabledByName(name: string): boolean {
-    const h = this._handlers.get(name);
-    return !!h && h.isEnabled();
+    return this.get(name)?.isEnabled() ?? false;
   }
 
   get(name: string): Handler | undefined {
-    return this._handlers.get(name);
+    return this._registrations.get(name)?.handler;
   }
 
   /** Legacy `interactive` shim: toggles the pan + zoom handlers together. */
   applyInteractive(interactive: boolean): void {
-    for (const [name, { options }] of this._registrations) {
+    for (const { handler, options } of this._registrations.values()) {
       if (options.group !== 'navigation') continue;
-      const handler = this._handlers.get(name)!;
       if (interactive) handler.enable();
       else handler.disable();
     }
@@ -194,11 +257,14 @@ export class HandlerManager {
     };
   }
 
-  private _orderedEnabled(): Handler[] {
+  private _orderedEnabled(
+    registrations: ReadonlyMap<string, RegisteredHandler> = this._registrations,
+    order: readonly string[] = this._order,
+  ): Handler[] {
     const out: Handler[] = [];
-    for (const name of this._order) {
-      const h = this._handlers.get(name);
-      if (h && h.isEnabled()) out.push(h);
+    for (const name of order) {
+      const handler = registrations.get(name)?.handler;
+      if (handler?.isEnabled()) out.push(handler);
     }
     return out;
   }
@@ -241,23 +307,25 @@ export class HandlerManager {
     }
   }
 
-  private _applyCursor(): void {
+  private resolveCursor(
+    registrations: ReadonlyMap<string, RegisteredHandler>,
+    order: readonly string[],
+    exclusive: Handler | null,
+  ): string {
+    if (exclusive?.isEnabled()) {
+      const cursor = exclusive.getCursor?.();
+      if (cursor) return cursor;
+    }
+    for (const handler of this._orderedEnabled(registrations, order)) {
+      const cursor = handler.getCursor?.();
+      if (cursor) return cursor;
+    }
+    return '';
+  }
+
+  private _applyCursor(cursor?: string): void {
     if (!this._element) return;
-    let next: string | null = null;
-    const ex = this._exclusive;
-    if (ex && ex.isEnabled()) {
-      next = ex.getCursor?.() ?? null;
-    }
-    if (!next) {
-      for (const h of this._orderedEnabled()) {
-        const c = h.getCursor?.();
-        if (c) {
-          next = c;
-          break;
-        }
-      }
-    }
-    const value = next ?? '';
+    const value = cursor ?? this.resolveCursor(this._registrations, this._order, this._exclusive);
     if (this._element.style.cursor !== value) {
       this._element.style.cursor = value;
     }

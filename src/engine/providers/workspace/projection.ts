@@ -1,5 +1,6 @@
 import { EventDispatcher } from '../../core/events';
 import { ReprojectMapCommand } from '../../../domain/edit/commands/reproject-map';
+import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import { Bounds } from '../../../domain/geo/bounds';
 import {
   EpsgProjectionError,
@@ -46,6 +47,15 @@ export class ProjectionServiceImpl {
     if (targetCrs.trim().length === 0) {
       throw new Error('targetCrs must be a non-empty CRS string');
     }
+    const resume = suspendSourcePreviews(this.deps.document._sources.values());
+    try {
+      await this.reprojectSources(targetCrs);
+    } finally {
+      resume();
+    }
+  }
+
+  private async reprojectSources(targetCrs: string): Promise<void> {
     const startCrs = this.deps.view._projection.crs;
     const sourceStates = new Map(
       Array.from(this.deps.document._sources, ([id, source]) => {

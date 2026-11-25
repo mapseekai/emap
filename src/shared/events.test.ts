@@ -1,6 +1,45 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventDispatcher } from './events';
 
+describe('EventDispatcher once subscriptions', () => {
+  it('delivers a one-time registration once even when an earlier listener reenters', () => {
+    const dispatcher = new EventDispatcher();
+    const calls: string[] = [];
+    dispatcher.on<{ nested: boolean }>('change', ({ nested }) => {
+      calls.push(nested ? 'on inner' : 'on outer');
+      if (!nested) dispatcher.fire('change', { nested: true });
+    });
+    dispatcher.once('change', () => {
+      calls.push('once');
+    });
+    dispatcher.on<{ nested: boolean }>('change', ({ nested }) => {
+      calls.push(nested ? 'last inner' : 'last outer');
+    });
+
+    dispatcher.fire('change', { nested: false });
+
+    expect(calls).toEqual(['on outer', 'on inner', 'once', 'last inner', 'last outer']);
+  });
+
+  it.each([
+    'on/once',
+    'once/on',
+    'once/once',
+  ] as const)('delivers each registration independently for %s', (order) => {
+    const dispatcher = new EventDispatcher();
+    const listener = vi.fn();
+    if (order === 'on/once') dispatcher.on('change', listener);
+    dispatcher.once('change', listener);
+    if (order === 'once/on') dispatcher.on('change', listener);
+    if (order === 'once/once') dispatcher.once('change', listener);
+
+    dispatcher.fire('change');
+    expect(listener).toHaveBeenCalledTimes(2);
+    dispatcher.fire('change');
+    expect(listener).toHaveBeenCalledTimes(order === 'once/once' ? 2 : 3);
+  });
+});
+
 describe('EventDispatcher listener failures', () => {
   it('reports a listener failure and continues the original event delivery', () => {
     const dispatcher = new EventDispatcher();

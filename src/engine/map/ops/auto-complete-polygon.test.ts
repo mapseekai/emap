@@ -346,6 +346,20 @@ describe('autoCompletePolygon', () => {
     expect(f.source.getDataset().layers[0]!.shapes).toHaveLength(1);
   });
 
+  it('rejects missing coordinate slots without changing the live dataset', async () => {
+    const f = await fixture();
+    const before = f.source.getDataset();
+    const line: [number, number][] = [];
+    line[1] = [8, 2];
+    line[2] = [14, 2];
+    await expect(f.ops.autoCompletePolygon({ line })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'validation', field: 'line' },
+    });
+    expect(f.source.getDataset()).toBe(before);
+    expect(f.entries).toHaveLength(0);
+  });
+
   it.each([
     {
       name: 'unconnected line',

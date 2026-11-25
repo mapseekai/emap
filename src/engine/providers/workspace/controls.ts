@@ -16,7 +16,6 @@ interface ControlEntry {
 }
 
 export class ControlServiceImpl {
-  readonly _controls: Control[] = [];
   private readonly entries = new Map<Control, ControlEntry>();
   private readonly factories = new Map<
     string,
@@ -46,8 +45,6 @@ export class ControlServiceImpl {
               } finally {
                 entry.element?.remove();
                 if (ctx.fiber.uid === null) owner.entries.delete(control);
-                const index = owner._controls.indexOf(control);
-                if (index >= 0) owner._controls.splice(index, 1);
                 if (ctx.fiber.uid === null) {
                   for (const factory of owner.factories.values()) factory.owned.delete(control);
                 }
@@ -57,7 +54,6 @@ export class ControlServiceImpl {
             entry.element = element;
             element.style.pointerEvents = 'auto';
             container.appendChild(element);
-            owner._controls.push(control);
           });
         },
       });
@@ -111,7 +107,7 @@ export class ControlServiceImpl {
   private scopedContext(ctx: Context): ControlContext {
     const base = this.deps.controlContext;
     const context = Object.create(base) as ControlContext;
-    context.on = ((...args: unknown[]) => {
+    context.on = (...args: unknown[]) => {
       ctx.effect(() => {
         // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
         Reflect.apply(base.on, base, args);
@@ -121,12 +117,12 @@ export class ControlServiceImpl {
         };
       }, 'control event subscription');
       return context;
-    }) as ControlContext['on'];
-    context.off = ((...args: unknown[]) => {
+    };
+    context.off = (...args: unknown[]) => {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
       Reflect.apply(base.off, base, args);
       return context;
-    }) as ControlContext['off'];
+    };
     context.watchMapLibreServices = (listener) => {
       let active = true;
       let initialized = false;

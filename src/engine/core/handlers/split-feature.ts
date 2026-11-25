@@ -1,4 +1,5 @@
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
+import { getHandlerManager } from '../handler-manager';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { FeatureRef, SplitFeatureOptions } from '../../map/types';
@@ -46,7 +47,6 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
   private _selectionKey: string | null = null;
   private _snapContext: SelectionContext | null = null;
   private _session: SketchSession;
-  _manager?: { refreshCursor(): void };
 
   private readonly _onKeyDownBound = (event: KeyboardEvent) => this._session.handleKeyDown(event);
   private readonly _onSelectionChangeBound = () => this._onSelectionChange();
@@ -83,7 +83,7 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     this._map.on('data', this._onSourceDataBound);
     this._map.on('crschange', this._onSelectionChangeBound);
     this._map.setEditMode('split');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
   }
 
   disable(): void {
@@ -101,7 +101,7 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     this._map.off('data', this._onSourceDataBound);
     this._map.off('crschange', this._onSelectionChangeBound);
     if (clearMode) this._map.setEditMode('none');
-    this._manager?.refreshCursor();
+    getHandlerManager(this)?.refreshCursor();
     this._map.render();
   }
 

@@ -1,5 +1,5 @@
 import { findInvalidFieldName, isValidFieldName } from '../command-args';
-import { Err, okValue, type OpResult } from '../op-result';
+import { Err, okValue, type OpResult } from '../../../shared/op-result';
 
 export function validateFieldName(optionName: string, value: unknown): OpResult<string> {
   if (!isValidFieldName(value)) {

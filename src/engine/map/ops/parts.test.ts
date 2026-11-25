@@ -9,7 +9,7 @@ import { MapshaperOps } from '../mapshaper-ops';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { FeatureRef } from '../types';
 import type { OpContext } from './_context';
-import { Err, okValue } from '../op-result';
+import { Err, okValue } from '../../../shared/op-result';
 import { Selection } from '../selection';
 import { addPart, deletePart } from './parts';
 import { _runPreparedEditCommandMany } from './_runner';

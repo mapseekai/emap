@@ -19,10 +19,12 @@ import { DatasetReplaceSelectionCommand } from '../../../domain/edit/commands/da
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import type { EmapHostInternal } from '../emap-host';
 import { operationSignals } from '../operation-scope';
+import { sourceRegistration } from '../source-loading';
 import { createAbortScope } from '../../../shared/abort-scope';
 import type { MutableTopologySource } from '../../../domain/source/source';
 import type { TransactionInternal } from '../../../domain/edit/transaction';
-import { Err, okValue, type OpResult } from '../op-result';
+import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
+import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import {
   createTableFromRows,
   getDefaultMapshaperAdapter,
@@ -194,45 +196,72 @@ function runLockedSources<T>(
     return Promise.resolve(Err.validation('transaction', 'commit is in progress'));
   }
   const ids = uniqueSourceIds(sourceIds);
-  const operation = enqueueMultiSourceOperation(host, ids, async () => {
+  const registrations = new Map<string, { source: MutableTopologySource; registration?: symbol }>();
+  for (const id of ids) {
+    const source = host._sources.get(id);
+    if (!source)
+      return Promise.resolve(host._removed ? Err.hostRemoved() : Err.notFound('source', id));
+    registrations.set(id, { source, registration: sourceRegistration(source) });
+  }
+  const checkOwnership = () => {
     if (host._removed) return Err.hostRemoved();
     if ((host._activeTransaction ?? null) !== transaction) {
       return Err.staleOperation(ids[0] ?? '', label);
     }
-
-    const targets = new Map<string, LockedSource>();
-    for (const sourceId of ids) {
-      const source = host._sources.get(sourceId);
-      if (!source) return Err.notFound('source', sourceId);
-      const dataset = source.getDataset();
-      if (!dataset) {
-        if (skipUnloaded) continue;
-        return Err.notFound('source', sourceId);
+    for (const [id, { source, registration }] of registrations) {
+      if (host._sources.get(id) !== source || sourceRegistration(source) !== registration) {
+        return Err.staleOperation(id, label);
       }
-      targets.set(sourceId, {
-        source,
-        dataset,
-        editVersion: dataset.editVersion ?? 0,
-        attributeVersion: dataset.attributeVersion ?? 0,
-      });
     }
-    return run(targets, transaction, () => {
-      if (host._removed) return Err.hostRemoved();
-      for (const [sourceId, { source, dataset, editVersion, attributeVersion }] of targets) {
-        if (
-          (host._activeTransaction ?? null) !== transaction ||
-          host._sources.get(sourceId) !== source ||
-          source.getDataset() !== dataset ||
-          (dataset.editVersion ?? 0) !== editVersion ||
-          (dataset.attributeVersion ?? 0) !== attributeVersion
-        ) {
-          return Err.staleOperation(sourceId, label);
+    return undefined;
+  };
+
+  const operation = enqueueMultiSourceOperation(host, ids, async () => {
+    const stale = checkOwnership();
+    if (stale) return stale;
+
+    let resume: () => void;
+    try {
+      resume = suspendSourcePreviews(Array.from(registrations.values(), ({ source }) => source));
+    } catch (error) {
+      return reportEditError(host, label, error);
+    }
+    try {
+      const stale = checkOwnership();
+      if (stale) return stale;
+      const targets = new Map<string, LockedSource>();
+      for (const [sourceId, { source }] of registrations) {
+        const dataset = source.getDataset();
+        if (!dataset) {
+          if (skipUnloaded) continue;
+          return Err.notFound('source', sourceId);
         }
+        targets.set(sourceId, {
+          source,
+          dataset,
+          editVersion: dataset.editVersion ?? 0,
+          attributeVersion: dataset.attributeVersion ?? 0,
+        });
       }
-      return undefined;
-    });
+      return await run(targets, transaction, () => {
+        const stale = checkOwnership();
+        if (stale) return stale;
+        for (const [sourceId, { source, dataset, editVersion, attributeVersion }] of targets) {
+          if (
+            source.getDataset() !== dataset ||
+            (dataset.editVersion ?? 0) !== editVersion ||
+            (dataset.attributeVersion ?? 0) !== attributeVersion
+          ) {
+            return Err.staleOperation(sourceId, label);
+          }
+        }
+        return undefined;
+      });
+    } finally {
+      resume();
+    }
   });
-  transaction?._trackOperation(operation);
+  transaction?.trackOperation(operation);
   return operation;
 }
 
@@ -388,7 +417,7 @@ export function _runPreparedEditCommandMany<T>(
           ? children[0]!
           : new AtomicCompositeCommand(children, typeof label === 'string' ? label : label(values));
       for (const sourceId of affectedSourceIds) {
-        transaction?._captureFirstTouch(sourceId, targets.get(sourceId)!.dataset);
+        transaction?.captureFirstTouch(sourceId, targets.get(sourceId)!.dataset);
       }
       try {
         applyEditCommands([command]);
@@ -414,7 +443,7 @@ function runDatasetCommand(
   prepare?: PrepareDatasetCommand,
   scope?: DatasetEditScope,
 ): Promise<OpResult> {
-  const rollbackSignal = host._activeTransaction?._rollbackSignal;
+  const rollbackSignal = host._activeTransaction?.rollbackSignal;
   return runDatasetMutation(
     host,
     sourceId,
@@ -514,7 +543,7 @@ function runDatasetCopyAndCommit<T>(
           : getDefaultMapshaperAdapter().copyDataset(before);
       edit = await prepare(working, before);
     } catch (error) {
-      if (!host._removed && transaction?._rollbackSignal?.aborted) {
+      if (!host._removed && transaction?.rollbackSignal?.aborted) {
         return Err.staleOperation(sourceId, label);
       }
       return reportEditError(host, label, error);
@@ -532,7 +561,7 @@ function runDatasetCopyAndCommit<T>(
       if (effectInvalidatesSelection(edit.effect)) afterSelection = [];
     }
 
-    transaction?._captureFirstTouch(sourceId, before);
+    transaction?.captureFirstTouch(sourceId, before);
     if (before.editVersion !== undefined) after.editVersion = before.editVersion;
     if (before.attributeVersion !== undefined) after.attributeVersion = before.attributeVersion;
     const options = { source, before, after, label: edit.label };

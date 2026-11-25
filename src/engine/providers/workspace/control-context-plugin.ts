@@ -1,5 +1,15 @@
 import type { Plugin } from 'cordis';
 import type { ControlContext } from '../../../runtime/services/controls';
+import { AutoCompletePolygonHandler } from '../../core/handlers/auto-complete-polygon';
+import { BoxSelectHandler } from '../../core/handlers/box-select';
+import { DrawFeatureHandler } from '../../core/handlers/draw-feature';
+import { LassoSelectHandler } from '../../core/handlers/lasso-select';
+import { MeasureHandler } from '../../core/handlers/measure';
+import { PartEditHandler } from '../../core/handlers/part-edit';
+import { ReshapeFeatureHandler } from '../../core/handlers/reshape-feature';
+import { RingEditHandler } from '../../core/handlers/ring-edit';
+import { VertexEditHandler } from '../../core/handlers/vertex-edit';
+
 export const controlContextPlugin: Plugin.Object = {
   name: 'provider.control-context',
   inject: [
@@ -27,17 +37,15 @@ export const controlContextPlugin: Plugin.Object = {
       const editState = ctx.editState;
       const context: ControlContext = {
         get autoCompletePolygon() {
-          return interaction.require(
-            'autoCompletePolygon',
-          ) as ControlContext['autoCompletePolygon'];
+          return interaction.require('autoCompletePolygon', AutoCompletePolygonHandler);
         },
         get boxSelect() {
-          return interaction.require('boxSelect') as ControlContext['boxSelect'];
+          return interaction.require('boxSelect', BoxSelectHandler);
         },
         canRedo: (...args) => history.canRedo(...args),
         canUndo: (...args) => history.canUndo(...args),
         get drawFeature() {
-          return interaction.require('drawFeature') as ControlContext['drawFeature'];
+          return interaction.require('drawFeature', DrawFeatureHandler);
         },
         fire(type, data) {
           events.fire(type, data);
@@ -48,7 +56,7 @@ export const controlContextPlugin: Plugin.Object = {
         getRenderedLayers: (...args) => layers.getRenderedLayers(...args),
         getScaleMetrics: (...args) => scale.getScaleMetrics(...args),
         get lassoSelect() {
-          return interaction.require('lassoSelect') as ControlContext['lassoSelect'];
+          return interaction.require('lassoSelect', LassoSelectHandler);
         },
         get mapLibreServices() {
           const provider = ctx.get('mapLibre');
@@ -59,33 +67,33 @@ export const controlContextPlugin: Plugin.Object = {
           return provider;
         },
         get measure() {
-          return interaction.require('measure') as ControlContext['measure'];
+          return interaction.require('measure', MeasureHandler);
         },
-        off: ((...args: unknown[]) => {
+        off(...args: unknown[]) {
           // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
           Reflect.apply(routing.off, routing, args);
           return context;
-        }) as ControlContext['off'],
-        on: ((...args: unknown[]) => {
+        },
+        on(...args: unknown[]) {
           // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
           Reflect.apply(routing.on, routing, args);
           return context;
-        }) as ControlContext['on'],
+        },
         ops,
         get partEdit() {
-          return interaction.require('partEdit') as ControlContext['partEdit'];
+          return interaction.require('partEdit', PartEditHandler);
         },
         redo: (...args) => history.redo(...args),
         get reshapeFeature() {
-          return interaction.require('reshapeFeature') as ControlContext['reshapeFeature'];
+          return interaction.require('reshapeFeature', ReshapeFeatureHandler);
         },
         get ringEdit() {
-          return interaction.require('ringEdit') as ControlContext['ringEdit'];
+          return interaction.require('ringEdit', RingEditHandler);
         },
         setLayerVisibility: (...args) => layers.setLayerVisibility(...args),
         undo: (...args) => history.undo(...args),
         get vertexEdit() {
-          return interaction.require('vertexEdit') as ControlContext['vertexEdit'];
+          return interaction.require('vertexEdit', VertexEditHandler);
         },
         zoomIn: (...args) => view.zoomIn(...args),
         zoomOut: (...args) => view.zoomOut(...args),

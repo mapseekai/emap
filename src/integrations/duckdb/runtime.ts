@@ -1,6 +1,5 @@
 import { tableToIPC, type Table } from 'apache-arrow';
-import { runPendingQuery } from './pending-query';
-import type { AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
+import { runPendingQuery, type DuckDbPendingQueryConnection } from './pending-query';
 
 /**
  * @example
@@ -25,11 +24,37 @@ export interface DuckDbRuntime {
   close?(): Promise<void>;
 }
 
+interface DuckDbWasmWorkerBundle {
+  mainModule: string;
+  mainWorker: string;
+}
+
+interface DuckDbWasmBundles {
+  mvp: DuckDbWasmWorkerBundle;
+  eh?: DuckDbWasmWorkerBundle;
+  coi?: DuckDbWasmWorkerBundle & { pthreadWorker: string };
+}
+
+interface DuckDbWasmLogger {
+  log(entry: never): void;
+}
+
 /**
+ * The DuckDB-Wasm module operations needed to create the runtime.
+ *
  * @example
  * const duckdb: DuckDbWasmModule = await import('@duckdb/duckdb-wasm');
  */
-export type DuckDbWasmModule = typeof import('@duckdb/duckdb-wasm');
+export interface DuckDbWasmModule {
+  getJsDelivrBundles(): DuckDbWasmBundles;
+  selectBundle(bundles: DuckDbWasmBundles): Promise<{
+    mainModule: string;
+    mainWorker: string | null;
+    pthreadWorker: string | null;
+  }>;
+  ConsoleLogger: new () => DuckDbWasmLogger;
+  AsyncDuckDB: new (logger: DuckDbWasmLogger, worker: Worker) => DuckDbWasmDatabaseLike;
+}
 
 /**
  * Self-hosted DuckDB spatial extension `.wasm` URLs, one per DuckDB-Wasm bundle platform.
@@ -64,18 +89,22 @@ export interface CreateDuckDbRuntimeOptions {
   revokeObjectURL?: (url: string) => void;
 }
 
-type DuckDbWasmConnectionLike = Pick<
-  AsyncDuckDBConnection,
-  'insertArrowFromIPCStream' | 'query' | 'useUnsafe' | 'close'
->;
+interface DuckDbWasmConnectionLike extends DuckDbPendingQueryConnection {
+  insertArrowFromIPCStream(
+    buffer: Uint8Array,
+    options: { name: string; create: boolean },
+  ): Promise<void>;
+  query(sql: string): Promise<Table>;
+  close(): Promise<void>;
+}
 
-type DuckDbWasmDatabaseLike = {
+interface DuckDbWasmDatabaseLike {
   connect(): Promise<DuckDbWasmConnectionLike>;
   dropFile?(name: string): Promise<unknown>;
   instantiate(mainModule: string, pthreadWorker?: string): Promise<unknown>;
   registerFileBuffer?(name: string, buffer: Uint8Array): Promise<void>;
   terminate(): Promise<unknown>;
-};
+}
 
 const SPATIAL_EXTENSION_FILE = 'spatial.duckdb_extension.wasm';
 
@@ -219,10 +248,10 @@ export async function createDuckDbRuntimeFromJsDelivr(
   }
 
   let spatialReady: Promise<void> | null = null;
-  let closed = false;
+  let closing: Promise<void> | undefined;
 
   function assertOpen(): void {
-    if (closed) throw new Error('DuckDB-Wasm runtime is closed');
+    if (closing) throw new Error('DuckDB-Wasm runtime is closed');
   }
 
   function createSpatialReadyPromise(): Promise<void> {
@@ -335,11 +364,12 @@ export async function createDuckDbRuntimeFromJsDelivr(
       assertOpen();
       await db.dropFile?.(name);
     },
-    async close() {
-      if (closed) return;
-      closed = true;
-      spatialReady = null;
-      await terminateDuckDbRuntime(db, worker);
+    close() {
+      closing ??= Promise.resolve().then(() => {
+        spatialReady = null;
+        return terminateDuckDbRuntime(db, worker);
+      });
+      return closing;
     },
   };
 }
