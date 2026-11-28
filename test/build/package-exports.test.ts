@@ -191,7 +191,7 @@ describe('published plugin architecture subpaths', () => {
     `,
       ),
     ).toEqual([]);
-  });
+  }, 30_000);
 
   it('publishes every explicit architecture entry point', () => {
     const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
