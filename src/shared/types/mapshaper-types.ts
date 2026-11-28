@@ -179,6 +179,16 @@ export interface DataTable {
   size?(): number;
 }
 
+export type DataTableRow = Record<string, unknown> | null | undefined;
+
+/** Read rows in feature order, including empty slots. */
+export function readDataTableRows(data: DataTable, featureCount: number): DataTableRow[] {
+  return (
+    data.getRecords?.() ??
+    Array.from({ length: data.size?.() ?? featureCount }, (_, id) => data.getRecordAt?.(id))
+  );
+}
+
 /** Query-only view of a mapshaper attribute table. */
 export interface ReadonlyDataTable {
   getRecordAt?(id: number): Readonly<Record<string, unknown>>;

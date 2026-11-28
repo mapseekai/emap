@@ -14,6 +14,7 @@ import type { EditHandlerHost } from './edit-handler-host';
 import { EMAP_THEME_COLORS } from '../../../ui/theme/colors';
 import { markShapeCountChanged } from '../../../domain/edit/commands/_shared';
 import { Err } from '../../map/op-result';
+import { resolveLayerInList } from '../../map/layer-registry';
 import { validatePolygon } from '../../map/ops/geometry-2d';
 import { SplitGeometryValidationError } from '../../map/ops/split-selected-error';
 
@@ -356,7 +357,11 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     if (!dataset) return;
 
     const layer = this._resolveTargetLayer(dataset.layers);
-    if (!layer) return;
+    if (!layer) {
+      this._clearDrawState();
+      this._map.clearEditDrawState();
+      return;
+    }
     const layerIndex = dataset.layers.indexOf(layer);
 
     let appendedShape: FeatureShape;
@@ -462,28 +467,17 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
   }
 
   private _resolveTargetLayer(layers: MapshaperLayer[]): MapshaperLayer | null {
-    if (!layers.length) return null;
-
-    if (this._opts.sourceLayer) {
-      for (let i = 0; i < layers.length; i++) {
-        const lid = getLayerId(layers[i], i);
-        if (lid === this._opts.sourceLayer) return layers[i];
-      }
+    const { sourceLayer, type } = this._opts;
+    if (sourceLayer !== undefined) {
+      const layer = resolveLayerInList(layers, sourceLayer);
+      return layer?.geometry_type === type ? layer : null;
     }
 
-    // Find first layer matching the geometry type
-    const mapshaperType =
-      this._opts.type === 'polygon'
-        ? 'polygon'
-        : this._opts.type === 'polyline'
-          ? 'polyline'
-          : 'point';
     for (const layer of layers) {
-      if (layer.geometry_type === mapshaperType) return layer;
+      if (layer.geometry_type === type) return layer;
     }
 
-    // Fallback to first layer
-    return layers[0];
+    return null;
   }
 
   private _appendArc(arcs: ArcCollection, vertices: [number, number][]): number {
