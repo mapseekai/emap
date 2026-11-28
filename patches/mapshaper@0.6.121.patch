@@ -1,5 +1,5 @@
 diff --git a/mapshaper.js b/mapshaper.js
-index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..f9a15907cdf1d89c1b8c1dc55fe42d0ed9b09bc4 100644
+index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..be53f66ca6085548e4beb1e8970f061b128ecb2f 100644
 --- a/mapshaper.js
 +++ b/mapshaper.js
 @@ -4270,7 +4270,7 @@
@@ -133,6 +133,15 @@ index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..f9a15907cdf1d89c1b8c1dc55fe42d0e
  
      function initFrame(params) {
        return {
+@@ -9091,7 +9156,7 @@
+   		let structures;
+   		let referenceMap;
+   		let encodeUtf8 = ByteArray.prototype.utf8Write ? function(string, position) {
+-  			return target.utf8Write(string, position, 0xffffffff)
++  			return target.utf8Write(string, position, target.length - position)
+   		} : (textEncoder && textEncoder.encodeInto) ?
+   			function(string, position) {
+   				return textEncoder.encodeInto(string, target.subarray(position)).written
 @@ -11207,17 +11272,33 @@
    }
    // skip local zip header
