@@ -3,11 +3,12 @@
 // editVersion 不在键中（顶点级编辑不影响样式）。桶构建立在主线程。
 
 import { EMAP_THEME_COLORS } from '../../ui/theme/colors';
-import type {
-  LineDashStyle,
-  MapshaperDataset,
-  MapshaperLayer,
-  PointMarkerShape,
+import {
+  readDataTableRows,
+  type LineDashStyle,
+  type MapshaperDataset,
+  type MapshaperLayer,
+  type PointMarkerShape,
 } from '../../shared/types/mapshaper-types';
 import {
   DEFAULT_LAYER_COLOR,
@@ -188,8 +189,8 @@ export class StyleResolver {
     fingerprint: string,
     attrVersion: number,
   ): StyleResolution {
-    const records = args.layer.data?.getRecords?.() ?? [];
     const shapes = args.layer.shapes ?? [];
+    const records = args.layer.data ? readDataTableRows(args.layer.data, shapes.length) : [];
     const compiled: CompiledExpression | null = expr ? compileStyleExpression(expr) : null;
 
     const styles: string[] = [];

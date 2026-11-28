@@ -732,23 +732,22 @@ describe('DrawFeatureHandler', () => {
   });
 
   describe('_resolveTargetLayer', () => {
-    it('finds layer matching geometry type', () => {
+    it.each([
+      [undefined, 1],
+      ['parks-id', 2],
+      ['lines', null],
+      ['missing', null],
+    ] as const)('resolves a compatible target for sourceLayer %s', (sourceLayer, index) => {
       const map = createMockMap();
       const handler = new DrawFeatureHandler(map as any, { source: 'src1', type: 'polygon' });
+      handler.setOptions({ sourceLayer });
       const layers = [
         { name: 'lines', geometry_type: 'polyline', shapes: [] },
         { name: 'polys', geometry_type: 'polygon', shapes: [] },
+        { name: 'parks', id: 'parks-id', geometry_type: 'polygon', shapes: [] },
       ];
       const result = callPrivate(handler, '_resolveTargetLayer', layers);
-      expect(result).toBe(layers[1]);
-    });
-
-    it('falls back to first layer when no match', () => {
-      const map = createMockMap();
-      const handler = new DrawFeatureHandler(map as any, { source: 'src1', type: 'point' });
-      const layers = [{ name: 'polys', geometry_type: 'polygon', shapes: [] }];
-      const result = callPrivate(handler, '_resolveTargetLayer', layers);
-      expect(result).toBe(layers[0]);
+      expect(result).toBe(index === null ? null : layers[index]);
     });
   });
 

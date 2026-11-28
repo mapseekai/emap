@@ -4,7 +4,11 @@
 // 本次求值作废、过滤器视为未激活（返回 null = 显示全量）并经 onError 报告一次。
 
 import { compileStyleExpression, type StyleExpression } from './style-expression';
-import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
+import {
+  readDataTableRows,
+  type MapshaperDataset,
+  type MapshaperLayer,
+} from '../../shared/types/mapshaper-types';
 
 export class FilterEvaluationError extends Error {
   override readonly name = 'FilterEvaluationError';
@@ -79,8 +83,9 @@ export class FilterResolver {
 
   private _evaluate(filter: StyleExpression, layer: MapshaperLayer): Uint8Array {
     const compiled = compileStyleExpression(filter);
-    const records = layer.data?.getRecords?.() ?? [];
-    const n = layer.shapes?.length ?? records.length;
+    const shapeCount = layer.shapes?.length;
+    const records = layer.data ? readDataTableRows(layer.data, shapeCount ?? 0) : [];
+    const n = shapeCount ?? records.length;
     const mask = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const value = compiled(records[i]);
