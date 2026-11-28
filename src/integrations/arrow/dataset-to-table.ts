@@ -25,7 +25,9 @@ import { resolveLayerInList } from '../../engine/map/layer-registry';
 import { getLayerId, normalizePointShape } from '../../domain/source/layer-utils';
 import {
   isPathLayer,
+  readDataTableRows,
   type ArcCollection,
+  type DataTableRow,
   type MapshaperDataset,
   type MapshaperLayer,
 } from '../../shared/types/mapshaper-types';
@@ -147,7 +149,7 @@ function convertToArrowTable(
     ? buildWkbColumn(outputGeometry)
     : buildNativeColumn(outputGeometry);
 
-  const records = layer.data?.getRecords?.() ?? [];
+  const records = layer.data ? readDataTableRows(layer.data, shapes.length) : [];
   const fieldNames = collectFieldNames(records, shapes.length);
   const fields: Field[] = [];
   const children: Data[] = [];
@@ -626,7 +628,7 @@ function buildNativeColumn(geometry: CollectedGeometry): { geomData: Data; encod
   };
 }
 
-function collectFieldNames(records: Array<Record<string, unknown>>, rowCount: number): string[] {
+function collectFieldNames(records: readonly DataTableRow[], rowCount: number): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
   const limit = Math.min(records.length, rowCount);
@@ -663,7 +665,7 @@ export function resolveTableColumnName(table: Table, requested: string): string 
 
 function buildAttributeColumn(
   name: string,
-  records: Array<Record<string, unknown>>,
+  records: readonly DataTableRow[],
   rowCount: number,
 ): { field: Field; data: Data } {
   const values: unknown[] = new Array<unknown>(rowCount);

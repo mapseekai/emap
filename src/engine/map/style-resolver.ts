@@ -1,9 +1,10 @@
 import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
-import type {
-  LineDashStyle,
-  MapshaperDataset,
-  MapshaperLayer,
-  PointMarkerShape,
+import {
+  readDataTableRows,
+  type LineDashStyle,
+  type MapshaperDataset,
+  type MapshaperLayer,
+  type PointMarkerShape,
 } from '../../shared/types/mapshaper-types';
 import {
   DEFAULT_LAYER_COLOR,
@@ -195,8 +196,8 @@ export class StyleResolver {
     staticColor: string | null,
     activeExtras: ExtraExpression[],
   ): StyleResolution {
-    const records = args.layer.data?.getRecords?.() ?? [];
     const shapes = args.layer.shapes ?? [];
+    const records = args.layer.data ? readDataTableRows(args.layer.data, shapes.length) : [];
     const compiled: CompiledExpression | null = expr ? compileStyleExpression(expr) : null;
 
     const styles: string[] = [];

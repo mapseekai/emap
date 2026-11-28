@@ -332,7 +332,7 @@ export class MsdfFontEngine {
     try {
       const f = await this.load(request.font, signal);
       this.loadingGenerator ??= this.readBytes(new URL('msdfgen.wasm', this.base).href)
-        .then(MsdfGenerator.create)
+        .then((wasm) => MsdfGenerator.create(wasm))
         .then((generator) => {
           if (this.disposed) {
             generator.dispose();

@@ -19,6 +19,7 @@ import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { markShapeCountChanged } from '../../../domain/edit/commands/_shared';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import { Err } from '../../../shared/op-result';
+import { resolveLayerInList } from '../../map/layer-registry';
 import { validatePolygon } from '../../map/ops/geometry-2d';
 import { SplitGeometryValidationError } from '../../map/ops/split-selected-error';
 
@@ -417,7 +418,11 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     if (!dataset) return;
 
     const layer = this._resolveTargetLayer(dataset.layers, options);
-    if (!layer) return;
+    if (!layer) {
+      this._clearDrawState();
+      this._map.clearEditDrawState();
+      return;
+    }
     const layerIndex = dataset.layers.indexOf(layer);
 
     let appendedShape: FeatureShape;
@@ -517,19 +522,16 @@ export class DrawFeatureHandler implements Handler<DrawFeatureOptions> {
     layers: MapshaperLayer[],
     { sourceLayer, type }: DrawFeatureOptions,
   ): MapshaperLayer | null {
-    if (!layers.length) return null;
-
-    if (sourceLayer) {
-      for (let i = 0; i < layers.length; i++) {
-        if (getLayerId(layers[i], i) === sourceLayer) return layers[i];
-      }
+    if (sourceLayer !== undefined) {
+      const layer = resolveLayerInList(layers, sourceLayer);
+      return layer?.geometry_type === type ? layer : null;
     }
 
     for (const layer of layers) {
       if (layer.geometry_type === type) return layer;
     }
 
-    return layers[0];
+    return null;
   }
 
   private _appendArc(arcs: ArcCollection, vertices: [number, number][]): number {
