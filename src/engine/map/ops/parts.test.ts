@@ -5,6 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { EmapHostInternal } from '../emap-host';
+import { EventDispatcher } from '../../core/events';
+import { SelectionServiceImpl } from '../../providers/workspace/selection';
+import { HighlightManager } from '../highlight-manager';
+import { LayerRegistry } from '../layer-registry';
 import { MapshaperOps } from '../mapshaper-ops';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { FeatureRef } from '../types';
@@ -23,11 +27,15 @@ type PathGeometry =
   | GeoJSON.LineString
   | GeoJSON.MultiLineString;
 
-async function importDataset(geometry: PathGeometry): Promise<MapshaperDataset> {
+async function importDataset(...geometries: PathGeometry[]): Promise<MapshaperDataset> {
   return adapter.runImport('-i "parts.geojson"', {
     'parts.geojson': JSON.stringify({
       type: 'FeatureCollection',
-      features: [{ type: 'Feature', properties: { name: 'selected' }, geometry }],
+      features: geometries.map((geometry) => ({
+        type: 'Feature',
+        properties: { name: 'selected' },
+        geometry,
+      })),
     }),
   });
 }
@@ -46,15 +54,12 @@ async function createFixture(
   const entries: EditCommand[] = [];
   const source = asMutableTopologySource(new TopologySource('source'));
   source.setDataset(dataset, false);
-  const resolve = (layers: MapshaperDataset['layers'], sourceId: string, layerId: string) =>
-    sourceId === 'source' && layerId === 'parts'
-      ? (layers.find((layer) => layer.name === layerId) ?? null)
-      : null;
+  const sources = new Map([['source', source]]);
   const selection = new Selection();
   selection.apply(refs, 'replace');
   const host = {
     _selection: selection,
-    _sources: new Map([['source', source]]),
+    _sources: sources,
     _history: {
       push: (command: EditCommand) => entries.push(command),
       isCapturing: () => false,
@@ -62,11 +67,7 @@ async function createFixture(
     _fireHistoryChange: vi.fn(),
     _fireSelectionChange: vi.fn(),
     fire: vi.fn(),
-    layers: {
-      resolve: (sourceId: string, layerId: string) => resolve(dataset.layers, sourceId, layerId),
-      resolveInLayers: (layers: MapshaperDataset['layers'], layerId: string) =>
-        layers.find((layer) => layer.name === layerId) ?? null,
-    },
+    layers: new LayerRegistry(sources),
   } as unknown as EmapHostInternal;
   const ctx: OpContext = {
     host,
@@ -92,18 +93,17 @@ function integrationHarness(
   dataset: MapshaperDataset,
   selectionRefs: FeatureRef[] = [{ source: 'source', layer: 'parts', id: 0 }],
 ) {
-  let current = dataset;
-  const source = {
-    getDataset: () => current,
-    getArcs: () => current.arcs,
-    getLayers: () => current.layers,
-    setDataset: (value: MapshaperDataset) => {
-      current = value;
-    },
-    fire: vi.fn(),
-  };
+  const source = new TopologySource('source');
+  source.setDataset(dataset, false);
+  const sources = new Map([['source', source]]);
   const selection = new Selection();
   selection.apply(selectionRefs, 'replace');
+  const highlights = new HighlightManager();
+  const selectionService = new SelectionServiceImpl({
+    document: { _selection: selection, _highlightManager: highlights },
+    events: new EventDispatcher(),
+    signals: { requestRender: vi.fn(), requestOverlay: vi.fn() },
+  });
   const history = {
     entries: [] as Array<{ undo(): void }>,
     push(entry: { undo(): void }) {
@@ -114,24 +114,19 @@ function integrationHarness(
   const host = {
     _activeTransaction: null,
     _removed: false,
-    _sources: new Map([['source', source]]),
+    _sources: sources,
     _history: history,
     _selection: selection,
-    layers: {
-      resolve: (sourceId: string, layerId: string) =>
-        sourceId === 'source'
-          ? (current.layers.find((layer) => layer.name === layerId || layer.id === layerId) ?? null)
-          : null,
-      resolveInLayers: (layers: readonly MapshaperLayer[], layerId: string) =>
-        layers.find((layer) => layer.name === layerId || layer.id === layerId) ?? null,
-    },
+    layers: new LayerRegistry(sources),
+    _clearHighlightsForLayer: (sourceId: string, layerKeys: readonly string[]) =>
+      selectionService._clearHighlightsForLayer(sourceId, layerKeys),
     _invalidateShapeCachesForSources: vi.fn(),
     _scheduleRender: vi.fn(),
     _fireHistoryChange: vi.fn(),
     _fireSelectionChange: vi.fn(),
     fire: vi.fn(),
   } as unknown as EmapHostInternal;
-  return { ops: new MapshaperOps(host), source, selection, history };
+  return { ops: new MapshaperOps(host), source, selection, history, highlights };
 }
 
 const square: Position[] = [
@@ -186,7 +181,8 @@ describe('addPart', () => {
     });
 
     expect(result).toMatchObject({ ok: false, error: { kind: 'validation', field: 'part' } });
-    expect(exported(fixture.source.getDataset())).toEqual(before);
+    expect(fixture.source.getDataset()).toBe(dataset);
+    expect(exported(dataset)).toEqual(before);
     expect(dataset.arcs!.size()).toBe(beforeArcCount);
     expect(fixture.history.entries).toHaveLength(0);
   });
@@ -589,22 +585,74 @@ describe('deletePart', () => {
       ok: true,
       value: undefined,
     });
-    expect(fixture.source.getDataset().layers[0]!.shapes).toHaveLength(0);
+    expect(fixture.source.getLayers()[0]?.shapes).toHaveLength(0);
     expect(fixture.selection.getAll()).toEqual([]);
   });
 
-  it('drops alias-addressed refs of the removed feature from the selection', async () => {
+  it.each([
+    { name: 'parts', id: 'parts-alias', key: 'parts-alias' },
+    { name: undefined, id: undefined, key: 'layer-0' },
+  ])('removes the selection and highlights for a layer addressed as $key', async (entry) => {
     const dataset = await importDataset({ type: 'Polygon', coordinates: [square] });
-    dataset.layers[0]!.name = 'parts';
-    dataset.layers[0]!.id = 'parts-alias';
-    const fixture = integrationHarness(dataset, [
-      { source: 'source', layer: 'parts-alias', id: 0 },
-    ]);
-    await expect(fixture.ops.deletePart({ point: [5, 5] })).resolves.toEqual({
-      ok: true,
-      value: undefined,
-    });
+    const layer = dataset.layers[0]!;
+    layer.name = entry.name;
+    layer.id = entry.id;
+    const refs = [{ source: 'source', layer: entry.key, id: 0 }];
+    const fixture = integrationHarness(dataset, refs);
+    fixture.highlights.setHighlightedFeatures(refs);
+
+    await expect(fixture.ops.deletePart({ point: [5, 5] })).resolves.toMatchObject({ ok: true });
     expect(fixture.selection.getAll()).toEqual([]);
+    expect(fixture.highlights.getByLayer('source', entry.key)).toEqual([]);
+  });
+
+  it('preserves a canonical peer when the edited layer has a colliding alias', async () => {
+    const dataset = await importDataset(
+      ...[0, 20, 40, 60].map(
+        (offset): GeoJSON.Polygon => ({
+          type: 'Polygon',
+          coordinates: [square.map(([x, y]) => [x + offset, y])],
+        }),
+      ),
+    );
+    const shapes = dataset.layers[0]?.shapes;
+    if (!shapes) throw new Error('Expected path fixture shapes');
+    const edited: MapshaperLayer = {
+      name: 'A',
+      id: 'B',
+      geometry_type: 'polygon',
+      shapes: shapes.slice(0, 2),
+    };
+    const peer: MapshaperLayer = { name: 'B', geometry_type: 'polygon', shapes: shapes.slice(2) };
+    dataset.layers = [edited, peer];
+    const otherRefs = [
+      { source: 'source', layer: 'B', id: 0 },
+      { source: 'source', layer: 'B', id: 1 },
+      { source: 'other', layer: 'A', id: 1 },
+    ];
+    const before = [
+      { source: 'source', layer: 'A', id: 0 },
+      { source: 'source', layer: 'A', id: 1 },
+      ...otherRefs,
+    ];
+    const fixture = integrationHarness(dataset, before);
+    fixture.highlights.setHighlightedFeatures(before);
+
+    await expect(fixture.ops.deletePart({ point: [5, 5] })).resolves.toMatchObject({ ok: true });
+    expect(edited.shapes).toEqual(shapes.slice(1, 2));
+    expect(peer.shapes).toEqual(shapes.slice(2));
+    expect
+      .soft(fixture.selection.getAll())
+      .toEqual([{ source: 'source', layer: 'A', id: 0 }, ...otherRefs]);
+    expect(fixture.highlights.getByLayer('source', 'A')).toEqual([]);
+    expect.soft(fixture.highlights.getByLayer('source', 'B')).toEqual([0, 1]);
+    expect(fixture.highlights.getByLayer('other', 'A')).toEqual([1]);
+
+    expect(fixture.history.entries).toHaveLength(1);
+    fixture.history.entries[0]!.undo();
+    expect(edited.shapes).toEqual(shapes.slice(0, 2));
+    expect(peer.shapes).toEqual(shapes.slice(2));
+    expect(fixture.selection.getAll()).toEqual(before);
   });
 
   it('propagates non-validation runner failures instead of reporting a miss', async () => {
@@ -654,7 +702,8 @@ describe('deletePart', () => {
     expect(fixture.history.entries).toHaveLength(1);
     expect(fixture.selection.getAll()).toEqual([{ source: 'source', layer: 'parts', id: 0 }]);
     fixture.history.entries[0]!.undo();
-    expect(exported(fixture.source.getDataset())).toEqual(before);
+    expect(fixture.source.getDataset()).toBe(dataset);
+    expect(exported(dataset)).toEqual(before);
     expect(fixture.selection.getAll()).toEqual([{ source: 'source', layer: 'parts', id: 0 }]);
   });
 });
@@ -707,7 +756,7 @@ describe('deletePart direct edit', () => {
   it('deleting the last part removes feature row, record, selection — all restored by undo', async () => {
     const fixture = await createFixture({ type: 'Polygon', coordinates: [square] });
     const highlight = vi.fn();
-    (fixture.ctx.host as any)._clearHighlightsForLayer = highlight;
+    fixture.ctx.host._clearHighlightsForLayer = highlight;
     const layer = fixture.dataset().layers[0]!;
     if (!isPathLayer(layer) || !layer.shapes) throw new Error('Expected path fixture shapes');
     const result = await deletePart(fixture.ctx, { point: [5, 5] });

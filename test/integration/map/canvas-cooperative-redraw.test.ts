@@ -178,6 +178,134 @@ describe('Canvas provider cooperative publication and deletion', () => {
     expect(base.drawImage).not.toHaveBeenCalled();
   });
 
+  it('finishes a frame before reporting a thrown pass and allowing the listener to redraw', () => {
+    const trace: string[] = [];
+    const errors = vi.fn<(event: { error: Error }) => void>();
+    const failure = 'custom pass failed';
+    map.once('error', (event) => {
+      errors(event);
+      trace.push('error');
+      map.render();
+      trace.push('redraw returned');
+    });
+    map.ctx.render.registerPass(() => {
+      trace.push('first pass');
+      if (trace.length === 1) throw failure;
+    });
+    map.ctx.render.registerPass(() => {
+      trace.push('last pass');
+    }, 'after-layers');
+
+    flushFrame();
+
+    expect(trace).toEqual(['first pass', 'last pass']);
+    expect(render._painter.framePresented).toBe(true);
+    flushFrame();
+    expect(trace).toEqual([
+      'first pass',
+      'last pass',
+      'error',
+      'first pass',
+      'last pass',
+      'redraw returned',
+    ]);
+    expect(errors).toHaveBeenCalledOnce();
+    const { error } = errors.mock.calls[0][0];
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe(failure);
+    expect(error.cause).toBe(failure);
+  });
+
+  it('reports a pass failure even when reading its diagnostic properties throws', () => {
+    const cause = {
+      get reason(): string {
+        throw new Error('Diagnostic unavailable');
+      },
+    };
+    const listener = vi.fn<(event: { error: Error }) => void>();
+    map.once('error', listener);
+    map.ctx.render.registerPass(() => {
+      throw cause;
+    });
+
+    flushFrame();
+    flushFrame();
+
+    expect(listener).toHaveBeenCalledOnce();
+    const { error } = listener.mock.calls[0][0];
+    expect(error).toBeInstanceOf(Error);
+    expect(error.cause).toBe(cause);
+  });
+
+  it('cancels queued pass errors on map disposal', async () => {
+    const errors = vi.fn();
+    map.on('error', errors);
+    map.ctx.render.registerPass(() => {
+      throw new Error('pass failed before disposal');
+    });
+    flushFrame();
+
+    expect(errors).not.toHaveBeenCalled();
+    expect(frames.size).toBe(1);
+    await map.dispose();
+    expect(frames.size).toBe(0);
+    flushFrame();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('preserves existing Error identity and the rest of the map event payload', () => {
+    const errors = vi.fn<(event: { error: Error }) => void>();
+    const original = new Error('published error');
+    map.on('error', errors);
+    map.ctx.mapEvents.fire('error', { error: original, layerId: 'polygons' });
+    expect(errors).toHaveBeenCalledExactlyOnceWith({
+      type: 'error',
+      error: original,
+      layerId: 'polygons',
+    });
+    expect(errors.mock.calls[0][0].error).toBe(original);
+  });
+
+  it('publishes invalid polygon drawing as an Error with the validation details', async () => {
+    await addPolygons();
+    const errors = vi.fn<(event: { error: Error }) => void>();
+    map.on('error', errors);
+    const draw = map.drawFeature;
+    draw.setOptions({
+      source: 'data',
+      sourceLayer: 'polygons',
+      type: 'polygon',
+      snapToEdge: false,
+      snapToVertex: false,
+    });
+    draw.enable();
+    for (const [kind, x] of [
+      ['click', -70],
+      ['click', -50],
+      ['click', -30],
+      ['dblclick', -30],
+    ] as const) {
+      const [px, py] = map.project(x, 0);
+      draw.handlePointer({
+        kind,
+        point: { x: px, y: py },
+        button: 0,
+        modifiers: { shift: false, alt: false, ctrl: false, meta: false },
+        originalEvent: new MouseEvent(kind),
+      });
+    }
+
+    expect(errors).toHaveBeenCalledOnce();
+    const { error } = errors.mock.calls[0][0];
+    expect(error).toBeInstanceOf(Error);
+    const details = {
+      kind: 'validation',
+      field: 'geometry',
+      reason: 'polygon must enclose a non-zero area',
+    };
+    expect(error).toMatchObject({ ...details, message: details.reason, cause: details });
+  });
+
   it('replaces a suspended frame after public spatial-index invalidation', async () => {
     await addPolygons(6000);
     const base = mainContext();

@@ -61,7 +61,9 @@ interface ExtraExpression {
 interface CacheEntry {
   fingerprint: string;
   dataset: MapshaperDataset;
+  layer: MapshaperLayer;
   attributeVersion: number;
+  featureCount: number;
   resolution: StyleResolution;
   extraErrors: readonly unknown[];
 }
@@ -136,14 +138,17 @@ export class StyleResolver {
     } catch (error) {
       fingerprintError = error;
     }
-    const hit = this._cache.get(args.layerId);
-    const attrVersion = args.dataset.attributeVersion ?? 0;
-    if (
-      hit &&
-      hit.dataset === args.dataset &&
-      hit.attributeVersion === attrVersion &&
-      hit.fingerprint === fingerprint
-    ) {
+    const cached = this._cache.get(args.layerId);
+    const attributeVersion = args.dataset.attributeVersion ?? 0;
+    const featureCount = args.layer.shapes?.length ?? 0;
+    const hit =
+      cached?.dataset === args.dataset &&
+      cached.layer === args.layer &&
+      cached.attributeVersion === attributeVersion &&
+      cached.featureCount === featureCount
+        ? cached
+        : undefined;
+    if (hit && hit.fingerprint === fingerprint) {
       for (const error of hit.extraErrors) this._opts.onWarn?.({ layerId: args.layerId, error });
       return hit.resolution;
     }
@@ -174,7 +179,9 @@ export class StyleResolver {
       this._cache.set(args.layerId, {
         fingerprint,
         dataset: args.dataset,
-        attributeVersion: attrVersion,
+        layer: args.layer,
+        attributeVersion,
+        featureCount,
         resolution,
         extraErrors,
       });

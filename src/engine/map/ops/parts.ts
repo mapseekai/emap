@@ -7,7 +7,6 @@ import { FeatureDeleteWithSelectionCommand } from '../../../domain/edit/commands
 import {
   isPathLayer,
   type MapshaperDataset,
-  type MapshaperLayer,
   type PathLayer,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
@@ -291,30 +290,14 @@ function polygonPartIndex(
   return candidate;
 }
 
-function refMatchesLayer(
-  ref: FeatureRef,
-  sourceId: string,
-  layer: MapshaperLayer,
-  layerIndex: number,
-): boolean {
-  return (
-    ref.source === sourceId &&
-    (ref.layer === getLayerId(layer, layerIndex) ||
-      ref.layer === layer.name ||
-      ref.layer === layer.id)
-  );
-}
-
 function selectionAfterFeatureRemoval(
   refs: FeatureRef[],
   sourceId: string,
-  layer: MapshaperLayer,
-  layerIndex: number,
-  removedId: number | null,
+  layerKeys: readonly string[],
+  removedId: number,
 ): FeatureRef[] {
-  if (removedId === null) return refs;
   return refs.flatMap((ref) => {
-    if (!refMatchesLayer(ref, sourceId, layer, layerIndex)) return [ref];
+    if (ref.source !== sourceId || !layerKeys.includes(ref.layer)) return [ref];
     if (ref.id === removedId) return [];
     return [ref.id > removedId ? { ...ref, id: ref.id - 1 } : ref];
   });
@@ -387,11 +370,9 @@ export async function deletePart(
               }),
             };
           }
-          const layerKeys = [
-            getLayerId(layer, layerIndex),
-            ...(layer.name ? [String(layer.name)] : []),
-            ...(layer.id ? [String(layer.id)] : []),
-          ];
+          const layerKeys = [...new Set([getLayerId(layer, layerIndex), layer.name, layer.id])]
+            .filter((key) => key !== undefined)
+            .filter((key) => resolveLayerInList(planned.layers, key) === layer);
           return {
             value: { sourceId, layerKeys },
             affectedSourceIds: [sourceId],
@@ -406,8 +387,7 @@ export async function deletePart(
               afterSelection: selectionAfterFeatureRemoval(
                 currentRefs,
                 sourceId,
-                layer,
-                layerIndex,
+                layerKeys,
                 featureId,
               ),
               publishSelection: (diff) => ctx.host._fireSelectionChange(diff),

@@ -4,6 +4,36 @@ import type { Plugin } from 'cordis';
 import type { EmapOptions } from '../../../runtime/services/options';
 import { TopologySource } from '../../../domain/source/topology-source';
 import { RenderSignals } from './signals';
+
+function toMapError(cause: unknown): Error {
+  const fallbackMessage = 'Map operation failed';
+  try {
+    if (cause instanceof Error) return cause;
+    if (cause === null || (typeof cause !== 'object' && typeof cause !== 'function')) {
+      return new Error(String(cause), { cause });
+    }
+    const reason = 'reason' in cause ? cause.reason : undefined;
+    const message = 'message' in cause ? cause.message : undefined;
+    const text = typeof message === 'string' ? message : reason;
+    return Object.assign(new Error(typeof text === 'string' ? text : fallbackMessage, { cause }), {
+      ...('kind' in cause && { kind: cause.kind }),
+      ...('field' in cause && { field: cause.field }),
+      ...(typeof reason === 'string' && { reason }),
+    });
+  } catch {
+    return new Error(fallbackMessage, { cause });
+  }
+}
+
+class MapEventDispatcher extends EventDispatcher {
+  override fire<T = Record<string, unknown>>(type: string, data?: T): this;
+  override fire(type: string, data?: Record<string, unknown>): this {
+    return type === 'error'
+      ? super.fire(type, { ...data, error: toMapError(data?.error) })
+      : super.fire(type, data);
+  }
+}
+
 export function optionsPlugin(options: EmapOptions): Plugin.Object {
   return {
     name: 'host.options',
@@ -31,7 +61,7 @@ export const eventsPlugin: Plugin.Object = {
   provide: ['mapEvents'],
   apply(ctx) {
     ctx.effect(function* () {
-      yield ctx.provide('mapEvents', new EventDispatcher());
+      yield ctx.provide('mapEvents', new MapEventDispatcher());
     });
   },
 };

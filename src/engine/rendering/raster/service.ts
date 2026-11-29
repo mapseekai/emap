@@ -102,6 +102,7 @@ interface Presentation {
   patches: RasterPatch[];
 }
 interface Dependencies {
+  registerPlanningPass?(pass: RenderPass): () => void;
   registerLayerPass?(id: string, pass: RenderPass): () => void;
   getCRS(): string;
   requestRender(): void;
@@ -295,6 +296,7 @@ export class RasterRenderService implements RasterContract {
   private readonly cacheLimit: number;
   private readonly concurrency: number;
   private readonly presentation: RasterPresentationQueue;
+  private releasePlanningPass: (() => void) | undefined;
   private readonly layerPasses = new Map<string, () => void>();
   constructor(
     private readonly deps: Dependencies,
@@ -1017,6 +1019,11 @@ export class RasterRenderService implements RasterContract {
     this.signature = '';
     this.deps.requestRender();
   }
+  private unregisterPlanningPass(): void {
+    const release = this.releasePlanningPass;
+    this.releasePlanningPass = undefined;
+    release?.();
+  }
   addSource(id: string, source: RasterSource, style: RasterStyle = {}): void {
     if (this.disposed)
       throw new RasterError('RASTER_DISPOSED', 'Raster renderer has been disposed.');
@@ -1031,6 +1038,7 @@ export class RasterRenderService implements RasterContract {
         'At most 16 open raster layers are supported per renderer.',
       );
     validateRasterStyle(source.metadata, style);
+    const first = this.layers.size === 0;
     this.layers.set(id, {
       id,
       source,
@@ -1039,6 +1047,7 @@ export class RasterRenderService implements RasterContract {
       revision: ++this.version,
     });
     try {
+      if (first) this.releasePlanningPass = this.deps.registerPlanningPass?.(this.render);
       if (this.deps.registerLayerPass) {
         this.layerPasses.set(
           id,
@@ -1047,6 +1056,7 @@ export class RasterRenderService implements RasterContract {
       }
     } catch (error) {
       this.layers.delete(id);
+      if (first) this.unregisterPlanningPass();
       throw error;
     }
     this.invalidate();
@@ -1059,6 +1069,7 @@ export class RasterRenderService implements RasterContract {
     }
     const layer = this.layers.get(id);
     if (!layer) return;
+    if (this.layers.size === 1) this.unregisterPlanningPass();
     this.layers.delete(id);
     this.displayed.delete(id);
     this.pendingBatches.delete(id);
@@ -1295,6 +1306,7 @@ export class RasterRenderService implements RasterContract {
       return;
     }
     this.disposed = true;
+    this.unregisterPlanningPass();
     for (const release of this.layerPasses.values()) release();
     this.layerPasses.clear();
     this.presentation.dispose();

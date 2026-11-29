@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { assert, expect, it } from 'vitest';
 import { getEditScope } from '../../../src/domain/edit/transaction';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { Emap } from '../../../src/engine/map/map';
@@ -170,13 +170,96 @@ it('keeps the geometry reversible and releases history even if preview cleanup f
     expect(map.layers.resolve('s', 'points')!.shapes).toEqual([[[1, 2]]]);
     const tx = map.beginTransaction();
     expect(map.attributes.setFeatureProperty(ref, 'rank', 2).ok).toBe(true);
-    getEditScope(map.ctx.host).onClose(() => {
-      throw new Error('preview cleanup failed');
+    const undoFailure = new Error('captured undo failed');
+    map.pushCommand({
+      label: 'Captured edit',
+      do() {},
+      undo() {
+        throw undoFailure;
+      },
     });
-    await expect(tx.commit('Should roll back')).rejects.toThrow(/edit previews/);
+    const previewFailure = new Error('preview cleanup failed');
+    getEditScope(map.ctx.host).onClose(() => {
+      throw previewFailure;
+    });
+    const reports: Error[] = [];
+    map.on('error', ({ error }) => {
+      reports.push(error);
+    });
+    await expect(tx.commit('Should roll back')).rejects.toMatchObject({
+      message: 'Failed to release edit previews',
+      errors: [previewFailure],
+    });
+    expect(reports).toHaveLength(1);
+    const [error] = reports;
+    assert(error instanceof AggregateError);
+    expect(error.errors[0]).toBe(undoFailure);
     expect(map.layers.resolve('s', 'points')!.data!.getRecords!()[0].rank).toBe(1);
     expect(map.canUndo()).toBe(false);
     expect(() => map.beginTransaction().rollback()).not.toThrow();
+  } finally {
+    await map.dispose();
+  }
+});
+
+it('reports captured undo failures after rollback restores map state', async () => {
+  const map = await Emap.create({ preset: 'headless' });
+  try {
+    await addPoints(map, 's');
+    const ref = { source: 's', layer: 'points', id: 0 };
+    const record = map.layers.resolve('s', 'points')!.data!.getRecords!()[0];
+    map.select([ref]);
+    map.pushCommand({ label: 'Earlier edit', do() {}, undo() {} });
+    const tx = map.beginTransaction();
+    expect(map.attributes.setFeatureProperty(ref, 'rank', 2).ok).toBe(true);
+    expect(record.rank).toBe(2);
+    const firstFailure = new Error('first undo failed');
+    const secondFailure = new Error('second undo failed');
+    for (const [label, error] of [
+      ['First edit', firstFailure],
+      ['Second edit', secondFailure],
+    ] as const) {
+      map.pushCommand({
+        label,
+        do() {},
+        undo() {
+          throw error;
+        },
+      });
+    }
+    map.clearSelection();
+
+    const events: unknown[] = [];
+    let reportedError: Error | undefined;
+    map.on('selectionchange', () => {
+      events.push('selectionchange');
+    });
+    map.on('historychange', () => {
+      events.push('historychange');
+    });
+    map.on('error', ({ error }) => {
+      reportedError = error;
+      events.push({
+        isOpen: tx.isOpen,
+        canUndo: map.canUndo(),
+        selection: map.getSelection(),
+        rank: record.rank,
+      });
+    });
+
+    expect(tx.rollback()).toBeUndefined();
+    expect(events).toEqual([
+      'selectionchange',
+      'historychange',
+      { isOpen: false, canUndo: true, selection: [ref], rank: 1 },
+    ]);
+    assert(reportedError instanceof AggregateError);
+    expect(reportedError.message).toContain('"Second edit", "First edit"');
+    expect(reportedError.errors).toHaveLength(2);
+    expect(reportedError.errors[0]).toBe(secondFailure);
+    expect(reportedError.errors[1]).toBe(firstFailure);
+    expect(map.undo()).toBe(true);
+    expect(map.canUndo()).toBe(false);
   } finally {
     await map.dispose();
   }

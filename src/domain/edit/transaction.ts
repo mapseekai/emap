@@ -46,17 +46,21 @@ export interface Transaction {
   readonly isOpen: boolean;
   /** Commit the captured edits as one history entry. */
   commit(label: string): Promise<OpResult>;
-  /** Close the transaction and undo its captured edits. */
+  /** Close the transaction and undo its captured edits. Failed undos emit one map error after cleanup. */
   rollback(): void;
 }
 
 /** @internal */
-export function beginEditTransaction(host: TransactionHost): Transaction & TransactionInternal {
-  return new EditTransaction(host);
+export function beginEditTransaction(
+  host: TransactionHost,
+  reportRollbackFailure: (error: AggregateError) => void = (error) => {
+    console.error(error);
+  },
+): Transaction & TransactionInternal {
+  return new EditTransaction(host, reportRollbackFailure);
 }
 
 class EditTransaction implements Transaction, TransactionInternal {
-  private readonly host: TransactionHost;
   private readonly datasetSnapshots = new globalThis.Map<string, MapshaperDataset>();
   private readonly selectionSnapshot: SelectionSnapshot;
   private closed = false;
@@ -69,11 +73,13 @@ class EditTransaction implements Transaction, TransactionInternal {
     return this.rollbackController.signal;
   }
 
-  constructor(host: TransactionHost) {
+  constructor(
+    private readonly host: TransactionHost,
+    private readonly reportRollbackFailure: (error: AggregateError) => void,
+  ) {
     if (host._activeTransaction) {
       throw new Error('Transaction: another transaction is already active');
     }
-    this.host = host;
     this.selectionSnapshot = host._selection.snapshot();
     host._history.beginCapture();
     host._activeTransaction = this;
@@ -152,16 +158,14 @@ class EditTransaction implements Transaction, TransactionInternal {
   private rollbackEdits(): void {
     const selectionBeforeRollback = this.host._selection.snapshot();
     this.host._activeTransaction = null;
-    const cmds = this.host._history.endCapture();
+    const commands = this.host._history.endCapture();
     this.rollbackController.abort();
-    for (let i = cmds.length - 1; i >= 0; i--) {
+    const failures: Array<{ label: string | undefined; error: unknown }> = [];
+    for (const command of commands.reverse()) {
       try {
-        runEditCommand(cmds[i], 'undo');
+        runEditCommand(command, 'undo');
       } catch (error) {
-        console.error(
-          `emap: rollback could not undo "${cmds[i]!.label}"; in-place state may be partially reverted`,
-          error,
-        );
+        failures.push({ label: command.label, error });
       }
     }
     for (const [sourceId, before] of this.datasetSnapshots) {
@@ -174,6 +178,15 @@ class EditTransaction implements Transaction, TransactionInternal {
     if (diff.changed) this.host._fireSelectionChange(diff);
     this.host._fireHistoryChange();
     this.host._scheduleRender();
+    if (failures.length > 0) {
+      const labels = failures.map(({ label }) => `"${label ?? 'unlabeled command'}"`).join(', ');
+      this.reportRollbackFailure(
+        new AggregateError(
+          failures.map(({ error }) => error),
+          `emap: rollback could not undo ${labels}; in-place state may be partially reverted`,
+        ),
+      );
+    }
   }
 
   private cancelEditPreviews(): void {

@@ -83,7 +83,9 @@ export class HistoryServiceImpl {
   public beginTransaction(): Transaction {
     if (this.deps.document._removed || this.deps.signal.aborted)
       throw new Error('Cannot begin a transaction after map removal');
-    const transaction = beginEditTransaction(this.deps.host);
+    const transaction = beginEditTransaction(this.deps.host, (error) => {
+      this.deps.events.fire('error', { error });
+    });
     this._fireHistoryChange();
     return transaction;
   }
