@@ -12,7 +12,7 @@ import { HighlightManager } from './highlight-manager';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import mapshaper from 'mapshaper';
 import { Emap } from './map';
-import type { FeatureRef } from './map';
+import type { FeatureRef } from '../../domain/edit/selection-types';
 import type { LayerSpecification } from './layer';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import { Selection } from './selection';

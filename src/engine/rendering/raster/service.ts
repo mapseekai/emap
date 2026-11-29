@@ -159,9 +159,10 @@ function planRasterLayer(
     number,
     { level: RasterLevel; tiles: number; min: number; max: number }
   >();
+  const keyPrefix = JSON.stringify([layer.id, layer.revision, crs, span]).slice(0, -1);
   for (let y = bottom; y < top; y++)
     for (let x = left; x < right; x++) {
-      const key = JSON.stringify([layer.id, layer.revision, crs, span, x, y]);
+      const key = `${keyPrefix},${x},${y}]`;
       const bounds: RasterWindow = [
         extent[0] + x * span,
         extent[1] + y * span,

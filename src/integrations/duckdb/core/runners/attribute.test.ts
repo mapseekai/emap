@@ -4,7 +4,7 @@ import { toArrowTable } from '../../../arrow/dataset-to-table';
 import { datasetFromGeoJSON } from '../../../../../test/utils/arrow';
 import type { MapshaperDataset } from '../../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../../errors';
-import { runAttributeTool, resolveAttributeOutputColumn } from './attribute';
+import { runAttributeTool } from './attribute';
 import type { DuckDbConnection, DuckDbRuntime } from '../../runtime';
 
 const POLYGON_FC = {
@@ -190,26 +190,5 @@ describe('runAttributeTool', () => {
         null,
       ),
     ).rejects.toBeInstanceOf(DuckDbOperationError);
-  });
-});
-
-describe('resolveAttributeOutputColumn', () => {
-  it('returns the requested name when it is unused', async () => {
-    const dataset = await polygonDataset();
-    const table = toArrowTable(dataset, { encoding: 'wkb' });
-
-    expect(resolveAttributeOutputColumn(table, 'duckdb_area')).toBe('duckdb_area');
-  });
-
-  it('suffixes requested names until they are unique', async () => {
-    const dataset = await polygonDataset();
-    const records = dataset.layers[0]?.data?.getRecords?.();
-    if (records?.[0]) {
-      records[0].duckdb_area = 1;
-      records[0].duckdb_area_1 = 2;
-    }
-    const table = toArrowTable(dataset, { encoding: 'wkb' });
-
-    expect(resolveAttributeOutputColumn(table, 'duckdb_area')).toBe('duckdb_area_2');
   });
 });

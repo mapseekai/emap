@@ -1,4 +1,3 @@
-import type { Table } from 'apache-arrow';
 import type { MapshaperDataset } from '../../../../shared/types/mapshaper-types';
 import { alignSecondaryDatasetCrs } from '../dataset-crs';
 import { DuckDbOperationError } from '../../errors';
@@ -74,10 +73,6 @@ export interface RelationRunnerOptions {
   outputColumn?: string;
 }
 
-export function resolveRelationOutputColumn(table: Table, requestedName: string): string {
-  return resolveTableColumnName(table, requestedName);
-}
-
 function relationOutputColumn(
   opts: RelationRunnerOptions,
   operation: RelationOperation,
@@ -114,7 +109,7 @@ export async function runRelationTool(
   const outputColumn =
     requestedOutputColumn === undefined
       ? undefined
-      : resolveRelationOutputColumn(input, requestedOutputColumn);
+      : resolveTableColumnName(input, requestedOutputColumn);
 
   let alignedMaskDataset: MapshaperDataset;
   try {

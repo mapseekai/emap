@@ -5,7 +5,7 @@ import { toArrowTable } from '../../../arrow/dataset-to-table';
 import { datasetFromGeoJSON } from '../../../../../test/utils/arrow';
 import { parseGeoMetadata } from '../../../arrow/geoparquet-metadata';
 import type { MapshaperDataset } from '../../../../shared/types/mapshaper-types';
-import { runRelationTool, resolveRelationOutputColumn, type RelationOperation } from './relation';
+import { runRelationTool, type RelationOperation } from './relation';
 import type { DuckDbConnection, DuckDbRuntime } from '../../runtime';
 
 const INPUT_FC = {
@@ -263,12 +263,20 @@ describe('runRelationTool', () => {
     expect(runtime.connection.queries[0]).toContain('AS "duckdb_intersects"');
   });
 
-  it('suffixes colliding output columns before building SQL', async () => {
+  it.each([
+    { existingColumns: { duckdb_intersects: false }, resolvedColumn: 'duckdb_intersects_1' },
+    {
+      existingColumns: { duckdb_intersects: false, duckdb_intersects_1: false },
+      resolvedColumn: 'duckdb_intersects_2',
+    },
+  ])('uses $resolvedColumn when the requested column exists', async ({
+    existingColumns,
+    resolvedColumn,
+  }) => {
     const input = await inputDataset();
     const records = input.layers[0]?.data?.getRecords?.();
     if (records?.[0]) {
-      records[0].duckdb_intersects = false;
-      records[0].duckdb_intersects_1 = false;
+      Object.assign(records[0], existingColumns);
     }
     const mask = await maskDataset();
     const resultTable = toArrowTable(await attributeResultDataset(), {
@@ -284,7 +292,7 @@ describe('runRelationTool', () => {
       runtime,
     );
 
-    expect(runtime.connection.queries[0]).toContain('AS "duckdb_intersects_2"');
+    expect(runtime.connection.queries[0]).toContain(`AS "${resolvedColumn}"`);
   });
 
   it('rejects empty output columns', async () => {
@@ -412,36 +420,5 @@ describe('runRelationTool', () => {
     await expect(runRelationTool(input, mask, {}, INTERSECTS_SPEC, null)).rejects.toMatchObject({
       kind: 'runtime-unavailable',
     });
-  });
-});
-
-describe('resolveRelationOutputColumn', () => {
-  it('returns requested names when unused', async () => {
-    const table = toArrowTable(await inputDataset(), { encoding: 'wkb' });
-
-    expect(resolveRelationOutputColumn(table, 'duckdb_intersects')).toBe('duckdb_intersects');
-  });
-
-  it('uses the first suffix when only requested name exists', async () => {
-    const dataset = await inputDataset();
-    const records = dataset.layers[0]?.data?.getRecords?.();
-    if (records?.[0]) {
-      records[0].duckdb_intersects = false;
-    }
-    const table = toArrowTable(dataset, { encoding: 'wkb' });
-
-    expect(resolveRelationOutputColumn(table, 'duckdb_intersects')).toBe('duckdb_intersects_1');
-  });
-
-  it('suffixes requested names until unique', async () => {
-    const dataset = await inputDataset();
-    const records = dataset.layers[0]?.data?.getRecords?.();
-    if (records?.[0]) {
-      records[0].duckdb_intersects = false;
-      records[0].duckdb_intersects_1 = false;
-    }
-    const table = toArrowTable(dataset, { encoding: 'wkb' });
-
-    expect(resolveRelationOutputColumn(table, 'duckdb_intersects')).toBe('duckdb_intersects_2');
   });
 });

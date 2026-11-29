@@ -8,7 +8,6 @@ import { suspendSourcePreviews } from '../edit/edit-previews';
 import { strFromU8, zipSync } from 'fflate';
 import { fetchSourceFile } from './source-file';
 import { extractShapefileArchive, type ZipExtractionLimits } from './shapefile-archive';
-export type { ZipExtractionLimits } from './shapefile-archive';
 import { DisplayArcs } from './display-arcs';
 import { bumpEditVersion } from '../../shared/types/mapshaper-types';
 import type {
@@ -47,6 +46,8 @@ import {
   resolveImportResourceLimits,
   type ImportResourceLimits,
 } from '../../shared/import-resource-limits';
+
+export type { ZipExtractionLimits } from './shapefile-archive';
 
 export type TopologySourceData = string | { filename: string; content: Uint8Array };
 

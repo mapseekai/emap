@@ -354,6 +354,33 @@ describe('settled, progressive raster frames', () => {
     expect(after.planning?.layers[0].tiles).toBeLessThanOrEqual(64);
     service.dispose();
   });
+  it('serializes tile key prefixes once per layer and preserves the JSON keys', async () => {
+    const { service, frame } = await harness(512);
+    const id = 'raster,"\\\n]';
+    service.addSource(id, await source());
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      service.render(frame);
+      await vi.advanceTimersByTimeAsync(100);
+      const serializedLayerIds = stringify.mock.calls
+        .map(([value]) => (Array.isArray(value) ? value[0] : undefined))
+        .filter((value) => value === 'test' || value === id);
+
+      const tasks: ReadonlyMap<string, { layer: { id: string }; revision: number; span: number }> =
+        Reflect.get(service, 'currentTasks');
+      const tiles = [...tasks].filter(([, task]) => task.layer.id === id);
+      expect(tiles).toHaveLength(9);
+      expect(tiles.map(([key]) => key)).toEqual(
+        tiles.map(([, { revision, span }], index) =>
+          JSON.stringify([id, revision, 'EPSG:4326', span, index % 3, Math.floor(index / 3)]),
+        ),
+      );
+      expect(serializedLayerIds).toEqual(['test', id]);
+    } finally {
+      stringify.mockRestore();
+      service.dispose();
+    }
+  });
   it('starts sibling layer projections together and selects each tile overview once', async () => {
     const { service, frame } = await harness();
     const sibling = await source();

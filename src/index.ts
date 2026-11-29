@@ -73,7 +73,7 @@ export type {
   IntersectionPointsLayerOptions,
   ExportSnapshotOptions,
   LoadSnapshotOptions,
-} from './engine/map/map';
+} from './engine/map/types';
 export type { VisibleLayerLookup } from './engine/map/structured-keys';
 export type {
   MapLibreService,
