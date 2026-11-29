@@ -66,23 +66,28 @@ describe('RingEditHandler', () => {
     map = createMap();
   });
 
-  it('submits a closed ring from three placed points on right click', async () => {
+  it('closes a ring with a snapped vertex after selection changes without resolving on clicks', () => {
     const handler = new RingEditHandler(map as unknown as EditHandlerHost);
     handler.enable();
-    handler.handlePointer(event('click', 1, 2));
-    handler.handlePointer(event('click', 3, 4));
-    handler.handlePointer(event('click', 5, 6));
-    handler.handlePointer(event('contextmenu', 5, 6));
-    await vi.waitFor(() =>
+    try {
+      handler.handlePointer(event('click', 1, 2));
+      handler.handlePointer(event('click', 3, 4));
+      handler.handlePointer(event('move', -101, -200));
+      map.getSelection.mockReturnValue([]);
+      handler.handlePointer(event('click', -101, -200));
+      handler.handlePointer(event('contextmenu'));
       expect(map.ops.addRing).toHaveBeenCalledWith({
         ring: [
           [101, 202],
           [103, 204],
-          [105, 206],
+          [0, 0],
           [101, 202],
         ],
-      }),
-    );
+      });
+      expect(map.getSelection).toHaveBeenCalledTimes(1);
+    } finally {
+      handler.disable();
+    }
   });
 
   it('deletes the ring at the clicked unprojected point without creating a sketch', async () => {

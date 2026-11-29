@@ -188,20 +188,25 @@ describe('ReshapeFeatureHandler', () => {
     }
   });
 
-  it('submits two placed data coordinates on right click', async () => {
+  it('submits a snapped edge point after selection changes without resolving on clicks', () => {
     const handler = new ReshapeFeatureHandler(map as unknown as EditHandlerHost);
     handler.enable();
-    handler.handlePointer(event('click', 1, 2));
-    handler.handlePointer(event('click', 3, 4));
-    handler.handlePointer(event('contextmenu', 3, 4));
-    await vi.waitFor(() =>
+    try {
+      handler.handlePointer(event('click', 1, 2));
+      handler.handlePointer(event('move', -95, -198));
+      map.getSelection.mockReturnValue([]);
+      handler.handlePointer(event('click', -95, -198));
+      handler.handlePointer(event('contextmenu'));
       expect(map.ops.reshapeSelected).toHaveBeenCalledWith({
         line: [
           [101, 202],
-          [103, 204],
+          [5, 0],
         ],
-      }),
-    );
+      });
+      expect(map.getSelection).toHaveBeenCalledTimes(1);
+    } finally {
+      handler.disable();
+    }
   });
 
   it('does not submit an escaped sketch', () => {

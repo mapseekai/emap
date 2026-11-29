@@ -57,6 +57,8 @@ export class QueryServiceImpl {
       this._pointLodForPick(sourceId, layer, bounds),
     );
     const results = this.deps.cache._featureQuery.query(geometryOrOptions, options, visibleKeys);
+    if (results.length < 2) return results;
+
     const renderRanks: MutableLayerValueIndex<number> = new globalThis.Map<
       string,
       Map<string, number>

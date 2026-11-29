@@ -28,7 +28,6 @@ export class RingEditHandler implements Handler<RingEditOptions> {
   private _opts: RingEditOptions;
   private readonly _submission: SketchSubmission;
   private _unbindMode?: () => void;
-  private _snapContext: SnapSelectionContext | null = null;
   private _session: SketchSession;
 
   private readonly _onKeyDownBound = (event: KeyboardEvent) => this._session.handleKeyDown(event);
@@ -116,17 +115,11 @@ export class RingEditHandler implements Handler<RingEditOptions> {
       );
       return 'consumed';
     }
-    if (event.kind === 'move' || event.kind === 'click')
-      this._snapContext = this._resolveSelectionContext();
-    try {
-      if (event.kind === 'contextmenu' && this._submission.busy) {
-        event.originalEvent.preventDefault();
-        return 'consumed';
-      }
-      return this._session.handlePointer(event);
-    } finally {
-      this._snapContext = null;
+    if (event.kind === 'contextmenu' && this._submission.busy) {
+      event.originalEvent.preventDefault();
+      return 'consumed';
     }
+    return this._session.handlePointer(event);
   }
 
   dispose(): void {
@@ -139,8 +132,7 @@ export class RingEditHandler implements Handler<RingEditOptions> {
       {
         minVertices: 3,
         closeRing: true,
-        resolveSnap: (px, py) =>
-          this._snapContext ? this._findSnapTarget(px, py, this._snapContext) : null,
+        resolveSnap: (px, py) => this._findSnapTarget(px, py),
       },
       (vertices) => void this._submission.submit(() => this._map.ops.addRing({ ring: vertices })),
     );
@@ -150,11 +142,9 @@ export class RingEditHandler implements Handler<RingEditOptions> {
     return resolvePathSelectionContext(this._map, ['polygon']);
   }
 
-  private _findSnapTarget(
-    px: number,
-    py: number,
-    context: SnapSelectionContext,
-  ): SketchSnapTarget | null {
+  private _findSnapTarget(px: number, py: number): SketchSnapTarget | null {
+    const context = this._resolveSelectionContext();
+    if (!context) return null;
     return findVertexSnapTarget(
       this._map,
       px,

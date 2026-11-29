@@ -31,7 +31,6 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
   private _opts: ReshapeFeatureOptions;
   private readonly _submission: SketchSubmission;
   private _unbindMode?: () => void;
-  private _snapContext: PathSnapContext | null = null;
   private _session: SketchSession;
 
   private readonly _onKeyDownBound = (event: KeyboardEvent) => this._session.handleKeyDown(event);
@@ -102,17 +101,11 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     if (!this._enabled) return 'passthrough';
     if (event.kind === 'click' && (event.button !== 0 || this._submission.busy))
       return 'passthrough';
-    if (event.kind === 'move' || event.kind === 'click')
-      this._snapContext = this._resolveSelectionContext();
-    try {
-      if (event.kind === 'contextmenu' && this._submission.busy) {
-        event.originalEvent.preventDefault();
-        return 'consumed';
-      }
-      return this._session.handlePointer(event);
-    } finally {
-      this._snapContext = null;
+    if (event.kind === 'contextmenu' && this._submission.busy) {
+      event.originalEvent.preventDefault();
+      return 'consumed';
     }
+    return this._session.handlePointer(event);
   }
 
   dispose(): void {
@@ -124,8 +117,7 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
       this.map,
       {
         minVertices: 2,
-        resolveSnap: (px, py) =>
-          this._snapContext ? this._findSnapTarget(px, py, this._snapContext) : null,
+        resolveSnap: (px, py) => this._findSnapTarget(px, py),
       },
       (vertices) => void this._submit(vertices),
     );
@@ -181,11 +173,9 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
     await this._submission.submit(() => this.executeSketch(vertices));
   }
 
-  private _findSnapTarget(
-    px: number,
-    py: number,
-    context: PathSnapContext,
-  ): SketchSnapTarget | null {
+  private _findSnapTarget(px: number, py: number): SketchSnapTarget | null {
+    const context = this._resolveSelectionContext();
+    if (!context) return null;
     const threshold = this._opts.snapThreshold ?? DEFAULT_SNAP_THRESHOLD;
     return findPathSnapTarget(this.map, px, py, threshold, context);
   }

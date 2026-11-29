@@ -8395,7 +8395,10 @@ describe('Emap queryFeatures with display filter', () => {
       filter: ['>', ['get', 'v'], 1],
     });
   }
-  it('filtered-out features are not pickable', async () => {
+  it.each([
+    { x: 10, ids: [] },
+    { x: 100, ids: [1] },
+  ])('filters hits at x=$x and skips layer ranking', async ({ x, ids }) => {
     const map = await createPickMap(
       [
         [10, 10],
@@ -8405,8 +8408,9 @@ describe('Emap queryFeatures with display filter', () => {
       [1, 2, 3],
     );
     addFilteredLayer(map);
-    expect(map.queryFeatures([10, 10])).toEqual([]);
-    expect(map.queryFeatures([100, 10]).map((feature) => feature.id)).toEqual([1]);
+    const effectiveLayers = vi.spyOn(map.ctx.layers, '_getEffectiveLayers');
+    expect(map.queryFeatures([x, 10]).map((feature) => feature.id)).toEqual(ids);
+    expect(effectiveLayers).toHaveBeenCalledTimes(2);
   });
   it('a visible runner-up is picked when the nearest feature is filtered out', async () => {
     const map = await createPickMap(
