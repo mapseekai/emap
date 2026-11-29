@@ -6,7 +6,8 @@ import type { AttributeOptions } from './types';
 
 /**
  * @example
- * const result = await isValid(dataset, { outputColumn: 'is_valid' });
+ * const result = await isValid(dataset, { outputColumn: 'is_valid' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function isValid(
   input: MapshaperDataset,

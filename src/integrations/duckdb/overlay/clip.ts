@@ -11,7 +11,8 @@ export type ClipOptions = IntersectOptions;
 
 /**
  * @example
- * const result = await clip(input, mask, { outputLayer: 'clipped' });
+ * const result = await clip(input, mask, { outputLayer: 'clipped' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function clip(
   input: MapshaperDataset,

@@ -195,15 +195,17 @@ export class MapLibreOverlayResources<Owner extends OverlayResourceOwner> {
         },
       };
     } catch (error) {
-      try {
-        for (const { kind, id, resource } of added.reverse()) {
+      for (const { kind, id, resource } of added.reverse()) {
+        try {
           if (!sameStyle()) break;
           this._removeOwnedResource(record, kind, id, {
             deleteWhen: 'removed',
             rollback: resource,
           });
+        } catch {
+          // _mutateResource records cleanup failures. Retain ownership for a later retry.
         }
-      } catch {}
+      }
       throw error;
     } finally {
       this._installing.delete(record);

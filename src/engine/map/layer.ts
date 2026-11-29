@@ -108,9 +108,10 @@ export type LayerSpecification =
 export type LayerType = LayerSpecification['type'];
 
 export function cloneLayerSpecification(layer: LayerSpecification): LayerSpecification {
-  if ('icon' in layer && layer.icon !== undefined && layer.type !== 'circle')
+  const type = layer.type;
+  if ('icon' in layer && layer.icon !== undefined && type !== 'circle')
     throw new Error('Icons are supported only on circle/point layers.');
-  switch (layer.type) {
+  switch (type) {
     case 'fill':
     case 'line':
       return {
@@ -139,6 +140,10 @@ export function cloneLayerSpecification(layer: LayerSpecification): LayerSpecifi
         layout: layer.layout ? { ...layer.layout } : undefined,
         filter: layer.filter ? [...layer.filter] : undefined,
       };
+    default: {
+      const unsupportedType: never = type;
+      throw new Error(`Unsupported layer type "${String(unsupportedType)}"`);
+    }
   }
 }
 

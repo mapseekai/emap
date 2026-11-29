@@ -3368,24 +3368,45 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(map.layerOrder).toEqual([]);
   });
 
-  it('retains ownership when partial-install rollback cannot remove a resource', async () => {
-    const { manager } = createManager([traffic]);
-    const activation = manager
-      .setOverlayVisibility('traffic', true)
-      .catch((error: unknown) => error);
+  it('continues partial-install rollback after cleanup failures and retries the retained resources', async () => {
+    const { manager } = createManager([
+      {
+        ...traffic,
+        sources: { ...roads.sources, ...traffic.sources },
+        layers: [...roads.layers, ...traffic.layers],
+      },
+    ]);
+    const errors: Error[] = [];
+    manager.on('error', ({ error }) => errors.push(error));
+    const activationError = new Error('later layer failed');
+    const activation = manager.setOverlayVisibility('traffic', true);
     const map = await waitForFakeMap();
     map.addFailures.set('layer:traffic-line', {
       mode: 'throw',
-      error: new Error('later layer failed'),
+      error: activationError,
     });
     map.ignoredRemovals.add('traffic-casing');
+    map.removeFailures.set('source:traffic', new Error('traffic source still in use'));
     map.emit('style.load');
 
-    await expect(activation).resolves.toBeInstanceOf(Error);
-    expect(map.layers.has('traffic-casing')).toBe(true);
+    await expect(activation).rejects.toBe(activationError);
+    expect(errors).toEqual([activationError]);
+    expect(map.operations.filter((operation) => operation.startsWith('remove'))).toEqual([
+      'removeLayer:traffic-casing',
+      'removeLayer:roads-line',
+      'removeSource:traffic',
+      'removeSource:roads',
+    ]);
+    expect(map.layerOrder).toEqual(['traffic-casing']);
+    expect([...map.sources.keys()]).toEqual(['traffic']);
 
+    const retryStart = map.operations.length;
     map.ignoredRemovals.delete('traffic-casing');
     await manager.setOverlayVisibility('traffic', false);
+    expect(map.operations.slice(retryStart)).toEqual([
+      'removeLayer:traffic-casing',
+      'removeSource:traffic',
+    ]);
     expect(map.layers.size).toBe(0);
     expect(map.sources.size).toBe(0);
   });

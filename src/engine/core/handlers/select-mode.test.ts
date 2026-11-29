@@ -41,6 +41,27 @@ describe('resolveMode', () => {
     expect(resolveMode(mods(true, false, false, true), ACTIVATED_DRAG_TABLE, 'shift')).toBe('add');
   });
 
+  it('prefers exact Meta chords to a Ctrl binding', () => {
+    const table = { replace: 'ctrl+meta', add: 'meta', toggle: 'ctrl' } as const;
+    const meta = mods(false, false, false, true);
+    expect(resolveMode(meta, table)).toBe('add');
+    expect(resolveMode(meta, { replace: 'ctrl', add: 'meta' })).toBe('add');
+    expect(resolveMode(mods(false, true, false, true), table)).toBe('replace');
+    expect(resolveMode(mods(false, true), table)).toBe('toggle');
+  });
+
+  it('falls back from Meta to Ctrl using the previous mode priority', () => {
+    const table = { add: 'ctrl', toggle: 'ctrl' } as const;
+    expect(resolveMode(mods(false, false, false, true), table)).toBe('add');
+    expect(resolveMode(mods(false, true, false, true), table)).toBe('add');
+  });
+
+  it('matches the remaining Meta chord after stripping the drag activator', () => {
+    const table = { add: 'alt+meta', toggle: 'ctrl+alt' } as const;
+    expect(resolveMode(mods(true, false, true, true), table, 'shift')).toBe('add');
+    expect(resolveMode(mods(true, true, true, true), table, 'shift+meta')).toBe('toggle');
+  });
+
   it('unmatched combo falls back to replace', () => {
     expect(resolveMode(mods(false, false, false, true), CLICK_TABLE)).toBe('replace');
   });
