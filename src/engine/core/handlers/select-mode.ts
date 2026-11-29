@@ -38,10 +38,9 @@ function keysOf(combo: ModifierCombo): Set<Key> {
 /**
  * Resolve a {@link SelectMode} from held modifiers.
  *
- * When `activator` is given (box/lasso drag gate), its keys are stripped
- * from the held set first — the gesture-end chord is matched on whatever
- * was held *beyond* the activator. With no `activator` (clickSelect) the
- * full held chord is matched. Unmatched → `'replace'`.
+ * Strip any box/lasso drag activator keys before matching. If the remaining
+ * chord has no exact match, try treating Meta as Ctrl. If neither matches,
+ * return `'replace'`.
  */
 export function resolveMode(
   modifiers: PointerModifiers,
@@ -49,20 +48,20 @@ export function resolveMode(
   activator?: ModifierCombo,
 ): SelectMode {
   const strip = activator ? keysOf(activator) : new Set<Key>();
-  const rawCtrl = modifiers.ctrl && !strip.has('ctrl');
-  const rawMeta = modifiers.meta && !strip.has('meta');
-  const effective = {
+  const remaining = {
     shift: modifiers.shift && !strip.has('shift'),
-    ctrl: rawCtrl || rawMeta,
+    ctrl: modifiers.ctrl && !strip.has('ctrl'),
     alt: modifiers.alt && !strip.has('alt'),
-    meta: false,
+    meta: modifiers.meta && !strip.has('meta'),
   };
-  const combo = comboOf(effective);
-  for (const mode of ['replace', 'add', 'toggle'] as const) {
-    const want = table[mode];
-    if (want && want === combo) return mode;
-  }
-  return 'replace';
+  const modes = ['replace', 'add', 'toggle'] as const;
+  const combo = comboOf(remaining);
+  const exact = modes.find((mode) => table[mode] === combo);
+  if (exact) return exact;
+  if (!remaining.meta) return 'replace';
+
+  const ctrlCombo = comboOf({ ...remaining, ctrl: true, meta: false });
+  return modes.find((mode) => table[mode] === ctrlCombo) ?? 'replace';
 }
 
 export function comboHeld(m: PointerModifiers, combo: ModifierCombo): boolean {

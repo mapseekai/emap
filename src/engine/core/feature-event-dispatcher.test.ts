@@ -141,6 +141,39 @@ describe('FeatureEventDispatcher', () => {
     expect(map.queryFeatures).not.toHaveBeenCalled();
   });
 
+  it('skips move picking with only a one-time click listener and still delivers the click', () => {
+    const ref = { source: 's', layer: 'l', id: 1 };
+    const map = stubMap([[ref]]);
+    const dispatcher = new FeatureEventDispatcher(map);
+    const click = vi.fn();
+    dispatcher.once('feature:click', undefined, click);
+
+    dispatcher.dispatch(ev('move', 0, 0));
+    expect(map.queryFeatures).not.toHaveBeenCalled();
+
+    dispatcher.dispatch(ev('click', 1, 1));
+    dispatcher.dispatch(ev('click', 2, 2));
+    expect(click).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref }));
+    expect(map.queryFeatures).toHaveBeenCalledExactlyOnceWith([1, 1], undefined);
+  });
+
+  it('skips click picking with only a leave listener and still tracks movement', () => {
+    const ref = { source: 's', layer: 'l', id: 1 };
+    const map = stubMap([[ref], []]);
+    const dispatcher = new FeatureEventDispatcher(map);
+    const leave = vi.fn();
+    dispatcher.on('feature:leave', undefined, leave);
+
+    dispatcher.dispatch(ev('move', 0, 0));
+    dispatcher.dispatch(ev('click', 1, 1));
+    expect(map.queryFeatures).toHaveBeenCalledExactlyOnceWith([0, 0], undefined);
+    expect(leave).not.toHaveBeenCalled();
+
+    dispatcher.dispatch(ev('move', 2, 2));
+    expect(map.queryFeatures).toHaveBeenCalledTimes(2);
+    expect(leave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref }));
+  });
+
   describe('once', () => {
     it('delivers a one-time registration once even when an earlier listener reenters', () => {
       const d = new FeatureEventDispatcher(stubMap([[{ source: 's', layer: 'l', id: 1 }]]));

@@ -54,7 +54,18 @@ function readTargetAttributes(layer: MapshaperLayer) {
 
 /**
  * @example
- * const result = await spatialSummaryJoin(polygons, points, { predicate: 'contains', aggregations: [{ operation: 'count', outputColumn: 'point_count' }] });
+ * ```ts
+ * const result = await spatialSummaryJoin(
+ *   polygons,
+ *   points,
+ *   {
+ *     predicate: 'contains',
+ *     aggregations: [{ operation: 'count', outputColumn: 'point_count' }],
+ *   },
+ *   runtime,
+ * );
+ * ```
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export async function spatialSummaryJoin(
   targetDataset: MapshaperDataset,

@@ -42,6 +42,16 @@ export class EditOverlayRenderer {
     state: EditVertexState,
     arcFilter?: (arcId: number) => boolean,
   ): void {
+    if (
+      state.band &&
+      state.shapes.length === 0 &&
+      state.hoverVertex === null &&
+      !state.selectedVertices?.length
+    ) {
+      this._painter.drawVertexBand(state.band);
+      return;
+    }
+
     const arcs = state.arcs as unknown as ArcCollection;
     if (state.geometryType === 'polygon' && state.polygonFill) {
       if (state.polygonFill === EMAP_THEME_COLORS.selection) {

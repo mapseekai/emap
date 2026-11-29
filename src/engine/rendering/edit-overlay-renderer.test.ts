@@ -4,20 +4,22 @@ import type { EditPainter, MeasurementOverlayState } from './painter';
 import type { EditVertexState } from '../map/types';
 import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 
-function makePainter(): EditPainter {
+function makePainter() {
   return {
     drawPaths: vi.fn(),
     drawArcs: vi.fn(),
     drawPoints: vi.fn(),
     drawPolygonFill: vi.fn(),
+    drawRasterImage: vi.fn(),
     clear: vi.fn(),
     resize: vi.fn(),
     setTransform: vi.fn(),
     setPixelRatio: vi.fn(),
-    drawVertexDots: vi.fn(),
+    drawVertexDots: vi.fn<EditPainter['drawVertexDots']>(),
+    drawVertexBand: vi.fn(),
     drawDrawingOverlay: vi.fn(),
     drawMeasurementOverlay: vi.fn(),
-  } as unknown as EditPainter;
+  } satisfies EditPainter;
 }
 
 const measurementState: MeasurementOverlayState = {
@@ -54,7 +56,58 @@ const drawState = {
   drawColor: '#000',
 };
 
+const vertexBand = { x0: 10, y0: 20, x1: 30, y1: 40 };
+
 describe('EditOverlayRenderer', () => {
+  it('draws a band-only vertex selection with a custom painter that reads arc sizes', () => {
+    const painter = makePainter();
+    painter.drawVertexDots.mockImplementation((_shapes, arcs) => {
+      arcs.size();
+    });
+    const renderer = new EditOverlayRenderer(painter);
+    const state: EditVertexState = {
+      shapes: [],
+      arcs: { getArcIter: () => ({ x: 0, y: 0, hasNext: () => false }) },
+      hoverVertex: null,
+      selectedVertices: [],
+      band: vertexBand,
+    };
+
+    renderer.render('vertex', state, null, null);
+
+    expect(painter.drawVertexBand).toHaveBeenCalledExactlyOnceWith(vertexBand);
+    expect(painter.drawVertexDots).not.toHaveBeenCalled();
+  });
+
+  it.each<Partial<EditVertexState>>([
+    { shapes: [[[0]]] },
+    { hoverVertex: [1, 2] },
+    { selectedVertices: [[3, 4]] },
+  ])('draws vertex dots along with the band when the overlay includes %j', (overlay) => {
+    const painter = makePainter();
+    const renderer = new EditOverlayRenderer(painter);
+    const arcs = { size: () => 1, getArcIter: () => ({ x: 0, y: 0, hasNext: () => false }) };
+    const state: EditVertexState = {
+      shapes: [],
+      arcs,
+      hoverVertex: null,
+      band: vertexBand,
+      ...overlay,
+    };
+
+    renderer.render('vertex', state, null, null);
+
+    expect(painter.drawVertexDots).toHaveBeenCalledExactlyOnceWith(
+      state.shapes,
+      arcs,
+      expect.objectContaining({
+        hoverVertex: state.hoverVertex,
+        selectedVertices: state.selectedVertices,
+      }),
+    );
+    expect(painter.drawVertexBand).toHaveBeenCalledExactlyOnceWith(vertexBand);
+  });
+
   it('renders vertex edit dots and hover affordances with the primary theme color', () => {
     const painter = makePainter();
     const renderer = new EditOverlayRenderer(painter);

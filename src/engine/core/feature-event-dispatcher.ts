@@ -94,6 +94,7 @@ export class FeatureEventDispatcher {
 
   private _hit(x: number, y: number, types: readonly FType[]): FeatureRef | null {
     const entries = types.flatMap((type) => this._reg[type]);
+    if (entries.length === 0) return null;
     let layers: string[] | undefined = [];
     for (const entry of entries) {
       if (!entry.filter?.layers) {

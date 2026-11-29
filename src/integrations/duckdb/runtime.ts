@@ -212,8 +212,25 @@ async function terminateDuckDbRuntime(db: DuckDbWasmDatabaseLike, worker: Worker
 }
 
 /**
+ * Creates a DuckDB-Wasm runtime in a browser worker. The caller owns the runtime.
+ * Pass it as the final argument to standalone DuckDB operations and reuse it
+ * across calls. After the last call finishes, release it with {@link closeDuckDbRuntime}.
+ *
  * @example
+ * ```ts
+ * import type { MapshaperDataset } from '@mapseekai/emap';
+ * import { centroid, closeDuckDbRuntime, createDuckDbRuntimeFromJsDelivr } from '@mapseekai/emap/duckdb';
+ *
+ * const points: MapshaperDataset = {
+ *   layers: [{ geometry_type: 'point', shapes: [[[0, 0]]] }],
+ * };
  * const runtime = await createDuckDbRuntimeFromJsDelivr();
+ * try {
+ *   const result = await centroid(points, {}, runtime);
+ * } finally {
+ *   await closeDuckDbRuntime(runtime);
+ * }
+ * ```
  */
 export async function createDuckDbRuntimeFromJsDelivr(
   opts: CreateDuckDbRuntimeOptions = {},

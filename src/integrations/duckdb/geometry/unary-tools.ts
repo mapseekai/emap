@@ -58,7 +58,8 @@ function defineUnaryTool<
 
 /**
  * @example
- * const result = await centroid(polygons, { outputLayer: 'centroids' });
+ * const result = await centroid(polygons, { outputLayer: 'centroids' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function centroid(
   input: MapshaperDataset,

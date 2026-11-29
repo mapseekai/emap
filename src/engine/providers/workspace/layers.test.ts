@@ -1,6 +1,38 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LayerServiceImpl } from './layers';
 import { EventDispatcher } from '../../core/events';
+import { asMutableTopologySource } from '../../../domain/source/source';
+import { TopologySource } from '../../../domain/source/topology-source';
+import { LayerRegistry } from '../../map/layer-registry';
+import type { LayerSpecification } from '../../map/layer';
+
+describe('addLayer', () => {
+  it.each([
+    { position: 'at the end', before: undefined },
+    { position: 'before another layer', before: 'existing' },
+  ])('rejects an unsupported type $position before changing the map', ({ before }) => {
+    const sources = new Map([['s', asMutableTopologySource(new TopologySource('s'))]]);
+    const events = new EventDispatcher();
+    const requestRender = vi.fn();
+    const service = new LayerServiceImpl({
+      document: { _sources: sources, layers: new LayerRegistry(sources) },
+      events,
+      signals: { requestRender, requestOverlay: vi.fn() },
+    });
+    service.addLayer({ id: 'existing', source: 's', type: 'fill' });
+    const layers = service.getLayers();
+    requestRender.mockClear();
+    const layerChange = vi.fn();
+    events.on('layerchange', layerChange);
+
+    // Simulate a JavaScript caller passing a type outside the TypeScript union.
+    const unsupported = { id: 'bad', source: 's', type: 'raster' } as unknown as LayerSpecification;
+    expect(() => service.addLayer(unsupported, before)).toThrow('Unsupported layer type "raster"');
+    expect(requestRender).not.toHaveBeenCalled();
+    expect(layerChange).not.toHaveBeenCalled();
+    expect(service.getLayers()).toEqual(layers);
+  });
+});
 
 describe('labels are parent-layer configuration, not extra layers', () => {
   const setup = () =>

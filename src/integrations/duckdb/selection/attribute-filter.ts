@@ -111,7 +111,14 @@ function rebuildShapes(
 
 /**
  * @example
- * const result = await attributeFilter(dataset, { sql: 'SELECT name FROM input WHERE population > 1000' });
+ * ```ts
+ * const result = await attributeFilter(
+ *   dataset,
+ *   { sql: 'SELECT name FROM input WHERE population > 1000' },
+ *   runtime,
+ * );
+ * ```
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export async function attributeFilter(
   dataset: MapshaperDataset,
