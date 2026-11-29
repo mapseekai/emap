@@ -2,7 +2,6 @@ import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import {
   defineDuckDbTool,
   requireToolInput,
-  toolParams,
   type DuckDbToolDefinition,
   type DuckDbToolInput,
 } from '../core/tool-definition';
@@ -39,14 +38,9 @@ function defineMeasurementTool<
       mutatesInput: false,
     },
     cost: 'low',
-    execute: (context) =>
-      runAttribute(
-        id,
-        requireToolInput(context, 'input'),
-        toolParams<AttributeOptions>(context),
-        context.runtime,
-      ),
-  });
+  })((context) =>
+    runAttribute(id, requireToolInput(context, 'input'), context.params, context.runtime),
+  );
 }
 
 /**

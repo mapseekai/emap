@@ -200,11 +200,36 @@ describe('DuckDB toolbox execution', () => {
     ).rejects.toMatchObject({ kind: 'validation', field: 'aggregations[0].typo' });
 
     await expect(
+      duckDbToolbox.require('spatialSummaryJoin').execute({
+        inputs: { input: dataset, join: dataset },
+        params: {
+          predicate: 'intersects',
+          aggregations: [{ operation: 'sum', outputColumn: 'total' }],
+        },
+      }),
+    ).rejects.toMatchObject({ kind: 'validation', field: 'aggregations[0].field' });
+
+    await expect(
       duckDbToolbox.execute('buffer', {
         inputs: { input: dataset },
         params: { distance: 1, unexpected: true },
       }),
     ).rejects.toMatchObject({ kind: 'validation', field: 'unexpected' });
+  });
+
+  it('rejects unknown parameters through direct tool execution', async () => {
+    const dataset = await polygonDataset();
+    const runtime = runtimeFor(dataset);
+    const context = {
+      inputs: { input: dataset },
+      params: { distance: 1, unexpected: true },
+      runtime,
+    };
+    const failure = { kind: 'validation', field: 'unexpected' };
+
+    await expect(duckDbToolbox.execute('buffer', context)).rejects.toMatchObject(failure);
+    await expect(duckDbToolbox.require('buffer').execute(context)).rejects.toMatchObject(failure);
+    expect(runtime.connection.queries).toHaveLength(0);
   });
 
   it('applies toolbox defaults before execution', async () => {

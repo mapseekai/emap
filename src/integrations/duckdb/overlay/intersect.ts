@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runOverlayTool } from '../core/runners/overlay';
 import { type DuckDbRuntime } from '../runtime';
 import { OVERLAY_OPERATIONS } from './_shared';
@@ -53,11 +53,11 @@ export const intersectTool = defineDuckDbTool({
     keywords: ['intersect', 'intersection', 'overlay', 'overlap'],
     examples: ['Intersect parcels with a flood zone.'],
   },
-  execute: (context) =>
-    intersect(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'mask'),
-      toolParams<IntersectOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  intersect(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'mask'),
+    context.params,
+    context.runtime,
+  ),
+);

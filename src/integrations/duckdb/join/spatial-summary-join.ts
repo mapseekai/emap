@@ -11,7 +11,7 @@ import { DuckDbOperationError } from '../errors';
 import { resolveUniqueColumnName, runPipeline } from '../core/pipeline';
 import { type DuckDbRuntime } from '../runtime';
 import { buildSpatialSummaryJoinSql } from './_spatial-summary-sql';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import {
   aggregateRowsByTargetId,
   createTargetInputDataset,
@@ -67,11 +67,20 @@ function readTargetAttributes(layer: MapshaperLayer) {
  * ```
  * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
-export async function spatialSummaryJoin(
+export function spatialSummaryJoin(
   targetDataset: MapshaperDataset,
   joinDataset: MapshaperDataset,
   opts: SpatialSummaryJoinOptions,
   runtime: DuckDbRuntime | null = null,
+): Promise<MapshaperDataset> {
+  return runSpatialSummaryJoin(targetDataset, joinDataset, opts, runtime);
+}
+
+async function runSpatialSummaryJoin(
+  targetDataset: MapshaperDataset,
+  joinDataset: MapshaperDataset,
+  opts: Omit<SpatialSummaryJoinOptions, 'aggregations'> & { aggregations: readonly unknown[] },
+  runtime: DuckDbRuntime | null,
 ): Promise<MapshaperDataset> {
   opts.signal?.throwIfAborted();
   const { options, predicate, joinType, targetGeometryColumn, joinGeometryColumn } =
@@ -262,7 +271,7 @@ export const spatialSummaryJoinTool = defineDuckDbTool({
       description: 'Spatial predicate used to match features.',
       type: 'enum',
       required: true,
-      enumValues: Object.keys(PREDICATE_FUNCTIONS),
+      enumValues: Object.keys(PREDICATE_FUNCTIONS) as (keyof typeof PREDICATE_FUNCTIONS)[],
     },
     {
       name: 'aggregations',
@@ -322,11 +331,11 @@ export const spatialSummaryJoinTool = defineDuckDbTool({
       'spatial statistics',
     ],
   },
-  execute: (context) =>
-    spatialSummaryJoin(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'join'),
-      toolParams<SpatialSummaryJoinOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  runSpatialSummaryJoin(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'join'),
+    context.params,
+    context.runtime ?? null,
+  ),
+);

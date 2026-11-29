@@ -330,6 +330,43 @@ describe('navigation snapshots during a continuous gesture', () => {
 });
 
 describe('independent highlight painter', () => {
+  it('skips the layer index on edit-only frames and clears the last highlight', () => {
+    const transform = new AffineTransform();
+    const highlights = { size: 0, renderHighlights: vi.fn() };
+    const getVisibleLayerKeys = vi.fn(() => new Map());
+    const clear = vi.fn();
+    const renderEdits = vi.fn();
+    const editState: { mode: 'draw'; draw?: { vertices: [number, number][] } } = {
+      mode: 'draw',
+      draw: { vertices: [[0, 0]] },
+    };
+    const render = new CanvasRenderService({
+      document: { _highlightManager: highlights, _sources: new Map() },
+      editState: { _editState: editState },
+      layers: { _getVisibleLayerKeys: getVisibleLayerKeys },
+      view: { _viewport: { transform, getLineScale: () => 1 } },
+    } as never);
+    render._overlayPainter = { clear, setTransform: vi.fn() } as never;
+    render._editOverlay = { render: renderEdits } as never;
+
+    render._renderEditOverlay();
+    expect(renderEdits).toHaveBeenCalledOnce();
+    expect(getVisibleLayerKeys).not.toHaveBeenCalled();
+
+    delete editState.draw;
+    highlights.size = 1;
+    render._renderEditOverlay();
+    expect(highlights.renderHighlights).toHaveBeenCalledOnce();
+    expect(getVisibleLayerKeys).toHaveBeenCalledOnce();
+
+    highlights.size = 0;
+    render._renderEditOverlay();
+    render._renderEditOverlay();
+    expect(getVisibleLayerKeys).toHaveBeenCalledOnce();
+    expect(highlights.renderHighlights).toHaveBeenCalledOnce();
+    expect(clear).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     'canvas2d',
     'webgl2',

@@ -3,7 +3,6 @@ import { runUnaryGeometryTool } from '../core/runners/geometry';
 import {
   defineDuckDbTool,
   requireToolInput,
-  toolParams,
   type DuckDbToolDefinition,
   type DuckDbToolInput,
 } from '../core/tool-definition';
@@ -46,14 +45,9 @@ function defineUnaryTool<
       mutatesInput: false,
     },
     cost: 'low',
-    execute: (context) =>
-      runUnary(
-        id,
-        requireToolInput(context, 'input'),
-        toolParams<GeometryOptions>(context),
-        context.runtime,
-      ),
-  });
+  })((context) =>
+    runUnary(id, requireToolInput(context, 'input'), context.params, context.runtime),
+  );
 }
 
 /**

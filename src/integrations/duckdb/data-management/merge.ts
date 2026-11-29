@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runTwoInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -54,11 +54,6 @@ export const mergeTool = defineDuckDbTool({
     whenToUse: ['Create a new dataset containing features from two sources.'],
     keywords: ['merge', 'combine datasets', 'union all', 'append rows'],
   },
-  execute: (c) =>
-    merge(
-      requireToolInput(c, 'input'),
-      requireToolInput(c, 'incoming'),
-      toolParams<MergeOptions>(c),
-      c.runtime,
-    ),
-});
+})((c) =>
+  merge(requireToolInput(c, 'input'), requireToolInput(c, 'incoming'), c.params, c.runtime),
+);

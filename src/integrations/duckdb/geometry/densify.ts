@@ -9,7 +9,7 @@ import {
   type PathLayer,
 } from '../../../shared/types/mapshaper-types';
 import { yieldTimerTurn } from '../../../shared/yield-to-host';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { finitePositive, processingValidation } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import type { DuckDbRuntime } from '../runtime';
@@ -194,5 +194,4 @@ export const densifyTool = defineDuckDbTool({
     whenToUse: ['Prepare geometry for projection or distance-sensitive operations.'],
     keywords: ['densify', 'add vertices', 'segment length'],
   },
-  execute: (c) => densify(requireToolInput(c, 'input'), toolParams<DensifyOptions>(c), c.runtime),
-});
+})((c) => densify(requireToolInput(c, 'input'), c.params, c.runtime));

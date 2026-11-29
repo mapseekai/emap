@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { processingValidation, runTwoInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -92,7 +92,7 @@ export const spatialJoinTool = defineDuckDbTool({
       description: 'Spatial predicate used for matching.',
       type: 'enum',
       default: 'intersects',
-      enumValues: Object.keys(FUNCTIONS),
+      enumValues: Object.keys(FUNCTIONS) as (keyof typeof FUNCTIONS)[],
     },
     {
       name: 'joinType',
@@ -112,11 +112,11 @@ export const spatialJoinTool = defineDuckDbTool({
     avoidWhen: ['You only need counts or summaries; use spatialSummaryJoin instead.'],
     keywords: ['spatial join', 'join by location', 'intersects join', 'location join'],
   },
-  execute: (context) =>
-    spatialJoin(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'join'),
-      toolParams<SpatialJoinOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  spatialJoin(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'join'),
+    context.params,
+    context.runtime,
+  ),
+);

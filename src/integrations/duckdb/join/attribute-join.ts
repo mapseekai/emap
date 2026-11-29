@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runTwoInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -93,11 +93,11 @@ export const attributeJoinTool = defineDuckDbTool({
     whenToUse: ['Transfer fields between tables or layers that share IDs or codes.'],
     keywords: ['attribute join', 'table join', 'key join', 'lookup'],
   },
-  execute: (context) =>
-    attributeJoin(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'join'),
-      toolParams<AttributeJoinOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  attributeJoin(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'join'),
+    context.params,
+    context.runtime,
+  ),
+);

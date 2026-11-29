@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { type DuckDbRuntime } from '../runtime';
 import { merge, type MergeOptions } from './merge';
 /**
@@ -38,11 +38,6 @@ export const appendTool = defineDuckDbTool({
     whenToUse: ['Extend a target layer with newly loaded or generated features.'],
     keywords: ['append', 'add features', 'insert rows', 'extend dataset'],
   },
-  execute: (c) =>
-    append(
-      requireToolInput(c, 'target'),
-      requireToolInput(c, 'incoming'),
-      toolParams<MergeOptions>(c),
-      c.runtime,
-    ),
-});
+})((c) =>
+  append(requireToolInput(c, 'target'), requireToolInput(c, 'incoming'), c.params, c.runtime),
+);

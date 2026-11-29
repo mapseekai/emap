@@ -37,28 +37,31 @@ export interface MapOptions {
    */
   expressionPolicy?: ExpressionEvaluationPolicy;
   /**
-   * Routing for dataset-replace operations (clip, dissolve, union,
-   * mosaic, simplify, project, ...).
+   * Controls worker routing for dataset-replace operations such as `clip`,
+   * `dissolve`, and `project`.
    *
-   * - `false` (default) — every op runs synchronously on the main thread.
-   * - `true` — every op routes through a Web Worker, freeing the main
-   *   thread during heavy work. Adds ~50-100ms pack/unpack overhead per
-   *   op so it's a slowdown for tiny datasets.
-   * - `'auto'` — route through the worker only when the source dataset's
-   *   arc vertex count is at least {@link workerThreshold}. Best of both
-   *   worlds for mixed-size workloads.
+   * - `false` (default) keeps operations on the main thread.
+   * - `true` selects a Web Worker by default.
+   * - `'auto'` keeps operations containing only cheap commands, such as
+   *   `rename-fields` and `sort`, on the main thread by default. Other
+   *   operations use {@link workerThreshold}.
    *
-   * Selection-level operations (translateSelected, rotateSelected,
-   * vertex commands) always run on the main thread regardless of this
-   * flag — their per-vertex cost is far below the worker round-trip
-   * overhead.
+   * Worker execution requires a pool. With a pool, {@link workerRouting}
+   * can override the default decision in `'auto'` and `true` modes.
+   *
+   * Selection-level operations such as `translateSelected` and vertex commands
+   * always run on the main thread.
    */
   useWorker?: boolean | 'auto';
   /**
-   * Vertex-count threshold for `useWorker: 'auto'`. Datasets whose
-   * `arcs.getPointCount()` is at least this large route through the
-   * worker; smaller datasets stay on the main thread. Default `50000`.
-   * Ignored when `useWorker` is a boolean.
+   * Base threshold for automatic worker routing. Defaults to `50_000`.
+   * If any command is expensive, such as `buffer` or `dissolve`, the
+   * effective threshold is half this value, rounded down.
+   *
+   * An operation containing `classify` uses the total record count across
+   * all layers in the working dataset. Other operations use its arc vertex
+   * count. The default decision selects a worker when the count meets or
+   * exceeds the effective threshold.
    */
   workerThreshold?: number;
   /**
@@ -91,15 +94,10 @@ export interface MapOptions {
    */
   workerPool?: MapshaperWorkerPool;
   /**
-   * Override the engine's per-call routing decision whenever a worker
-   * pool exists (`useWorker` `'auto'` or `true`). Receives the parsed
-   * command head set, vertex count, the current `mode`, and the
-   * engine's default decision; return `true` to route through the
-   * worker, `false` to keep on the main thread. The default decision
-   * tree handles cheap commands (rename-fields / sort / …) and
-   * expensive ones (buffer / clean / dissolve / …) but apps with
-   * domain knowledge can refine it here — including demoting specific
-   * commands to the main thread under `true`.
+   * Overrides the default routing decision when a worker pool exists.
+   * The callback receives the command, parsed command names, vertex and
+   * record counts, worker mode, base threshold, and default decision.
+   * Return `true` to use the worker or `false` to run on the main thread.
    */
   workerRouting?: import('./worker-routing').WorkerRoutingFn;
 }

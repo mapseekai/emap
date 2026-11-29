@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { coverageCte, runTwoInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -58,11 +58,11 @@ export const symmetricDifferenceTool = defineDuckDbTool({
     whenToUse: ['Compare two areas and keep only their differences.'],
     keywords: ['symmetric difference', 'symdiff', 'xor', 'overlay'],
   },
-  execute: (context) =>
-    symmetricDifference(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'overlay'),
-      toolParams<SymmetricDifferenceOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  symmetricDifference(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'overlay'),
+    context.params,
+    context.runtime,
+  ),
+);

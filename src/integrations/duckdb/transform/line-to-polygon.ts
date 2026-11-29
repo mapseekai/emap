@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { aggregateSql, runSingleInputTool } from '../core/runners/processing';
 import { quoteIdentifier } from '../core/pipeline';
 import { type DuckDbRuntime } from '../runtime';
@@ -64,6 +64,4 @@ export const lineToPolygonTool = defineDuckDbTool({
     whenToUse: ['Convert boundary linework into polygon areas.'],
     keywords: ['line to polygon', 'polygonize', 'closed lines', 'area'],
   },
-  execute: (c) =>
-    lineToPolygon(requireToolInput(c, 'input'), toolParams<AggregateOptions>(c), c.runtime),
-});
+})((c) => lineToPolygon(requireToolInput(c, 'input'), c.params, c.runtime));

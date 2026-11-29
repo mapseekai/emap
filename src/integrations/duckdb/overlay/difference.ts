@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runOverlayTool } from '../core/runners/overlay';
 import { type DuckDbRuntime } from '../runtime';
 import { OVERLAY_OPERATIONS } from './_shared';
@@ -46,11 +46,11 @@ export const differenceTool = defineDuckDbTool({
     whenToUse: ['Erase exclusion zones from a layer.'],
     keywords: ['difference', 'erase', 'subtract', 'overlay'],
   },
-  execute: (context) =>
-    difference(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'mask'),
-      toolParams<DifferenceOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  difference(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'mask'),
+    context.params,
+    context.runtime,
+  ),
+);

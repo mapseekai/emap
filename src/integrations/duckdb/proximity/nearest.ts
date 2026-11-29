@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { processingValidation, runTwoInputTool } from '../core/runners/processing';
 import { assertProjectedCrs } from '../core/dataset-crs';
 import type { ProcessingOptions } from '../core/types';
@@ -132,11 +132,11 @@ export const nearestTool = defineDuckDbTool({
     whenToUse: ['Associate each feature with its closest facility, road, point or polygon.'],
     keywords: ['nearest', 'closest', 'near', 'knn', 'proximity'],
   },
-  execute: (context) =>
-    nearest(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'reference'),
-      toolParams<NearestOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  nearest(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'reference'),
+    context.params,
+    context.runtime,
+  ),
+);

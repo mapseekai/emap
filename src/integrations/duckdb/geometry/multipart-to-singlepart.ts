@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runSingleInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -47,10 +47,4 @@ export const multipartToSinglepartTool = defineDuckDbTool({
     whenToUse: ['Normalize multipart geometry before editing, joins or analysis.'],
     keywords: ['multipart', 'singlepart', 'explode', 'split parts'],
   },
-  execute: (c) =>
-    multipartToSinglepart(
-      requireToolInput(c, 'input'),
-      toolParams<MultipartToSinglepartOptions>(c),
-      c.runtime,
-    ),
-});
+})((c) => multipartToSinglepart(requireToolInput(c, 'input'), c.params, c.runtime));

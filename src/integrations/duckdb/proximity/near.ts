@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { distanceRelation } from '../core/relation/operations';
 import { type DuckDbRuntime } from '../runtime';
 
@@ -82,11 +82,11 @@ export const nearTool = defineDuckDbTool({
     whenToUse: ['Add distance-to-nearest-layer values to features.'],
     keywords: ['near', 'distance', 'proximity', 'minimum distance'],
   },
-  execute: (context) =>
-    near(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'reference'),
-      toolParams<NearOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  near(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'reference'),
+    context.params,
+    context.runtime,
+  ),
+);

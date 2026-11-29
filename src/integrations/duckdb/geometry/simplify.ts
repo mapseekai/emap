@@ -1,7 +1,7 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { isGeographicCrs } from '../../../domain/geo/crs-resolver';
 import { DuckDbOperationError } from '../errors';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runUnaryGeometryTool } from '../core/runners/geometry';
 import type { ProcessingOptions } from '../core/types';
 import { type DuckDbRuntime } from '../runtime';
@@ -108,8 +108,7 @@ export const simplifyTool = defineDuckDbTool({
     whenToUse: ['Generalize detailed geometry for display or analysis.'],
     keywords: ['simplify', 'generalize', 'reduce vertices', 'topology'],
   },
-  execute: (c) => simplify(requireToolInput(c, 'input'), toolParams<SimplifyOptions>(c), c.runtime),
-});
+})((c) => simplify(requireToolInput(c, 'input'), c.params, c.runtime));
 export const simplifyPreserveTopologyTool = defineDuckDbTool({
   ...simplifyTool,
   id: 'simplifyPreserveTopology',
@@ -130,10 +129,4 @@ export const simplifyPreserveTopologyTool = defineDuckDbTool({
     whenToUse: ['Generalize polygon or line geometry when topology must be preserved.'],
     keywords: ['simplify preserve topology', 'topology simplification', 'generalize'],
   },
-  execute: (c) =>
-    simplifyPreserveTopology(
-      requireToolInput(c, 'input'),
-      toolParams<SimplifyOptions>(c),
-      c.runtime,
-    ),
-});
+})((c) => simplifyPreserveTopology(requireToolInput(c, 'input'), c.params, c.runtime));

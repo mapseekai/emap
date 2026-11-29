@@ -71,7 +71,9 @@ function setup(width = 1024, height = 1024) {
       gpu.stats.liveTextureBytes -= e.bytes;
     }),
     draw: vi.fn(),
-    dispose: vi.fn(),
+    dispose: vi.fn(() => {
+      gpu.stats.liveTextureBytes = 0;
+    }),
   };
   const report = vi.fn(),
     invalidate = vi.fn(),
@@ -103,7 +105,22 @@ describe('dynamic native raster cache lifecycle', () => {
     const unregister = vi.mocked(registerPerformanceSource).mock.results.at(-1)!.value;
     expect(unregister).toHaveBeenCalledOnce();
     expect(source.dispose).toHaveBeenCalledOnce();
+    expect(gpu.release).not.toHaveBeenCalled();
+    expect(gpu.dispose).toHaveBeenCalledOnce();
     expect(gpu.stats.liveTextureBytes).toBe(0);
+  });
+  it('disposes the renderer even when source disposal fails', () => {
+    const { layer, source, gpu } = setup();
+    source.dispose.mockImplementation(() => {
+      throw new Error('source disposal failed');
+    });
+
+    expect(() => layer.dispose()).toThrow();
+    layer.dispose();
+
+    expect(source.dispose).toHaveBeenCalledOnce();
+    expect(gpu.dispose).toHaveBeenCalledOnce();
+    expect(source.dispose).toHaveBeenCalledBefore(gpu.dispose);
   });
   it('pauses new reads during gestures, resumes, and never installs a disposed late result', async () => {
     const { layer, source, gpu } = setup();
