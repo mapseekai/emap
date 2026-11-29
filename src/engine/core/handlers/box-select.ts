@@ -26,8 +26,8 @@ const BOX_DEFAULT_MODS = { replace: 'none', add: 'shift', toggle: 'shift+alt' } 
 
 /**
  * Named `boxSelect` handler. Disabled by default. On `dragActivator`+down
- * it captures the gesture (`'exclusive'`), draws a rubber-band rectangle in
- * `_canvasContainer`, and on release past `dragThreshold` runs
+ * it captures the gesture (`'exclusive'`) and draws a rubber-band rectangle in
+ * the map's canvas container. Releasing past `dragThreshold` runs
  * `queryFeatures(bbox)` → `select(mode)`. Mode is resolved by stripping the
  * activator then matching `modifiers` — reproducing the legacy
  * active-tool selection behavior. Mutually exclusive with `lassoSelect`.

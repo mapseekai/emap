@@ -1,6 +1,6 @@
 import { attemptEdit, type EditCommand } from '../edit-command';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { asMutableTopologySource, type TopologySource } from '../../source/source';
+import type { MutableTopologySource, TopologySource } from '../../source/source';
 
 export interface DatasetReplaceCommandOptions {
   /**
@@ -35,10 +35,16 @@ export class DatasetSwapCommand implements EditCommand {
   }
 
   private swap(next: MapshaperDataset, previous: MapshaperDataset): void {
-    const source = asMutableTopologySource(this.opts.source);
+    const source: TopologySource & { setDataset?: MutableTopologySource['setDataset'] } =
+      this.opts.source;
+    const { setDataset } = source;
+    if (typeof setDataset !== 'function') {
+      throw new TypeError('Dataset replacement requires a source with setDataset');
+    }
+
     attemptEdit((onFailure) => {
-      onFailure(() => source.setDataset(previous, false));
-      source.setDataset(next, false);
+      onFailure(() => setDataset.call(source, previous, false));
+      setDataset.call(source, next, false);
     });
   }
 

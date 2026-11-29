@@ -30,11 +30,12 @@ const LASSO_DEFAULT_MODS = { replace: 'none', add: 'ctrl', toggle: 'alt' } as co
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
- * Named `lassoSelect` handler. Disabled by default. `dragActivator`+down →
- * `'exclusive'`; each move appends to a pixel-space path drawn as an SVG
- * polyline in `_canvasContainer`; release closes the polygon, bbox-prefilters
- * via `queryFeatures`, then refines per-feature with the shared
- * `featureMatchesLasso`. Mutually exclusive with `boxSelect` (a later task).
+ * Named `lassoSelect` handler. Disabled by default. On pointer down with
+ * `dragActivator`, it captures the gesture (`'exclusive'`). Each move extends
+ * an SVG polyline in the map's canvas container. On release after a valid
+ * drag, it closes the polygon, finds candidates by bounding box via
+ * `queryFeatures`, then checks each candidate with `featureMatchesLasso`.
+ * Mutually exclusive with `boxSelect`.
  */
 export class LassoSelectHandler
   extends EventDispatcher

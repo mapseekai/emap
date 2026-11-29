@@ -404,9 +404,9 @@ export interface MapshaperAdapter {
   testPointInRing(x: number, y: number, ids: number[], arcs: ArcCollection): number;
 
   /**
-   * Deep copy of `dataset` — separate arc storage, separate per-layer shape
-   * arrays. mapshaper's `_runDatasetCommand` snapshots this for undo before
-   * letting the in-place clip / dissolve / buffer pipeline run.
+   * Copies `dataset` with separate arc storage, shape arrays, and attribute
+   * tables. Dataset edits can modify the copy while retaining the original
+   * for undo.
    */
   copyDataset(dataset: MapshaperDataset): MapshaperDataset;
 

@@ -1,5 +1,5 @@
 import type { Table } from 'apache-arrow';
-import { toCachedArrowTable } from '../../arrow/dataset-to-table';
+import { toArrowTable, toCachedArrowTable } from '../../arrow/dataset-to-table';
 import {
   readDataTableRows,
   type DataTableRow,
@@ -154,7 +154,7 @@ async function runSpatialSummaryJoin(
       );
     }
     if (rowCount > 0) {
-      targetTable = toCachedArrowTable(
+      targetTable = toArrowTable(
         createTargetInputDataset(targetDataset, target.layer, targetRecords, rowIdColumn),
         {
           encoding: 'wkb',

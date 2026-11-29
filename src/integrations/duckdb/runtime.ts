@@ -42,6 +42,10 @@ interface DuckDbWasmLogger {
 /**
  * The DuckDB-Wasm module operations needed to create the runtime.
  *
+ * If you import DuckDB-Wasm directly, add `@types/emscripten` as a development
+ * dependency so TypeScript can check the upstream declarations.
+ * {@link createDuckDbRuntimeFromJsDelivr} loads the module by default.
+ *
  * @example
  * const duckdb: DuckDbWasmModule = await import('@duckdb/duckdb-wasm');
  */

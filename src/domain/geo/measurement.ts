@@ -117,10 +117,8 @@ function calculateGeodesicLength(
 
   let total = 0;
   let previous = points[0];
-  if (!isGeographicPoint(previous)) return null;
   for (let index = 1; index < points.length; index++) {
     const point = points[index];
-    if (!isGeographicPoint(point)) return null;
     if (point[0] === previous[0] && point[1] === previous[1]) continue;
 
     const segment = geodesicDistanceMeters(geodesic, previous, point);
