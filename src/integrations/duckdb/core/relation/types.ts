@@ -22,10 +22,3 @@ export const RELATION_OPERATIONS = {
 
 export type TopologicalRelationOperationId = keyof typeof RELATION_OPERATIONS;
 export type RelationOperationId = TopologicalRelationOperationId | 'distance' | 'distanceWithin';
-
-export interface NamedRelationOperation {
-  id: RelationOperationId;
-  duckDbFunction: RelationDuckDbFunction | 'ST_Distance';
-  outputColumn?: string;
-  output: 'predicate' | 'distance';
-}

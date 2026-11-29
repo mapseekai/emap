@@ -16,32 +16,35 @@ interface CachedReader {
 
 const READER_BYTES = GEOTIFF_READER_BYTES;
 function reportReader({ reader, resource }: CachedReader): void {
-  const stats = reader.getTaskDiagnosticsSnapshot();
+  const stats = reader.getBlockCacheDiagnostics();
   resource.report({
     keys: reader.getCacheFootprintKeys(),
-    usedBytes: stats.blockCacheBytes,
-    hits: stats.blockCacheHits,
-    misses: stats.blockCacheMisses,
-    evictions: stats.blockCacheEvictions,
+    usedBytes: stats.bytes,
+    hits: stats.hits,
+    misses: stats.misses,
+    evictions: stats.evictions,
   });
 }
 
 function retainReader(cache: ScopedCache, reader: GeoTIFFReader): CachedReader {
   const cached = {
     reader,
-    targetBytes: reader.getTaskDiagnosticsSnapshot().blockCacheLimitBytes,
+    targetBytes: reader.blockCacheLimitBytes,
   } as CachedReader;
   cached.resource = cache.setResource(
     'reader',
     cached,
-    READER_BYTES + reader.getTaskDiagnosticsSnapshot().blockCacheLimitBytes,
+    READER_BYTES + cached.targetBytes,
     ({ reader }) => reader.dispose(),
     {
       trim(targetBytes) {
-        const current = reader.getTaskDiagnosticsSnapshot().blockCacheLimitBytes;
-        reader.setBlockCacheLimit(Math.min(current, Math.max(0, targetBytes - READER_BYTES)));
+        const limitBytes = Math.min(
+          reader.blockCacheLimitBytes,
+          Math.max(0, targetBytes - READER_BYTES),
+        );
+        reader.setBlockCacheLimit(limitBytes);
         reportReader(cached);
-        return READER_BYTES + reader.getTaskDiagnosticsSnapshot().blockCacheLimitBytes;
+        return READER_BYTES + limitBytes;
       },
     },
   );
@@ -100,7 +103,7 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
           return respond({ id: 0, type: 'configured' });
         }
         const target = Math.min(cached!.targetBytes, data.cacheCapacityBytes ?? 0);
-        if (target > reader.getTaskDiagnosticsSnapshot().blockCacheLimitBytes) {
+        if (target > reader.blockCacheLimitBytes) {
           ctx.signal.throwIfAborted();
           try {
             cached!.resource.resize(READER_BYTES + target);

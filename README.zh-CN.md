@@ -129,10 +129,14 @@ await map.dispose();
 const file = input.files?.[0];
 if (!file) throw new Error('请先选择文件');
 
+const maxUploadBytes = 100 * 1024 * 1024;
+if (file.size > maxUploadBytes) throw new Error('文件大小超过上传上限');
+
 const source = await TopologySource.fromBytes('upload', await file.arrayBuffer(), {
   filename: file.name,
+  resourceLimits: { maxInputBytes: maxUploadBytes },
   zipLimits: {
-    maxCompressedBytes: 100 * 1024 * 1024,
+    maxCompressedBytes: maxUploadBytes,
     maxBytes: 500 * 1024 * 1024,
     maxEntries: 2_000,
     maxRatio: 100,
@@ -140,7 +144,7 @@ const source = await TopologySource.fromBytes('upload', await file.arrayBuffer()
 });
 ```
 
-ZIP 导入默认允许最大 2 GiB 压缩输入和 2 GiB 解压后总内容；面向公网上传时通过 `zipLimits` 收紧。压缩包内出现重复 basename 时会明确报错。
+将文件读入内存前先检查 `file.size`。导入时，`resourceLimits.maxInputBytes` 限制传入的字节数，`zipLimits` 限制 ZIP 的压缩输入及解压过程。ZIP 导入默认允许最大 2 GiB 压缩输入和 2 GiB 解压后总内容。压缩包内出现重复 basename 时会明确报错。
 
 ## 编辑与历史
 

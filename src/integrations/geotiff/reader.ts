@@ -461,8 +461,16 @@ export class GeoTIFFReader implements RasterSource {
     return this._metadata;
   }
 
+  get blockCacheLimitBytes(): number {
+    return this.blockCache.limitBytes;
+  }
+
   setBlockCacheLimit(bytes: number): void {
     this.blockCache.setLimit(bytes);
+  }
+
+  getBlockCacheDiagnostics() {
+    return this.blockCache.getDiagnostics();
   }
 
   getCacheFootprintKeys(): string[] {

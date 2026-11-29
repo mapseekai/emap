@@ -54,6 +54,9 @@ export class RasterBlockCache {
   get bytes(): number {
     return this.retainedBytes;
   }
+  get limitBytes(): number {
+    return this.limit;
+  }
   get size(): number {
     return this.entries.size;
   }

@@ -130,10 +130,14 @@ Use `TopologySource.fromBytes()` for a file selected in the browser:
 const file = input.files?.[0];
 if (!file) throw new Error('Choose a file first');
 
+const maxUploadBytes = 100 * 1024 * 1024;
+if (file.size > maxUploadBytes) throw new Error('The file exceeds the upload limit');
+
 const source = await TopologySource.fromBytes('upload', await file.arrayBuffer(), {
   filename: file.name,
+  resourceLimits: { maxInputBytes: maxUploadBytes },
   zipLimits: {
-    maxCompressedBytes: 100 * 1024 * 1024,
+    maxCompressedBytes: maxUploadBytes,
     maxBytes: 500 * 1024 * 1024,
     maxEntries: 2_000,
     maxRatio: 100,
@@ -141,7 +145,7 @@ const source = await TopologySource.fromBytes('upload', await file.arrayBuffer()
 });
 ```
 
-ZIP imports accept up to 2 GiB compressed input and 2 GiB total uncompressed content by default; pass `zipLimits` to tighten them for public uploads. Give each archive entry a unique basename; import validation reports naming conflicts explicitly.
+Check `file.size` before reading the file into memory. During import, `resourceLimits.maxInputBytes` caps the supplied bytes, and `zipLimits` governs ZIP input and expansion. ZIP imports accept up to 2 GiB compressed input and 2 GiB total uncompressed content by default. Give each archive entry a unique basename. Import validation reports naming conflicts explicitly.
 
 ## Editing and history
 

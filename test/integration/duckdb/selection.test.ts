@@ -6,10 +6,7 @@ import {
 } from '../../../src/integrations/duckdb/core/runners/relation';
 import { DuckDbOperationError } from '../../../src/integrations/duckdb/errors';
 import type { DuckDbRuntime } from '../../../src/integrations/duckdb/runtime';
-import {
-  getRelationOperation,
-  runNamedRelationOperation,
-} from '../../../src/integrations/duckdb/core/relation/operations';
+import { runNamedRelationOperation } from '../../../src/integrations/duckdb/core/relation/operations';
 import {
   buildRelationAttributeSql,
   buildRelationFilterSql,
@@ -114,19 +111,6 @@ describe('DuckDB relation operations', () => {
     ['covers', 'ST_Covers', 'duckdb_covers'],
     ['coveredBy', 'ST_CoveredBy', 'duckdb_covered_by'],
     ['containsProperly', 'ST_ContainsProperly', 'duckdb_contains_properly'],
-  ] as const;
-
-  const ADDITIONAL_RELATION_CASES = [
-    { id: 'overlaps', duckDbFunction: 'ST_Overlaps', outputColumn: 'duckdb_overlaps' },
-    { id: 'equals', duckDbFunction: 'ST_Equals', outputColumn: 'duckdb_equals' },
-    { id: 'crosses', duckDbFunction: 'ST_Crosses', outputColumn: 'duckdb_crosses' },
-    { id: 'covers', duckDbFunction: 'ST_Covers', outputColumn: 'duckdb_covers' },
-    { id: 'coveredBy', duckDbFunction: 'ST_CoveredBy', outputColumn: 'duckdb_covered_by' },
-    {
-      id: 'containsProperly',
-      duckDbFunction: 'ST_ContainsProperly',
-      outputColumn: 'duckdb_contains_properly',
-    },
   ] as const;
 
   beforeEach(() => {
@@ -338,44 +322,11 @@ describe('DuckDB relation operations', () => {
     );
   });
 
-  it('returns immutable named operations for map-op integration', () => {
-    expect(getRelationOperation('intersects')).toEqual({
-      id: 'intersects',
-      duckDbFunction: 'ST_Intersects',
-      outputColumn: 'duckdb_intersects',
-      output: 'predicate',
-    });
-    expect(getRelationOperation('distance')).toEqual({
-      id: 'distance',
-      duckDbFunction: 'ST_Distance',
-      outputColumn: 'duckdb_distance',
-      output: 'distance',
-    });
-    expect(getRelationOperation('distanceWithin')).toEqual({
-      id: 'distanceWithin',
-      duckDbFunction: 'ST_Distance',
-      outputColumn: 'duckdb_distance_within',
-      output: 'predicate',
-    });
-  });
-
-  it.each(ADDITIONAL_RELATION_CASES)('returns the additional $id operation', ({
-    id,
-    duckDbFunction,
-    outputColumn,
-  }) => {
-    expect(getRelationOperation(id)).toEqual({
-      id,
-      duckDbFunction,
-      outputColumn,
-      output: 'predicate',
-    });
-  });
-
-  it('throws validation errors for unknown operations', () => {
-    expect(() => getRelationOperation('unsupported' as never)).toThrowError(DuckDbOperationError);
-    expect(() => getRelationOperation('unsupported' as never)).toThrowError(
-      /Unsupported DuckDB relation operation/,
+  it('rejects unknown operations before running a relation', async () => {
+    await expectValidationError(
+      () => runNamedRelationOperation('attribute', 'unsupported', dataset(), dataset()),
+      'operation',
     );
+    expect(runRelationToolMock).not.toHaveBeenCalled();
   });
 });

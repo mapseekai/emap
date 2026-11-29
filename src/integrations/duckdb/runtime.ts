@@ -271,6 +271,27 @@ export async function createDuckDbRuntimeFromJsDelivr(
     if (closing) throw new Error('DuckDB-Wasm runtime is closed');
   }
 
+  async function withSpatialConnection(
+    run: (conn: DuckDbWasmConnectionLike) => Promise<void>,
+  ): Promise<void> {
+    const conn = await db.connect();
+    try {
+      await run(conn);
+    } catch (error) {
+      try {
+        await conn.close();
+      } catch (closeError) {
+        throw new AggregateError(
+          [error, closeError],
+          'DuckDB-Wasm spatial extension setup and connection close failed',
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    await conn.close();
+  }
+
   function createSpatialReadyPromise(): Promise<void> {
     const ready = (async () => {
       const bundledUrl = resolveSpatialExtensionUrl(opts.spatialExtensionUrls, bundles, bundle);
@@ -278,17 +299,14 @@ export async function createDuckDbRuntimeFromJsDelivr(
         await loadBundledSpatialExtension(bundledUrl);
         return;
       }
-      const conn = await db.connect();
-      try {
+      await withSpatialConnection(async (conn) => {
         if (opts.customExtensionRepository) {
           await conn.query(
             `SET custom_extension_repository = ${quoteSqlString(opts.customExtensionRepository)};`,
           );
         }
         await conn.query('INSTALL spatial; LOAD spatial;');
-      } finally {
-        await conn.close();
-      }
+      });
     })();
     ready.catch(() => {
       if (spatialReady === ready) spatialReady = null;
@@ -316,12 +334,9 @@ export async function createDuckDbRuntimeFromJsDelivr(
         new Uint8Array(await response.arrayBuffer()),
       );
       registered = true;
-      const conn = await db.connect();
-      try {
+      await withSpatialConnection(async (conn) => {
         await conn.query(`LOAD ${quoteSqlString(SPATIAL_EXTENSION_FILE)};`);
-      } finally {
-        await conn.close();
-      }
+      });
     } catch (err) {
       if (registered) {
         try {

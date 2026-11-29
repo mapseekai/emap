@@ -14,6 +14,7 @@ class FakeDuckDbConnection {
     [];
   readonly queries: string[] = [];
   closed = false;
+  closeCalls = 0;
   useUnsafe: DuckDbPendingQueryConnection['useUnsafe'] = () => {
     throw new Error('No pending query implementation');
   };
@@ -21,6 +22,7 @@ class FakeDuckDbConnection {
   constructor(
     private readonly resultTable: Table,
     private readonly queryError?: unknown,
+    private readonly closeError?: Error,
   ) {}
 
   async insertArrowFromIPCStream(
@@ -37,6 +39,8 @@ class FakeDuckDbConnection {
   }
 
   async close(): Promise<void> {
+    this.closeCalls += 1;
+    if (this.closeError) throw this.closeError;
     this.closed = true;
   }
 }
@@ -49,6 +53,7 @@ class FakeAsyncDuckDB {
   readonly instantiateCalls: Array<{ mainModule: string; pthreadWorker?: string }> = [];
   readonly registeredFiles: Array<{ name: string; buffer: Uint8Array }> = [];
   readonly queryErrors: unknown[] = [];
+  readonly closeErrors: Error[] = [];
   terminateError: unknown;
   terminateCalls = 0;
   terminated = false;
@@ -66,7 +71,11 @@ class FakeAsyncDuckDB {
   }
 
   async connect(): Promise<FakeDuckDbConnection> {
-    const conn = new FakeDuckDbConnection(this.resultTable, this.queryErrors.shift());
+    const conn = new FakeDuckDbConnection(
+      this.resultTable,
+      this.queryErrors.shift(),
+      this.closeErrors.shift(),
+    );
     this.connections.push(conn);
     return conn;
   }
@@ -373,21 +382,6 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
     ]);
   });
 
-  it('retries spatial setup after a failed install or load', async () => {
-    const runtime = await makeRuntime();
-    const db = FakeAsyncDuckDB.instances[0]!;
-    db.queryErrors.push(new Error('spatial install failed'));
-
-    await expect(runtime.ensureSpatial()).rejects.toThrow('spatial install failed');
-    await runtime.ensureSpatial();
-
-    expect(db.connections).toHaveLength(2);
-    expect(db.connections[0]?.queries).toEqual(['INSTALL spatial; LOAD spatial;']);
-    expect(db.connections[0]?.closed).toBe(true);
-    expect(db.connections[1]?.queries).toEqual(['INSTALL spatial; LOAD spatial;']);
-    expect(db.connections[1]?.closed).toBe(true);
-  });
-
   it('escapes the selected worker script URL in the blob wrapper', async () => {
     const workerScriptUrl = 'https://cdn.example.test/duck"db\\worker.js';
     let workerBlob: Blob | undefined;
@@ -508,34 +502,90 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
     expect(result).toBe(duckdbConn?.['resultTable']);
   });
 
-  describe('bundled spatial extension', () => {
-    const extensionUrl = 'https://assets.test/duckdb-eh/spatial.duckdb_extension.wasm';
-    const extensionBytes = new Uint8Array([1, 2, 3, 4]);
-    const virtualExtensionFile = 'spatial.duckdb_extension.wasm';
+  const extensionUrl = 'https://assets.test/duckdb-eh/spatial.duckdb_extension.wasm';
+  const extensionBytes = new Uint8Array([1, 2, 3, 4]);
+  const virtualExtensionFile = 'spatial.duckdb_extension.wasm';
 
-    afterEach(() => {
-      vi.unstubAllGlobals();
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubExtensionFetch(impl?: () => Promise<Response>) {
+    const fetchMock = vi.fn(impl ?? (async () => new Response(extensionBytes)));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  function makeBundledRuntime(
+    duckdb: DuckDbWasmModule,
+    spatialExtensionUrls: { coi?: string; eh?: string; mvp?: string },
+  ): Promise<DuckDbRuntime> {
+    return createDuckDbRuntimeFromJsDelivr({
+      duckdb,
+      spatialExtensionUrls,
+      workerFactory: (url) => ({ url }) as unknown as Worker,
+      createObjectURL: vi.fn(() => 'blob:duckdb-worker'),
+      revokeObjectURL: vi.fn(),
     });
+  }
 
-    function stubExtensionFetch(impl?: () => Promise<Response>) {
-      const fetchMock = vi.fn(impl ?? (async () => new Response(extensionBytes)));
-      vi.stubGlobal('fetch', fetchMock);
-      return fetchMock;
-    }
+  describe.each([
+    {
+      source: 'default',
+      createRuntime: () => makeRuntime(),
+      sql: 'INSTALL spatial; LOAD spatial;',
+      droppedFiles: [],
+    },
+    {
+      source: 'bundled',
+      createRuntime: () => {
+        stubExtensionFetch();
+        return makeBundledRuntime(
+          fakeDuckDbModuleWithMainModule('https://cdn.test/duckdb-eh.wasm'),
+          { eh: extensionUrl },
+        );
+      },
+      sql: `LOAD '${virtualExtensionFile}';`,
+      droppedFiles: [virtualExtensionFile],
+    },
+  ])('$source spatial extension cleanup', ({ createRuntime, sql, droppedFiles }) => {
+    it.each([
+      { queryFails: true, closeFails: false },
+      { queryFails: false, closeFails: true },
+      { queryFails: true, closeFails: true },
+    ])('preserves errors and retries when query fails=$queryFails and close fails=$closeFails', async ({
+      queryFails,
+      closeFails,
+    }) => {
+      const runtime = await createRuntime();
+      const db = FakeAsyncDuckDB.instances[0]!;
+      const queryError = new Error('spatial extension query failed');
+      const closeError = new Error('spatial extension connection close failed');
+      if (queryFails) db.queryErrors.push(queryError);
+      if (closeFails) db.closeErrors.push(closeError);
 
-    function makeBundledRuntime(
-      duckdb: DuckDbWasmModule,
-      spatialExtensionUrls: { coi?: string; eh?: string; mvp?: string },
-    ): Promise<DuckDbRuntime> {
-      return createDuckDbRuntimeFromJsDelivr({
-        duckdb,
-        spatialExtensionUrls,
-        workerFactory: (url) => ({ url }) as unknown as Worker,
-        createObjectURL: vi.fn(() => 'blob:duckdb-worker'),
-        revokeObjectURL: vi.fn(),
-      });
-    }
+      const ready = runtime.ensureSpatial();
+      if (queryFails && closeFails) {
+        await expect(ready).rejects.toBeInstanceOf(AggregateError);
+        await expect(ready).rejects.toMatchObject({
+          cause: queryError,
+          errors: [queryError, closeError],
+        });
+      } else {
+        await expect(ready).rejects.toBe(queryFails ? queryError : closeError);
+      }
 
+      expect(db.droppedFiles).toEqual(droppedFiles);
+      await runtime.ensureSpatial();
+
+      expect(db.droppedFiles).toEqual(droppedFiles);
+      expect(db.connections.map((connection) => connection.queries)).toEqual([[sql], [sql]]);
+      expect(db.connections.map((connection) => connection.closeCalls)).toEqual([1, 1]);
+      expect(db.connections[1]?.closed).toBe(true);
+    });
+  });
+
+  describe('bundled spatial extension', () => {
     it('fetches the bundled URL but loads the extension from a fixed virtual file', async () => {
       const fetchMock = stubExtensionFetch();
       const runtime = await makeBundledRuntime(
@@ -689,22 +739,6 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       await expect(runtime.ensureSpatial()).rejects.toThrow('does not support dropFile');
 
       expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it('cleans up the virtual extension file before retrying a failed load', async () => {
-      stubExtensionFetch();
-      const runtime = await makeBundledRuntime(
-        fakeDuckDbModuleWithMainModule('https://cdn.test/duckdb-eh.wasm'),
-        { eh: extensionUrl },
-      );
-      const db = FakeAsyncDuckDB.instances[0]!;
-      db.queryErrors.push(new Error('extension load failed'));
-
-      await expect(runtime.ensureSpatial()).rejects.toThrow('extension load failed');
-      await runtime.ensureSpatial();
-
-      expect(db.droppedFiles).toEqual([virtualExtensionFile]);
-      expect(db.connections).toHaveLength(2);
     });
 
     it('does not place the extension download URL into SQL', async () => {

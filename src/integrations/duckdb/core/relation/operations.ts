@@ -4,44 +4,11 @@ import { DuckDbOperationError } from '../../errors';
 import { runRelationTool, type RelationOperation } from '../runners/relation';
 import type { BinaryRelationOptions } from '../types';
 import { type DuckDbRuntime } from '../../runtime';
-import {
-  RELATION_OPERATIONS,
-  type NamedRelationOperation,
-  type RelationOperationId,
-  type TopologicalRelationOperationId,
-} from './types';
+import { RELATION_OPERATIONS, type TopologicalRelationOperationId } from './types';
 
 export interface RelationOptions extends BinaryRelationOptions {
   distance?: number;
   failOnGeographicCrs?: boolean;
-}
-
-export function getRelationOperation(operationId: RelationOperationId): NamedRelationOperation {
-  if (operationId === 'distance') {
-    return {
-      id: operationId,
-      duckDbFunction: 'ST_Distance',
-      outputColumn: 'duckdb_distance',
-      output: 'distance',
-    };
-  }
-  if (operationId === 'distanceWithin') {
-    return {
-      id: operationId,
-      duckDbFunction: 'ST_Distance',
-      outputColumn: 'duckdb_distance_within',
-      output: 'predicate',
-    };
-  }
-  const operation = RELATION_OPERATIONS[operationId];
-  if (!operation) {
-    throw new DuckDbOperationError(
-      'validation',
-      `Unsupported DuckDB relation operation: ${operationId}`,
-      { field: 'operation' },
-    );
-  }
-  return { id: operationId, ...operation, output: 'predicate' };
 }
 
 function assertProjectedCrsForDistance(
