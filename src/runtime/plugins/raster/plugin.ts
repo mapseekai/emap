@@ -20,6 +20,7 @@ export function rasterPlugin(options: RasterRenderOptions = {}): Plugin.Object {
       ctx.effect(function* () {
         const raster = new RasterRenderService(
           {
+            registerPlanningPass: (pass) => ctx.render.registerPass(pass, 'before-layers'),
             registerLayerPass: (id, pass) => ctx.render.registerPass(pass, { sourceId: id }),
             getCRS: () => ctx.view.getCRS(),
             requestRender: () => ctx.signals.requestRender(),
@@ -45,7 +46,6 @@ export function rasterPlugin(options: RasterRenderOptions = {}): Plugin.Object {
         yield () => {
           for (const [name, listener] of Object.entries(listeners)) events.off(name, listener);
         };
-        yield ctx.render.registerPass(raster.render, 'before-layers');
         yield ctx.provide('raster', raster);
       });
     },

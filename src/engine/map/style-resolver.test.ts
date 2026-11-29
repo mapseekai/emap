@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
+import {
+  bumpAttributeVersion,
+  bumpEditVersion,
+  type MapshaperDataset,
+  type MapshaperLayer,
+} from '../../shared/types/mapshaper-types';
 import { StyleResolver } from './style-resolver';
 import { DEFAULT_LAYER_COLOR, type FillLayerPaint } from './layer';
 import * as styleExpressions from './style-expression';
@@ -110,28 +115,66 @@ describe('StyleResolver.resolveFill', () => {
     expect(warns).toEqual([{ layerId: 'L9', buckets: 300 }]);
   });
 
-  it('rebuild failure keeps stale cache and warns (no blank frame)', () => {
-    const warns: unknown[] = [];
-    const r = new StyleResolver({ onWarn: (w) => warns.push(w) });
-    const layer = makeLayer([{ t: 'a' }]);
+  it('warns and keeps the previous resolution after a coordinate-only edit', () => {
+    const onWarn = vi.fn();
+    const r = new StyleResolver({ onWarn });
+    const layer = makeLayer([{ t: '#123456' }]);
+    const dataset: MapshaperDataset = { layers: [layer] };
+    const args = { layerId: 'a', styleSource: undefined, dataset, layer };
     const good = { 'fill-color': ['get', 't'] };
-    const first = r.resolveFill({
+    const first = r.resolveFill({ ...args, paint: good });
+    expect(first?.styles).toEqual(['#123456']);
+
+    bumpEditVersion(dataset);
+    expect(r.resolveFill({ ...args, paint: good })).toBe(first);
+    expect(r.resolveFill({ ...args, paint: { 'fill-color': ['bogus-op', 1] } })).toBe(first);
+    expect(onWarn).toHaveBeenCalledExactlyOnceWith({
       layerId: 'a',
-      paint: good,
-      styleSource: undefined,
-      dataset,
-      layer,
+      error: expect.objectContaining({ name: 'StyleExpressionError' }),
     });
-    const bad = { 'fill-color': ['bogus-op', 1] };
-    const second = r.resolveFill({
+  });
+
+  it.each([
+    'dataset',
+    'data layer',
+    'attribute revision',
+    'feature count',
+  ] as const)('warns and uses default paint after the %s changes', (change) => {
+    const onWarn = vi.fn();
+    const r = new StyleResolver({ onWarn });
+    let layer = makeLayer([{ t: '#123456' }]);
+    let dataset: MapshaperDataset = { layers: [layer] };
+    const args = { layerId: 'a', styleSource: undefined };
+    const good = { 'fill-color': ['get', 't'] };
+    const first = r.resolveFill({ ...args, dataset, layer, paint: good });
+    expect(first?.buckets).toEqual([Uint32Array.of(0)]);
+
+    switch (change) {
+      case 'dataset':
+        dataset = { ...dataset };
+        break;
+      case 'data layer':
+        layer = makeLayer([{ t: '#abcdef' }]);
+        dataset.layers[0] = layer;
+        break;
+      case 'attribute revision':
+        bumpAttributeVersion(dataset);
+        break;
+      case 'feature count':
+        layer.shapes?.push([[1]]);
+        break;
+      default:
+        throw new Error(`Unexpected change: ${change satisfies never}`);
+    }
+
+    expect(
+      r.resolveFill({ ...args, dataset, layer, paint: { 'fill-color': ['bogus-op', 1] } }),
+    ).toBeNull();
+    expect(onWarn).toHaveBeenCalledExactlyOnceWith({
       layerId: 'a',
-      paint: bad,
-      styleSource: undefined,
-      dataset,
-      layer,
+      error: expect.objectContaining({ name: 'StyleExpressionError' }),
     });
-    expect(second).toBe(first);
-    expect(warns.length).toBe(1);
+    expect(r.resolveFill({ ...args, dataset, layer, paint: good })).not.toBe(first);
   });
 
   it('cache: same key returns identical reference; attributeVersion bump rebuilds', () => {

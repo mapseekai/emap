@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LumaPainter } from '../../../src/integrations/luma/painter';
 import { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
 import { CanvasRenderService } from '../../../src/engine/providers/workspace/render';
@@ -26,7 +26,13 @@ vi.mock('../../../src/engine/map/layer-renderer', () => ({
   renderLayers: (context: { painter: LumaPainter }) =>
     context.painter.drawPoints([[[2, 2]]], { radius: 4 }),
 }));
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 async function fixture() {
   const gpu = {
@@ -62,6 +68,7 @@ async function fixture() {
   });
   const fire = vi.fn();
   const service = new CanvasRenderService({
+    signal: new AbortController().signal,
     view: {
       _viewport: {
         transform: new AffineTransform(),
@@ -106,10 +113,12 @@ it.each<RenderPassStage>([
   f.passes.set(({ painter }) => painter.drawPoints([[[4, 4]]], { radius: 4 }), stage);
   try {
     expect(() => f.service._renderImpl()).not.toThrow();
-    expect(f.fire).toHaveBeenCalledExactlyOnceWith('error', { error });
+    expect(f.fire).not.toHaveBeenCalled();
     expect(f.gpu.createMesh.mock.calls.map(([g]) => g.vertices[0]).sort()).toEqual([1, 2, 4]);
     expect(f.gpu.drawMesh).toHaveBeenCalledTimes(2);
     expect(f.painter.frameComplete).toBe(true);
+    vi.advanceTimersToNextFrame();
+    expect(f.fire).toHaveBeenCalledExactlyOnceWith('error', { error });
     expect(f.painter.renderNavigation(new AffineTransform())).toBe(true);
     expect(f.gpu.drawMesh).toHaveBeenCalledTimes(4);
   } finally {
@@ -130,8 +139,10 @@ it.each<RenderPassStage>([
   f.passes.set(({ painter }) => painter.drawPoints([[[4, 4]]], { radius: 4 }), stage);
   try {
     expect(() => f.service._renderImpl()).not.toThrow();
-    expect(f.fire).toHaveBeenCalledExactlyOnceWith('error', { error: synchronous });
+    expect(f.fire).not.toHaveBeenCalled();
     expect(f.gpu.drawMesh).toHaveBeenCalledTimes(2);
+    vi.advanceTimersToNextFrame();
+    expect(f.fire).toHaveBeenCalledExactlyOnceWith('error', { error: synchronous });
     f.fire.mockClear();
     f.passes.clear();
     const fatal = new Error('normal layer allocation failed');
@@ -205,7 +216,7 @@ it.each(
     }, stage);
     f.passes.set(({ painter }) => painter.drawPoints([[[4, 4]]], { radius: 4 }), stage);
     expect(() => f.service._renderImpl()).not.toThrow();
-    expect(f.fire).toHaveBeenCalledExactlyOnceWith('error', { error });
+    expect(f.fire).not.toHaveBeenCalled();
     expect(f.gpu.drawImage.mock.calls.map(([image]) => image)).toEqual([prefix]);
     expect(f.gpu.drawLabels).not.toHaveBeenCalled();
     expect(f.gpu.drawMesh.mock.calls.map(([mesh]) => (mesh as { x: number }).x)).toEqual(
@@ -218,6 +229,8 @@ it.each(
     expect(chunks.stats.pending).toBe(0);
     expect(f.painter.frameRetained).toBe(false);
     expect(f.painter.frameComplete).toBe(true);
+    vi.advanceTimersToNextFrame();
+    expect(f.fire).toHaveBeenCalledExactlyOnceWith('error', { error });
     expect(f.painter.renderNavigation(new AffineTransform())).toBe(true);
     expect(f.gpu.drawImage.mock.calls.map(([image]) => image)).toEqual([prefix, prefix]);
     expect(f.gpu.drawLabels).not.toHaveBeenCalled();

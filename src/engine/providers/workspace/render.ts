@@ -64,6 +64,7 @@ export class CanvasRenderService {
   private _initialRenderRequested = false;
   private _icons: PointIconImages | null = null;
   private readonly _passes = new Map<RenderPass, RenderPassStage>();
+  private readonly _passErrorFrames = new Set<number>();
   private _sourceOrder: string[] = [];
 
   setSourceOrder(order: readonly string[]): void {
@@ -109,7 +110,17 @@ export class CanvasRenderService {
   }
 
   private _renderPass(pass: RenderPass, frame: RenderFrame): void {
-    const report = (error: unknown) => this.deps.events.fire('error', { error });
+    const report = (error: unknown) => {
+      if (this._disposed || this.deps.signal.aborted) return;
+      // Error listeners may redraw, so wait until the current frame has finished.
+      const id = requestAnimationFrame(() => {
+        this._passErrorFrames.delete(id);
+        if (!this._disposed && !this.deps.signal.aborted) {
+          this.deps.events.fire('error', { error });
+        }
+      });
+      this._passErrorFrames.add(id);
+    };
     this._painter.setRenderPassErrorHandler?.(report);
     try {
       pass(frame);
@@ -802,6 +813,8 @@ export class CanvasRenderService {
     this._labels?.dispose();
     for (const labels of this._retiredLabels) labels.dispose();
     if (this._rafId !== 0) cancelAnimationFrame(this._rafId);
+    for (const id of this._passErrorFrames) cancelAnimationFrame(id);
+    this._passErrorFrames.clear();
     this._rafId = 0;
     this._pendingRender = 0;
     this._overlayPending = false;

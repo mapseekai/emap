@@ -63,6 +63,48 @@ describe('raster service contracts', () => {
     expect(releases[3]).toHaveBeenCalledTimes(1);
   });
 
+  it('rolls back an unsuccessful add without closing the source or dropping an existing planner', async () => {
+    const releasePlanningPass = vi.fn();
+    const registerPlanningPass = vi.fn((_pass: RenderPass) => releasePlanningPass);
+    const registerLayerPass = vi.fn((_id: string, _pass: RenderPass) => vi.fn());
+    const d = { ...deps(), registerPlanningPass, registerLayerPass };
+    const service = new RasterRenderService(d);
+    const first = await source();
+    const second = await source();
+    const disposeFirst = vi.spyOn(first, 'dispose');
+    const disposeSecond = vi.spyOn(second, 'dispose');
+    const failure = new Error('Could not register raster pass');
+    const fail = () => {
+      throw failure;
+    };
+
+    registerPlanningPass.mockImplementationOnce(fail);
+    expect(() => service.addSource('first', first)).toThrow(failure);
+    expect(registerLayerPass).not.toHaveBeenCalled();
+    expect(releasePlanningPass).not.toHaveBeenCalled();
+
+    registerLayerPass.mockImplementationOnce(fail);
+    expect(() => service.addSource('first', first)).toThrow(failure);
+    expect(service.getLayers()).toEqual([]);
+    expect(releasePlanningPass).toHaveBeenCalledOnce();
+    expect(disposeFirst).not.toHaveBeenCalled();
+    expect(d.requestRender).not.toHaveBeenCalled();
+
+    service.addSource('first', first);
+    registerLayerPass.mockImplementationOnce(fail);
+    expect(() => service.addSource('second', second)).toThrow(failure);
+    expect(service.getLayers().map(({ id }) => id)).toEqual(['first']);
+    expect(registerPlanningPass).toHaveBeenCalledTimes(3);
+    expect(releasePlanningPass).toHaveBeenCalledOnce();
+    expect(disposeSecond).not.toHaveBeenCalled();
+
+    service.addSource('second', second);
+    service.dispose();
+    expect(disposeFirst).toHaveBeenCalledOnce();
+    expect(disposeSecond).toHaveBeenCalledOnce();
+    expect(releasePlanningPass).toHaveBeenCalledTimes(2);
+  });
+
   it('validates ids, budgets and style before acquiring source ownership', async () => {
     for (const options of [
       { cacheBytes: 0 },

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { beginEditTransaction } from './transaction';
 import { EditHistory } from './edit-history';
 import { Selection } from '../../engine/map/selection';
@@ -351,7 +351,10 @@ describe('rollback with in-place (direct) commands', () => {
       expect(order).toEqual(['fails', 'succeeds']);
       expect(source.setDataset).toHaveBeenCalledWith(dataset);
       expect(errorSpy).toHaveBeenCalledOnce();
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('fails'), failure);
+      const [[error]] = errorSpy.mock.calls;
+      assert(error instanceof AggregateError);
+      expect(error.message).toContain('"fails"');
+      expect(error.errors[0]).toBe(failure);
     } finally {
       errorSpy.mockRestore();
     }
