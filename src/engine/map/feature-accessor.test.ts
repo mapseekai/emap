@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FeatureAccessor } from './feature-accessor';
 import type { EmapHostInternal } from './emap-host';
 import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
@@ -50,6 +50,51 @@ function makeLayer(
       : null,
   } as MapshaperLayer;
 }
+
+it.each([
+  'bulk',
+  'indexed',
+] as const)('reads %s attributes at their feature positions', (reader) => {
+  const records = [{ name: 'first' }, {}, { name: 'last' }];
+  Reflect.deleteProperty(records, '1');
+  const getRecordAt = vi.fn((id: number) => {
+    if (id >= records.length) throw new RangeError('Attribute position is out of range');
+    return records[id];
+  });
+  const layer = makeLayer('data', [[[0]], [[1]], [[2]], [[3]]]);
+  layer.data =
+    reader === 'bulk'
+      ? { getRecords: () => records, getRecordAt }
+      : { getRecordAt, size: () => records.length };
+  const acc = new FeatureAccessor(
+    makeHost(
+      new Map([['s/data', layer]]),
+      { sourceId: 's', layerId: 'data' },
+      Uint8Array.of(0, 0, 1, 1),
+    ),
+  );
+
+  const feature = acc.get({ source: 's', layer: 'data', id: 2 });
+  expect(feature?.properties).toEqual({ name: 'last' });
+  expect(Object.isFrozen(feature?.properties)).toBe(true);
+  expect(getRecordAt.mock.calls).toEqual(reader === 'indexed' ? [[2]] : []);
+  getRecordAt.mockClear();
+
+  expect(Array.from(acc.iter('s', 'data'), (f) => f.properties)).toEqual([
+    { name: 'first' },
+    {},
+    { name: 'last' },
+    {},
+  ]);
+  expect(getRecordAt.mock.calls).toEqual(reader === 'indexed' ? [[0], [1], [2]] : []);
+  getRecordAt.mockClear();
+
+  expect(Array.from(acc.iterFiltered('render'), (f) => f.properties)).toEqual([
+    { name: 'last' },
+    {},
+  ]);
+  expect(getRecordAt.mock.calls).toEqual(reader === 'indexed' ? [[2]] : []);
+});
 
 describe('FeatureAccessor.get', () => {
   it('returns a Feature for a valid ref', () => {

@@ -4,7 +4,7 @@ import { PointIconImages } from '../../rendering/icons/images';
 import { BoundLabelManager, type LabelBinding } from '../../rendering/labels/manager';
 import type { RenderPass, RenderFrame } from '../../../runtime/services/contracts/render-pass';
 import { EventDispatcher } from '../../core/events';
-import { AffineTransform } from '../../../domain/geo/transform';
+import { relativeAffineDelta, type AffineTransform } from '../../../domain/geo/transform';
 import type { PointLodPick } from '../../map/feature-query';
 import { renderLayers } from '../../map/layer-renderer';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
@@ -193,15 +193,7 @@ export class CanvasRenderService {
   _computeNavDelta(): AffineDelta {
     const snap = this._navSnapshotTransform;
     if (!snap) return { tx: 0, ty: 0, sx: 1, sy: 1 };
-    const cur = this.deps.view._viewport.transform;
-    const sx = cur.mx / snap.mx;
-    const sy = cur.my / snap.my;
-    return {
-      sx,
-      sy,
-      tx: cur.bx - sx * snap.bx,
-      ty: cur.by - sy * snap.by,
-    };
+    return relativeAffineDelta(snap, this.deps.view._viewport.transform);
   }
 
   _endNavGesture(): void {
@@ -343,16 +335,9 @@ export class CanvasRenderService {
     this._renderImpl();
     if (this._painter?.frameComplete === false && !this._painter.framePresented) {
       if (this._painter.frameRetained && this._paintedTransform) {
-        const current = this.deps.view._viewport.transform,
-          previous = this._paintedTransform;
-        const sx = current.mx / previous.mx,
-          sy = current.my / previous.my;
-        this._applyFastTransform({
-          sx,
-          sy,
-          tx: current.bx - sx * previous.bx,
-          ty: current.by - sy * previous.by,
-        });
+        this._applyFastTransform(
+          relativeAffineDelta(this._paintedTransform, this.deps.view._viewport.transform),
+        );
         this._scheduler.recordFrame(
           Math.max(SLOW_FRAME_MS + 1, performance.now() - t0),
           this._captureRenderSnapshot(),

@@ -361,6 +361,34 @@ describe('independent highlight painter', () => {
 });
 
 describe('navigation snapshot reference frame', () => {
+  it('maps the retained frame and the navigation snapshot into the same current view', () => {
+    const transform = new AffineTransform(2, -4, 8, 20);
+    const render = new CanvasRenderService({
+      view: { _viewport: { transform } },
+      events: { fire: vi.fn() },
+    } as never);
+    Reflect.set(render, '_clearFastTransform', vi.fn());
+    Reflect.set(render, '_renderImpl', vi.fn());
+    Reflect.set(render, '_captureRenderSnapshot', () => ({
+      canvasWidth: 800,
+      canvasHeight: 600,
+      pixelRatio: 2,
+    }));
+    Reflect.set(render, '_scheduler', { recordFrame: vi.fn() });
+    const applyDelta = vi.spyOn(render, '_applyFastTransform').mockImplementation(() => {});
+
+    expect(render._computeNavDelta()).toEqual({ sx: 1, sy: 1, tx: 0, ty: 0 });
+    render._renderFull();
+    render.beginNavigation();
+    Object.assign(transform, new AffineTransform(6, -2, 1, -4));
+    const delta = render._computeNavDelta();
+    expect(delta).toEqual({ sx: 3, sy: 0.5, tx: -23, ty: -14 });
+
+    render._painter = { frameComplete: false, framePresented: false, frameRetained: true } as never;
+    render._renderFull();
+    expect(applyDelta).toHaveBeenCalledExactlyOnceWith(delta);
+  });
+
   it('keeps the last painted transform when a new gesture overtakes a queued settle redraw', () => {
     const transform = { mx: 2, my: -2, bx: 0, by: 0 };
     const render = new CanvasRenderService({

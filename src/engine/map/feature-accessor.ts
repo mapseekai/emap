@@ -1,4 +1,10 @@
-import type { LegacyPointShape, PathShape, PointShape } from '../../shared/types/mapshaper-types';
+import type {
+  DataTableRow,
+  LegacyPointShape,
+  MapshaperLayer,
+  PathShape,
+  PointShape,
+} from '../../shared/types/mapshaper-types';
 import type { EmapHostInternal } from './emap-host';
 import type { FeatureRef } from './types';
 
@@ -26,6 +32,18 @@ export interface Feature {
   properties: Readonly<Record<string, unknown>>;
 }
 
+function readFeatureProperties(
+  data: MapshaperLayer['data'],
+  records: readonly DataTableRow[] | undefined,
+  id: number,
+): Feature['properties'] {
+  let row = records?.[id];
+  if (!records && data && id < (data.size?.() ?? Infinity)) {
+    row = data.getRecordAt?.(id);
+  }
+  return Object.freeze({ ...row });
+}
+
 /**
  * Read-only feature lookups. Hangs off `Emap.features`. Stateless
  * beyond the host reference; safe to call from any phase.
@@ -45,8 +63,8 @@ export class FeatureAccessor {
     const shapes = layer.shapes ?? null;
     if (!shapes || ref.id >= shapes.length) return null;
     const geometry = shapes[ref.id] as Feature['geometry'];
-    const records = layer.data?.getRecords?.() ?? [];
-    const properties = Object.freeze({ ...(records[ref.id] ?? {}) });
+    const data = layer.data;
+    const properties = readFeatureProperties(data, data?.getRecords?.(), ref.id);
     return { ref, geometry, properties };
   }
 
@@ -59,12 +77,13 @@ export class FeatureAccessor {
     const layer = this._host.layers.resolve(sourceId, layerId);
     if (!layer || !layer.shapes) return;
     const shapes = layer.shapes;
-    const records = layer.data?.getRecords?.() ?? [];
+    const data = layer.data;
+    const records = data?.getRecords?.();
     for (let i = 0; i < shapes.length; i++) {
       yield {
         ref: { source: sourceId, layer: layerId, id: i },
         geometry: shapes[i] as Feature['geometry'],
-        properties: Object.freeze({ ...(records[i] ?? {}) }),
+        properties: readFeatureProperties(data, records, i),
       };
     }
   }
@@ -82,13 +101,14 @@ export class FeatureAccessor {
     if (!layer?.shapes) return;
     const mask = this._host._filterMaskForRenderLayer(renderLayerId);
     const shapes = layer.shapes;
-    const records = layer.data?.getRecords?.() ?? [];
+    const data = layer.data;
+    const records = data?.getRecords?.();
     for (let i = 0; i < shapes.length; i++) {
       if (mask && mask[i] !== 1) continue;
       yield {
         ref: { source: target.sourceId, layer: target.layerId, id: i },
         geometry: shapes[i] as Feature['geometry'],
-        properties: Object.freeze({ ...(records[i] ?? {}) }),
+        properties: readFeatureProperties(data, records, i),
       };
     }
   }

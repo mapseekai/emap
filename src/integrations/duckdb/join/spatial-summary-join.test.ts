@@ -146,8 +146,14 @@ class AggregateRuntime implements DuckDbRuntime {
   }
 }
 
-async function targetDataset(): Promise<MapshaperDataset> {
-  return datasetFromGeoJSON(TARGET_FEATURES);
+async function targetDataset(reader: 'bulk' | 'indexed' = 'bulk'): Promise<MapshaperDataset> {
+  const dataset = await datasetFromGeoJSON(TARGET_FEATURES);
+  if (reader === 'indexed') {
+    const layer = dataset.layers[0]!;
+    const records = layer.data!.getRecords!();
+    layer.data = { getRecordAt: (id) => records[id] };
+  }
+  return dataset;
 }
 
 async function joinDataset(): Promise<MapshaperDataset> {
@@ -494,11 +500,14 @@ describe('spatialSummaryJoin', () => {
     expect(runtime.connection.queries).toEqual([]);
   });
 
-  it('returns unmatched defaults from a schema-less empty join without connecting', async () => {
+  it.each([
+    'bulk',
+    'indexed',
+  ] as const)('returns unmatched defaults and %s attributes for an empty join', async (reader) => {
     const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
 
     const result = await spatialSummaryJoin(
-      await targetDataset(),
+      await targetDataset(reader),
       await emptyJoinDataset(),
       {
         predicate: 'intersects',
@@ -516,10 +525,43 @@ describe('spatialSummaryJoin', () => {
     expect(runtime.connection.inserted).toEqual([]);
   });
 
-  it('rejects a missing runtime before CRS conversion or connection', async () => {
+  it('rejects a missing runtime before reading indexed target data', async () => {
+    const target = await targetDataset();
+    const layer = target.layers[0];
+    if (!layer) throw new Error('Expected a target layer');
+    const getRecordAt = vi.fn(() => ({ id: 'A' }));
+    const size = vi.fn(() => layer.shapes?.length ?? 0);
+    layer.data = { getRecordAt, size };
+
     await expect(
-      spatialSummaryJoin(await targetDataset(), await joinDataset(), validOptions, null),
+      spatialSummaryJoin(target, await joinDataset(), validOptions, null),
     ).rejects.toMatchObject({ kind: 'runtime-unavailable' });
+    expect(size).not.toHaveBeenCalled();
+    expect(getRecordAt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new RangeError('Indexed target read failed'),
+    new DuckDbOperationError('query-failed', 'Indexed target read failed'),
+  ])('preserves indexed target read failures as conversion-failed ($name)', async (cause) => {
+    const target = await targetDataset();
+    const layer = target.layers[0];
+    if (!layer) throw new Error('Expected a target layer');
+    layer.data = {
+      getRecordAt() {
+        throw cause;
+      },
+    };
+    const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
+
+    const error = await expectOperationError(
+      spatialSummaryJoin(target, await joinDataset(), validOptions, runtime),
+      { kind: 'conversion-failed' },
+    );
+
+    expect(error).toBeInstanceOf(DuckDbOperationError);
+    expect(error.cause).toBe(cause);
+    expect(runtime.events).toEqual([]);
   });
 
   it('uses a supplied output layer name without changing target CRS metadata', async () => {
@@ -859,20 +901,24 @@ describe('spatialSummaryJoin', () => {
     expect(inner.layers[0]?.data?.getRecords?.()).toEqual([]);
   });
 
-  it('chooses an internal row id that avoids target fields, geometry aliases, and outputs', async () => {
+  it.each([
+    'bulk',
+    'indexed',
+  ] as const)('avoids row id collisions with %s target fields and aliases', async (reader) => {
     const target = await targetDataset();
-    target.layers[0]!.data = {
-      getFields: () => ['id', '__emap_rowid', '__emap_rowid_1'],
-      getRecords: () => [
-        { id: 'A', __emap_rowid: 'user', __emap_rowid_1: 'user' },
-        { id: 'B', __emap_rowid: 'user', __emap_rowid_1: 'user' },
-        { id: 'C', __emap_rowid: 'user', __emap_rowid_1: 'user' },
-      ],
-    };
+    const records = [
+      { id: 'A', __emap_rowid: 'user', __emap_rowid_1: 'user' },
+      { id: 'B', __emap_rowid: 'user', __emap_rowid_1: 'user' },
+      { id: 'C', __emap_rowid: 'user', __emap_rowid_1: 'user' },
+    ];
+    target.layers[0]!.data =
+      reader === 'indexed'
+        ? { getRecordAt: (id) => records[id] }
+        : { getRecords: () => records, getFields: () => Object.keys(records[0]!) };
     const runtime = new AggregateRuntime(
       tableFromArrays({ __emap_rowid_4: [0], __emap_rowid_3: [1] }),
     );
-    await spatialSummaryJoin(
+    const result = await spatialSummaryJoin(
       target,
       await joinDataset(),
       {
@@ -885,6 +931,7 @@ describe('spatialSummaryJoin', () => {
     expect(
       runtime.connection.inserted[0]!.table.schema.fields.map((field) => field.name),
     ).toContain('__emap_rowid_4');
+    expect(result.layers[0]?.data?.getRecords?.()[0]).toEqual({ ...records[0], __emap_rowid_3: 1 });
   });
 
   it.each([

@@ -1,6 +1,10 @@
 import { DataType, type Table } from 'apache-arrow';
 import { resolveLayerInList } from '../../../engine/map/layer-registry';
-import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
+import type {
+  DataTableRow,
+  MapshaperDataset,
+  MapshaperLayer,
+} from '../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../errors';
 import type { SpatialSummaryJoinDuckDbFunction } from './_spatial-summary-sql';
 
@@ -122,9 +126,13 @@ export function resolveSpatialSummaryLayer(
   return { layer, index };
 }
 
-export function collectLayerFieldNames(layer: MapshaperLayer): Set<string> {
+export function collectLayerFieldNames(
+  layer: MapshaperLayer,
+  records: readonly DataTableRow[],
+): Set<string> {
   const fields = new Set(layer.data?.getFields?.() ?? []);
-  for (const record of layer.data?.getRecords?.() ?? []) {
+  for (const record of records) {
+    if (!record) continue;
     for (const name of Object.keys(record)) fields.add(name);
   }
   return fields;
@@ -221,7 +229,7 @@ export function validateSpatialSummaryOptions(rawOptions: unknown) {
 }
 
 export function featureCount(layer: MapshaperLayer): number {
-  return layer.shapes?.length ?? layer.data?.getRecords?.().length ?? 0;
+  return layer.shapes?.length ?? layer.data?.getRecords?.().length ?? layer.data?.size?.() ?? 0;
 }
 
 export function validateGeometryLayer(

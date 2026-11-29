@@ -4,10 +4,12 @@ import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
 import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
 import { toArrowTable } from '../../arrow/dataset-to-table';
 import { recordsFromArrowTable } from '../../arrow/table-to-dataset';
-import type {
-  FeatureShape,
-  MapshaperDataset,
-  MapshaperLayer,
+import {
+  readDataTableRows,
+  type DataTableRow,
+  type FeatureShape,
+  type MapshaperDataset,
+  type MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../errors';
 import { type DuckDbRuntime } from '../runtime';
@@ -45,9 +47,13 @@ function resolveInputLayer(dataset: MapshaperDataset, selector?: string | number
   throw new DuckDbOperationError('validation', message, { field: 'inputLayer' });
 }
 
-function collectExistingColumnNames(layer: MapshaperLayer, geometryColumn: string): Set<string> {
+function collectExistingColumnNames(
+  records: readonly DataTableRow[],
+  geometryColumn: string,
+): Set<string> {
   const names = new Set<string>([geometryColumn]);
-  for (const record of layer.data?.getRecords?.() ?? []) {
+  for (const record of records) {
+    if (!record) continue;
     for (const name of Object.keys(record)) names.add(name);
   }
   return names;
@@ -56,11 +62,11 @@ function collectExistingColumnNames(layer: MapshaperLayer, geometryColumn: strin
 function createInputDataset(
   dataset: MapshaperDataset,
   layer: MapshaperLayer,
+  sourceRecords: readonly DataTableRow[],
   rowIdColumn: string,
 ): MapshaperDataset {
   const adapter = getDefaultMapshaperAdapter();
   const shapes = layer.shapes ?? [];
-  const sourceRecords = layer.data?.getRecords?.() ?? [];
   const records = shapes.map((_, index) => ({
     ...(sourceRecords[index] ?? {}),
     [rowIdColumn]: index,
@@ -119,19 +125,24 @@ export async function attributeFilter(
   const geometryColumn = opts.geometryColumn ?? 'geometry';
   const requestedRowIdColumn = opts.rowIdColumn ?? '__emap_rowid';
   const inputLayer = resolveInputLayer(dataset, opts.inputLayer);
-  const rowIdColumn = resolveUniqueColumnName(
-    requestedRowIdColumn,
-    collectExistingColumnNames(inputLayer, geometryColumn),
-  );
 
+  let rowIdColumn: string;
   let input: Table;
   try {
-    input = toArrowTable(createInputDataset(dataset, inputLayer, rowIdColumn), {
+    const sourceRecords = inputLayer.data
+      ? readDataTableRows(inputLayer.data, inputLayer.shapes?.length ?? 0)
+      : [];
+    rowIdColumn = resolveUniqueColumnName(
+      requestedRowIdColumn,
+      collectExistingColumnNames(sourceRecords, geometryColumn),
+    );
+    input = toArrowTable(createInputDataset(dataset, inputLayer, sourceRecords, rowIdColumn), {
       encoding: 'wkb',
       geometryColumn,
       layer: 0,
     });
   } catch (err) {
+    signal?.throwIfAborted();
     throw new DuckDbOperationError(
       'conversion-failed',
       'DuckDB query input could not be converted to Arrow',
