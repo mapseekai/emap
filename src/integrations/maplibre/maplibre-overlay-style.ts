@@ -64,10 +64,11 @@ function normalizeSprite(
   baseUrl: string | undefined,
   resourceUrls: Set<string>,
 ): { sprites: SpriteEntry[]; namespace?: SpriteNamespace } {
-  if (!sprite) return { sprites: [] };
+  const spriteInput = sprite === '' ? resolveUrl(sprite, baseUrl) : sprite;
+  if (!spriteInput) return { sprites: [] };
 
   const input: SpriteEntry[] =
-    typeof sprite === 'string' ? [{ id: 'default', url: sprite }] : sprite;
+    typeof spriteInput === 'string' ? [{ id: 'default', url: spriteInput }] : spriteInput;
   if (input.length === 0) return { sprites: [] };
   const sprites = input.map(({ id, url }) => {
     const normalizedUrl = resolveUrl(url, baseUrl);
@@ -252,10 +253,10 @@ export interface LoadMapLibreOverlayStyleOptions {
   timeoutMs?: number;
 }
 
-export async function loadMapLibreStyle(
+async function fetchMapLibreStyle(
   styleUrl: string,
   options: LoadMapLibreOverlayStyleOptions,
-): Promise<maplibregl.StyleSpecification> {
+): Promise<{ style: unknown; baseUrl: string }> {
   const timeoutController = new AbortController();
   const scope = createAbortScope([options.signal, timeoutController.signal]);
   const timeoutMs = options.timeoutMs ?? 30_000;
@@ -286,8 +287,7 @@ export async function loadMapLibreStyle(
       throw new Error(`MapLibre style request failed: HTTP ${response.status}`);
     }
     const style: unknown = await awaitWithSignal(response.json(), scope.signal);
-    assertMapLibreStyle(style, 'MapLibre');
-    return normalizeMapLibreStyleUrls(style, response.url);
+    return { style, baseUrl: response.url };
   } catch (error) {
     if (error === timeoutReason) {
       throw new Error(`MapLibre style request timed out after ${timeoutMs}ms`, { cause: error });
@@ -299,6 +299,15 @@ export async function loadMapLibreStyle(
   }
 }
 
+export async function loadMapLibreStyle(
+  styleUrl: string,
+  options: LoadMapLibreOverlayStyleOptions,
+): Promise<maplibregl.StyleSpecification> {
+  const { style, baseUrl } = await fetchMapLibreStyle(styleUrl, options);
+  assertMapLibreStyle(style, 'MapLibre');
+  return normalizeMapLibreStyleUrls(style, baseUrl);
+}
+
 export async function loadMapLibreOverlayStyle(
   service: MapLibreOverlayStyleService,
   options: LoadMapLibreOverlayStyleOptions,
@@ -308,8 +317,8 @@ export async function loadMapLibreOverlayStyle(
   }
 
   try {
-    const style = await loadMapLibreStyle(service.style, options);
-    return prepareMapLibreOverlayStyle(service.id, style);
+    const { style, baseUrl } = await fetchMapLibreStyle(service.style, options);
+    return prepareMapLibreOverlayStyle(service.id, style, baseUrl);
   } catch (error) {
     if (error instanceof Error && error.name !== 'AbortError') {
       error.message = error.message.replace('MapLibre style', 'MapLibre overlay style');
@@ -356,7 +365,7 @@ function assertMapLibreStyle(
 
 export function prepareMapLibreOverlayStyle(
   serviceId: string,
-  style: maplibregl.StyleSpecification,
+  style: unknown,
   baseUrl?: string,
 ): PreparedMapLibreOverlayStyle {
   assertMapLibreStyle(style);

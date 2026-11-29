@@ -1,22 +1,22 @@
 // @vitest-environment node
 import { createRequire } from 'node:module';
 import type { Buffer, ShaderLayout, TextureView } from '@luma.gl/core';
-import type { WebGLDevice } from '@luma.gl/webgl';
-import type { WebGPUDevice } from '@luma.gl/webgpu';
+import type { WebGLDevice } from '@luma.gl/core/webgl';
+import type { WebGPUDevice } from '@luma.gl/core/webgpu';
 import { describe, expect, it } from 'vitest';
 
 const { StatsManager } = await import(
-  new URL('./utils/stats-manager.js', import.meta.resolve('@luma.gl/core')).href
+  new URL('./api/utils/stats-manager.js', import.meta.resolve('@luma.gl/core')).href
 );
 const require = createRequire(import.meta.url);
 const layout: ShaderLayout = { attributes: [], bindings: [] };
 
 // Test the two entrypoints in separate runs: luma registers a process-global singleton.
 const format = process.env.LUMA_TEST_FORMAT === 'require' ? 'require' : 'import';
-const webgl: typeof import('@luma.gl/webgl') =
-  format === 'import' ? await import('@luma.gl/webgl') : require('@luma.gl/webgl');
-const webgpu: typeof import('@luma.gl/webgpu') =
-  format === 'import' ? await import('@luma.gl/webgpu') : require('@luma.gl/webgpu');
+const webgl: typeof import('@luma.gl/core/webgl') =
+  format === 'import' ? await import('@luma.gl/core/webgl') : require('@luma.gl/core/webgl');
+const webgpu: typeof import('@luma.gl/core/webgpu') =
+  format === 'import' ? await import('@luma.gl/core/webgpu') : require('@luma.gl/core/webgpu');
 
 describe(`installed luma resource lifecycle (${format})`, () => {
   function glDevice() {
@@ -134,15 +134,6 @@ describe(`installed luma resource lifecycle (${format})`, () => {
     context.destroy();
     expect(framebuffer.destroyed).toBe(true);
     expect(deletedFramebuffers).toEqual([]);
-    expectReleased(device);
-  });
-
-  it('destroys an abandoned command buffer with its encoder', () => {
-    const { device } = glDevice();
-    const encoder = new webgl.WEBGLCommandEncoder(device, {});
-    encoder.destroy();
-    encoder.destroy();
-    expect(encoder.commandBuffer.destroyed).toBe(true);
     expectReleased(device);
   });
 

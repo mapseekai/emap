@@ -37,12 +37,13 @@ import {
   type Framebuffer,
   type QuerySet,
 } from '@luma.gl/core';
-import { WebGLDevice } from '@luma.gl/webgl';
+import { WebGLDevice } from '@luma.gl/core/webgl';
 import { AffineTransform } from '../../domain/geo/transform';
 import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
 import { shaderSource, shaderLayouts, type PipelineKind } from './portable-shaders';
 import type { GeometryBuffer, MeshPaint, Rect, PathDrawRange, FillDrawRange } from './types';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
+import { waitForWebglFence } from './webgl-fence';
 
 export interface GpuMesh {
   kind: GeometryBuffer['kind'];
@@ -240,7 +241,7 @@ export class GpuRenderer {
     return this.device.type as 'webgl' | 'webgpu';
   }
   get label(): string {
-    return `luma.gl 10.0.0-alpha.4 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
+    return `luma.gl 10.0.0 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
   }
   get memoryStats() {
     const geometryBufferBytes = this.stats.liveBufferBytes ?? 0;
@@ -316,7 +317,7 @@ export class GpuRenderer {
     report: (error: Error) => void,
   ): Promise<Device> {
     canvas.dataset.gpuStage = 'loading-adapter';
-    const { webgpuAdapter } = await import('@luma.gl/webgpu');
+    const { webgpuAdapter } = await import('@luma.gl/core/webgpu');
     canvas.dataset.gpuStage = 'requesting-device';
     if (!webgpuAdapter.isSupported())
       throw new Error(
@@ -497,6 +498,7 @@ export class GpuRenderer {
       device ??
       new WebGLDevice({
         _handle: (this.device as WebGLDevice | undefined)?.gl,
+        ownsHandle: false,
         createCanvasContext: { canvas: this.canvas, autoResize: false, useDevicePixels: false },
         webgl: {
           alpha: true,
@@ -1309,17 +1311,9 @@ export class GpuRenderer {
     const style = this.style('point-depth-reset', { color: [0, 0, 0, 0] });
     pass.setBindings(style.bindings);
     pass.setVertexArray(this.pointDepthVertexArray);
-    // v10 WebGL treats colorMask as render-pass state; WebGPU bakes it into
-    // the reset pipeline. Set/restore explicitly so resetting coverage cannot
-    // erase colors drawn by earlier point groups, vectors or raster layers.
-    if (this.backend === 'webgl') pass.setParameters({ colorMask: 0 });
-    try {
-      if (pass.draw({ vertexCount: 6, instanceCount: 1 })) {
-        this.stats.drawCalls++;
-        this.stats.pointDepthResets++;
-      }
-    } finally {
-      if (this.backend === 'webgl') pass.setParameters({ colorMask: 0xf });
+    if (pass.draw({ vertexCount: 6, instanceCount: 1 })) {
+      this.stats.drawCalls++;
+      this.stats.pointDepthResets++;
     }
   }
   enableTiming(enabled: boolean): void {
@@ -1337,7 +1331,7 @@ export class GpuRenderer {
     let fence: WebGLSync | null = null;
     try {
       if (active && this.backend === 'webgpu') {
-        void (device as import('@luma.gl/webgpu').WebGPUDevice).handle.queue
+        void (device as import('@luma.gl/core/webgpu').WebGPUDevice).handle.queue
           .onSubmittedWorkDone()
           .then(
             () => {
@@ -1380,25 +1374,15 @@ export class GpuRenderer {
     if (this.disposed || this.lost) return;
     const device = this.device;
     if (this.backend === 'webgpu') {
-      await (device as import('@luma.gl/webgpu').WebGPUDevice).handle.queue.onSubmittedWorkDone();
+      await (
+        device as import('@luma.gl/core/webgpu').WebGPUDevice
+      ).handle.queue.onSubmittedWorkDone();
       return;
     }
-    const gl = (device as WebGLDevice).gl;
-    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) throw new Error('Unable to create GPU completion fence.');
-    const deadline = performance.now() + 30000;
-    gl.flush();
-    try {
-      while (!this.disposed && !this.lost && device === this.device) {
-        const status = gl.clientWaitSync(fence, 0, 0);
-        if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) return;
-        if (status === gl.WAIT_FAILED || performance.now() > deadline)
-          throw new Error('GPU completion fence failed or timed out.');
-        await new Promise<void>((resolve) => setTimeout(resolve, 4));
-      }
-    } finally {
-      gl.deleteSync(fence);
-    }
+    await waitForWebglFence(
+      (device as WebGLDevice).gl,
+      () => !this.disposed && !this.lost && device === this.device,
+    );
   }
   private dashTexture(input: readonly number[]) {
     const values = input.filter((v) => Number.isFinite(v) && v >= 0);
@@ -1614,10 +1598,11 @@ export class GpuRenderer {
         entry.texture.destroy();
       }
     if (this.timedFrame && this.query) {
+      const query = this.query;
       const epoch = this.timingEpoch;
       this.timedFrame = false;
       this.queryBusy = true;
-      void this.query
+      void query
         .readTimestampDuration(0, 1)
         .then((ms) => {
           if (!this.disposed && epoch === this.timingEpoch && Number.isFinite(ms) && ms >= 0)
@@ -1625,7 +1610,7 @@ export class GpuRenderer {
         })
         .catch(() => {})
         .finally(() => {
-          if (epoch === this.timingEpoch) this.queryBusy = false;
+          if (this.query === query) this.queryBusy = false;
         });
     }
     for (const [image, entry] of this.images)

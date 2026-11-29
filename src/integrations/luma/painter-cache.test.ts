@@ -6,12 +6,12 @@ const geometry = () => ({
   vertices: new Float32Array([1, 2, 0, 0]),
   count: 1,
 });
-function fixture(limit?: number) {
+function fixture(maxBytes?: number) {
   const gpu = {
     createMesh: vi.fn((g) => ({ kind: g.kind, count: g.count, bytes: g.vertices.byteLength })),
     destroyMesh: vi.fn(),
   };
-  return { gpu, cache: new PainterGeometryCache(gpu as unknown as GpuRenderer, limit) };
+  return { gpu, cache: new PainterGeometryCache(gpu as unknown as GpuRenderer, maxBytes) };
 }
 describe('formal painter geometry cache', () => {
   it('reuses coordinates across frames and selector copies, but not changed selections or revisions', () => {
@@ -47,7 +47,7 @@ describe('formal painter geometry cache', () => {
     cache.finish();
     expect(build).toHaveBeenCalledTimes(3);
   });
-  it('releases hidden owners, scoped sources and ephemeral highlights', () => {
+  it('releases scoped sources and keeps ephemeral highlights for replay until the next frame', () => {
     const { cache, gpu } = fixture();
     cache.begin();
     for (const id of ['a', 'b']) {
@@ -61,18 +61,15 @@ describe('formal painter geometry cache', () => {
     cache.contextFor(null);
     cache.get({ references: [], values: ['highlight'] }, geometry);
     cache.finish();
+    expect(cache.stats).toEqual({ entries: 1, bytes: 16 });
+    expect(gpu.destroyMesh).toHaveBeenCalledTimes(2);
+    cache.begin();
+    cache.finish();
     expect(cache.stats).toEqual({ entries: 0, bytes: 0 });
     expect(gpu.destroyMesh).toHaveBeenCalledTimes(3);
   });
-  it('only applies the budget after submission and does not cache failed allocations', () => {
-    const { cache, gpu } = fixture(1);
-    cache.begin();
-    cache.contextFor({ id: 'a', sourceId: 's', revision: 0 });
-    cache.get({ references: [], values: ['point'] }, geometry);
-    expect(cache.stats.bytes).toBeGreaterThan(1);
-    expect(gpu.destroyMesh).not.toHaveBeenCalled();
-    cache.finish();
-    expect(cache.stats.bytes).toBe(0);
+  it('does not cache a failed allocation', () => {
+    const { cache, gpu } = fixture();
     cache.begin();
     gpu.createMesh.mockImplementationOnce(() => {
       throw new Error('allocation');
@@ -110,8 +107,8 @@ describe('two-stage prepared geometry caching', () => {
     cache.clear();
     expect(cache.stats).toEqual({ entries: 0, bytes: 0 });
   });
-  it('accounts for changed preparation snapshots, with deferred budget eviction and no dangling owner references', () => {
-    const { cache, gpu } = fixture(24),
+  it('accounts for changed preparation snapshots until their mesh is no longer used', () => {
+    const { cache, gpu } = fixture(),
       prepare = () => ({ key: { references: [], values: ['path'] }, build: geometry });
     cache.begin();
     cache.contextFor({ id: 'p', sourceId: 's', revision: 0 });
@@ -125,7 +122,10 @@ describe('two-stage prepared geometry caching', () => {
       prepare,
     );
     expect(cache.stats.bytes).toBe(28);
+    cache.finish();
+    expect(cache.stats).toEqual({ entries: 1, bytes: 28 });
     expect(gpu.destroyMesh).not.toHaveBeenCalled();
+    cache.begin();
     cache.finish();
     expect(cache.stats).toEqual({ entries: 0, bytes: 0 });
     expect(gpu.destroyMesh).toHaveBeenCalledOnce();
@@ -162,13 +162,13 @@ describe('two-stage prepared geometry caching', () => {
   });
 });
 
-it('retains a displayed replay frame above the soft limit but rejects new allocations above the hard limit', () => {
+it('retains the displayed replay frame and rejects new allocations above the hard limit', () => {
   const gpu = {
       createMesh: vi.fn((g) => ({ kind: g.kind, count: g.count, bytes: g.vertices.byteLength })),
       destroyMesh: vi.fn(),
     },
     reserve = vi.fn();
-  const cache = new PainterGeometryCache(gpu as unknown as GpuRenderer, 10, true, reserve);
+  const cache = new PainterGeometryCache(gpu as unknown as GpuRenderer, 20, reserve);
   cache.begin();
   cache.contextFor({ id: 'p', sourceId: 's', revision: 0 });
   cache.get({ references: [], values: ['point'] }, geometry);

@@ -4,6 +4,8 @@ import { resolveLayerInList } from '../layer-registry';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { OpContext } from './_context';
 
+type LayerCommandOptions = ParsedCommand['options'] & { ok?: never };
+
 export interface LayerOpDefinition<O extends { source: string; target?: string }> {
   name: string;
   command: string;
@@ -27,7 +29,11 @@ export interface LayerOpDefinition<O extends { source: string; target?: string }
     layer: MapshaperLayer | undefined,
     dataset: MapshaperDataset,
   ) => OpResult | void;
-  options: (opts: O, layer: MapshaperLayer | undefined) => Record<string, unknown>;
+  options: (
+    opts: O,
+    layer: MapshaperLayer | undefined,
+    dataset: MapshaperDataset,
+  ) => LayerCommandOptions | OpResult<never>;
 }
 
 export function defineLayerOp<O extends { source: string; target?: string }>(
@@ -69,7 +75,9 @@ export function defineLayerOp<O extends { source: string; target?: string }>(
     if (opts.target !== undefined) {
       commands.push({ name: 'target', options: { target: opts.target } });
     }
-    commands.push({ name: def.command, options: def.options(opts, layer) });
+    const options = def.options(opts, layer, dataset);
+    if (options.ok !== undefined) return options;
+    commands.push({ name: def.command, options });
     return ctx.runDatasetCommandParsed(opts.source, commands, def.label(opts));
   };
 }

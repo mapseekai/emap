@@ -9,7 +9,7 @@ export const divideLayer = defineLayerOp<DivideOptions>({
   command: 'divide',
   geometry: 'polyline',
   label: (o) => `Divide ${o.target}`,
-  validate: (o, _layer, dataset) => {
+  options: (o, _layer, dataset) => {
     const dividerLayer = resolveLayerInList(dataset.layers, o.divider);
     if (!dividerLayer) return Err.notFound('divider', o.divider);
     if (dividerLayer.geometry_type !== 'polygon') {
@@ -20,13 +20,8 @@ export const divideLayer = defineLayerOp<DivideOptions>({
     }
     const fields = validateFieldList('fields', o.fields);
     if (!fields.ok) return fields;
-  },
-  options: (o) => {
     const divideOpts: Record<string, unknown> = { source: o.divider };
-    if (o.fields && o.fields.length > 0) {
-      const fields = validateFieldList('fields', o.fields);
-      if (fields.ok) divideOpts.fields = fields.value;
-    }
+    if (fields.value.length > 0) divideOpts.fields = fields.value;
     if (o.force) divideOpts.force = true;
     return divideOpts;
   },

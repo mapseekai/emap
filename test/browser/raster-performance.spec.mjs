@@ -22,8 +22,8 @@ test('measure raster source-cold and warm navigation throughput', async ({ page 
       }
       postMessage(message, ...args) {
         const request=message.type==='request'&&message.task==='raster'?EmapTasklaneProbe.decodePacket(message.payload):null;
-        if (request?.type === 'read' || request?.type === 'render') {
-          const event = { start: performance.now(), end: 0, level: request.type === 'read' ? request.request.level : request.request.read.level };
+        if (request?.type === 'read' || request?.type === 'render-batch') {
+          const event = { start: performance.now(), end: 0, level: request.type === 'read' ? request.request.level : request.requests[0].read.level };
           this.pending.set(message.id, event); window.rasterReadEvents.push(event);
         }
         super.postMessage(message, ...args);

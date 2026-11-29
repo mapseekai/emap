@@ -1,8 +1,8 @@
-import { diagnostics, renderRasterBatch, renderRasterWindow } from './render-window';
+import { diagnostics, renderRasterBatch } from './render-window';
 import { RasterError } from '../../domain/raster/policy';
 import { GeoTIFFReader } from './reader';
 import { GEOTIFF_READER_BYTES, GEOTIFF_WORKER_PROTOCOL_VERSION } from './worker-protocol';
-import type { GeoTIFFWorkerCommand } from './worker-protocol';
+import type { GeoTIFFWorkerCommand, GeoTIFFWorkerResponse } from './worker-protocol';
 
 import { serve, browserHost, output } from '@mapseekai/tasklane/host';
 import type { CacheResourceLease, ScopedCache } from '@mapseekai/tasklane/host';
@@ -53,7 +53,7 @@ function retainReader(cache: ScopedCache, reader: GeoTIFFReader): CachedReader {
 
 serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
   raster: async (payload, ctx) => {
-    const respond = (value: object, transfer: Transferable[] = []) =>
+    const respond = (value: GeoTIFFWorkerResponse, transfer: Transferable[] = []) =>
       output({ ...value, sessionId: ctx.sessionId }, transfer);
     const data = payload as GeoTIFFWorkerCommand;
     let cached = ctx.cache.get<CachedReader>('reader');
@@ -85,7 +85,6 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
           throw error;
         }
         return respond({
-          id: 0,
           type: 'metadata',
           metadata: reader.metadata,
           directoryBytes: reader.directoryBytes,
@@ -100,7 +99,7 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
           reader.setBlockCacheLimit(data.cacheBytes);
           if (reserved < resource.bytes) resource.resize(reserved);
           cached!.targetBytes = data.cacheBytes;
-          return respond({ id: 0, type: 'configured' });
+          return respond({ type: 'configured' });
         }
         const target = Math.min(cached!.targetBytes, data.cacheCapacityBytes ?? 0);
         if (target > reader.blockCacheLimitBytes) {
@@ -112,21 +111,13 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
             if (!(error instanceof RuntimeError) || error.code !== 'BUDGET_EXCEEDED') throw error;
           }
         }
-        if (data.type === 'render' || data.type === 'render-batch') {
-          if (data.type === 'render') {
-            const result = await renderRasterWindow(reader, data.request, ctx.signal),
-              nativeDeflateStatus = reader.getNativeDeflateStatus();
-            return respond({ id: 0, type: 'rendered', result, nativeDeflateStatus }, [
-              result.rgba.buffer,
-            ]);
-          } else {
-            const results = await renderRasterBatch(reader, data.requests, ctx.signal),
-              nativeDeflateStatus = reader.getNativeDeflateStatus();
-            return respond(
-              { id: 0, type: 'rendered-batch', results, nativeDeflateStatus },
-              results.map((result) => result.rgba.buffer),
-            );
-          }
+        if (data.type === 'render-batch') {
+          const results = await renderRasterBatch(reader, data.requests, ctx.signal),
+            nativeDeflateStatus = reader.getNativeDeflateStatus();
+          return respond(
+            { type: 'rendered-batch', results, nativeDeflateStatus },
+            results.map((result) => result.rgba.buffer),
+          );
         } else if (data.type === 'texture') {
           const before = reader.getTaskDiagnosticsSnapshot(),
             started = performance.now();
@@ -137,7 +128,6 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
           };
           return respond(
             {
-              id: 0,
               type: 'texture',
               result,
               nativeDeflateStatus: reader.getNativeDeflateStatus(),
@@ -154,7 +144,7 @@ serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
             },
             nativeDeflateStatus = reader.getNativeDeflateStatus(),
             transfer = [...new Set(result.data.map((array) => array.buffer))] as ArrayBuffer[];
-          return respond({ id: 0, type: 'result', result, nativeDeflateStatus }, transfer);
+          return respond({ type: 'result', result, nativeDeflateStatus }, transfer);
         }
       }
     } finally {

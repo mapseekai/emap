@@ -14,7 +14,7 @@ import {
   type VertexArray,
   type Bindings,
 } from '@luma.gl/core';
-import { WebGLDevice } from '@luma.gl/webgl';
+import { WebGLDevice } from '@luma.gl/core/webgl';
 import type { AffineTransform } from '../../domain/geo/transform';
 import type { RasterMetadata, RasterReadResult, RasterStyle } from '../../domain/raster/types';
 import { resolveRasterRanges } from '../../domain/raster/statistics';
@@ -24,6 +24,7 @@ import { rasterVS, rasterFS, rasterWGSL } from './raster-shaders';
 import { packRasterWindow } from './raster-packing';
 import type { RasterWindow } from '../../domain/raster/types';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
+import { waitForWebglFence } from './webgl-fence';
 
 function loseWebglContext(context: WebGL2RenderingContext | undefined): void {
   context?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -174,7 +175,7 @@ export class NumericRasterRenderer {
     let device: Device;
     let ownedWebglContext: WebGL2RenderingContext | undefined;
     if (backend === 'webgpu') {
-      const { webgpuAdapter } = await import('@luma.gl/webgpu');
+      const { webgpuAdapter } = await import('@luma.gl/core/webgpu');
       if (!webgpuAdapter.isSupported())
         throw new Error('WebGPU 不可用，请显式选择 WebGL2 或 Canvas。');
       device = await webgpuAdapter.create({
@@ -191,6 +192,7 @@ export class NumericRasterRenderer {
     } else {
       const webglDevice = new WebGLDevice({
         _handle: gl,
+        ownsHandle: false,
         createCanvasContext: { canvas, autoResize: false, useDevicePixels: false },
         webgl: {
           alpha: true,
@@ -424,7 +426,7 @@ export class NumericRasterRenderer {
     } catch (error) {
       rethrowAfterCleanup(
         error,
-        () => cleanupGpu([() => this.destroyTileTexture(texture), () => uniform?.destroy()]),
+        () => cleanupGpu([() => texture?.destroy(), () => uniform?.destroy()]),
         'Raster texture upload and cleanup failed',
       );
     } finally {
@@ -732,27 +734,13 @@ export class NumericRasterRenderer {
     cleanupGpu(released.map((uniform) => () => uniform.buffer.destroy()));
   }
 
-  private destroyTileTexture(texture: Texture | undefined): void {
-    if (!texture) return;
-    if (this.backend === 'webgpu') {
-      texture.destroy();
-      return;
-    }
-    // luma.gl leaves the per-tile WebGL sampler and default view alive after texture destruction.
-    cleanupGpu([
-      () => texture.destroy(),
-      () => texture.sampler.destroy(),
-      () => texture.view.destroy(),
-    ]);
-  }
-
   release(entry: NumericRasterTexture): void {
     if (!this.tiles.delete(entry)) return;
     this.stats.liveTextureBytes -= entry.bytes;
     this.stats.liveTextures--;
     cleanupGpu([
       () => this.releaseRegionUniforms(entry),
-      () => this.destroyTileTexture(entry.texture),
+      () => entry.texture.destroy(),
       () => entry.uniform.destroy(),
     ]);
   }
@@ -760,26 +748,14 @@ export class NumericRasterRenderer {
     if (this.disposed || this.device.isLost) return;
     if (this.backend === 'webgpu') {
       await (
-        this.device as import('@luma.gl/webgpu').WebGPUDevice
+        this.device as import('@luma.gl/core/webgpu').WebGPUDevice
       ).handle.queue.onSubmittedWorkDone();
       return;
     }
-    const gl = (this.device as WebGLDevice).gl,
-      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) return;
-    gl.flush();
-    const start = performance.now();
-    try {
-      while (!this.disposed && !this.device.isLost) {
-        const r = gl.clientWaitSync(fence, 0, 0);
-        if (r === gl.CONDITION_SATISFIED || r === gl.ALREADY_SIGNALED) return;
-        if (r === gl.WAIT_FAILED || performance.now() - start > 30000)
-          throw new Error('Raster GPU fence failed.');
-        await new Promise((r) => setTimeout(r, 4));
-      }
-    } finally {
-      gl.deleteSync(fence);
-    }
+    await waitForWebglFence(
+      (this.device as WebGLDevice).gl,
+      () => !this.disposed && !this.device.isLost,
+    );
   }
   dispose(): void {
     if (this.disposed) return;

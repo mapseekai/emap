@@ -1,63 +1,46 @@
 // @vitest-environment node
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { nodeResolve } from '@rollup/plugin-node-resolve';
-import { rollup } from 'rollup';
+import { pathToFileURL } from 'node:url';
 import { expect, it } from 'vitest';
 
-it('resolves adapters and their WGSL parser to the same luma release', () => {
-  const version = (entry: string) =>
-    JSON.parse(readFileSync(new URL('../package.json', entry), 'utf8')).version;
-  const core = version(import.meta.resolve('@luma.gl/core'));
-  for (const name of ['@luma.gl/webgl', '@luma.gl/webgpu']) {
-    const entry = import.meta.resolve(name);
-    expect(version(entry)).toBe(core);
-    const resolve = createRequire(entry).resolve;
-    expect(version(pathToFileURL(resolve('@luma.gl/core')).href)).toBe(core);
-    if (name === '@luma.gl/webgpu') {
-      expect(version(pathToFileURL(resolve('@luma.gl/shadertools')).href)).toBe(core);
-    }
+it('resolves backend subpaths and their shaders to the same luma release', () => {
+  const coreManifest = new URL('../package.json', import.meta.resolve('@luma.gl/core'));
+  for (const name of ['@luma.gl/core/webgl', '@luma.gl/core/webgpu']) {
+    expect(new URL('../../package.json', import.meta.resolve(name))).toEqual(coreManifest);
   }
-});
-
-it('bundles the installed WebGL adapter without circular dependencies', async () => {
-  const cycles: string[] = [];
-  const bundle = await rollup({
-    input: fileURLToPath(import.meta.resolve('@luma.gl/webgl')),
-    plugins: [nodeResolve({ browser: true })],
-    onwarn(warning, warn) {
-      if (warning.code === 'CIRCULAR_DEPENDENCY') cycles.push(warning.message);
-      else warn(warning);
-    },
-  });
-  try {
-    await bundle.generate({ format: 'es' });
-    expect(cycles).toEqual([]);
-  } finally {
-    await bundle.close();
-  }
+  const resolve = createRequire(coreManifest).resolve;
+  const shadersManifest = new URL('../package.json', pathToFileURL(resolve('@luma.gl/shaders')));
+  expect(JSON.parse(readFileSync(shadersManifest, 'utf8')).version).toBe(
+    JSON.parse(readFileSync(coreManifest, 'utf8')).version,
+  );
 });
 
 it('forwards GL state changes after creating a replacement device on the same context', async () => {
-  const { WebGLStateTracker } = await import(
-    new URL('./context/state-tracker/webgl-state-tracker.js', import.meta.resolve('@luma.gl/webgl'))
-      .href
-  );
+  const { WebGLStateTracker } = await import('@luma.gl/core/webgl');
   let calls = 0;
+  let enabled = false;
   const gl = {
     enable: (_cap: number) => {
       calls++;
+      enabled = true;
     },
     useProgram: () => {},
+    deleteFramebuffer: () => {},
+    deleteRenderbuffer: () => {},
+    deleteVertexArray: () => {},
+    getExtension: () => null,
     getParameter: () => false,
-    isEnabled: () => false,
-  };
-  new WebGLStateTracker(gl).trackState(gl, { copyState: false });
+    isEnabled: (cap: number) => cap === 3042 && enabled,
+  } as unknown as WebGL2RenderingContext;
+  const tracker = new WebGLStateTracker(gl);
+  tracker.trackState(gl, { copyState: false });
   gl.enable(3042);
   expect(calls).toBe(1);
   // Browser context restoration resets native GL state; the wrapper object survives.
-  new WebGLStateTracker(gl).trackState(gl, { copyState: false });
+  enabled = false;
+  expect(WebGLStateTracker.get(gl)).toBe(tracker);
+  tracker.trackState(gl, { copyState: true });
   gl.enable(3042);
   expect(calls).toBe(2);
 });

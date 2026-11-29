@@ -16,8 +16,6 @@ overrides:
   qs: 6.16.0
 
 patchedDependencies:
-  '@luma.gl/webgl@10.0.0-alpha.4': 6f38e3e2ff59f6c3b67892afc9318bfa8a3ee9cf0515019eb84fe27d7216e1d5
-  '@luma.gl/webgpu@10.0.0-alpha.4': dec97a40e2b0393132b21a105263e97d233e7c9bb7d19b8a0df91fb74aa638ef
   apache-arrow@17.0.0: f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab
   mapshaper@0.6.121: 73d0dcd45cb7c728ca313fcf097de60d7eeebd9a9a7d3d77d3531336459e4c6c
   msdfgen-wasm@1.0.0: dcf454d9cf6ccaf7b1ec82d09313aa2288826890627c29d8eb2353519030a554
@@ -30,17 +28,8 @@ importers:
         specifier: 0.2.2
         version: 0.2.2
       '@luma.gl/core':
-        specifier: 10.0.0-alpha.4
-        version: 10.0.0-alpha.4
-      '@luma.gl/shadertools':
-        specifier: 10.0.0-alpha.4
-        version: 10.0.0-alpha.4(@luma.gl/core@10.0.0-alpha.4)
-      '@luma.gl/webgl':
-        specifier: 10.0.0-alpha.4
-        version: 10.0.0-alpha.4(patch_hash=6f38e3e2ff59f6c3b67892afc9318bfa8a3ee9cf0515019eb84fe27d7216e1d5)(@luma.gl/core@10.0.0-alpha.4)
-      '@luma.gl/webgpu':
-        specifier: 10.0.0-alpha.4
-        version: 10.0.0-alpha.4(patch_hash=dec97a40e2b0393132b21a105263e97d233e7c9bb7d19b8a0df91fb74aa638ef)(@luma.gl/core@10.0.0-alpha.4)(@luma.gl/shadertools@10.0.0-alpha.4(@luma.gl/core@10.0.0-alpha.4))
+        specifier: 10.0.0
+        version: 10.0.0(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))
       '@mapseekai/tasklane':
         specifier: 0.2.0-beta.2
         version: 0.2.0-beta.2
@@ -880,24 +869,11 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@luma.gl/core@10.0.0-alpha.4':
-    resolution: {integrity: sha512-f4x8oC2GGjSb4h1V7Oa2JXN0ey3FtPNXvWazwN6Bp2Y/47TOHIrhkCGpXSAh4mmp7mQSQiOPX1OJXp+Ile+qdw==}
+  '@luma.gl/core@10.0.0':
+    resolution: {integrity: sha512-t3Sks+E2GO6Asc4iUQvY1vuCJeaXPNw5O37GWkT6LTWPpOyXEl502uGn2iqxDo5WEQh8kR0LIGCwPPEO7jNG4g==}
 
-  '@luma.gl/shadertools@10.0.0-alpha.4':
-    resolution: {integrity: sha512-tM08V8C9mJ8jlAQG4LJWhbrI6zZOEQzu1gCcujsGINUXq023KQFVyRbgxOHNA29wfmnWRA8nekxek0dqyoZAfA==}
-    peerDependencies:
-      '@luma.gl/core': ~10.0.0-alpha.3
-
-  '@luma.gl/webgl@10.0.0-alpha.4':
-    resolution: {integrity: sha512-V3NyaiagGQ15PaJZeuk/rhyWdb5yO5qzuh1XaDCky2yDN8V5HH8+O/moTowxhY9QBaSrvQr2CEW45aLAASkwtg==}
-    peerDependencies:
-      '@luma.gl/core': ~10.0.0-alpha.3
-
-  '@luma.gl/webgpu@10.0.0-alpha.4':
-    resolution: {integrity: sha512-S2qXbb+nT55SgPTLrSOQik5Unl+yTEMvR9sd86JcGWss5y//yCc5dvV/rrUrYHFuYR5KbBPzEkRRQQD5WiKLlg==}
-    peerDependencies:
-      '@luma.gl/core': ~10.0.0-alpha.3
-      '@luma.gl/shadertools': ~10.0.0-alpha.3
+  '@luma.gl/shaders@10.0.0':
+    resolution: {integrity: sha512-w+fMvZ0HrQHgBOcSpPlU371m8IJAwh570objKmsLAwhVLIVr5GxC2KzoOaPFPxCsDMJV/BelDO+VzTumiB9DAA==}
 
   '@mapbox/jsonlint-lines-primitives@2.0.3':
     resolution: {integrity: sha512-0SElaV0uMxEnxzBhhX9WTuPyUeMsAN/SS0i16tjuba4/mio63MG9khjC1a0JAiPGXAwvwm4UfHJURCN7nyudQg==}
@@ -932,14 +908,16 @@ packages:
     resolution: {integrity: sha512-Yku9yluatBC2m3eXUWMN3iU74+jFqfXePLqxrFSOJDELqg5xue/24OxOfaBPQaoT1k1Jh3SuWUouEvv8MsA4aA==}
     engines: {node: '>=22'}
 
-  '@math.gl/core@5.0.0-alpha.15':
-    resolution: {integrity: sha512-Ivq6lRhmkX1bJN6d/8q1uMEFZ/7UVFUF2FaPESbx7h0KUk6KY5bYYWujXMcWMxN113daQVeIqPdiBJ7FtH4m5w==}
+  '@math.gl/core@5.0.5':
+    resolution: {integrity: sha512-W7lxLmQaCzhzHpN0SMeMhl7k4y15ML6gu9a69G6W/7Y1RcvtGI0vH4UnQkfB5LpBzvW6isQUn+jENEU1LC7b0A==}
+    peerDependencies:
+      apache-arrow: '>=17.0.0'
+    peerDependenciesMeta:
+      apache-arrow:
+        optional: true
 
-  '@math.gl/types@5.0.0-alpha.15':
-    resolution: {integrity: sha512-ZhfbZE6cmOG1CCt61Uuel28OKmoqhXRK/7Gnhcay1XeYlBzq+9UAVYsTRhAwwCtRT+TYukAESE1TMCgHYrlzgQ==}
-
-  '@math.gl/types@5.0.0-alpha.18':
-    resolution: {integrity: sha512-mUohJyzl6RqlPumyhXLMLyJMjiHyZMYccLor95gE1798ZtL+nLF/O0od5OP44UVeyjI4Vd+nzghQnKcTC2ixhA==}
+  '@math.gl/tasks@5.0.5':
+    resolution: {integrity: sha512-aORsdwQR6lyD5zq0seV/LRLHmqtduw8SgvJ9vQ3x96s9c6gSw8O6Xd/X+7wJ1u+ICFYGIyHyrA2vw7WWzUbaMQ==}
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.3':
     resolution: {integrity: sha512-QZHtlVgbAdy2zAqNA9Gu1UpIuI8Xvsd1v8ic6B2pZmeFnFcMWiPLfWXh7TVw4eGEZ/C9TH281KwhVoeQUKbyjw==}
@@ -985,15 +963,6 @@ packages:
     resolution: {integrity: sha512-Hj1qqyV/6YvDOnwl3FhQNdc101MU/ALoaz9QJUNNjYpmOiLuC8kJSBRtAZJozu2cmlWjJ3XtNbRVRybcBPJJJQ==}
     engines: {node: '>=20'}
     hasBin: true
-
-  '@probe.gl/env@4.1.2':
-    resolution: {integrity: sha512-KIcdjrEiEZVIGX9nh7pZSmTMIKrd+wCb09gyXqpYYI4hs9WMqrQHvKZ7KD8ASutf6kwARwgd4WNQn8aucLSz3g==}
-
-  '@probe.gl/log@4.1.2':
-    resolution: {integrity: sha512-2LqSq4CHhc/HJQasHMPOzA6c7rprlGz8CCREGebo19jxcuKdvXQo0DEmlfId076U6UldMp6jGhWvDHEFLX111Q==}
-
-  '@probe.gl/stats@4.1.2':
-    resolution: {integrity: sha512-Hqc0UIHd0IZ2+JbovzTz7lYG7CY9D8yCB81zyP92Zl9UDSPcw2cLbTySW14keAQeAo1sjGjUw0+KHxr0Y2h/hA==}
 
   '@repeaterjs/repeater@3.0.6':
     resolution: {integrity: sha512-Javneu5lsuhwNCryN+pXH93VPQ8g0dBX7wItHFgYiwQmzE1sVdg5tWHiOgHywzL2W21XQopa7IwIEnNbmeUJYA==}
@@ -2851,6 +2820,9 @@ packages:
     engines: {node: '>=14'}
     hasBin: true
 
+  probe.gl@5.0.0:
+    resolution: {integrity: sha512-pFTQNV9cVPL6pT6w85WBvCQKwWMzO+v8j3Drw80uITeB1xuJ+S4vLQPvA26o6vV+qgfdIlRmy1i7rcPS/SG8oQ==}
+
   process-nextick-args@2.0.1:
     resolution: {integrity: sha512-3ouUOpQhtgrbOa17J7+uxOTpITYWaGP7/AhoR3+A+/1e9skrzelGi/dXzEYyvbxubEF6Wn2ypscTKiKJFFn1ag==}
 
@@ -3965,32 +3937,21 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@luma.gl/core@10.0.0-alpha.4':
+  '@luma.gl/core@10.0.0(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))':
     dependencies:
-      '@math.gl/types': 5.0.0-alpha.18
-      '@probe.gl/env': 4.1.2
-      '@probe.gl/log': 4.1.2
-      '@probe.gl/stats': 4.1.2
+      '@luma.gl/shaders': 10.0.0(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))
+      '@math.gl/core': 5.0.5(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))
       '@types/offscreencanvas': 2019.7.3
-
-  '@luma.gl/shadertools@10.0.0-alpha.4(@luma.gl/core@10.0.0-alpha.4)':
-    dependencies:
-      '@luma.gl/core': 10.0.0-alpha.4
-      '@math.gl/core': 5.0.0-alpha.15
-      '@math.gl/types': 5.0.0-alpha.18
-
-  '@luma.gl/webgl@10.0.0-alpha.4(patch_hash=6f38e3e2ff59f6c3b67892afc9318bfa8a3ee9cf0515019eb84fe27d7216e1d5)(@luma.gl/core@10.0.0-alpha.4)':
-    dependencies:
-      '@luma.gl/core': 10.0.0-alpha.4
-      '@math.gl/types': 5.0.0-alpha.18
-      '@probe.gl/env': 4.1.2
-
-  '@luma.gl/webgpu@10.0.0-alpha.4(patch_hash=dec97a40e2b0393132b21a105263e97d233e7c9bb7d19b8a0df91fb74aa638ef)(@luma.gl/core@10.0.0-alpha.4)(@luma.gl/shadertools@10.0.0-alpha.4(@luma.gl/core@10.0.0-alpha.4))':
-    dependencies:
-      '@luma.gl/core': 10.0.0-alpha.4
-      '@luma.gl/shadertools': 10.0.0-alpha.4(@luma.gl/core@10.0.0-alpha.4)
-      '@probe.gl/env': 4.1.2
       '@webgpu/types': 0.1.72
+      probe.gl: 5.0.0
+    transitivePeerDependencies:
+      - apache-arrow
+
+  '@luma.gl/shaders@10.0.0(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))':
+    dependencies:
+      '@math.gl/core': 5.0.5(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))
+    transitivePeerDependencies:
+      - apache-arrow
 
   '@mapbox/jsonlint-lines-primitives@2.0.3': {}
 
@@ -4031,13 +3992,13 @@ snapshots:
 
   '@mapseekai/tasklane@0.2.0-beta.2': {}
 
-  '@math.gl/core@5.0.0-alpha.15':
+  '@math.gl/core@5.0.5(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))':
     dependencies:
-      '@math.gl/types': 5.0.0-alpha.15
+      '@math.gl/tasks': 5.0.5
+    optionalDependencies:
+      apache-arrow: 17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab)
 
-  '@math.gl/types@5.0.0-alpha.15': {}
-
-  '@math.gl/types@5.0.0-alpha.18': {}
+  '@math.gl/tasks@5.0.5': {}
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.3':
     optional: true
@@ -4096,14 +4057,6 @@ snapshots:
   '@playwright/test@1.64.0-alpha-2026-10-02':
     dependencies:
       playwright: 1.64.0-alpha-2026-10-02
-
-  '@probe.gl/env@4.1.2': {}
-
-  '@probe.gl/log@4.1.2':
-    dependencies:
-      '@probe.gl/env': 4.1.2
-
-  '@probe.gl/stats@4.1.2': {}
 
   '@repeaterjs/repeater@3.0.6': {}
 
@@ -6135,6 +6088,8 @@ snapshots:
   prelude-ls@1.2.1: {}
 
   prettier@3.9.10: {}
+
+  probe.gl@5.0.0: {}
 
   process-nextick-args@2.0.1: {}
 
