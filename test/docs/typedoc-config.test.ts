@@ -1,10 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import type { JSONOutput, TypeDocOptions } from 'typedoc';
 import { describe, expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../..');
 const config = JSON.parse(readFileSync(resolve(root, 'typedoc.json'), 'utf8'));
-const plugin = readFileSync(resolve(root, 'scripts/typedoc-hide-internals.mjs'), 'utf8');
 
 describe('TypeDoc configuration', () => {
   it('emits declarations for every documented public entry point', () => {
@@ -31,13 +33,56 @@ describe('TypeDoc configuration', () => {
     expect(config.plugin).toEqual(['./scripts/typedoc-hide-internals.mjs']);
   });
 
-  it('keeps the plugin focused on internal host filtering and example links', () => {
-    expect(plugin).toContain('Converter.EVENT_RESOLVE_END');
-    expect(plugin).toContain('Runnable examples:');
-    expect(plugin).toContain("reflection.name?.startsWith('_')");
-    expect(plugin).not.toContain('is a public emap');
-    expect(plugin).not.toContain('Must be assignable to');
-    expect(plugin).not.toContain('INTERNAL_HOST_SURFACE_NAMES');
+  it('preserves public summaries and runnable examples while hiding map host members', () => {
+    const fixture = mkdtempSync(join(tmpdir(), 'emap-typedoc-'));
+    const entryPoint = 'src/engine/map/map.ts';
+    const map = join(fixture, entryPoint);
+    try {
+      mkdirSync(dirname(map), { recursive: true });
+      writeFileSync(
+        map,
+        [
+          '/** Selects features by their `_featureId` attribute. */',
+          'export class Emap {',
+          '  _hostProperty = 0;',
+          '  _hostMethod(): void {}',
+          '}',
+        ].join('\n'),
+      );
+      writeFileSync(join(fixture, 'tsconfig.json'), JSON.stringify({ files: [entryPoint] }));
+      writeFileSync(join(fixture, 'example.md'), '---\napi: Emap\nexamples: box-select\n---\n');
+      const options: TypeDocOptions = {
+        entryPoints: [entryPoint],
+        basePath: '.',
+        plugin: [resolve(root, config.plugin[0])],
+        outputs: [{ name: 'json', path: 'reflections.json' }],
+      };
+      writeFileSync(join(fixture, 'typedoc.json'), JSON.stringify(options));
+
+      const result = spawnSync(
+        process.execPath,
+        [resolve(root, 'node_modules/typedoc/bin/typedoc')],
+        {
+          cwd: fixture,
+          encoding: 'utf8',
+          env: { ...process.env, EMAP_DOCS_DIR: fixture },
+        },
+      );
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+
+      const project: JSONOutput.ProjectReflection = JSON.parse(
+        readFileSync(join(fixture, 'reflections.json'), 'utf8'),
+      );
+      const emap = project.children?.find((reflection) => reflection.name === 'Emap');
+      expect(emap?.children?.map((member) => member.name)).toEqual(['constructor']);
+      expect(emap?.comment?.blockTags).toContainEqual({
+        tag: '@example',
+        content: [{ kind: 'text', text: 'Runnable examples: box-select.' }],
+      });
+      expect(emap?.comment?.summary).toContainEqual({ kind: 'code', text: '`_featureId`' });
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   it('keeps intentionallyNotExported entries unique', () => {

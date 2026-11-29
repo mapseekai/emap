@@ -20,6 +20,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
 import * as datasetToTable from '../../arrow/dataset-to-table';
+import * as tableCache from '../../arrow/table-cache';
 import * as tableToDataset from '../../arrow/table-to-dataset';
 import type * as DuckDBBundles from '@duckdb/duckdb-wasm/blocking';
 import { datasetFromGeoJSON } from '../../../../test/utils/arrow';
@@ -417,6 +418,28 @@ describe('spatialSummaryJoin', () => {
     );
   });
 
+  it('caches only the reusable join Arrow table across repeated summaries', async () => {
+    const target = await targetDataset();
+    const join = await joinDataset();
+    const runtime = new AggregateRuntime(
+      tableFromArrays({ __emap_rowid: [0], match_count: [1], sales_total: [10] }),
+    );
+    const cacheWrite = vi.spyOn(tableCache, 'cacheArrowTable');
+    try {
+      const first = await spatialSummaryJoin(target, join, validOptions, runtime);
+      const second = await spatialSummaryJoin(target, join, validOptions, runtime);
+
+      const { inserted } = runtime.connection;
+      expect(inserted).toHaveLength(4);
+      expect(cacheWrite).toHaveBeenCalledTimes(1);
+      expect(cacheWrite.mock.calls[0]?.[0]).toBe(join);
+      expect(inserted[3]?.table).toBe(inserted[1]?.table);
+      expect(records(second)).toEqual(records(first));
+    } finally {
+      cacheWrite.mockRestore();
+    }
+  });
+
   it('uses target-relative order for inner joins and clones retained shapes', async () => {
     const target = await targetDataset();
     const runtime = new AggregateRuntime(
@@ -775,10 +798,9 @@ describe('spatialSummaryJoin', () => {
   ] as const)('rejects invalid %s Arrow field types before connecting', async (operation, field) => {
     const target = await targetDataset();
     const join = await joinDataset();
-    const realToArrowTable = datasetToTable.toCachedArrowTable;
-    const targetTable = realToArrowTable(target, { encoding: 'wkb' });
-    const spy = vi.spyOn(datasetToTable, 'toCachedArrowTable');
-    spy.mockReturnValueOnce(targetTable).mockReturnValueOnce(craftedJoinTable(field));
+    const spy = vi
+      .spyOn(datasetToTable, 'toCachedArrowTable')
+      .mockReturnValueOnce(craftedJoinTable(field));
     try {
       const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
       await expectOperationError(
@@ -1003,30 +1025,13 @@ describe('spatialSummaryJoin', () => {
   });
 
   it.each([
-    [
-      'target conversion',
-      async () => {
-        const spy = vi.spyOn(datasetToTable, 'toCachedArrowTable').mockImplementation(() => {
-          throw new Error('target conversion');
-        });
-        return spy;
-      },
-    ],
-    [
-      'join conversion',
-      async () => {
-        const target = await targetDataset();
-        const real = datasetToTable.toCachedArrowTable;
-        const targetTable = real(target, { encoding: 'wkb' });
-        const spy = vi.spyOn(datasetToTable, 'toCachedArrowTable');
-        spy.mockReturnValueOnce(targetTable).mockImplementationOnce(() => {
-          throw new Error('join conversion');
-        });
-        return spy;
-      },
-    ],
-  ] as const)('preserves %s failure causes as conversion-failed', async (_label, setup) => {
-    const spy = await setup();
+    ['target conversion', 'toArrowTable'],
+    ['join conversion', 'toCachedArrowTable'],
+  ] as const)('preserves %s failure causes as conversion-failed', async (label, converter) => {
+    const cause = new Error(label);
+    const spy = vi.spyOn(datasetToTable, converter).mockImplementationOnce(() => {
+      throw cause;
+    });
     try {
       const err = await expectOperationError(
         spatialSummaryJoin(
@@ -1037,7 +1042,7 @@ describe('spatialSummaryJoin', () => {
         ),
         { kind: 'conversion-failed' },
       );
-      expect(err.cause).toBeInstanceOf(Error);
+      expect(err.cause).toBe(cause);
     } finally {
       spy.mockRestore();
     }

@@ -194,9 +194,9 @@ describe('ScaleCalculator', () => {
 
 describe('scale distance helpers', () => {
   it('selects 1 / 2 / 5 × 10^n distances within the available width', () => {
-    expect(selectScaleDistance(4, 80)).toMatchObject({ distance: 200, width: 50 });
-    expect(selectScaleDistance(4, 49)).toMatchObject({ distance: 100, width: 25 });
-    expect(selectScaleDistance(4, 24)).toMatchObject({ distance: 50, width: 12.5 });
+    expect(selectScaleDistance(4, 80)).toStrictEqual({ distance: 200, width: 50 });
+    expect(selectScaleDistance(4, 49)).toStrictEqual({ distance: 100, width: 25 });
+    expect(selectScaleDistance(4, 24)).toStrictEqual({ distance: 50, width: 12.5 });
   });
 
   it('formats metric, imperial, and dual labels', () => {

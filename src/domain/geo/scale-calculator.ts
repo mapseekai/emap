@@ -31,14 +31,6 @@ export interface ScaleView {
 
 export type ScaleDistanceUnit = 'metric' | 'imperial' | 'dual' | 'm' | 'km' | 'ft' | 'mi';
 
-export interface ScaleDistance {
-  distance: number;
-  width: number;
-  metricLabel: string;
-  imperialLabel: string;
-  dualLabel: string;
-}
-
 const METERS_PER_FOOT = 0.3048;
 const METERS_PER_MILE = 1609.344;
 
@@ -72,7 +64,7 @@ export function formatScaleDistance(distance: number, unit: ScaleDistanceUnit): 
 export function selectScaleDistance(
   metersPerPixel: number,
   maxWidth: number,
-): ScaleDistance | null {
+): { distance: number; width: number } | null {
   const maximumDistance = metersPerPixel * maxWidth;
   if (!Number.isFinite(maximumDistance) || maximumDistance <= 0) return null;
 
@@ -82,17 +74,7 @@ export function selectScaleDistance(
   if (!coefficient) return null;
 
   const distance = coefficient * base;
-  const metricLabel = formatScaleDistance(distance, 'metric');
-  const imperialLabel = formatScaleDistance(distance, 'imperial');
-  if (!metricLabel || !imperialLabel) return null;
-
-  return {
-    distance,
-    width: distance / metersPerPixel,
-    metricLabel,
-    imperialLabel,
-    dualLabel: `${metricLabel} / ${imperialLabel}`,
-  };
+  return { distance, width: distance / metersPerPixel };
 }
 
 export class ScaleCalculator {

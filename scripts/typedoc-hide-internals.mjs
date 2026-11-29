@@ -4,7 +4,6 @@ import { Comment, CommentTag, Converter, ReflectionKind } from 'typedoc';
 
 const DOCS_ROOT = process.env.EMAP_DOCS_DIR;
 const INTERNAL_MAP_HOST_SOURCE = 'src/engine/map/map.ts';
-const INTERNAL_HOST_MEMBER = /\b_[A-Za-z][A-Za-z0-9]*\b/g;
 
 function textPart(text) {
   return { kind: 'text', text };
@@ -98,11 +97,6 @@ function visit(reflection, associations, removals) {
   }
 
   addExampleTag(reflection, associations);
-  for (const part of reflection.comment?.summary ?? []) {
-    if (typeof part.text === 'string') {
-      part.text = part.text.replace(INTERNAL_HOST_MEMBER, 'internal host member');
-    }
-  }
   for (const child of reflection.children ?? []) visit(child, associations, removals);
   for (const signature of reflection.signatures ?? []) visit(signature, associations, removals);
 }

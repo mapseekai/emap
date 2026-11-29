@@ -85,17 +85,18 @@ describe('ScaleControl', () => {
     expect(root.querySelectorAll('.emap-scale-segment')).toHaveLength(4);
   });
   it.each([
-    ['metric', '200 m', 3, false],
-    ['imperial', '656 ft', 3, false],
-    ['dual', '200 m / 656 ft', 2, true],
-  ] as const)('renders %s distance labels', async (units, expected, labelCount, dualLayout) => {
+    ['metric', ['0', '100 m', '200 m'], false],
+    ['imperial', ['0', '328 ft', '656 ft'], false],
+    ['dual', ['0', '200 m / 656 ft'], true],
+  ] as const)('renders %s distance labels', async (units, expected, dualLayout) => {
     const map = stubMap(Promise.resolve(metrics));
     const root = new ScaleControl({ units }).onAdd(map as any);
     await flushFrame();
-    const labels = root.querySelector('.emap-scale-labels');
-    expect(labels?.textContent).toContain(expected);
-    expect(root.querySelectorAll('.emap-scale-labels > span')).toHaveLength(labelCount);
-    expect(labels?.classList.contains('emap-scale-labels-dual')).toBe(dualLayout);
+    const labels = root.querySelectorAll('.emap-scale-labels > span');
+    expect([...labels].map((label) => label.textContent)).toEqual(expected);
+    expect(
+      root.querySelector('.emap-scale-labels')?.classList.contains('emap-scale-labels-dual'),
+    ).toBe(dualLayout);
   });
   it.each([
     ['line', ['0', '200 m'], true, ''],

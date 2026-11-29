@@ -78,6 +78,18 @@ describe('MeasurementCalculator', () => {
     ).toBeCloseTo(111_319.490793, 4);
   });
 
+  it('returns no length for a single point or invalid geographic points', async () => {
+    const context = await new MeasurementCalculator().getContext('EPSG:4326');
+
+    expect(context?.length([[0, 0]])).toBeNull();
+    expect(
+      context?.length([
+        [0, 91],
+        [0, 91],
+      ]),
+    ).toBeNull();
+  });
+
   it('uses Mapshaper spherical-ring semantics for a one-degree square', () => {
     expect(
       calculateSphericalArea([
