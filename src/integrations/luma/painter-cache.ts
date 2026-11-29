@@ -64,8 +64,7 @@ export class PainterGeometryCache {
   private bytes = 0;
   constructor(
     private readonly gpu: GpuRenderer,
-    private readonly limit = 256 * 1024 ** 2,
-    private readonly retainFrame = false,
+    private readonly maxBytes = 512 * 1024 ** 2,
     private readonly reserveShared?: (incoming: number) => void,
   ) {}
   get byteSize(): number {
@@ -167,21 +166,13 @@ export class PainterGeometryCache {
     }
   }
   private reserve(incoming: number): void {
-    if (!this.retainFrame) return;
-    if (this.bytes + incoming > this.limit * 2)
+    if (this.bytes + incoming > this.maxBytes)
       throw new RangeError('Immediate geometry exceeds the bounded visible working set.');
     this.reserveShared?.(incoming);
   }
   finish(): void {
-    for (const [id, entry] of this.entries)
-      if (entry.used !== this.frame || (entry.layerId === null && !this.retainFrame))
-        this.drop(id, entry);
-    // Evict only after submission; never destroy a buffer still referenced by a WebGPU pass.
-    for (const [id, entry] of this.entries) {
-      if (this.bytes <= this.limit) break;
-      if (this.retainFrame && entry.used === this.frame) continue;
-      this.drop(id, entry);
-    }
+    // Evict after submission so WebGPU passes have finished recording.
+    for (const [id, entry] of this.entries) if (entry.used !== this.frame) this.drop(id, entry);
   }
   clear(scope: { sourceId?: string; layerId?: string } = {}): void {
     const errors: unknown[] = [];

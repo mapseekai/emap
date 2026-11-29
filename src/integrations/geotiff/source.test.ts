@@ -5,7 +5,8 @@ import { planRasterTile } from '../../engine/rendering/raster/tile';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openGeoTIFF, openGeoTIFFHandle, type OpenGeoTIFFOptions } from './source';
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from './worker-protocol';
-import type { GeoTIFFWorkerRequest, GeoTIFFWorkerResponse } from './worker-protocol';
+import type { GeoTIFFWorkerCommand, GeoTIFFWorkerResponse } from './worker-protocol';
+import { RasterError } from '../../domain/raster/policy';
 import type { RasterTaskDiagnostics, RasterMetadata } from '../../domain/raster/types';
 const metadata: RasterMetadata = {
   filename: 'image.tif',
@@ -42,27 +43,18 @@ class FakeWorker extends TasklaneTestWorker {
     super(url, options);
     FakeWorker.instances.push(this);
   }
-  get messages(): GeoTIFFWorkerRequest[] {
-    return this.requests.flatMap(({ payload, context }, index) => [
-      { ...payload, id: index + 1 },
-      ...(context.signal.aborted ? [{ id: index + 1, type: 'cancel' }] : []),
-    ]);
+  get messages(): GeoTIFFWorkerCommand[] {
+    return this.requests.map(({ payload }) => payload as GeoTIFFWorkerCommand);
   }
-  reply(message: GeoTIFFWorkerResponse) {
-    const pending = this.pending[message.id - 1];
-    if (!pending) throw new Error(`Missing raster request ${message.id}`);
-    if (message.type === 'error') {
-      const error = new Error(message.message);
-      Object.assign(error, { name: message.name, code: message.code });
-      pending.reject(error);
-    } else
-      pending.resolve(
-        output(
-          message.type === 'metadata'
-            ? { protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION, ...message }
-            : { ...message, sessionId: this.requests[message.id - 1].context.sessionId },
-        ),
-      );
+  reply(requestNumber: number, response: GeoTIFFWorkerResponse) {
+    const index = requestNumber - 1;
+    const pending = this.pending[index];
+    if (!pending) throw new Error(`Missing raster request ${requestNumber}`);
+    const value =
+      response.type === 'metadata'
+        ? { protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION, ...response }
+        : response;
+    pending.resolve(output({ ...value, sessionId: this.requests[index].context.sessionId }));
   }
 }
 const file = () => new File([new Uint8Array(8)], 'image.tif', { lastModified: 12 });
@@ -75,11 +67,11 @@ async function opened(
   const pending = openGeoTIFF(file(), { workerUrl: '/worker.js', workerCount, ...options }),
     worker = (await flushTasks(), FakeWorker.instances.at(-1)!);
   await flushTasks();
-  worker.reply({ id: 1, type: 'metadata', metadata: rasterMetadata, directoryBytes });
+  worker.reply(1, { type: 'metadata', metadata: rasterMetadata, directoryBytes });
   await flushTasks();
   await flushTasks();
   const configure = worker.messages.at(-1);
-  if (configure?.type === 'configure') worker.reply({ id: configure.id, type: 'configured' });
+  if (configure?.type === 'configure') worker.reply(worker.requests.length, { type: 'configured' });
   return { worker, source: await pending };
 }
 beforeEach(() => {
@@ -147,7 +139,6 @@ describe('Worker-backed external raster sources', () => {
     try {
       const pending = source.readWindow({ level: 0, window: [0, 0, 1, 1], samples: [0] });
       await flushTasks();
-      const request = worker.messages.at(-1)!;
       const diagnostics = {
         blockCacheBytes: 1024,
         blockCacheEntries: 2,
@@ -156,8 +147,7 @@ describe('Worker-backed external raster sources', () => {
         blockCacheLimitBytes: 8 * 1024 ** 2,
       } as RasterTaskDiagnostics;
       await flushTasks();
-      worker.reply({
-        id: request.id,
+      worker.reply(worker.requests.length, {
         type: 'result',
         result: { width: 1, height: 1, data: [new Uint8Array(1)], diagnostics },
       });
@@ -187,8 +177,7 @@ describe('Worker-backed external raster sources', () => {
       const request = worker.messages.at(-1)!;
       expect(request.type).toBe('texture');
       await flushTasks();
-      worker.reply({
-        id: request.id,
+      worker.reply(worker.requests.length, {
         type: 'texture',
         result: {
           width: 1,
@@ -231,8 +220,7 @@ describe('Worker-backed external raster sources', () => {
     });
     const result = source.readWindow({ level: 0, window: [0, 0, 1, 1], samples: [0] });
     await flushTasks();
-    worker.reply({
-      id: 2,
+    worker.reply(2, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([42])] },
     });
@@ -248,8 +236,7 @@ describe('Worker-backed external raster sources', () => {
     await flushTasks();
     expect(worker.messages[0]).toMatchObject({ type: 'open', noData: -9999 });
     await flushTasks();
-    worker.reply({
-      id: 1,
+    worker.reply(1, {
       type: 'metadata',
       protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION,
       metadata: { ...metadata, noData: -9999 },
@@ -266,13 +253,7 @@ describe('Worker-backed external raster sources', () => {
       worker = (await flushTasks(), FakeWorker.instances[0]);
     const failure = expect(pending).rejects.toMatchObject({ code: 'PYRAMID_REQUIRED' });
     await flushTasks();
-    worker.reply({
-      id: 1,
-      type: 'error',
-      name: 'RasterError',
-      code: 'PYRAMID_REQUIRED',
-      message: 'Create pyramids first',
-    });
+    worker.pending[0].reject(new RasterError('PYRAMID_REQUIRED', 'Create pyramids first'));
     await failure;
     await flushTasks();
     expect(worker.terminate).toHaveBeenCalledTimes(1);
@@ -289,10 +270,9 @@ describe('Worker-backed external raster sources', () => {
     controller.abort();
     await failure;
     await flushTasks();
-    expect(worker.messages.at(-1)).toEqual({ id: 2, type: 'cancel' });
+    expect(worker.requests[1].context.signal.aborted).toBe(true);
     await flushTasks();
-    worker.reply({
-      id: 2,
+    worker.reply(2, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([99])] },
     });
@@ -360,7 +340,7 @@ describe('Worker-backed external raster sources', () => {
         controller.signal,
       );
       await flushTasks();
-      const id = worker.messages.at(-1)!.id;
+      const requestNumber = worker.requests.length;
       if (i % 2) {
         const failure = expect(read).rejects.toMatchObject({ name: 'AbortError' });
         await flushTasks();
@@ -369,11 +349,10 @@ describe('Worker-backed external raster sources', () => {
         await flushTasks();
         expect(vi.getTimerCount()).toBe(1);
         await flushTasks();
-        worker.reply({ id, type: 'error', name: 'AbortError', message: 'cancelled' });
+        worker.pending[requestNumber - 1].reject(new DOMException('cancelled', 'AbortError'));
       } else {
         await flushTasks();
-        worker.reply({
-          id,
+        worker.reply(requestNumber, {
           type: 'result',
           result: { width: 1, height: 1, data: [new Uint8Array([1])] },
         });
@@ -412,8 +391,7 @@ describe('Worker-backed external raster sources', () => {
 describe('parallel raster pipeline pool', () => {
   const request = { level: 0, window: [0, 0, 1, 1] as const, samples: [0] };
   const answer = async (worker: FakeWorker, value: number) =>
-    worker.reply({
-      id: worker.messages.at(-1)!.id,
+    worker.reply(worker.requests.length, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([value])] },
     });
@@ -427,7 +405,7 @@ describe('parallel raster pipeline pool', () => {
     const { source, worker } = await opened(2, 1000, tiled, { workerScheduling: 'cache-aware' });
     await flushTasks();
     const replica = FakeWorker.instances[1];
-    replica.reply({ id: 1, type: 'metadata', metadata: tiled, directoryBytes: 1000 });
+    replica.reply(1, { type: 'metadata', metadata: tiled, directoryBytes: 1000 });
     await flushTasks();
     const first = source.readWindow(request);
     await flushTasks();
@@ -450,11 +428,13 @@ describe('parallel raster pipeline pool', () => {
     await flushTasks();
     const warm = source.readWindow(other);
     await flushTasks();
-    expect(replica.messages.at(-1)).toMatchObject({ id: 3, type: 'read' });
+    expect(replica.requests).toHaveLength(3);
+    expect(replica.messages.at(-1)).toMatchObject({ type: 'read' });
     const cold = { ...other, window: [1024, 0, 1025, 1] as const };
     const overflow = source.readWindow(cold);
     await flushTasks();
-    expect(worker.messages.at(-1)).toMatchObject({ id: 3, type: 'read', request: cold });
+    expect(worker.requests).toHaveLength(3);
+    expect(worker.messages.at(-1)).toMatchObject({ type: 'read', request: cold });
     expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 2, queuedTasks: 0 });
     await answer(replica, 21);
     await answer(worker, 22);
@@ -464,17 +444,20 @@ describe('parallel raster pipeline pool', () => {
     const warmA = source.readWindow(other),
       warmB = source.readWindow(other);
     await flushTasks();
-    expect(worker.messages.at(-1)).toMatchObject({ id: 3 });
-    expect(replica.messages.at(-1)).toMatchObject({ id: 4, type: 'read' });
+    expect(worker.requests).toHaveLength(3);
+    expect(replica.requests).toHaveLength(4);
+    expect(replica.messages.at(-1)).toMatchObject({ type: 'read' });
     expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
     const thirdCold = source.readWindow(cold);
     await flushTasks();
-    expect(worker.messages.at(-1)).toMatchObject({ id: 4, type: 'read', request: cold });
+    expect(worker.requests).toHaveLength(4);
+    expect(worker.messages.at(-1)).toMatchObject({ type: 'read', request: cold });
     expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 2, queuedTasks: 1 });
     await answer(replica, 23);
     await warmA;
     await flushTasks();
-    expect(replica.messages.at(-1)).toMatchObject({ id: 5, type: 'read' });
+    expect(replica.requests).toHaveLength(5);
+    expect(replica.messages.at(-1)).toMatchObject({ type: 'read' });
     await answer(replica, 24);
     await warmB;
     await answer(worker, 25);
@@ -553,7 +536,7 @@ describe('parallel raster pipeline pool', () => {
     try {
       await flushTasks();
       const replica = FakeWorker.instances[1];
-      replica.reply({ id: 1, type: 'metadata', metadata: tiled, directoryBytes: 1000 });
+      replica.reply(1, { type: 'metadata', metadata: tiled, directoryBytes: 1000 });
       await flushTasks();
       expect(replica.messages.at(-1)).toMatchObject({ type: 'read' });
       expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 2, queuedTasks: 0 });
@@ -577,7 +560,7 @@ describe('parallel raster pipeline pool', () => {
     const { source, worker } = await opened(2, 1000, tiled, { workerScheduling: 'cache-aware' });
     await flushTasks();
     const replica = FakeWorker.instances[1];
-    replica.reply({ id: 1, type: 'metadata', metadata: tiled, directoryBytes: 1000 });
+    replica.reply(1, { type: 'metadata', metadata: tiled, directoryBytes: 1000 });
     await flushTasks();
     const a = source.readWindow(request),
       b = source.readWindow({ ...request, window: [512, 0, 513, 1] }),
@@ -597,7 +580,8 @@ describe('parallel raster pipeline pool', () => {
       await answer(worker, 7);
       await a;
       await flushTasks();
-      expect(worker.messages.at(-1)).toMatchObject({ id: 3, type: 'read', request });
+      expect(worker.requests).toHaveLength(3);
+      expect(worker.messages.at(-1)).toMatchObject({ type: 'read', request });
       await answer(replica, 8);
       await b;
       await answer(worker, 7);
@@ -618,7 +602,7 @@ describe('parallel raster pipeline pool', () => {
     const { source, worker } = await opened(2, 1000, tiled, { workerScheduling: 'cache-aware' });
     await flushTasks();
     const replica = FakeWorker.instances[1];
-    replica.reply({ id: 1, type: 'metadata', metadata: tiled, directoryBytes: 1000 });
+    replica.reply(1, { type: 'metadata', metadata: tiled, directoryBytes: 1000 });
     await flushTasks();
     const seed = source.readWindow(request);
     await flushTasks();
@@ -658,12 +642,7 @@ describe('parallel raster pipeline pool', () => {
       });
       await answer(replica, 9);
       expect((await cold).data[0][0]).toBe(9);
-      worker.reply({
-        id: worker.requests.length,
-        type: 'error',
-        name: 'AbortError',
-        message: 'cancelled',
-      });
+      worker.pending.at(-1)!.reject(new DOMException('cancelled', 'AbortError'));
       await flushTasks();
       expect(source.getProcessingStats?.().reservedBytes).toBeLessThan(afterQueuedCancel);
     } finally {
@@ -709,13 +688,13 @@ describe('parallel raster pipeline pool', () => {
         pageLimit: 8,
       });
       await flushTasks();
-      replica.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+      replica.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
       await Promise.resolve();
       await flushTasks();
       expect(worker.messages.filter((message) => message.type === 'read')).toHaveLength(1);
       await flushTasks();
+      expect(replica.requests).toHaveLength(2);
       expect(replica.messages.at(-1)).toMatchObject({
-        id: 2,
         type: 'read',
         request: { window: [512, 0, 513, 1] },
       });
@@ -723,8 +702,7 @@ describe('parallel raster pipeline pool', () => {
 
       await answer(replica, 30);
       await flushTasks();
-      worker.reply({
-        id: 2,
+      worker.reply(2, {
         type: 'result',
         result: { width: 1, height: 1, data: [new Uint8Array([10])] },
       });
@@ -732,16 +710,15 @@ describe('parallel raster pipeline pool', () => {
       expect((await thirdOtherBlock).data[0][0]).toBe(30);
       await Promise.resolve();
       await flushTasks();
+      expect(worker.requests).toHaveLength(3);
       expect(worker.messages.at(-1)).toMatchObject({
-        id: 3,
         type: 'read',
         request: { window: [1, 0, 2, 1] },
       });
       await flushTasks();
       expect(replica.messages.filter((message) => message.type === 'read')).toHaveLength(1);
       await flushTasks();
-      worker.reply({
-        id: 3,
+      worker.reply(3, {
         type: 'result',
         result: { width: 1, height: 1, data: [new Uint8Array([20])] },
       });
@@ -776,7 +753,7 @@ describe('parallel raster pipeline pool', () => {
       await flushTasks();
       const replica = FakeWorker.instances[1];
       await flushTasks();
-      replica.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+      replica.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
       await Promise.resolve();
       const block1 = source.readWindow({ level: 0, window: [600, 0, 700, 1], samples: [0] });
       const block2 = source.readWindow({ level: 0, window: [1100, 0, 1200, 1], samples: [0] });
@@ -812,21 +789,19 @@ describe('parallel raster pipeline pool', () => {
       await flushTasks();
       const replica = FakeWorker.instances[1];
       await flushTasks();
-      replica.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+      replica.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
       await Promise.resolve();
       const left = source.readWindow({ level: 0, window: [400, 0, 600, 1], samples: [0] }),
         right = source.readWindow({ level: 0, window: [500, 0, 700, 1], samples: [0] });
       await flushTasks();
       expect(source.getProcessingStats?.().busyWorkers).toBe(2);
       await flushTasks();
-      worker.reply({
-        id: worker.messages.at(-1)!.id,
+      worker.reply(worker.requests.length, {
         type: 'result',
         result: { width: 200, height: 1, data: [new Uint8Array(200)] },
       });
       await flushTasks();
-      replica.reply({
-        id: replica.messages.at(-1)!.id,
+      replica.reply(replica.requests.length, {
         type: 'result',
         result: { width: 200, height: 1, data: [new Uint8Array(200)] },
       });
@@ -867,16 +842,16 @@ describe('parallel raster pipeline pool', () => {
     await flushTasks();
     const primary = FakeWorker.instances[0];
     await flushTasks();
-    primary.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+    primary.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
     await Promise.resolve();
     await flushTasks();
+    expect(primary.requests).toHaveLength(2);
     expect(primary.messages.at(-1)).toMatchObject({
-      id: 2,
       type: 'configure',
       cacheBytes: 8 * 1024 ** 2,
     });
     await flushTasks();
-    primary.reply({ id: 2, type: 'configured' });
+    primary.reply(2, { type: 'configured' });
     const source = await opening;
     await flushTasks();
     const replica = FakeWorker.instances[1];
@@ -887,7 +862,7 @@ describe('parallel raster pipeline pool', () => {
       pageLimit: 8,
     });
     await flushTasks();
-    replica.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+    replica.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
     await Promise.resolve();
     source.dispose();
     await flushTasks();
@@ -913,23 +888,23 @@ describe('parallel raster pipeline pool', () => {
     await flushTasks();
     const primary = FakeWorker.instances[0];
     await flushTasks();
-    primary.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+    primary.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
     await Promise.resolve();
     await flushTasks();
+    expect(primary.requests).toHaveLength(2);
     expect(primary.messages.at(-1)).toMatchObject({
-      id: 2,
       type: 'configure',
       cacheBytes: 16 * 1024 ** 2,
     });
     await flushTasks();
-    primary.reply({ id: 2, type: 'configured' });
+    primary.reply(2, { type: 'configured' });
     const source = await opening;
     await flushTasks();
     const replica = FakeWorker.instances[1];
     await flushTasks();
     expect(replica.messages[0]).toMatchObject({ type: 'open', cacheBytes: 16 * 1024 ** 2 });
     await flushTasks();
-    replica.reply({ id: 1, type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
+    replica.reply(1, { type: 'metadata', metadata: tiledMetadata, directoryBytes: 1000 });
     await Promise.resolve();
     source.dispose();
     await flushTasks();
@@ -958,16 +933,16 @@ describe('parallel raster pipeline pool', () => {
     await flushTasks();
     const primary = FakeWorker.instances[0];
     await flushTasks();
-    primary.reply({ id: 1, type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
+    primary.reply(1, { type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
     await Promise.resolve();
     await flushTasks();
+    expect(primary.requests).toHaveLength(2);
     expect(primary.messages.at(-1)).toMatchObject({
-      id: 2,
       type: 'configure',
       cacheBytes: expectedMiB * 1024 ** 2,
     });
     await flushTasks();
-    primary.reply({ id: 2, type: 'configured' });
+    primary.reply(2, { type: 'configured' });
     const source = await opening;
     source.dispose();
     await flushTasks();
@@ -989,21 +964,21 @@ describe('parallel raster pipeline pool', () => {
     await flushTasks();
     const primary = FakeWorker.instances[0];
     await flushTasks();
-    primary.reply({ id: 1, type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
+    primary.reply(1, { type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
     await Promise.resolve();
     await flushTasks();
+    expect(primary.requests).toHaveLength(2);
     expect(primary.messages.at(-1)).toMatchObject({
-      id: 2,
       type: 'configure',
       cacheBytes: 32 * 1024 ** 2,
     });
     await flushTasks();
-    primary.reply({ id: 2, type: 'configured' });
+    primary.reply(2, { type: 'configured' });
     const source = await opening;
     await flushTasks();
     const replica = FakeWorker.instances[1];
     await flushTasks();
-    replica.reply({ id: 1, type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
+    replica.reply(1, { type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
     await Promise.resolve();
 
     const stripedRequest = { level: 0, window: [0, 0, 1, 1] as const, samples: [0] };
@@ -1015,20 +990,19 @@ describe('parallel raster pipeline pool', () => {
     expect(replica.messages.filter((message) => message.type === 'read')).toHaveLength(0);
     expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
     await flushTasks();
-    primary.reply({
-      id: 3,
+    primary.reply(3, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([10])] },
     });
     expect((await first).data[0][0]).toBe(10);
     await Promise.resolve();
     await flushTasks();
-    expect(primary.messages.at(-1)).toMatchObject({ id: 4, type: 'read' });
+    expect(primary.requests).toHaveLength(4);
+    expect(primary.messages.at(-1)).toMatchObject({ type: 'read' });
     await flushTasks();
     expect(replica.messages.filter((message) => message.type === 'read')).toHaveLength(0);
     await flushTasks();
-    primary.reply({
-      id: 4,
+    primary.reply(4, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([20])] },
     });
@@ -1036,22 +1010,21 @@ describe('parallel raster pipeline pool', () => {
     source.dispose();
     await flushTasks();
   });
-  it('returns RGBA directly for rendering without dispatching a raw window to the main thread', async () => {
+  it('uses a one-item Worker render batch and returns a single RGBA tile', async () => {
     const { source, worker } = await opened();
     const plan = planRasterTile(metadata, metadata.bounds, (x, y) => [x, y], {}, 8)!;
     const task = { read: plan.request, warp: plan.warp, width: 8, height: 8, style: {} };
     const pending = source.renderTile!(task);
     await flushTasks();
     expect(worker.messages.at(-1)).toMatchObject({
-      type: 'render',
-      request: { width: 8, height: 8 },
+      type: 'render-batch',
+      requests: [{ width: 8, height: 8 }],
     });
     expect(plan.warp.points.byteLength).toBeGreaterThan(0);
     await flushTasks();
-    worker.reply({
-      id: 2,
-      type: 'rendered',
-      result: { width: 8, height: 8, rgba: new Uint8ClampedArray(8 * 8 * 4) },
+    worker.reply(2, {
+      type: 'rendered-batch',
+      results: [{ width: 8, height: 8, rgba: new Uint8ClampedArray(8 * 8 * 4) }],
     });
     expect((await pending).rgba.byteLength).toBe(256);
     expect(source.getProcessingStats?.().renderedTiles).toBe(1);
@@ -1072,8 +1045,7 @@ describe('parallel raster pipeline pool', () => {
       ],
     });
     await flushTasks();
-    worker.reply({
-      id: 2,
+    worker.reply(2, {
       type: 'rendered-batch',
       results: [
         { width: 8, height: 8, rgba: new Uint8ClampedArray(8 * 8 * 4) },
@@ -1099,15 +1071,16 @@ describe('parallel raster pipeline pool', () => {
     await failure;
     const b = source.readWindow(request);
     await flushTasks();
-    expect(worker.messages.at(-1)?.type).toBe('cancel');
+    expect(worker.requests).toHaveLength(2);
+    expect(worker.requests[1].context.signal.aborted).toBe(true);
     expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
     await flushTasks();
-    worker.reply({ id: 2, type: 'error', name: 'AbortError', message: 'cancelled' });
+    worker.pending[1].reject(new DOMException('cancelled', 'AbortError'));
     await flushTasks();
-    expect(worker.messages.at(-1)).toMatchObject({ id: 3, type: 'read' });
+    expect(worker.requests).toHaveLength(3);
+    expect(worker.messages.at(-1)).toMatchObject({ type: 'read' });
     await flushTasks();
-    worker.reply({
-      id: 3,
+    worker.reply(3, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([1])] },
     });
@@ -1146,8 +1119,7 @@ describe('parallel raster pipeline pool', () => {
     await answer(worker, 1);
     await a;
     await flushTasks();
-    worker.reply({
-      id: worker.messages.at(-1)!.id,
+    worker.reply(worker.requests.length, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([2])] },
     });
@@ -1180,11 +1152,11 @@ describe('parallel pool failure and reservation bounds', () => {
     await flushTasks();
     const first = FakeWorker.instances[0];
     await flushTasks();
-    first.reply({ id: 1, type: 'metadata', metadata: meta, directoryBytes: 1000 });
+    first.reply(1, { type: 'metadata', metadata: meta, directoryBytes: 1000 });
     await flushTasks();
     await flushTasks();
     const configure = first.messages.at(-1);
-    if (configure?.type === 'configure') first.reply({ id: configure.id, type: 'configured' });
+    if (configure?.type === 'configure') first.reply(first.requests.length, { type: 'configured' });
     const source = await opened;
     const request = { level: 0, window: [0, 0, 1, 1] as const, samples: [0] };
     try {
@@ -1193,13 +1165,12 @@ describe('parallel pool failure and reservation bounds', () => {
       await flushTasks();
       const second = FakeWorker.instances[1];
       await flushTasks();
-      second.reply({ id: 1, type: 'metadata', metadata: meta, directoryBytes: 1000 });
+      second.reply(1, { type: 'metadata', metadata: meta, directoryBytes: 1000 });
       await Promise.resolve();
       expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
       expect(source.getProcessingStats!().reservedBytes).toBeLessThanOrEqual(64 * 1024 ** 2);
       await flushTasks();
-      first.reply({
-        id: first.messages.at(-1)!.id,
+      first.reply(first.requests.length, {
         type: 'result',
         result: { width: 1, height: 1, data: [new Uint8Array([1])] },
       });
@@ -1207,8 +1178,7 @@ describe('parallel pool failure and reservation bounds', () => {
       expect(source.getProcessingStats!().reservedBytes).toBeLessThanOrEqual(64 * 1024 ** 2);
       await flushTasks();
       const next = second.messages.at(-1)?.type === 'read' ? second : first;
-      next.reply({
-        id: next.messages.at(-1)!.id,
+      next.reply(next.requests.length, {
         type: 'result',
         result: { width: 1, height: 1, data: [new Uint8Array([2])] },
       });
@@ -1232,8 +1202,7 @@ describe('parallel pool failure and reservation bounds', () => {
     await flushTasks();
     expect(worker.messages.filter((m) => m.type === 'read')).toHaveLength(1);
     await flushTasks();
-    worker.reply({
-      id: 2,
+    worker.reply(2, {
       type: 'result',
       result: { width: 1, height: 1, data: [new Uint8Array([1])] },
     });
@@ -1267,7 +1236,11 @@ describe('parallel pool failure and reservation bounds', () => {
     const pending = openGeoTIFF(file()),
       failure = expect(pending).rejects.toMatchObject({ code: 'RASTER_WORKER_VERSION' });
     await flushTasks();
-    FakeWorker.instances[0].reply({ id: 1, type: 'metadata', metadata, protocolVersion: 1 });
+    FakeWorker.instances[0].reply(1, {
+      type: 'metadata',
+      metadata,
+      protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION - 1,
+    });
     await failure;
     await flushTasks();
     expect(FakeWorker.instances[0].terminate).toHaveBeenCalledOnce();
@@ -1285,7 +1258,7 @@ describe('parallel pool failure and reservation bounds', () => {
     );
     const pending = openGeoTIFF(file(), { workerCount: 2 });
     await flushTasks();
-    FakeWorker.instances[0].reply({ id: 1, type: 'metadata', metadata, directoryBytes: 1000 });
+    FakeWorker.instances[0].reply(1, { type: 'metadata', metadata, directoryBytes: 1000 });
     const source = await pending;
     await flushTasks();
     await expect(

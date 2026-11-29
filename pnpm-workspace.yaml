@@ -20,14 +20,17 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - image-size@2.0.4
   - '@mapseekai/tasklane@0.2.0-beta.2'
+  # luma.gl 10.0.0 and its new math.gl dependencies were released within 24 hours.
+  - '@luma.gl/core@10.0.0'
+  - '@luma.gl/shaders@10.0.0'
+  - '@math.gl/core@5.0.5'
+  - '@math.gl/tasks@5.0.5'
   # Fixed Firefox Worker shutdown regression; exact nightly, pending stable 1.64.
   - '@playwright/test@1.64.0-alpha-2026-10-02'
   - playwright-core@1.64.0-alpha-2026-10-02
   - playwright@1.64.0-alpha-2026-10-02
 
 patchedDependencies:
-  '@luma.gl/webgl@10.0.0-alpha.4': patches/@luma.gl__webgl@10.0.0-alpha.4.patch
-  '@luma.gl/webgpu@10.0.0-alpha.4': patches/@luma.gl__webgpu@10.0.0-alpha.4.patch
   apache-arrow@17.0.0: patches/apache-arrow@17.0.0.patch
   mapshaper@0.6.121: patches/mapshaper@0.6.121.patch
   msdfgen-wasm@1.0.0: patches/msdfgen-wasm@1.0.0.patch

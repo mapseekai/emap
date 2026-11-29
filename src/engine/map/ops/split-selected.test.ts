@@ -18,6 +18,7 @@ import type { EmapHostInternal } from '../emap-host';
 import { MapshaperOps } from '../mapshaper-ops';
 import { Selection } from '../selection';
 import { _runPreparedDatasetMutation } from './_runner';
+import * as miniTranslation from './_mini-translate';
 import * as splitLine from './split-selected-line';
 import type { FeatureRef } from '../types';
 
@@ -1787,7 +1788,11 @@ describe('MapshaperOps.splitSelected integration', () => {
     expect(snapshotLiveGeometry(dataset)).toEqual(originalGeometry);
   });
 
-  it('returns mapshaper errors from a splitter seam without committing split side effects', async () => {
+  it.each([
+    'splitter',
+    'target shape mapping',
+    'appended shape mapping',
+  ] as const)('reports %s errors without committing split side effects', async (stage) => {
     const dataset = await importDataset([
       line(
         [
@@ -1800,18 +1805,25 @@ describe('MapshaperOps.splitSelected integration', () => {
     dataset.layers[0]!.name = 'split-selected';
     const { ops, source, selection, history, events } = harness(dataset, [0]);
     const beforeSelection = selection.getAll();
-    const throwFromSplitter = vi
-      .spyOn(splitLine, 'splitSelectedPolylines')
-      .mockImplementationOnce(() => {
-        throw new Error('injected splitter failure');
-      });
+    const cause = new Error(`injected ${stage} failure`);
+    const translate = miniTranslation.translateShapeFromMini;
+    const seam =
+      stage === 'splitter'
+        ? vi.spyOn(splitLine, 'splitSelectedPolylines')
+        : vi.spyOn(miniTranslation, 'translateShapeFromMini');
+    if (stage === 'appended shape mapping') {
+      vi.mocked(miniTranslation.translateShapeFromMini).mockImplementationOnce(translate);
+    }
+    seam.mockImplementationOnce(() => {
+      throw cause;
+    });
 
     try {
       await expect(
         ops.splitSelected({ cutter: { type: 'point', coordinates: [5, 0] } }),
-      ).resolves.toMatchObject({ ok: false, error: { kind: 'mapshaper' } });
+      ).resolves.toMatchObject({ ok: false, error: { kind: 'mapshaper', cause } });
     } finally {
-      throwFromSplitter.mockRestore();
+      seam.mockRestore();
     }
     expect(source.getDataset()).toBe(dataset);
     expect(selection.getAll()).toEqual(beforeSelection);

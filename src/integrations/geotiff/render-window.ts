@@ -249,11 +249,3 @@ export async function renderRasterBatch(
     ...(index === 0 ? { diagnostics: taskDiagnostics } : {}),
   }));
 }
-
-export async function renderRasterWindow(
-  source: GeoTIFFReader,
-  request: RasterRenderRequest,
-  signal?: AbortSignal,
-): Promise<RasterRenderResult> {
-  return (await renderRasterBatch(source, [request], signal))[0];
-}

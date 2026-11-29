@@ -30,19 +30,20 @@ async function installProbe(page,synchronize=false){
           if(data.type!=='result')return;
           const response=EmapTasklaneProbe.decodePacket(data.value);
           if(response.type==='result')events.rawResults++;
-          if(response.type==='rendered'){
-            events.rendered++;
+          if(response.type==='rendered-batch'){
+            events.rendered+=response.results.length;
             if(!events.renderWorkers.includes(this.identity))events.renderWorkers.push(this.identity);
-            const result=response.result;
-            if(!(result.rgba instanceof Uint8ClampedArray)||result.rgba.byteLength!==result.width*result.height*4||'data' in result)events.invalidResults++;
+            for(const result of response.results){
+              if(!(result.rgba instanceof Uint8ClampedArray)||result.rgba.byteLength!==result.width*result.height*4||'data' in result)events.invalidResults++;
+            }
           }
         });
       }
       postMessage(message,...args){
         const request=message.type==='request'&&message.task==='raster'?EmapTasklaneProbe.decodePacket(message.payload):null;
-        if(request?.type==='render'){
+        if(request?.type==='render-batch'){
           this.renders.add(message.id);events.active++;events.peak=Math.max(events.peak,events.active);
-          if(synchronize){
+          if(synchronize&&request.requests.length===1){
             starts.set(this.identity,()=>super.postMessage(message,...args));
             if(starts.size===2){synchronize=false;for(const start of starts.values())start();starts.clear();}
             return;

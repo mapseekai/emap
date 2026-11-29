@@ -47,15 +47,14 @@ function rasterResponse(p: any) {
   return output(
     p.type === 'open'
       ? {
-          id: 0,
           type: 'metadata',
           metadata,
           directoryBytes: 1000,
           protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION,
         }
       : p.type === 'read'
-        ? { id: 0, type: 'result', result: { width: 1, height: 1, data: [new Uint8Array([7])] } }
-        : { id: 0, type: 'configured' },
+        ? { type: 'result', result: { width: 1, height: 1, data: [new Uint8Array([7])] } }
+        : { type: 'configured' },
   );
 }
 async function open(r: any, count = 2) {

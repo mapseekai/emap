@@ -119,13 +119,12 @@ it('rejects exhausted primary capacity immediately without queueing', async () =
     output(
       p.type === 'open'
         ? {
-            id: 0,
             type: 'metadata',
             metadata,
             directoryBytes: 1000,
             protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION,
           }
-        : { id: 0, type: 'configured' },
+        : { type: 'configured' },
     );
   const r = runtime({ queueTimeoutMs: 40 });
   const observations = [];
@@ -215,13 +214,12 @@ it('fifth GeoTIFF source opens with default two-worker policy', async () => {
     output(
       p.type === 'open'
         ? {
-            id: 0,
             type: 'metadata',
             metadata,
             directoryBytes: 1000,
             protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION,
           }
-        : { id: 0, type: 'configured' },
+        : { type: 'configured' },
     );
   const r = runtime({ queueTimeoutMs: 40 });
   const results = [];
@@ -276,7 +274,7 @@ it('SessionOwner retries failed cleanup instead of retaining an unreachable scop
 });
 it('RasterWorkerClient reports idle session loss through its fatal callback', async () => {
   const { RasterWorkerClient } = await import('../../../src/integrations/geotiff/worker-client');
-  TasklaneTestWorker.handlers.raster = () => output({ id: 0, type: 'configured' });
+  TasklaneTestWorker.handlers.raster = () => output({ type: 'configured' });
   const r = runtime();
   const scope = r.createScope('raster');
   const fatal = vi.fn();
@@ -351,13 +349,12 @@ it('admits eight concurrent primary readers without optional replicas starving t
     output(
       p.type === 'open'
         ? {
-            id: 0,
             type: 'metadata',
             metadata,
             directoryBytes: 1000,
             protocolVersion: GEOTIFF_WORKER_PROTOCOL_VERSION,
           }
-        : { id: 0, type: 'configured' },
+        : { type: 'configured' },
     );
   const r = runtime({ queueTimeoutMs: 100 });
   const opened = await Promise.all(

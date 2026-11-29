@@ -19,7 +19,7 @@ export const dissolveLayer = defineLayerOp<DissolveOptions>({
     }
   },
   expressions: (o) => [o.calc, o.where],
-  validate: (o) => {
+  options: (o) => {
     const fields = validateFieldList('fields', o.fields);
     if (!fields.ok) return fields;
 
@@ -28,24 +28,14 @@ export const dissolveLayer = defineLayerOp<DissolveOptions>({
 
     const copyFields = validateFieldList('copyFields', o.copyFields);
     if (!copyFields.ok) return copyFields;
-  },
-  options: (o) => {
+
     // Group-by fields. When neither is set, dissolve collapses every
     // feature into one (mapshaper's default for -dissolve with no key).
     const dissolveOpts: Record<string, unknown> = {};
-    const hasFields = Array.isArray(o.fields) && o.fields.length > 0;
-    if (o.field) {
-      dissolveOpts.fields = [o.field];
-    } else if (hasFields) {
-      const fields = validateFieldList('fields', o.fields);
-      if (fields.ok) dissolveOpts.fields = fields.value;
-    }
-
-    const sumFields = validateFieldList('sumFields', o.sumFields);
-    if (sumFields.ok && sumFields.value.length > 0) dissolveOpts.sum_fields = sumFields.value;
-
-    const copyFields = validateFieldList('copyFields', o.copyFields);
-    if (copyFields.ok && copyFields.value.length > 0) dissolveOpts.copy_fields = copyFields.value;
+    const groupFields = o.field ? [o.field] : fields.value;
+    if (groupFields.length > 0) dissolveOpts.fields = groupFields;
+    if (sumFields.value.length > 0) dissolveOpts.sum_fields = sumFields.value;
+    if (copyFields.value.length > 0) dissolveOpts.copy_fields = copyFields.value;
 
     if (o.calc && o.calc.trim()) dissolveOpts.calc = o.calc;
     if (o.where && o.where.trim()) dissolveOpts.where = o.where;

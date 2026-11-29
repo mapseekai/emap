@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type {
   ArcCollection,
@@ -61,6 +61,29 @@ describe('translateMiniDataset', () => {
     expect(translation!.appendedArcs).toEqual([]);
     expect(translation!.shapePatches).toEqual([]);
     expect(translation!.miniToLiveFinal).toEqual([0, 1]);
+  });
+
+  it('propagates an internal failure while mapping a registered shape', () => {
+    const live = liveDataset();
+    const mini = buildMiniDataset({
+      dataset: live,
+      candidates: new Map([[0, new Set([0])]]),
+      adapter,
+    });
+    const shape = (mini.dataset.layers[0] as PathLayer).shapes![0]!;
+    const cause = new Error('injected mini mapping failure');
+    vi.spyOn(shape, 'map').mockImplementationOnce(() => {
+      throw cause;
+    });
+
+    expect(() =>
+      translateMiniDataset({
+        mini,
+        liveDataset: live,
+        liveArcCount: live.arcs!.size(),
+        liveLayers: live.layers,
+      }),
+    ).toThrow(cause);
   });
 
   it('appends a mini-only arc (no sentinel) only when referenced by an output shape', () => {
