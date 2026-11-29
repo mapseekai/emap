@@ -10,7 +10,7 @@ import {
   type BindingsByGroup,
   type RenderPassDrawOptions,
 } from '@luma.gl/core';
-import type { WebGPUDevice } from '@luma.gl/webgpu';
+import type { WebGPUDevice } from '@luma.gl/core/webgpu';
 
 export type MeshDrawSink = Pick<
   RenderPass,
@@ -25,15 +25,11 @@ class MeshBundle extends RenderBundle {
     this.device = device;
     this.handle = handle;
   }
-  override destroy(): void {
+  protected override destroyHandle(): void {
     this.handle = null;
-    this.destroyResource();
   }
 }
-/** Narrow uniform-only WebGPU recording bridge. luma v10-alpha's public bundle
- * encoder rejects MSAA>1; use standard native recording, keep luma-owned resources
- * and execute via RenderPass.executeBundles so adapter draw state is reset correctly.
- * No dependency patches, framebuffer copies or mutable native-pass handle swaps. */
+/** Records 4× MSAA bundles through WebGPU. luma.gl's encoder accepts only one sample. */
 export class WebgpuMeshRecorder implements MeshDrawSink {
   readonly device: WebGPUDevice;
   readonly handle: GPURenderBundleEncoder;

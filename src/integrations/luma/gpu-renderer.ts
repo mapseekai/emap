@@ -37,7 +37,7 @@ import {
   type Framebuffer,
   type QuerySet,
 } from '@luma.gl/core';
-import { WebGLDevice } from '@luma.gl/webgl';
+import { WebGLDevice } from '@luma.gl/core/webgl';
 import { AffineTransform } from '../../domain/geo/transform';
 import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
 import { shaderSource, shaderLayouts, type PipelineKind } from './portable-shaders';
@@ -241,7 +241,7 @@ export class GpuRenderer {
     return this.device.type as 'webgl' | 'webgpu';
   }
   get label(): string {
-    return `luma.gl 10.0.0-alpha.4 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
+    return `luma.gl 10.0.0 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
   }
   get memoryStats() {
     const geometryBufferBytes = this.stats.liveBufferBytes ?? 0;
@@ -317,7 +317,7 @@ export class GpuRenderer {
     report: (error: Error) => void,
   ): Promise<Device> {
     canvas.dataset.gpuStage = 'loading-adapter';
-    const { webgpuAdapter } = await import('@luma.gl/webgpu');
+    const { webgpuAdapter } = await import('@luma.gl/core/webgpu');
     canvas.dataset.gpuStage = 'requesting-device';
     if (!webgpuAdapter.isSupported())
       throw new Error(
@@ -498,6 +498,7 @@ export class GpuRenderer {
       device ??
       new WebGLDevice({
         _handle: (this.device as WebGLDevice | undefined)?.gl,
+        ownsHandle: false,
         createCanvasContext: { canvas: this.canvas, autoResize: false, useDevicePixels: false },
         webgl: {
           alpha: true,
@@ -1310,17 +1311,9 @@ export class GpuRenderer {
     const style = this.style('point-depth-reset', { color: [0, 0, 0, 0] });
     pass.setBindings(style.bindings);
     pass.setVertexArray(this.pointDepthVertexArray);
-    // v10 WebGL treats colorMask as render-pass state; WebGPU bakes it into
-    // the reset pipeline. Set/restore explicitly so resetting coverage cannot
-    // erase colors drawn by earlier point groups, vectors or raster layers.
-    if (this.backend === 'webgl') pass.setParameters({ colorMask: 0 });
-    try {
-      if (pass.draw({ vertexCount: 6, instanceCount: 1 })) {
-        this.stats.drawCalls++;
-        this.stats.pointDepthResets++;
-      }
-    } finally {
-      if (this.backend === 'webgl') pass.setParameters({ colorMask: 0xf });
+    if (pass.draw({ vertexCount: 6, instanceCount: 1 })) {
+      this.stats.drawCalls++;
+      this.stats.pointDepthResets++;
     }
   }
   enableTiming(enabled: boolean): void {
@@ -1338,7 +1331,7 @@ export class GpuRenderer {
     let fence: WebGLSync | null = null;
     try {
       if (active && this.backend === 'webgpu') {
-        void (device as import('@luma.gl/webgpu').WebGPUDevice).handle.queue
+        void (device as import('@luma.gl/core/webgpu').WebGPUDevice).handle.queue
           .onSubmittedWorkDone()
           .then(
             () => {
@@ -1381,7 +1374,9 @@ export class GpuRenderer {
     if (this.disposed || this.lost) return;
     const device = this.device;
     if (this.backend === 'webgpu') {
-      await (device as import('@luma.gl/webgpu').WebGPUDevice).handle.queue.onSubmittedWorkDone();
+      await (
+        device as import('@luma.gl/core/webgpu').WebGPUDevice
+      ).handle.queue.onSubmittedWorkDone();
       return;
     }
     await waitForWebglFence(

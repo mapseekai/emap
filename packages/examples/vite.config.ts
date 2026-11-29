@@ -782,14 +782,6 @@ export default defineConfig({
     emptyOutDir: true,
     outDir: 'dist',
     rollupOptions: {
-      output: {
-        onlyExplicitManualChunks: true,
-        manualChunks(id) {
-          if (id.replaceAll('\\', '/').includes('/node_modules/@luma.gl/webgl/')) {
-            return 'luma-webgl';
-          }
-        },
-      },
       input: {
         index: htmlInput('./index.html'),
         ...Object.fromEntries(

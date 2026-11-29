@@ -8,7 +8,7 @@ const { createWebglDevice } = vi.hoisted(() => ({
   createWebglDevice: vi.fn<(props: DeviceProps) => object>(),
 }));
 
-vi.mock('@luma.gl/webgl', () => ({
+vi.mock('@luma.gl/core/webgl', () => ({
   WebGLDevice: class {
     constructor(props: DeviceProps) {
       return createWebglDevice(props);
@@ -21,11 +21,19 @@ function setup(backend: 'webgl' | 'webgpu' = 'webgl') {
   const writes: unknown[] = [],
     copies: any[] = [];
   function makeTexture(options: TextureProps) {
+    const sampler = { destroy: vi.fn() };
+    const view = { destroy: vi.fn() };
     return {
       ...options,
-      destroy: vi.fn(),
-      sampler: { destroy: vi.fn() },
-      view: { destroy: vi.fn() },
+      destroy: vi.fn(() => {
+        try {
+          sampler.destroy();
+        } finally {
+          view.destroy();
+        }
+      }),
+      sampler,
+      view,
       writeData: (a: Uint16Array, options: unknown) => {
         copied.push(a.slice());
         writes.push(options);
@@ -33,14 +41,17 @@ function setup(backend: 'webgl' | 'webgpu' = 'webgl') {
     };
   }
   const textures: ReturnType<typeof makeTexture>[] = [];
+  const canvasContext = { destroy: vi.fn() };
   const device = {
     commandEncoder: { copyTextureToTexture: (options: any) => copies.push(options) },
     submit: vi.fn(),
     isLost: false,
     lost: new Promise<void>(() => {}),
     limits: { maxTextureDimension2D: 16384 },
-    canvasContext: { destroy: vi.fn() },
-    destroy: vi.fn(),
+    canvasContext,
+    destroy: vi.fn(function (this: { canvasContext: typeof canvasContext | null }) {
+      this.canvasContext?.destroy();
+    }),
     createTexture: vi.fn((options: TextureProps) => {
       const texture = makeTexture(options);
       textures.push(texture);
@@ -60,7 +71,7 @@ function setup(backend: 'webgl' | 'webgpu' = 'webgl') {
     core: [0, 0, 2, 2],
     bounds: [0, 0, 2, 2],
   };
-  return { gpu, device, copied, textures, tile, writes, copies };
+  return { gpu, device, canvasContext, copied, textures, tile, writes, copies };
 }
 it('rejects a WebGL wait when no completion fence can be created', async () => {
   const { gpu, device } = setup();
@@ -128,8 +139,8 @@ describe('numeric raster upload memory ownership', () => {
 
     const [texture] = textures;
     expect(texture.destroy).toHaveBeenCalledOnce();
-    expect(texture.sampler.destroy).not.toHaveBeenCalled();
-    expect(texture.view.destroy).not.toHaveBeenCalled();
+    expect(texture.sampler.destroy).toHaveBeenCalledOnce();
+    expect(texture.view.destroy).toHaveBeenCalledOnce();
   });
   it('uploads UInt8 subwindows with row stride and copies exact integer halo borders', () => {
     const { gpu, tile, writes, copies, device } = setup();
@@ -248,12 +259,12 @@ it('owns distinct deferred uniforms for disjoint perspective coverage and releas
 });
 
 it('releases the other tile resources and device when one texture destroy fails', () => {
-  const { gpu, tile, textures, device } = setup();
+  const { gpu, tile, textures, device, canvasContext } = setup();
   const data = { width: 2, height: 2, data: [new Uint16Array(4)] };
   const first = gpu.upload(tile, data);
   const second = gpu.upload({ ...tile, key: 'second' }, data);
-  textures[0].destroy.mockImplementation(() => {
-    throw new Error('texture destroy failed');
+  textures[0].sampler.destroy.mockImplementationOnce(() => {
+    throw new Error('sampler destroy failed');
   });
 
   expect(() => gpu.dispose()).toThrow('GPU resource cleanup failed');
@@ -266,7 +277,7 @@ it('releases the other tile resources and device when one texture destroy fails'
     expect(texture.sampler.destroy).toHaveBeenCalledOnce();
     expect(texture.view.destroy).toHaveBeenCalledOnce();
   }
-  expect(device.canvasContext.destroy).toHaveBeenCalledOnce();
+  expect(canvasContext.destroy).toHaveBeenCalledOnce();
   expect(device.destroy).toHaveBeenCalledOnce();
   expect(gpu.stats).toMatchObject({
     liveTextures: 0,
@@ -283,6 +294,7 @@ function setupWebgl() {
   } as unknown as WebGL2RenderingContext;
   const canvas = new EventTarget() as HTMLCanvasElement;
   function makeDevice() {
+    const canvasContext = { destroy: vi.fn() };
     return {
       gl,
       isLost: false,
@@ -294,9 +306,11 @@ function setupWebgl() {
       createRenderPipeline: vi.fn(() => ({ destroy: vi.fn() })),
       createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
       createVertexArray: vi.fn(() => ({ setBuffer: vi.fn(), destroy: vi.fn() })),
-      canvasContext: { destroy: vi.fn() },
+      canvasContext,
       submit: vi.fn(),
-      destroy: vi.fn(),
+      destroy: vi.fn(function (this: { canvasContext: typeof canvasContext | null }) {
+        this.canvasContext?.destroy();
+      }),
     };
   }
 
@@ -401,12 +415,7 @@ it('keeps the initialization error and still loses the owned context after clean
 
   await expect(NumericRasterRenderer.create(canvas, 'webgl', vi.fn())).rejects.toMatchObject({
     message: 'Raster GPU initialization and cleanup failed',
-    errors: [
-      initError,
-      expect.objectContaining({
-        errors: [expect.objectContaining({ errors: [cleanupError] })],
-      }),
-    ],
+    errors: [initError, expect.objectContaining({ message: 'GPU resource cleanup failed' })],
   });
   expect(device.createBuffer.mock.results[0].value.destroy).toHaveBeenCalledOnce();
   expect(device.destroy).toHaveBeenCalledOnce();

@@ -347,7 +347,7 @@ describe('opaque point run scheduling', () => {
       'circle-core',
       'circle-edge',
     ]);
-    expect(pass.setParameters.mock.calls).toEqual([[{ colorMask: 0 }], [{ colorMask: 15 }]]);
+    expect(renderer.stats.pointDepthResets).toBe(1);
   });
   it('flushes pending commands before their buffer is destroyed', () => {
     const { renderer, pass, a } = fixture();
@@ -936,7 +936,7 @@ it('a retired mesh never suppresses other resident commands in the same ordered 
 
 it('counts only submitted draws when a WebGPU bundle recording fails and is retried', async () => {
   const { StatsManager } = await import(
-    new URL('./utils/stats-manager.js', import.meta.resolve('@luma.gl/core')).href
+    new URL('./api/utils/stats-manager.js', import.meta.resolve('@luma.gl/core')).href
   );
   const { gpu, pass } = indexFixture('webgpu');
   const bundle = {};

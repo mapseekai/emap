@@ -3,7 +3,7 @@ import { Buffer, type Device, type RenderPipeline, type VertexArray } from '@lum
 import { WebgpuMeshRecorder } from './webgpu-mesh-bundle';
 vi.mock('@luma.gl/core', () => {
   class Resource {
-    destroyResource() {}
+    destroy() {}
   }
   return { Buffer: class {}, RenderBundle: Resource };
 });
