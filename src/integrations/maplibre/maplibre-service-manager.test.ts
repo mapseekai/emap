@@ -2414,9 +2414,124 @@ describe('MapLibreServiceManager lazy host lifecycle', () => {
     manager.destroy();
     expect(host.getCanvasContainer().querySelectorAll('.emap-maplibre')).toHaveLength(0);
   });
+
+  it('releases the runtime after setup fails even when a host listener detach throws', async () => {
+    const { host, manager } = createManager([roads]);
+    const setupError = new Error('resize subscription failed');
+    const cleanupError = new Error('move unsubscribe failed');
+    const attach = host.on.getMockImplementation();
+    const detach = host.off.getMockImplementation();
+    host.on.mockImplementation((type, listener) => {
+      attach?.(type, listener);
+      if (type === 'resize') throw setupError;
+    });
+    host.off.mockImplementationOnce((type, listener) => {
+      detach?.(type, listener);
+      throw cleanupError;
+    });
+    const errors = vi.fn();
+    manager.on('error', errors);
+
+    await expect(manager.setOverlayVisibility('roads', true)).rejects.toBe(setupError);
+
+    const failedMap = await waitForFakeMap();
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ error: setupError, phase: 'lifecycle', fatal: true }),
+    );
+    expect(host.off.mock.calls.map(([type]) => type)).toEqual(['move', 'resize', 'crschange']);
+    expect(host.listenerCount('move')).toBe(0);
+    expect(host.listenerCount('resize')).toBe(0);
+    expect(failedMap.offCalls).toEqual(['style.load', 'error']);
+    expect(failedMap.removed).toBe(true);
+    expect(manager.getMapLibreMap()).toBeNull();
+    expect(host.getCanvasContainer().querySelectorAll('.emap-maplibre')).toHaveLength(0);
+
+    host.on.mockImplementation((type, listener) => {
+      attach?.(type, listener);
+    });
+    await manager.setOverlayVisibility('roads', false);
+    const retry = manager.setOverlayVisibility('roads', true);
+    const map = await waitForFakeMap(1);
+    map.emit('style.load');
+    await retry;
+
+    expect(manager.getMapLibreMap()).toBe(map);
+    expect(host.getCanvasContainer().querySelectorAll('.emap-maplibre')).toHaveLength(1);
+    manager.destroy();
+  });
 });
 
 describe('MapLibreServiceManager overlay rendering', () => {
+  it('reports a current native AbortError without retrying the overlay source', async () => {
+    const { manager } = createManager([roads]);
+    const error = Object.assign(new Error('native source insertion aborted'), {
+      name: 'AbortError',
+    });
+    const errors = vi.fn();
+    manager.on('error', errors);
+
+    const activation = manager.setOverlayVisibility('roads', true);
+    const map = await waitForFakeMap();
+    map.addFailures.set('source:roads', { mode: 'throw', error });
+    map.emit('style.load');
+
+    await expect(activation).rejects.toBe(error);
+    expect(map.operations.filter((operation) => operation === 'addSource:roads')).toHaveLength(1);
+    expect(map.getSource('roads')).toBeUndefined();
+    expect(manager.getServiceState('roads')).toMatchObject({
+      status: 'error',
+      error: { name: 'AbortError', message: error.message },
+    });
+    expect(errors).toHaveBeenCalledExactlyOnceWith({
+      type: 'error',
+      serviceId: 'roads',
+      phase: 'source',
+      error,
+      fatal: true,
+    });
+    manager.destroy();
+  });
+
+  it('retries an overlay when its source fails after a newer basemap is requested', async () => {
+    const { manager } = createManager([base, dark, roads], { defaultBasemap: 'light' });
+    const initialization = manager.initialize();
+    const map = await waitForFakeMap();
+    map.emit('style.load');
+    await initialization;
+
+    const errors = vi.fn();
+    manager.on('error', errors);
+    const error = Object.assign(new Error('native source insertion aborted'), {
+      name: 'AbortError',
+    });
+    map.addFailures.set('source:roads', { mode: 'post-throw', error });
+    let nextBasemap: Promise<void> | undefined;
+    map.operationHook = (operation) => {
+      if (operation !== 'addSource:roads') return;
+      map.operationHook = null;
+      nextBasemap = manager.setBasemap('dark');
+    };
+
+    const activation = manager.setOverlayVisibility('roads', true).catch((value: unknown) => value);
+    await waitForCondition(
+      () => map.setStyleCalls.at(-1) === dark.style,
+      'new style did not start',
+    );
+    map.emit('style.load');
+
+    await nextBasemap;
+    await expect(activation).resolves.toBeUndefined();
+    expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'ready' });
+    expect(map.operations.filter((operation) => operation.endsWith(':roads'))).toEqual([
+      'addSource:roads',
+      'removeSource:roads',
+      'addSource:roads',
+    ]);
+    expect(map.layerOrder).toEqual(['roads-line']);
+    expect(errors).not.toHaveBeenCalled();
+    manager.destroy();
+  });
+
   it('waits for style readiness, installs sources before ordered layers, and emits statuses', async () => {
     const { manager } = createManager([traffic]);
     const statuses: string[] = [];

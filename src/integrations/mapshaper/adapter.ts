@@ -850,7 +850,12 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
       }
     }
     if (arcsToAppend.length === 0) return firstArcId;
-    const data = arcs.getVertexData!();
+    if (typeof arcs.getVertexData !== 'function' || typeof arcs.updateVertexData !== 'function') {
+      throw new TypeError(
+        'appendArcs: arc collection must provide getVertexData and updateVertexData',
+      );
+    }
+    const data = arcs.getVertexData();
     const { xx, yy, zz, nn } = data;
     let extraPoints = 0;
     for (const arc of arcsToAppend) extraPoints += arc.xx.length;
@@ -882,7 +887,7 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     }
 
     const retained = arcs.getRetainedInterval?.() ?? 0;
-    arcs.updateVertexData!(newNn, newXx, newYy, newZz);
+    arcs.updateVertexData(newNn, newXx, newYy, newZz);
     arcs.setRetainedInterval?.(retained);
     return firstArcId;
   }
@@ -892,7 +897,10 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
   }
 
   truncateArcs(arcs: ArcCollection, targetArcCount: number): void {
-    const data = arcs.getVertexData!();
+    if (typeof arcs.getVertexData !== 'function') {
+      throw new TypeError('truncateArcs: arc collection must provide getVertexData');
+    }
+    const data = arcs.getVertexData();
     const { xx, yy, zz, nn } = data;
     if (nn.length === targetArcCount) return;
     if (targetArcCount > nn.length) {
@@ -900,12 +908,15 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
         `truncateArcs: target ${targetArcCount} exceeds current arc count ${nn.length}`,
       );
     }
+    if (typeof arcs.updateVertexData !== 'function') {
+      throw new TypeError('truncateArcs: arc collection must provide updateVertexData');
+    }
     let keptPoints = 0;
     for (let i = 0; i < targetArcCount; i++) keptPoints += nn[i]!;
     const newNn = new Int32Array(targetArcCount);
     newNn.set(nn.subarray(0, targetArcCount));
     const retained = arcs.getRetainedInterval?.() ?? 0;
-    arcs.updateVertexData!(
+    arcs.updateVertexData(
       newNn,
       new Float64Array(xx.subarray(0, keptPoints)),
       new Float64Array(yy.subarray(0, keptPoints)),

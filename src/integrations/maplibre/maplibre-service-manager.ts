@@ -153,12 +153,6 @@ function abortError(message: string): DOMException {
   return new MapLibreRequestAbort(message);
 }
 
-function isAbortError(value: unknown): boolean {
-  return (
-    typeof value === 'object' && value !== null && 'name' in value && value.name === 'AbortError'
-  );
-}
-
 /** @internal */
 export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLibreServiceManager {
   private _registry = new Map<string, ServiceRecord>();
@@ -189,7 +183,8 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     getMap: () => this._map,
     getStyleGeneration: () => this._styleGeneration,
     assertCurrentOperation: (record, revision) => this._assertCurrentOperation(record, revision),
-    assertStyleGeneration: (generation) => this._assertStyleGeneration(generation),
+    assertStyleGeneration: (generation, nativeStyleIsCurrent) =>
+      this._assertStyleGeneration(generation, nativeStyleIsCurrent),
     recordError: (error, phase, serviceId) => {
       this._errorPhases.set(error, phase);
       if (serviceId !== undefined) this._errorServiceIds.set(error, serviceId);
@@ -562,7 +557,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     for (const follower of request.followers ?? []) this._rejectStyleRequest(follower, error);
   }
   private _abortStylePreparation(record: ServiceRecord): void {
-    record.stylePreparation?.controller.abort();
+    record.stylePreparation?.controller.abort(
+      abortError(`MapLibre service "${record.definition.id}" request was superseded`),
+    );
   }
 
   private async _prepareStyleOverlay(
@@ -1011,7 +1008,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
             await this._prepareStyleOverlay(record, operationRevision);
           } catch (value) {
             const error = toError(value);
-            if (!isAbortError(error)) this._errorPhases.set(error, 'style');
+            if (!(error instanceof MapLibreRequestAbort)) this._errorPhases.set(error, 'style');
             throw error;
           }
           this._assertCurrentOperation(record, operationRevision);
@@ -1062,7 +1059,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         try {
           await pendingReconciliation;
         } catch (value) {
-          if (!isAbortError(value)) throw value;
+          if (!(value instanceof MapLibreRequestAbort)) throw value;
         }
         this._assertCurrentOperation(record, operationRevision);
       } else if (pendingInitialization) {
@@ -1258,7 +1255,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
   ): Promise<maplibregl.Map> {
     if (this._map) return this._map;
     if (this._mapPromise) return this._mapPromise;
-    this._mapPromise = (async () => {
+    const mapPromise = (async () => {
       const maplibre = await this._loadMapLibre();
       if (this._destroyed) throw abortError('MapLibre service manager was destroyed');
       if (!this._hasActiveService()) {
@@ -1269,11 +1266,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         throw abortError('MapLibre style request was superseded');
       }
 
-      let container: HTMLElement | null = null;
-      let map: maplibregl.Map | null = null;
       try {
         const canvasContainer = this._host.getCanvasContainer();
-        container = document.createElement('div');
+        const container = document.createElement('div');
         container.classList.add('emap-maplibre', 'emap-basemap');
         container.style.position = 'absolute';
         container.style.inset = '0';
@@ -1282,9 +1277,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         const firstCanvas = [...canvasContainer.children].find(
           (child): child is HTMLCanvasElement => child instanceof HTMLCanvasElement,
         );
+        this._container = container;
         canvasContainer.insertBefore(container, firstCanvas ?? canvasContainer.firstChild);
 
-        this._container = container;
         const generation = ++this._styleGeneration;
         this._readyStyle = null;
         this._parsedRequest = null;
@@ -1293,7 +1288,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           this._options.mapOptions?.transformRequest,
           () => this._currentStyleRequests(),
         );
-        map = new maplibre.Map({
+        const map = new maplibre.Map({
           ...MAP_DEFAULTS,
           ...this._options.mapOptions,
           transformRequest,
@@ -1313,28 +1308,21 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         return map;
       } catch (value) {
         const error = toError(value);
-        this._host.off('move', this._handleMove);
-        this._host.off('resize', this._handleResize);
-        this._host.off('crschange', this._handleCrsChange);
-        if (map) {
-          this._detachStyleLoadListener();
-          map.off('error', this._handleMapError);
-          try {
-            map.remove();
-          } catch {}
+        try {
+          this._teardownRuntime();
+        } catch {
+          // All cleanup was attempted. The original setup error takes precedence.
         }
-        container?.remove();
-        if (this._container === container) this._container = null;
-        if (this._map === map) this._map = null;
         if (this._appliedRequest === request) this._appliedRequest = null;
         this._readyStyle = null;
         throw error;
       }
     })();
+    this._mapPromise = mapPromise;
     try {
-      return await this._mapPromise;
+      return await mapPromise;
     } catch (error) {
-      this._mapPromise = null;
+      if (this._mapPromise === mapPromise) this._mapPromise = null;
       throw error;
     }
   }
@@ -1667,7 +1655,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         }
       } catch (value) {
         const error = toError(value);
-        if (error.name === 'AbortError') {
+        if (error instanceof MapLibreRequestAbort) {
           if (
             !this._isCurrentOperation(record, operationRevision) &&
             record.coordinatorLoadingRevision === operationRevision
@@ -2132,7 +2120,10 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         return;
       } catch (value) {
         const error = toError(value);
-        if (error.name === 'AbortError' && this._isCurrentOperation(record, operationRevision)) {
+        if (
+          error instanceof MapLibreRequestAbort &&
+          this._isCurrentOperation(record, operationRevision)
+        ) {
           continue;
         }
         throw error;
@@ -2140,14 +2131,16 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
   }
 
-  private _assertStyleGeneration(generation: number): void {
+  private _assertStyleGeneration(generation: number, nativeStyleIsCurrent = true): void {
     const desiredRevision = this._desiredRequest?.revision;
     const ready =
       this._readyStyle?.generation === generation &&
       this._readyStyle.requestRevision === desiredRevision;
     const parsed =
       this._styleGeneration === generation && this._parsedRequest?.revision === desiredRevision;
-    if (!ready && !parsed) throw abortError('MapLibre style generation was superseded');
+    if (!nativeStyleIsCurrent || (!ready && !parsed)) {
+      throw abortError('MapLibre style generation was superseded');
+    }
   }
 
   private _isCurrentOperation(record: ServiceRecord, operationRevision: number): boolean {
@@ -2164,11 +2157,8 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     value: unknown,
   ): never {
     const error = toError(value);
-    if (error.name === 'AbortError' || !this._isCurrentOperation(record, operationRevision)) {
-      throw error.name === 'AbortError'
-        ? error
-        : abortError(`MapLibre service "${record.definition.id}" request was superseded`);
-    }
+    if (error instanceof MapLibreRequestAbort) throw error;
+    this._assertCurrentOperation(record, operationRevision);
     if (!this._publishTransitionFailure(record, operationRevision, error)) {
       this._assertCurrentOperation(record, operationRevision);
     }

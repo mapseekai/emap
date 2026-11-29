@@ -5,7 +5,4 @@ import * as Cordis from 'cordis';
 export const nativeFiberStates = Reflect.get(
   Cordis as unknown as Record<string, unknown>,
   'FiberState',
-) as Readonly<
-  Record<'PENDING' | 'LOADING' | 'ACTIVE' | 'FAILED' | 'DISPOSED' | 'UNLOADING', number> &
-    Record<number, string>
->;
+) as Readonly<typeof Cordis.FiberState & Record<Cordis.Fiber['state'], string>>;

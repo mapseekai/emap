@@ -60,7 +60,6 @@ export default defineConfig(
       '@typescript-eslint/no-base-to-string': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
       '@typescript-eslint/no-explicit-any': 'error',
-      '@typescript-eslint/no-unsafe-enum-comparison': 'off',
       '@typescript-eslint/await-thenable': 'off',
       // Unknown rejection reasons include the platform's caller-controlled AbortSignal.reason.
       '@typescript-eslint/prefer-promise-reject-errors': [

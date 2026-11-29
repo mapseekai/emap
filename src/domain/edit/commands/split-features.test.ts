@@ -185,6 +185,23 @@ describe('SplitFeaturesCommand', () => {
     expect(records).toEqual([{ name: 'first' }, { name: 'second' }]);
   });
 
+  it('checks the attribute revision before appending arcs, features or records', () => {
+    const { command, source, layer, records, state, selection } = makeFixture();
+    const dataset = source.getDataset();
+    Object.defineProperty(dataset, 'attributeVersion', { value: 0 });
+    source.getDataset = () => dataset;
+
+    expect
+      .soft(() => command.do())
+      .toThrow('SplitFeaturesCommand: attributeVersion is not writable');
+    expect.soft(state().nn.length).toBe(1);
+    expect.soft(layer.shapes).toEqual([[[0]], [[0]]]);
+    expect.soft(records).toEqual([{ name: 'first' }, { name: 'second' }]);
+    expect.soft(dataset).not.toHaveProperty('editVersion');
+    expect.soft(source.markDisplayArcsDirty).not.toHaveBeenCalled();
+    expect(selection.getAll()).toEqual([BEFORE_REF]);
+  });
+
   it('owns mutable command input snapshots', () => {
     const {
       command,
