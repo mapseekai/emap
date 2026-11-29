@@ -1,4 +1,4 @@
-import type { Table } from 'apache-arrow';
+import { DataType, type Table } from 'apache-arrow';
 import {
   ARROW_EXTENSION_METADATA,
   ARROW_EXTENSION_NAME,
@@ -20,6 +20,14 @@ export interface GeometryColumnInfo {
 }
 
 const GEOMETRY_NAME_HINTS = ['geometry', 'geom', 'wkb_geometry', 'wkb'];
+const GEOMETRY_LIST_DEPTH = {
+  point: 0,
+  linestring: 1,
+  multipoint: 1,
+  polygon: 2,
+  multilinestring: 2,
+  multipolygon: 3,
+} satisfies Record<Exclude<GeoEncoding, 'WKB'>, number>;
 
 /**
  * Locate the geometry column. Detection precedence:
@@ -64,7 +72,7 @@ export function detectGeometryColumn(
 
   for (const hint of GEOMETRY_NAME_HINTS) {
     const idx = fields.findIndex((f) => f.name.toLowerCase() === hint);
-    if (idx !== -1 && isBinaryField(table, idx)) {
+    if (idx !== -1 && isVariableBinary(fields[idx].type)) {
       return {
         fieldIndex: idx,
         name: fields[idx].name,
@@ -77,10 +85,39 @@ export function detectGeometryColumn(
   return null;
 }
 
-function isBinaryField(table: Table, idx: number): boolean {
-  const type = table.schema.fields[idx].type;
-  const name = type.toString().toLowerCase();
-  return name.startsWith('binary') || name.startsWith('largebinary');
+function isVariableBinary(type: unknown): boolean {
+  return DataType.isBinary(type) || DataType.isLargeBinary(type);
+}
+
+function storedValueType(type: unknown): unknown {
+  return DataType.isDictionary(type) ? type.dictionary : type;
+}
+
+function isNumericCoordinate(type: unknown): boolean {
+  const valueType = storedValueType(type);
+  return DataType.isFloat(valueType) || DataType.isInt(valueType);
+}
+
+function matchesGeometryEncoding(type: unknown, encoding: GeoEncoding): boolean {
+  let valueType = storedValueType(type);
+  if (DataType.isNull(valueType)) return true;
+  if (encoding === 'WKB') {
+    return isVariableBinary(valueType) || DataType.isFixedSizeBinary(valueType);
+  }
+  for (let depth = GEOMETRY_LIST_DEPTH[encoding]; depth > 0; depth--) {
+    if (!DataType.isList(valueType) && !DataType.isFixedSizeList(valueType)) return false;
+    valueType = storedValueType(valueType.valueType);
+  }
+  if (DataType.isFixedSizeList(valueType)) {
+    return valueType.listSize >= 2 && isNumericCoordinate(valueType.valueType);
+  }
+  if (DataType.isList(valueType)) return isNumericCoordinate(valueType.valueType);
+  if (!DataType.isStruct(valueType)) return false;
+  const { children } = valueType;
+  return ['x', 'y'].every((axis) => {
+    const field = children.find((child) => child.name === axis);
+    return field !== undefined && isNumericCoordinate(field.type);
+  });
 }
 
 function describeField(
@@ -116,13 +153,18 @@ function describeField(
       throw new Error(`Unsupported GeoArrow extension '${extName}' for column '${field.name}'`);
     }
   }
-  if (!encoding && isBinaryField(table, idx)) {
+  if (!encoding && isVariableBinary(field.type)) {
     encoding = 'WKB';
   }
   if (!encoding) {
     throw new Error(
       `Cannot determine geometry encoding for column '${field.name}' ` +
         `(no geo metadata, no geoarrow extension type, not a Binary column)`,
+    );
+  }
+  if (!matchesGeometryEncoding(field.type, encoding)) {
+    throw new Error(
+      `Invalid Arrow storage type '${field.type}' for '${encoding}' geometry column '${field.name}'`,
     );
   }
 

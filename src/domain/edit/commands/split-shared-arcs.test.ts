@@ -1,6 +1,15 @@
 import { applyEditCommands } from './composite';
 import { describe, it, expect } from 'vitest';
 import { planSharedArcSplit, SplitSharedArcsCommand } from './split-shared-arcs';
+import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import { EventDispatcher } from '../../../shared/events';
+import type {
+  MapshaperDataset,
+  MapshaperLayer,
+  ReadonlyArcCollection,
+} from '../../../shared/types/mapshaper-types';
+import { Bounds } from '../../geo/bounds';
+import type { TopologySource } from '../../source/source';
 
 function buildFixture() {
   const xx = new Float64Array([0, 1, 1, 2, 1, 0, 1, 2, 2, 1]);
@@ -52,6 +61,34 @@ function buildFixture() {
   } as any;
 
   return { arcs, layerA, layerB, source, state: () => ({ retained }) };
+}
+
+function buildPublicSourceFixture() {
+  const arcs = getDefaultMapshaperAdapter().createArcCollection([
+    { xx: new Float64Array([0, 1]), yy: new Float64Array([0, 1]) },
+  ]);
+  const queryArcs: ReadonlyArcCollection = {
+    size: () => arcs.size(),
+    getArcIter: (arcId) => arcs.getArcIter(arcId),
+    getVertexData: () => arcs.getVertexData!(),
+  };
+  const layer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[0]], [[0]]] };
+  const dataset: MapshaperDataset = { arcs, layers: [layer] };
+  const source: TopologySource = Object.assign(new EventDispatcher(), {
+    id: 'custom-source',
+    type: 'topology' as const,
+    getExtent: () => new Bounds(0, 0, 1, 1),
+    getArcs: () => arcs,
+    getDataset: () => dataset,
+    getLayers: () => dataset.layers,
+    export: async () => new Blob(),
+  });
+  const createCommand = () => {
+    const plan = planSharedArcSplit(source, [{ layer, featureId: 0 }], dataset.layers);
+    if (!plan) throw new Error('Expected an arc split');
+    return new SplitSharedArcsCommand(plan);
+  };
+  return { arcs, queryArcs, dataset, layer, source, createCommand };
 }
 
 describe('planSharedArcSplit', () => {
@@ -120,6 +157,62 @@ describe('SplitSharedArcsCommand', () => {
     expect(arcs.getVertexData().nn).toEqual(new Int32Array([2, 2, 2, 2, 2, 3]));
     expect(layerA.shapes[0]).toEqual([[0, 1, 2]]);
     expect(layerB.shapes[0]).toEqual([[3, ~1, 4]]);
+  });
+
+  it('rejects appending to a query-only arc collection before changing geometry', () => {
+    const { arcs, queryArcs, layer, source, createCommand } = buildPublicSourceFixture();
+    source.getArcs = () => queryArcs;
+    const command = createCommand();
+    const message = 'appendArcs: arc collection must provide getVertexData and updateVertexData';
+
+    expect(() => command.do()).toThrow(message);
+    expect(() => applyEditCommands([command])).toThrow(message);
+    expect(arcs.size()).toBe(1);
+    expect(layer.shapes).toEqual([[[0]], [[0]]]);
+  });
+
+  it('rejects undo when the arc collection can no longer be truncated', () => {
+    const { arcs, queryArcs, layer, source, createCommand } = buildPublicSourceFixture();
+    const command = createCommand();
+    command.do();
+    source.getArcs = () => queryArcs;
+
+    expect(() => command.undo()).toThrow(
+      'truncateArcs: arc collection must provide updateVertexData',
+    );
+    expect(arcs.size()).toBe(2);
+    expect(layer.shapes).toEqual([[[1]], [[0]]]);
+    source.getArcs = () => arcs;
+    command.undo();
+    expect(arcs.size()).toBe(1);
+    expect(layer.shapes).toEqual([[[0]], [[0]]]);
+  });
+
+  it.each([
+    ['frozen dataset', (dataset: MapshaperDataset) => Object.freeze(dataset)],
+    [
+      'read-only editVersion',
+      (dataset: MapshaperDataset) => Object.defineProperty(dataset, 'editVersion', { value: 0 }),
+    ],
+    [
+      'inherited read-only editVersion',
+      (dataset: MapshaperDataset) =>
+        Reflect.setPrototypeOf(dataset, {
+          get editVersion() {
+            return 0;
+          },
+        }),
+    ],
+  ] as const)('rejects %s before writing arcs or shapes', (_label, makeReadOnly) => {
+    const { arcs, dataset, layer, createCommand } = buildPublicSourceFixture();
+    makeReadOnly(dataset);
+    const command = createCommand();
+    const message = 'SplitSharedArcsCommand: editVersion is not writable';
+
+    expect.soft(() => applyEditCommands([command])).toThrow(message);
+    expect.soft(() => command.do()).toThrow(message);
+    expect.soft(arcs.size()).toBe(1);
+    expect(layer.shapes).toEqual([[[0]], [[0]]]);
   });
 
   it('undo() restores original shapes and arc count', () => {

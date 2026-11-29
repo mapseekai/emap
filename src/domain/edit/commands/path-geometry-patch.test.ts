@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PathGeometryPatchCommand } from './path-geometry-patch';
 import { Selection } from '../../../engine/map/selection';
 import {
+  DefaultMapshaperAdapter,
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
@@ -45,7 +46,13 @@ function makeSource(arcs: any) {
 
 const REF = { source: 's', layer: 'l', id: 0 };
 
-function makeCommand(_arcs: any, source: any, layer: any, selection: Selection) {
+function makeCommand(
+  _arcs: any,
+  source: any,
+  layer: any,
+  selection: Selection,
+  adapter?: MapshaperAdapter,
+) {
   const publishSelection = vi.fn();
   const command = new PathGeometryPatchCommand({
     source,
@@ -57,6 +64,7 @@ function makeCommand(_arcs: any, source: any, layer: any, selection: Selection) 
     afterSelection: [REF],
     publishSelection,
     label: 'Add ring',
+    adapter,
   });
   return { command, publishSelection };
 }
@@ -103,6 +111,26 @@ describe('PathGeometryPatchCommand', () => {
       expect(JSON.stringify(layer.shapes)).toBe(firstShapes);
       expect(layer.shapes[0]![1]).toEqual([1]);
     }
+  });
+
+  it('allows an adapter that edits arcs behind the source query view', () => {
+    const { arcs } = makeArcs();
+    const source = makeSource({ size: arcs.size });
+    const layer = { geometry_type: 'polygon' as const, shapes: [[[0]]] };
+    const selection = new Selection();
+    const adapter = new DefaultMapshaperAdapter();
+    const delegate = getDefaultMapshaperAdapter();
+    adapter.appendArcs = (_queryArcs, appended) => delegate.appendArcs(arcs, appended);
+    adapter.truncateArcs = (_queryArcs, count) => {
+      delegate.truncateArcs(arcs, count);
+    };
+    const { command } = makeCommand(arcs, source, layer, selection, adapter);
+
+    command.do();
+    expect(arcs.size()).toBe(2);
+    command.undo();
+    expect(arcs.size()).toBe(1);
+    expect(layer.shapes[0]).toEqual([[0]]);
   });
 
   it('do throws when the arc count drifted from the planned count', () => {

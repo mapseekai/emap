@@ -1,5 +1,9 @@
 import type { EditCommand, EditCompensation } from '../edit-command';
-import type { MapshaperLayer, PathShape } from '../../../shared/types/mapshaper-types';
+import type {
+  MapshaperDataset,
+  MapshaperLayer,
+  PathShape,
+} from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
 import {
   getDefaultMapshaperAdapter,
@@ -40,6 +44,23 @@ function cloneRecord(record: Record<string, unknown> | null): Record<string, unk
 
 function recordsOf(layer: MapshaperLayer): (Record<string, unknown> | null)[] | null {
   return layer.data?.getRecords?.() ?? null;
+}
+
+function assertWritableRevision(
+  name: string,
+  dataset: MapshaperDataset,
+  revision: 'editVersion' | 'attributeVersion',
+): void {
+  let owner: object | null = dataset;
+  let property: PropertyDescriptor | undefined;
+  while (owner) {
+    property = Object.getOwnPropertyDescriptor(owner, revision);
+    if (property) break;
+    owner = Reflect.getPrototypeOf(owner);
+  }
+  const writable = !property || property.writable === true;
+  if (property?.set || (writable && (owner === dataset || Object.isExtensible(dataset)))) return;
+  throw new TypeError(`${name}: ${revision} is not writable`);
 }
 
 export class ArcTopologyPatchCommand implements EditCommand {
@@ -108,6 +129,11 @@ export class ArcTopologyPatchCommand implements EditCommand {
       if (!Number.isInteger(featureId) || featureId < 0 || featureId >= layer.shapes.length) {
         throw new Error(`${this.name}: patched feature ${featureId} is unavailable`);
       }
+    }
+    const dataset = source.getDataset?.();
+    if (dataset) {
+      assertWritableRevision(this.name, dataset, 'editVersion');
+      if (editFeatures) assertWritableRevision(this.name, dataset, 'attributeVersion');
     }
 
     let changingShapes = false;

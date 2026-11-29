@@ -1,8 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkMapLibreWorkerArtifacts } from '../../scripts/api-example-utils.mjs';
 import { upstreamBrowserBuiltinsPlugin } from '../../packages/examples/build/upstream-browser-builtins-plugin';
 
 const root = process.cwd();
@@ -35,22 +35,50 @@ describe('examples browser build boundaries', () => {
     }
   });
 
-  it('requires fresh example Worker files at the artifact gate', async () => {
-    const dist = mkdtempSync(resolve(tmpdir(), 'emap-example-artifacts-'));
+  it('requires MapLibre and non-empty eMAP Worker files at the artifact gate', () => {
+    const fixture = mkdtempSync(resolve(tmpdir(), 'emap-example-artifacts-'));
+    const dist = resolve(fixture, 'packages/examples/dist');
+    const script = resolve(root, 'scripts/check-example-artifacts.mjs');
+    const check = () =>
+      spawnSync(process.execPath, [script, '--root', fixture], { encoding: 'utf8' });
+
     try {
-      await expect(checkMapLibreWorkerArtifacts(dist)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(check()).toMatchObject({ status: 1, stderr: expect.stringContaining('ENOENT') });
       const assets = resolve(dist, 'assets');
-      mkdirSync(assets);
+      mkdirSync(assets, { recursive: true });
       writeFileSync(resolve(assets, 'maplibre-gl-123.js'), 'new URL("./maplibre-gl-worker.mjs")');
-      await expect(checkMapLibreWorkerArtifacts(dist)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(check()).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining('maplibre-gl-worker.mjs'),
+      });
       writeFileSync(
         resolve(assets, 'maplibre-gl-worker.mjs'),
         'import {} from "./maplibre-gl-shared.mjs"',
       );
       writeFileSync(resolve(assets, 'maplibre-gl-shared.mjs'), 'export {};');
-      await expect(checkMapLibreWorkerArtifacts(dist)).resolves.toBeUndefined();
+      expect(check()).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining('emap-worker.js'),
+      });
+
+      const workers = [
+        'emap-worker.js',
+        'emap-geometry-worker.js',
+        'emap-msdf-worker.js',
+        'emap-geotiff-worker.js',
+        'emap-geopackage-worker.js',
+      ];
+      for (const name of workers) writeFileSync(resolve(dist, name), 'self.onmessage = () => {};');
+      expect(check()).toMatchObject({ status: 0, stderr: '' });
+
+      for (const name of workers) {
+        const file = resolve(dist, name);
+        writeFileSync(file, '');
+        expect(check()).toMatchObject({ status: 1, stderr: expect.stringContaining(name) });
+        writeFileSync(file, 'self.onmessage = () => {};');
+      }
     } finally {
-      rmSync(dist, { recursive: true, force: true });
+      rmSync(fixture, { recursive: true, force: true });
     }
   });
 

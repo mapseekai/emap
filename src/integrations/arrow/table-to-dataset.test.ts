@@ -2,11 +2,16 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
   Binary,
   Bool,
+  Dictionary,
   Field,
+  FixedSizeBinary,
   FixedSizeList,
   Float64,
   Int32,
   Int64,
+  LargeBinary,
+  List,
+  Null,
   RecordBatch,
   Schema,
   Struct,
@@ -555,6 +560,79 @@ describe('fromArrowTable', () => {
     );
   });
 
+  it.each([
+    'point',
+    'linestring',
+    'multipolygon',
+    'wkb',
+  ])('rejects scalar storage declared as geoarrow.%s at both import entry points', (encoding) => {
+    const type = new Int32();
+    const field = new Field(
+      'shape',
+      type,
+      true,
+      new Map([['ARROW:extension:name', `geoarrow.${encoding}`]]),
+    );
+    const table = tableFromColumns([{ field, data: vectorFromArray([1, 2], type).data[0] }]);
+    const expected = `Invalid Arrow storage type 'Int32' for '${encoding === 'wkb' ? 'WKB' : encoding}' geometry column 'shape'`;
+
+    expect(() => fromArrowTable(table)).toThrow(expected);
+    expect(() => importGeoArrow(tableToIPC(table))).toThrow(expected);
+  });
+
+  it('uses the declared list depth and preserves null rows in a compatible geometry column', () => {
+    const coordinates = new Struct([
+      new Field('x', new Float64(), false),
+      new Field('y', new Float64(), false),
+    ]);
+    const type = new List(new Field('vertices', coordinates, false));
+    const field = new Field('shape', type, true);
+    const data = vectorFromArray(
+      [
+        [
+          { x: 1, y: 2 },
+          { x: 3, y: 4 },
+        ],
+        null,
+      ],
+      type,
+    ).data[0];
+    const tableFor = (encoding: 'linestring' | 'polygon') =>
+      tableFromColumns(
+        [{ field, data }],
+        new Map([
+          ['geo', JSON.stringify({ primary_column: 'shape', columns: { shape: { encoding } } })],
+        ]),
+      );
+
+    expect(() => fromArrowTable(tableFor('polygon'))).toThrow(
+      `Invalid Arrow storage type '${type}' for 'polygon' geometry column 'shape'`,
+    );
+    const [layer] = fromArrowTable(tableFor('linestring')).layers;
+    expect(layer.geometry_type).toBe('polyline');
+    expect(layer.shapes).toEqual([[[0]], null]);
+  });
+
+  it.each([
+    new LargeBinary(),
+    new FixedSizeBinary(21),
+    new Dictionary(new Binary(), new Int32()),
+  ])('reads declared WKB stored as %s', (type) => {
+    const writer = new WkbWriter();
+    writer.writePoint(5, 6);
+    writer.endRow();
+    const { bytes } = writer.finish();
+    const field = new Field(
+      'shape',
+      type,
+      true,
+      new Map([['ARROW:extension:name', 'geoarrow.wkb']]),
+    );
+    const table = tableFromColumns([{ field, data: vectorFromArray([bytes], type).data[0] }]);
+
+    expect(importGeoArrow(tableToIPC(table)).layers[0].shapes).toEqual([[[5, 6]]]);
+  });
+
   it('keeps geo metadata precedence over an unsupported extension on the chosen column', () => {
     const geom = wkbColumn('shape', (w) => {
       w.writePoint(5, 6);
@@ -645,6 +723,42 @@ describe('fromArrowTable', () => {
     );
     const dataset = fromArrowTable(tableFromColumns([{ field, data: coordData }]));
     expect(dataset.layers[0].shapes).toEqual([[[1, 10]], [[2, 20]], [[3, 30]]]);
+  });
+
+  it('reads legacy variable-length coordinate lists and preserves null points', () => {
+    const type = new List(new Field('xy', new Float64(), false));
+    const field = new Field(
+      'shape',
+      type,
+      true,
+      new Map([['ARROW:extension:name', 'geoarrow.point']]),
+    );
+    const data = vectorFromArray([[5, 6], null], type).data[0];
+    const table = tableFromColumns([{ field, data }]);
+
+    expect(fromArrowTable(table).layers[0].shapes).toEqual([[[5, 6]], null]);
+    expect(importGeoArrow(tableToIPC(table)).layers[0].shapes).toEqual([[[5, 6]], null]);
+  });
+
+  it('retains attributes when the declared geometry column contains only Arrow nulls', () => {
+    const type = new Null();
+    const geometry = new Field(
+      'shape',
+      type,
+      true,
+      new Map([['ARROW:extension:name', 'geoarrow.point']]),
+    );
+    const id = new Field('id', new Int32(), false);
+    const table = tableFromColumns([
+      { field: geometry, data: vectorFromArray([null, null], type).data[0] },
+      { field: id, data: vectorFromArray([1, 2], id.type).data[0] },
+    ]);
+
+    for (const dataset of [fromArrowTable(table), importGeoArrow(tableToIPC(table))]) {
+      const [layer] = dataset.layers;
+      expect(layer.shapes).toBeUndefined();
+      expect(layer.data?.getRecords?.()).toEqual([{ id: 1 }, { id: 2 }]);
+    }
   });
 
   it('preserves special attribute names without mutating imported record prototypes', () => {

@@ -41,7 +41,7 @@ interface ResourceAccess<Owner> {
   getMap(): maplibregl.Map | null;
   getStyleGeneration(): number;
   assertCurrentOperation(record: Owner, operationRevision: number): void;
-  assertStyleGeneration(generation: number): void;
+  assertStyleGeneration(generation: number, nativeStyleIsCurrent?: boolean): void;
   recordError(error: Error, phase: MapLibreServiceErrorEvent['phase'], serviceId?: string): void;
 }
 
@@ -136,7 +136,7 @@ export class MapLibreOverlayResources<Owner extends OverlayResourceOwner> {
           () => !sameStyle() || (handle = getHandle()) !== undefined,
         );
       } finally {
-        // Native events can supersede this operation before addSource or addLayer returns.
+        // Native events can supersede a mutation even if it throws after inserting a resource.
         if (sameStyle()) {
           if (handle === undefined) handle = getHandle();
           if (handle !== undefined) {
@@ -147,11 +147,9 @@ export class MapLibreOverlayResources<Owner extends OverlayResourceOwner> {
             added.push({ kind, id, resource });
           }
         }
+        this._access.assertCurrentOperation(record, operationRevision);
+        this._access.assertStyleGeneration(generation, sameStyle());
       }
-      this._access.assertCurrentOperation(record, operationRevision);
-      this._access.assertStyleGeneration(generation);
-      if (!sameStyle())
-        throw new DOMException('MapLibre style generation was superseded', 'AbortError');
     };
 
     this._installing.add(record);
