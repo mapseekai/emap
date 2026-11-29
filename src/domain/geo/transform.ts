@@ -45,4 +45,13 @@ export class AffineTransform {
   }
 }
 
+type AffineCoefficients = Pick<AffineTransform, 'mx' | 'my' | 'bx' | 'by'>;
+
+/** Maps pixel coordinates between two views of the same world coordinates. */
+export function relativeAffineDelta(from: AffineCoefficients, to: AffineCoefficients) {
+  const sx = to.mx / from.mx;
+  const sy = to.my / from.my;
+  return { sx, sy, tx: to.bx - sx * from.bx, ty: to.by - sy * from.by };
+}
+
 export { AffineTransform as Transform };

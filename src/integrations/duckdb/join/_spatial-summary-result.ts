@@ -2,6 +2,7 @@ import type { Table } from 'apache-arrow';
 import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
 import { recordsFromArrowTable } from '../../arrow/table-to-dataset';
 import type {
+  DataTableRow,
   FeatureShape,
   MapshaperDataset,
   MapshaperLayer,
@@ -11,9 +12,9 @@ import type { NormalizedAggregation } from './_spatial-summary-types';
 export function createTargetInputDataset(
   dataset: MapshaperDataset,
   layer: MapshaperLayer,
+  sourceRecords: readonly DataTableRow[],
   rowIdColumn: string,
 ): MapshaperDataset {
-  const sourceRecords = layer.data?.getRecords?.() ?? [];
   const rowCount = layer.shapes?.length ?? sourceRecords.length;
   const records = Array.from({ length: rowCount }, (_, index) => ({
     ...(sourceRecords[index] ?? {}),
@@ -107,12 +108,12 @@ function emptyAggregateValues(
 export function rebuildSpatialSummaryDataset(
   targetDataset: MapshaperDataset,
   targetLayer: MapshaperLayer,
+  sourceRecords: readonly DataTableRow[],
   rowIds: readonly number[],
   aggregateRows: ReadonlyMap<number, Record<string, unknown>>,
   aggregations: readonly NormalizedAggregation[],
   outputLayerName: unknown,
 ): MapshaperDataset {
-  const sourceRecords = targetLayer.data?.getRecords?.() ?? [];
   const defaults = emptyAggregateValues(aggregations);
   const records = rowIds.map((rowId) => ({
     ...(sourceRecords[rowId] ?? {}),

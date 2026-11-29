@@ -1,5 +1,5 @@
 import { tableFromArrays, tableToIPC, type Table } from 'apache-arrow';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import type { DuckDBBundles } from '@duckdb/duckdb-wasm/blocking';
 import { datasetFromGeoJSON } from '../../../../test/utils/arrow';
@@ -208,6 +208,28 @@ describe('attributeFilter', () => {
     );
   });
 
+  it('preserves indexed input read failures as conversion-failed before connecting', async () => {
+    const dataset = await pointDataset();
+    const layer = dataset.layers[0];
+    if (!layer) throw new Error('Expected a point layer');
+    const cause = new RangeError('Indexed attribute read failed');
+    layer.data = {
+      getRecordAt() {
+        throw cause;
+      },
+    };
+    const runtime = new FakeRuntime(resultTable([0]));
+    const connect = vi.spyOn(runtime, 'connect');
+
+    const error = await expectDuckDbError(
+      attributeFilter(dataset, { sql: 'SELECT name FROM input' }, runtime),
+      'conversion-failed',
+    );
+
+    expect(error.cause).toBe(cause);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
   it('maps rejected SQL to validation and does not issue DuckDB queries', async () => {
     const dataset = await pointDataset();
     const runtime = new FakeRuntime(resultTable([0]));
@@ -282,11 +304,19 @@ describe('attributeFilter', () => {
     expect(runtime.connection.closed).toBe(true);
   });
 
-  it('uses a collision-free internal row id column and excludes it from output records', async () => {
+  it.each([
+    'bulk',
+    'indexed',
+  ] as const)('preserves sparse %s attributes and uses a collision-free row id', async (reader) => {
     const dataset = await pointDataset();
-    dataset.layers[0]?.data?.getRecords?.().forEach((record, index) => {
+    const layer = dataset.layers[0]!;
+    const records = layer.data!.getRecords!();
+    records.forEach((record, index) => {
       record.__emap_rowid = `source-${index}`;
     });
+    Reflect.deleteProperty(records, '1');
+    layer.data =
+      reader === 'indexed' ? { getRecordAt: (id) => records[id] } : { getRecords: () => records };
     const runtime = new FakeRuntime(
       tableFromArrays({
         __emap_rowid_1: [2, 0],
@@ -305,8 +335,14 @@ describe('attributeFilter', () => {
     );
     expect(fieldNames).toContain('__emap_rowid');
     expect(fieldNames).toContain('__emap_rowid_1');
+    expect(runtime.connection.inserted[0]!.table.getChild('name')?.toArray()).toEqual([
+      'alpha',
+      null,
+      'gamma',
+    ]);
     expect(runtime.connection.queries[0]).toContain('"input"."__emap_rowid_1" AS "__emap_rowid_1"');
     expect(result.layers[0]?.data?.getRecords?.()).toEqual([{ name: 'gamma' }, { name: 'alpha' }]);
+    expect(result.layers[0]?.shapes).toEqual([layer.shapes?.[2], layer.shapes?.[0]]);
   });
 });
 

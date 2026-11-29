@@ -1,6 +1,11 @@
 import type { Table } from 'apache-arrow';
 import { toCachedArrowTable } from '../../arrow/dataset-to-table';
-import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
+import {
+  readDataTableRows,
+  type DataTableRow,
+  type MapshaperDataset,
+  type MapshaperLayer,
+} from '../../../shared/types/mapshaper-types';
 import { alignSecondaryDatasetCrs } from '../core/dataset-crs';
 import { DuckDbOperationError } from '../errors';
 import { resolveUniqueColumnName, runPipeline } from '../core/pipeline';
@@ -22,6 +27,7 @@ import {
   validateAggregationFieldTypes,
   validateGeometryLayer,
   validateSpatialSummaryOptions,
+  type NormalizedAggregation,
   type SpatialSummaryJoinOptions,
 } from './_spatial-summary-types';
 
@@ -32,6 +38,19 @@ export type {
   SpatialSummaryOperation,
   SpatialAggregation,
 } from './_spatial-summary-types';
+
+function readTargetAttributes(layer: MapshaperLayer) {
+  try {
+    const records = layer.data ? readDataTableRows(layer.data, layer.shapes?.length ?? 0) : [];
+    return { records, fields: collectLayerFieldNames(layer, records) };
+  } catch (cause) {
+    throw new DuckDbOperationError(
+      'conversion-failed',
+      'DuckDB spatial summary join target attributes could not be read',
+      { cause },
+    );
+  }
+}
 
 /**
  * @example
@@ -54,22 +73,6 @@ export async function spatialSummaryJoin(
     'target',
   );
   const join = resolveSpatialSummaryLayer(joinDataset, options.joinLayer, 'joinLayer', 'join');
-  validateGeometryLayer(
-    target.layer,
-    'target',
-    targetGeometryColumn,
-    'targetGeometryColumn',
-    !options.targetGeometryColumn,
-  );
-  validateGeometryLayer(
-    join.layer,
-    'join',
-    joinGeometryColumn,
-    'joinGeometryColumn',
-    !options.joinGeometryColumn,
-  );
-  const targetFields = collectLayerFieldNames(target.layer);
-  const aggregations = normalizeSpatialAggregations(options, targetFields, targetGeometryColumn);
   if (!runtime) {
     throw new DuckDbOperationError(
       'runtime-unavailable',
@@ -77,15 +80,36 @@ export async function spatialSummaryJoin(
     );
   }
 
-  const rowCount = featureCount(target.layer);
-  const reserved = new Set(targetFields);
-  reserved.add(targetGeometryColumn);
-  for (const aggregation of aggregations) reserved.add(aggregation.outputColumn);
-  const rowIdColumn = resolveUniqueColumnName('__emap_rowid', reserved);
-
+  let targetRecords: DataTableRow[];
+  let aggregations: NormalizedAggregation[];
+  let rowCount: number;
+  let rowIdColumn: string;
   let targetTable: Table | undefined;
   let joinTable: Table;
   try {
+    validateGeometryLayer(
+      target.layer,
+      'target',
+      targetGeometryColumn,
+      'targetGeometryColumn',
+      !options.targetGeometryColumn,
+    );
+    validateGeometryLayer(
+      join.layer,
+      'join',
+      joinGeometryColumn,
+      'joinGeometryColumn',
+      !options.joinGeometryColumn,
+    );
+    const { records, fields: targetFields } = readTargetAttributes(target.layer);
+    targetRecords = records;
+    aggregations = normalizeSpatialAggregations(options, targetFields, targetGeometryColumn);
+    rowCount = target.layer.shapes?.length ?? targetRecords.length;
+    const reserved = new Set(targetFields);
+    reserved.add(targetGeometryColumn);
+    for (const aggregation of aggregations) reserved.add(aggregation.outputColumn);
+    rowIdColumn = resolveUniqueColumnName('__emap_rowid', reserved);
+
     const alignedJoinDataset = await alignSecondaryDatasetCrs(targetDataset, joinDataset);
     opts.signal?.throwIfAborted();
     if (featureCount(join.layer) === 0) {
@@ -102,6 +126,7 @@ export async function spatialSummaryJoin(
       return rebuildSpatialSummaryDataset(
         targetDataset,
         target.layer,
+        targetRecords,
         rowIds,
         new Map<number, Record<string, unknown>>(),
         aggregations,
@@ -110,7 +135,7 @@ export async function spatialSummaryJoin(
     }
     if (rowCount > 0) {
       targetTable = toCachedArrowTable(
-        createTargetInputDataset(targetDataset, target.layer, rowIdColumn),
+        createTargetInputDataset(targetDataset, target.layer, targetRecords, rowIdColumn),
         {
           encoding: 'wkb',
           geometryColumn: targetGeometryColumn,
@@ -140,6 +165,7 @@ export async function spatialSummaryJoin(
     return rebuildSpatialSummaryDataset(
       targetDataset,
       target.layer,
+      targetRecords,
       rowIds,
       new Map<number, Record<string, unknown>>(),
       aggregations,
@@ -182,6 +208,7 @@ export async function spatialSummaryJoin(
         return rebuildSpatialSummaryDataset(
           targetDataset,
           target.layer,
+          targetRecords,
           rowIds,
           aggregateRows,
           aggregations,
