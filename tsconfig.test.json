@@ -6,7 +6,6 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"],
     "paths": {
-      "@/*": ["./src/*"],
       "@mapseekai/emap": ["./src/index.ts"],
       "@mapseekai/emap/arrow": ["./src/integrations/arrow/index.ts"],
       "@mapseekai/emap/duckdb": ["./src/integrations/duckdb/index.ts"],

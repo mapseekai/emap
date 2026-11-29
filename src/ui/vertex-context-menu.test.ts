@@ -62,7 +62,31 @@ describe('vertex context menu', () => {
     expect(menu()).toBeNull();
   });
 
-  it('removes outside-click listeners when replaced, dismissed or disposed', () => {
+  it.each([false, true])('dismisses on Escape with outside focus %s', (focusOutside) => {
+    const host = themeHost();
+    host.tabIndex = 0;
+    host.focus();
+    const other = document.createElement('button');
+    document.body.append(other);
+    const onOtherKey = vi.fn();
+    other.addEventListener('keydown', onOtherKey);
+    presentVertexContextMenu(host, { clientX: 0, clientY: 0, deleteNode: vi.fn() });
+
+    if (focusOutside) other.focus();
+    const escape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    document.activeElement?.dispatchEvent(escape);
+
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(focusOutside ? other : host);
+    expect(escape.defaultPrevented).toBe(!focusOutside);
+    expect(onOtherKey).toHaveBeenCalledTimes(focusOutside ? 1 : 0);
+  });
+
+  it('removes document dismissal listeners when replaced, dismissed or disposed', () => {
     const firstHost = themeHost();
     const otherHost = themeHost();
     const removeListener = vi.spyOn(document, 'removeEventListener');
@@ -78,9 +102,11 @@ describe('vertex context menu', () => {
       const nextClose = presentVertexContextMenu(firstHost, { clientX: 0, clientY: 0 });
       nextClose();
       expect(menu()).toBeNull();
-      expect(
-        removeListener.mock.calls.filter(([type, , capture]) => type === 'click' && capture),
-      ).toHaveLength(3);
+      for (const type of ['click', 'keydown']) {
+        expect(
+          removeListener.mock.calls.filter(([event, , capture]) => event === type && capture),
+        ).toHaveLength(3);
+      }
     } finally {
       removeListener.mockRestore();
     }

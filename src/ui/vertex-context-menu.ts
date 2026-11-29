@@ -52,11 +52,20 @@ export function presentVertexContextMenu(
   const outsideClick = (event: MouseEvent) => {
     if (!event.composedPath().includes(menu)) close();
   };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+    if (event.composedPath().includes(menu)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    close();
+  };
   const close = () => {
     if (closed) return;
     closed = true;
     const hadFocus = menu.contains(ownerDocument.activeElement);
     ownerDocument.removeEventListener('click', outsideClick, true);
+    ownerDocument.removeEventListener('keydown', onKeyDown, true);
     menu.remove();
     if (openMenus.get(ownerDocument) === close) openMenus.delete(ownerDocument);
     const HtmlElement = ownerDocument.defaultView?.HTMLElement;
@@ -98,14 +107,9 @@ export function presentVertexContextMenu(
   appendItem(deleteNode ? '删除节点' : '共享节点无法删除', deleteNode);
   if (splitNode) appendItem('分离共享节点', splitNode);
 
-  menu.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-  });
   ownerDocument.body.appendChild(menu);
   ownerDocument.addEventListener('click', outsideClick, true);
+  ownerDocument.addEventListener('keydown', onKeyDown, true);
   openMenus.set(ownerDocument, close);
   const firstItem = menu.querySelector<HTMLElement>('[role="menuitem"][tabindex="0"]') ?? menu;
   firstItem.focus({ preventScroll: true });

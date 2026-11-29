@@ -25,15 +25,15 @@ function unavailable(name: string, members: readonly string[]): string {
  * implementation. Resolve only those branch-local builtins so Vite does not
  * externalize them into browser code or require broad Node polyfills.
  */
-export function upstreamBrowserBuiltinsPlugin(): Plugin {
+export function upstreamBrowserBuiltinsPlugin() {
   return {
     name: 'emap-upstream-browser-builtins',
     enforce: 'pre',
-    resolveId(source, importer) {
+    resolveId(this: void, source, importer) {
       if (!importer || !guardedBuiltins.has(source) || !isGuardedUpstream(importer)) return null;
       return `${virtualPrefix}${source}`;
     },
-    load(id) {
+    load(this: void, id) {
       if (!id.startsWith(virtualPrefix)) return null;
       const name = id.slice(virtualPrefix.length);
       if (name === 'fs') return unavailable(name, ['readFile', 'readFileSync', 'statSync']);
@@ -42,5 +42,5 @@ export function upstreamBrowserBuiltinsPlugin(): Plugin {
       if (name === 'crypto') return unavailable(name, ['randomBytes']);
       return null;
     },
-  };
+  } satisfies Plugin;
 }

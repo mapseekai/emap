@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BoundLabelManager, drawCanvasLabels } from './manager';
+import { BoundLabelManager, drawCanvasLabels, type LabelBinding } from './manager';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { PerspectiveTransform } from '../../../domain/geo/perspective-transform';
+import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { PathLayer } from '../../../shared/types/mapshaper-types';
 import Flatbush from 'flatbush';
 
 const ctx = {
@@ -62,6 +64,40 @@ describe('asynchronous owner-bound labels', () => {
       expect(label.bounds[3]).toBeLessThan(y - 4);
     }
     f.manager.dispose();
+  });
+  it('places polygon labels using their own dataset when two sources share a layer', async () => {
+    const layer: PathLayer = { name: 'squares', geometry_type: 'polygon', shapes: [[[0]]] };
+    const adapter = getDefaultMapshaperAdapter();
+    const binding = (id: string, x: number): LabelBinding => ({
+      id,
+      dataset: {
+        layers: [layer],
+        arcs: adapter.createArcCollection([
+          {
+            xx: Float64Array.of(x - 10, x - 10, x + 10, x + 10, x - 10),
+            yy: Float64Array.of(90, 110, 110, 90, 90),
+            zz: null,
+          },
+        ]),
+      },
+      layer,
+      options: { text: id, allowOverlap: true },
+    });
+    const bindings = [binding('west', 100), binding('east', 300)];
+    const report = vi.fn();
+    const manager = new BoundLabelManager(vi.fn(), report);
+    try {
+      manager.request(bindings, view, 800, 600, 1);
+      await manager.settled();
+      const frame = manager.request(bindings, view, 800, 600, 1);
+      expect(frame.labels.map(({ ownerId, anchor }) => ({ ownerId, anchor }))).toEqual([
+        { ownerId: 'west', anchor: [100, 100] },
+        { ownerId: 'east', anchor: [300, 100] },
+      ]);
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      manager.dispose();
+    }
   });
   it('hides colliding point labels by default instead of moving them away from the point', async () => {
     const f = fixture();
