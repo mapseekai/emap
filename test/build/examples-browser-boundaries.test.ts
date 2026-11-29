@@ -8,21 +8,17 @@ import { upstreamBrowserBuiltinsPlugin } from '../../packages/examples/build/ups
 const root = process.cwd();
 
 describe('examples browser build boundaries', () => {
-  it('guards Node-only branches only for upstream GeoPackage SQL.js wrappers', async () => {
+  it('guards Node-only branches only for upstream GeoPackage SQL.js wrappers', () => {
     const plugin = upstreamBrowserBuiltinsPlugin();
-    const resolveId = plugin.resolveId as any;
-    const load = plugin.load as any;
     const adapter = '/repo/node_modules/@ngageoint/geopackage/dist/lib/db/sqljsAdapter.js';
     const sqlWasm = '/repo/node_modules/rtree-sql.js/dist/sql-wasm.js';
 
-    expect(String(await resolveId.call({}, 'fs', adapter))).toContain(
-      'browser-upstream-builtin:fs',
-    );
-    expect(String(await resolveId.call({}, 'crypto', sqlWasm))).toContain(
-      'browser-upstream-builtin:crypto',
-    );
-    expect(await resolveId.call({}, 'fs', '/repo/src/application.ts')).toBeNull();
-    const shim = await load.call({}, String(await resolveId.call({}, 'path', sqlWasm)));
+    expect(plugin.resolveId('fs', adapter)).toBe('\0emap-browser-upstream-builtin:fs');
+    expect(plugin.resolveId('crypto', sqlWasm)).toBe('\0emap-browser-upstream-builtin:crypto');
+    expect(plugin.resolveId('fs', '/repo/src/application.ts')).toBeNull();
+    const shimId = plugin.resolveId('path', sqlWasm);
+    if (shimId === null) throw new Error('Missing path shim ID');
+    const shim = plugin.load(shimId);
     expect(shim).toContain('Node-only fallback');
     expect(shim).not.toMatch(/node:(?:fs|http|path|crypto)/);
   });

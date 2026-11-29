@@ -2459,6 +2459,64 @@ describe('MapLibreServiceManager lazy host lifecycle', () => {
     expect(host.getCanvasContainer().querySelectorAll('.emap-maplibre')).toHaveLength(1);
     manager.destroy();
   });
+
+  it.each([
+    'in teardown',
+    'during the replacement import',
+  ])('continues the latest basemap selected %s after setup fails', async (timing) => {
+    const { host, loadMapLibre, manager } = createManager([base, dark, streets]);
+    const attach = host.on.getMockImplementation();
+    const detach = host.off.getMockImplementation();
+    host.on.mockImplementation((type, listener) => {
+      attach?.(type, listener);
+      if (type === 'resize' && FakeMap.instances.length === 1) {
+        throw new Error('resize subscription failed');
+      }
+    });
+    let superseded: Promise<unknown> | undefined;
+    let latest: Promise<unknown> | undefined;
+    const selectLatest = () => manager.setBasemap(streets.id).catch((error: unknown) => error);
+    host.off.mockImplementationOnce((type, listener) => {
+      detach?.(type, listener);
+      superseded = manager.setBasemap(dark.id).catch((error: unknown) => error);
+      if (timing === 'in teardown') latest = selectLatest();
+    });
+    const retryModule = deferred<typeof import('maplibre-gl')>();
+    let releasedBeforeRetry = false;
+    loadMapLibre.mockResolvedValueOnce(fakeModule()).mockImplementationOnce(() => {
+      releasedBeforeRetry =
+        FakeMap.instances[0]?.removed === true &&
+        host.getCanvasContainer().querySelector('.emap-maplibre') === null;
+      return retryModule.promise;
+    });
+
+    try {
+      await expect(manager.setBasemap(base.id)).rejects.toMatchObject({ name: 'AbortError' });
+      const failedMap = await waitForFakeMap();
+      expect(failedMap.setStyleCalls).toEqual([]);
+      await waitForCondition(
+        () => loadMapLibre.mock.calls.length === 2,
+        'Replacement basemap did not start after teardown',
+      );
+      expect(releasedBeforeRetry).toBe(true);
+      if (timing === 'during the replacement import') latest = selectLatest();
+      await expect(superseded).resolves.toMatchObject({ name: 'AbortError' });
+
+      retryModule.resolve(fakeModule());
+      const replacement = await waitForFakeMap(1);
+      expect(replacement.options.style).toBe(streets.style);
+      expect(manager.getServiceState(streets.id)).toMatchObject({
+        active: true,
+        status: 'loading',
+      });
+      replacement.emit('style.load');
+      await expect(latest).resolves.toBeUndefined();
+      expect(manager.getMapLibreMap()).toBe(replacement);
+      expect(manager.getServiceState(streets.id)).toMatchObject({ active: true, status: 'ready' });
+    } finally {
+      manager.destroy();
+    }
+  });
 });
 
 describe('MapLibreServiceManager overlay rendering', () => {

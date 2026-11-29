@@ -711,9 +711,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         try {
           if (request.requiresProjection) await this._ensureWebMercator();
           if (this._desiredRequest !== request) return;
-          await this._ensureMap(request.style);
-          if (this._desiredRequest !== request) return;
           request.readyToApply = true;
+          await this._ensureMap();
+          if (this._desiredRequest !== request) return;
           this._startDesiredStyleIfIdle();
         } catch (value) {
           const error = toError(value);
@@ -744,8 +744,6 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         if (request.requiresProjection) await this._ensureWebMercator();
         if (this._desiredRequest !== request) return;
         const baseStyle = request.style;
-        const bootstrapStyle = typeof baseStyle === 'string' && !this._map && !this._mapPromise;
-        request.bootstrapStyle = bootstrapStyle;
         if (typeof baseStyle === 'string') {
           throw new Error('MapLibre composite style base was not prepared');
         }
@@ -758,9 +756,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           baseStyle,
           request.preparedOverlays.map(({ prepared, visible }) => ({ prepared, visible })),
         );
-        await this._ensureMap(request.composedStyle);
-        if (this._desiredRequest !== request) return;
         request.readyToApply = true;
+        await this._ensureMap();
+        if (this._desiredRequest !== request) return;
         this._startDesiredStyleIfIdle();
       } catch (value) {
         const error = toError(value);
@@ -1250,9 +1248,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     if (teardownError) throw teardownError;
   }
 
-  private async _ensureMap(
-    initialStyle: string | maplibregl.StyleSpecification,
-  ): Promise<maplibregl.Map> {
+  private async _ensureMap(): Promise<maplibregl.Map> {
     if (this._map) return this._map;
     if (this._mapPromise) return this._mapPromise;
     const mapPromise = (async () => {
@@ -1284,6 +1280,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         this._readyStyle = null;
         this._parsedRequest = null;
         this._appliedRequest = request;
+        request.bootstrapStyle = !request.readyToApply && !request.reapplyAfterInitial;
+        const style =
+          request.bootstrapStyle || request.reapplyAfterInitial
+            ? structuredClone(EMPTY_STYLE)
+            : (request.composedStyle ?? request.style);
         const transformRequest = wrapStyleTransformRequest(
           this._options.mapOptions?.transformRequest,
           () => this._currentStyleRequests(),
@@ -1293,7 +1294,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           ...this._options.mapOptions,
           transformRequest,
           container,
-          style: initialStyle,
+          style,
           center: this._host.getCenter(),
           zoom: this._host.getZoom(),
           interactive: false,
@@ -1315,6 +1316,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         }
         if (this._appliedRequest === request) this._appliedRequest = null;
         this._readyStyle = null;
+        const latest = this._desiredRequest;
+        // A reentrant selection may have prepared against the map just removed.
+        if (!this._destroyed && latest !== request && latest?.readyToApply && !latest.settled) {
+          this._prepareStyleRequest(latest);
+        }
         throw error;
       }
     })();

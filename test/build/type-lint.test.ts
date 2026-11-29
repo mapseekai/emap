@@ -50,6 +50,15 @@ describe('type-aware lint gate', () => {
       '@typescript-eslint/no-unsafe-call',
     );
   }, 30_000);
+
+  it('rejects explicit any in browser build boundaries', async () => {
+    const [result] = await eslint.lintText('const hook = {} as any;', {
+      filePath: 'test/build/examples-browser-boundaries.test.ts',
+    });
+    expect(result.messages.map((message) => message.ruleId)).toContain(
+      '@typescript-eslint/no-explicit-any',
+    );
+  }, 30_000);
 });
 
 describe('release script lint gate', () => {
@@ -60,6 +69,8 @@ describe('release script lint gate', () => {
     'scripts/browser-runtime-imports.mjs',
     'scripts/check-plugin-architecture.mjs',
     'scripts/check-release-tag.mjs',
+    'scripts/lazy-lzw-decoder.mjs',
+    'scripts/normalize-examples-build.mjs',
   ])('checks undefined names in %s', async (filePath) => {
     const [result] = await eslint.lintText('process.exitCode = syntaxProbe;', { filePath });
     expect(result.messages.map((message) => message.ruleId)).toEqual(['no-undef']);

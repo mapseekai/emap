@@ -424,6 +424,7 @@ export class BoundLabelManager {
     const footprint = groundBounds(view, width, height, 32);
     const candidates: {
       binding: LabelBinding;
+      anchors: IndexedLayer['anchors'];
       id: number;
       text: string;
       priority: number;
@@ -473,6 +474,7 @@ export class BoundLabelManager {
           const p = priority(record);
           const candidate = {
             binding,
+            anchors: index.anchors,
             id,
             text: value,
             priority: typeof p === 'number' && Number.isFinite(p) ? p : 0,
@@ -545,7 +547,7 @@ export class BoundLabelManager {
         }
       } else {
         if (layer.geometry_type === 'polygon') {
-          const anchors = this.indices.get(layer)!.anchors;
+          const { anchors } = candidate;
           if (!anchors.has(id)) {
             const paths = await featurePaths(dataset, layer, id, signal);
             anchors.set(id, await polygonAnchor(paths, signal));

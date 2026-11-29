@@ -21,6 +21,8 @@ export default defineConfig(
       'scripts/check-plugin-architecture.mjs',
       'scripts/check-release-tag.mjs',
       'scripts/generate-capability-schemas.mjs',
+      'scripts/lazy-lzw-decoder.mjs',
+      'scripts/normalize-examples-build.mjs',
     ],
     languageOptions: {
       globals: {
@@ -116,6 +118,12 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-call': 'error',
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
+    },
+  },
+  {
+    files: ['test/build/examples-browser-boundaries.test.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
     },
   },
 );
