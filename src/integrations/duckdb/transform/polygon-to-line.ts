@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import type { GeometryOptions } from '../geometry/types';
 import { boundary } from '../geometry/unary-tools';
 import { type DuckDbRuntime } from '../runtime';
@@ -42,6 +42,4 @@ export const polygonToLineTool = defineDuckDbTool({
     whenToUse: ['Analyze or style polygon boundaries as lines.'],
     keywords: ['polygon to line', 'boundary', 'outline'],
   },
-  execute: (c) =>
-    polygonToLine(requireToolInput(c, 'input'), toolParams<GeometryOptions>(c), c.runtime),
-});
+})((c) => polygonToLine(requireToolInput(c, 'input'), c.params, c.runtime));

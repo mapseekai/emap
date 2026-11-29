@@ -42,6 +42,7 @@ import { AffineTransform } from '../../domain/geo/transform';
 import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
 import { shaderSource, shaderLayouts, type PipelineKind } from './portable-shaders';
 import type { GeometryBuffer, MeshPaint, Rect, PathDrawRange, FillDrawRange } from './types';
+import { cleanupGpu, destroyDevice } from './gpu-cleanup';
 
 export interface GpuMesh {
   kind: GeometryBuffer['kind'];
@@ -102,20 +103,6 @@ const parameters: RenderPipelineParameters = {
   blendAlphaSrcFactor: 'one',
   blendAlphaDstFactor: 'one-minus-src-alpha',
 };
-function cleanupGpu(actions: Iterable<() => void>): void {
-  const errors: unknown[] = [];
-  for (const action of actions) {
-    try {
-      action();
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  if (errors.length) throw new AggregateError(errors, 'GPU resource cleanup failed');
-}
-function destroyDevice(device: Device): void {
-  cleanupGpu([() => device.canvasContext?.destroy(), () => device.destroy()]);
-}
 export class GpuRenderer {
   private device!: Device;
   private pipelines = new Map<PipelineKind, { pipeline: RenderPipeline; shaders: Shader[] }>();

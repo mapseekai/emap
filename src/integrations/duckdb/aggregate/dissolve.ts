@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { aggregateSql, runSingleInputTool } from '../core/runners/processing';
 import { quoteIdentifier } from '../core/pipeline';
 import { type DuckDbRuntime } from '../runtime';
@@ -68,10 +68,4 @@ export const dissolveTool = defineDuckDbTool({
     ],
     keywords: ['dissolve', 'aggregate', 'union by field', 'remove boundaries'],
   },
-  execute: (context) =>
-    dissolve(
-      requireToolInput(context, 'input'),
-      toolParams<AggregateOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) => dissolve(requireToolInput(context, 'input'), context.params, context.runtime));

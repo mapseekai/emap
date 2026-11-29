@@ -34,7 +34,8 @@ export interface LayerChangeEvent {
  * `workerjob*`, source `dataloading`) are intentionally excluded — they
  * are not delivered via `map.on`.
  *
- * This is an `interface` (not a `type`) so consumers can augment it:
+ * Consumers can augment this interface with custom events. The `feature:`
+ * namespace is reserved for built-in feature events.
  *
  * ```ts
  * declare module '@mapseekai/emap' {

@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { type DuckDbRuntime } from '../runtime';
 import { runNamedRelationOperation, type RelationOptions } from '../core/relation/operations';
 import type { RelationOperationId } from '../core/relation/types';
@@ -104,11 +104,11 @@ export const spatialRelationTool = defineDuckDbTool({
       'distance within',
     ],
   },
-  execute: (context) =>
-    spatialRelation(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'reference'),
-      toolParams<SpatialRelationOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  spatialRelation(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'reference'),
+    context.params,
+    context.runtime,
+  ),
+);

@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runSingleInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -51,6 +51,4 @@ export const extractVerticesTool = defineDuckDbTool({
     whenToUse: ['Inspect vertices or run point-based analysis on geometry nodes.'],
     keywords: ['extract vertices', 'vertices to points', 'nodes', 'points'],
   },
-  execute: (c) =>
-    extractVertices(requireToolInput(c, 'input'), toolParams<ExtractVerticesOptions>(c), c.runtime),
-});
+})((c) => extractVertices(requireToolInput(c, 'input'), c.params, c.runtime));

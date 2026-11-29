@@ -1,7 +1,7 @@
 import type { Table } from 'apache-arrow';
 import { resolveLayerInList } from '../../../engine/map/layer-registry';
 import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { toArrowTable } from '../../arrow/dataset-to-table';
 import { recordsFromArrowTable } from '../../arrow/table-to-dataset';
 import {
@@ -267,10 +267,6 @@ export const attributeFilterTool = defineDuckDbTool({
     avoidWhen: ['The condition depends on spatial relationships; use spatialFilter.'],
     keywords: ['attribute filter', 'where', 'select by attribute', 'query'],
   },
-  execute: (context) =>
-    attributeFilter(
-      requireToolInput(context, 'input'),
-      toolParams<AttributeFilterOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  attributeFilter(requireToolInput(context, 'input'), context.params, context.runtime),
+);

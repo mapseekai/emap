@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runUnaryGeometryTool } from '../core/runners/geometry';
 import type { ProcessingOptions } from '../core/types';
 import { type DuckDbRuntime } from '../runtime';
@@ -56,6 +56,4 @@ export const repairGeometryTool = defineDuckDbTool({
     ],
     keywords: ['repair geometry', 'make valid', 'fix geometry', 'invalid geometry'],
   },
-  execute: (c) =>
-    repairGeometry(requireToolInput(c, 'input'), toolParams<RepairGeometryOptions>(c), c.runtime),
-});
+})((c) => repairGeometry(requireToolInput(c, 'input'), c.params, c.runtime));

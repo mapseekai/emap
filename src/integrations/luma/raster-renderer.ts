@@ -23,6 +23,20 @@ import type { NativeRasterTile } from '../../engine/rendering/raster/native-tile
 import { rasterVS, rasterFS, rasterWGSL } from './raster-shaders';
 import { packRasterWindow } from './raster-packing';
 import type { RasterWindow } from '../../domain/raster/types';
+import { cleanupGpu, destroyDevice } from './gpu-cleanup';
+
+function loseWebglContext(context: WebGL2RenderingContext | undefined): void {
+  context?.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
+function rethrowAfterCleanup(error: unknown, cleanup: () => void, message: string): never {
+  try {
+    cleanup();
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], message);
+  }
+  throw error;
+}
 
 interface RegionUniform {
   buffer: Buffer;
@@ -60,6 +74,7 @@ export class NumericRasterRenderer {
   private tiles = new Set<NumericRasterTexture>();
   private regionUniforms = new Map<NumericRasterTexture, RegionUniform[]>();
   private disposed = false;
+  private ownedWebglContext?: WebGL2RenderingContext;
   readonly lost: Promise<void>;
   private resolveLost = () => {};
   private onLost = (event: Event): void => {
@@ -104,34 +119,48 @@ export class NumericRasterRenderer {
     return !this.disposed && !this.device.isLost;
   }
   async recreate(signal: AbortSignal): Promise<NumericRasterRenderer> {
+    if (this.disposed) throw new Error('Raster GPU device is unavailable.');
     const gl = this.backend === 'webgl' ? (this.device as WebGLDevice).gl : undefined;
-    await new Promise<void>((resolve, reject) => {
-      const finish = (error?: unknown) => {
-        this.canvas.removeEventListener('webglcontextrestored', restored);
-        signal.removeEventListener('abort', aborted);
-        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Preserve the caller's AbortSignal.reason.
-        if (error) reject(error);
-        else resolve();
-      };
-      const restored = () => finish();
-      const aborted = () => finish(signal.reason);
-      if (gl) this.canvas.addEventListener('webglcontextrestored', restored, { once: true });
-      signal.addEventListener('abort', aborted, { once: true });
-      try {
-        this.dispose();
-        signal.throwIfAborted();
-        if (!gl) finish();
-      } catch (error) {
-        finish(error);
-      }
-    });
-    signal.throwIfAborted();
-    const next = await NumericRasterRenderer.create(this.canvas, this.backend, this.report, gl);
-    if (signal.aborted) {
-      next.dispose();
+    const ownedWebglContext = this.ownedWebglContext;
+    // Recovery reuses the same context. Only the replacement or a failed recovery releases it.
+    this.ownedWebglContext = undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const finish = (settle: () => void) => {
+          this.canvas.removeEventListener('webglcontextrestored', restored);
+          signal.removeEventListener('abort', aborted);
+          settle();
+        };
+        const restored = () => finish(resolve);
+        const aborted = () => finish(() => reject(signal.reason));
+        if (gl) this.canvas.addEventListener('webglcontextrestored', restored, { once: true });
+        signal.addEventListener('abort', aborted, { once: true });
+        try {
+          this.dispose();
+          signal.throwIfAborted();
+          if (!gl) restored();
+        } catch (error) {
+          finish(() => reject(error));
+        }
+      });
       signal.throwIfAborted();
+      const next = await NumericRasterRenderer.create(this.canvas, this.backend, this.report, gl);
+      if (signal.aborted) {
+        rethrowAfterCleanup(
+          signal.reason,
+          () => next.dispose(),
+          'Raster GPU replacement cleanup failed',
+        );
+      }
+      next.ownedWebglContext = ownedWebglContext;
+      return next;
+    } catch (error) {
+      rethrowAfterCleanup(
+        error,
+        () => loseWebglContext(ownedWebglContext),
+        'Raster GPU recovery and cleanup failed',
+      );
     }
-    return next;
   }
   get deviceInfo() {
     return { ...this.device.info };
@@ -143,6 +172,7 @@ export class NumericRasterRenderer {
     gl?: WebGL2RenderingContext,
   ): Promise<NumericRasterRenderer> {
     let device: Device;
+    let ownedWebglContext: WebGL2RenderingContext | undefined;
     if (backend === 'webgpu') {
       const { webgpuAdapter } = await import('@luma.gl/webgpu');
       if (!webgpuAdapter.isSupported())
@@ -158,8 +188,8 @@ export class NumericRasterRenderer {
         featureLevel: 'core',
         onError: report,
       });
-    } else
-      device = new WebGLDevice({
+    } else {
+      const webglDevice = new WebGLDevice({
         _handle: gl,
         createCanvasContext: { canvas, autoResize: false, useDevicePixels: false },
         webgl: {
@@ -172,7 +202,11 @@ export class NumericRasterRenderer {
         },
         onError: report,
       });
+      device = webglDevice;
+      if (!gl) ownedWebglContext = webglDevice.gl;
+    }
     const renderer = new NumericRasterRenderer(canvas, device, backend, report);
+    renderer.ownedWebglContext = ownedWebglContext;
     try {
       if (!device.isTextureFormatSupported('rgba16uint'))
         throw new Error('The device does not support rgba16uint textures.');
@@ -258,8 +292,11 @@ export class NumericRasterRenderer {
       if (device.isLost) throw new Error('Raster GPU device lost during initialization.');
       return renderer;
     } catch (error) {
-      renderer.dispose();
-      throw error;
+      rethrowAfterCleanup(
+        error,
+        () => renderer.dispose(),
+        'Raster GPU initialization and cleanup failed',
+      );
     }
   }
   upload(
@@ -385,9 +422,11 @@ export class NumericRasterRenderer {
       this.stats.liveTextures++;
       return entry;
     } catch (error) {
-      texture?.destroy();
-      uniform?.destroy();
-      throw error;
+      rethrowAfterCleanup(
+        error,
+        () => cleanupGpu([() => this.destroyTileTexture(texture), () => uniform?.destroy()]),
+        'Raster texture upload and cleanup failed',
+      );
     } finally {
       this.stats.uploadSubmitMs += performance.now() - at;
     }
@@ -681,29 +720,41 @@ export class NumericRasterRenderer {
       pass.setBindings(uniform.bindings, { _bindGroupCacheKeys: { 0: uniform.bindings } });
       if (pass.draw({ vertexCount: 6 })) this.stats.drawCalls++;
     }
-    while (uniforms.length > used) {
-      uniforms.pop()!.buffer.destroy();
-      this.stats.liveRegionUniforms--;
-    }
+    if (uniforms.length > used) this.releaseRegionUniforms(e, used);
   }
 
-  private releaseRegionUniforms(e: NumericRasterTexture): void {
-    const uniforms = this.regionUniforms.get(e);
+  private releaseRegionUniforms(entry: NumericRasterTexture, keepCount = 0): void {
+    const uniforms = this.regionUniforms.get(entry);
     if (!uniforms) return;
-    for (const u of uniforms) {
-      u.buffer.destroy();
-      this.stats.liveRegionUniforms--;
+    const released = keepCount ? uniforms.splice(keepCount) : uniforms;
+    if (!keepCount) this.regionUniforms.delete(entry);
+    this.stats.liveRegionUniforms -= released.length;
+    cleanupGpu(released.map((uniform) => () => uniform.buffer.destroy()));
+  }
+
+  private destroyTileTexture(texture: Texture | undefined): void {
+    if (!texture) return;
+    if (this.backend === 'webgpu') {
+      texture.destroy();
+      return;
     }
-    this.regionUniforms.delete(e);
+    // luma.gl leaves the per-tile WebGL sampler and default view alive after texture destruction.
+    cleanupGpu([
+      () => texture.destroy(),
+      () => texture.sampler.destroy(),
+      () => texture.view.destroy(),
+    ]);
   }
 
   release(entry: NumericRasterTexture): void {
     if (!this.tiles.delete(entry)) return;
-    this.releaseRegionUniforms(entry);
-    entry.texture.destroy();
-    entry.uniform.destroy();
     this.stats.liveTextureBytes -= entry.bytes;
     this.stats.liveTextures--;
+    cleanupGpu([
+      () => this.releaseRegionUniforms(entry),
+      () => this.destroyTileTexture(entry.texture),
+      () => entry.uniform.destroy(),
+    ]);
   }
   async waitForIdle(): Promise<void> {
     if (this.disposed || this.device.isLost) return;
@@ -733,15 +784,19 @@ export class NumericRasterRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.canvas.removeEventListener('webglcontextlost', this.onLost);
+    const ownedWebglContext = this.ownedWebglContext;
+    this.ownedWebglContext = undefined;
     this.packingScratch = null;
     this.stats.packingScratchBytes = 0;
-    for (const e of this.tiles) this.release(e);
-    this.vao?.destroy();
-    this.quad?.destroy();
-    this.pipeline?.destroy();
-    for (const s of this.shaders) s.destroy();
-    this.device.canvasContext?.destroy();
-    this.device.destroy();
+    cleanupGpu([
+      () => this.canvas.removeEventListener('webglcontextlost', this.onLost),
+      ...Array.from(this.tiles, (entry) => () => this.release(entry)),
+      () => this.vao?.destroy(),
+      () => this.quad?.destroy(),
+      () => this.pipeline?.destroy(),
+      ...this.shaders.map((shader) => () => shader.destroy()),
+      () => destroyDevice(this.device),
+      () => loseWebglContext(ownedWebglContext),
+    ]);
   }
 }

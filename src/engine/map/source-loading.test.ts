@@ -364,9 +364,7 @@ describe('source loading confirmation', () => {
     });
     map.on('crschange', remainingCrsListener);
     map.on('data', data);
-    map.on<{
-      error: unknown;
-    }>('error', reported);
+    map.on('error', reported);
     const result = await map.preflightSource({ id: 'listener-error', source });
     if (result.status !== 'ready') throw new Error('expected ready source plan');
     await expect(map.confirmSource(result.plan)).resolves.toBeUndefined();

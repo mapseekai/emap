@@ -390,6 +390,8 @@ pnpm 11.15.1
 安装依赖后，从以下命令目录中选择与本次改动相关的检查。
 见 [验证规则](AGENTS.md#verification)。发布准备仍需通过 [发布清单](docs/release-checklist.md) 中的完整验证。
 
+完整测试套件会读取 `dist/` 中的构建产物。先运行 `pnpm run build`，再运行 `pnpm run test:run`。只依赖源码的测试可以用 `pnpm exec vitest run <path>` 单独运行。
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm run format:check
@@ -399,9 +401,9 @@ pnpm run typecheck:examples
 pnpm run test-layout:check
 pnpm run architecture:check
 pnpm run capabilities:check
+pnpm run build
 pnpm run test:run
 pnpm run test:duckdb
-pnpm run build
 pnpm run bundle:smoke
 pnpm run examples:verify
 pnpm run audit:prod

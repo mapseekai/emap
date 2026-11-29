@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { type DuckDbRuntime } from '../runtime';
 import { runAttribute } from './_shared';
 import type { AttributeOptions } from './types';
@@ -84,8 +84,7 @@ function coordinateTool(id: 'x' | 'y' | 'centroidX' | 'centroidY', title: string
       whenToUse: ['Expose geometry coordinates for sorting, labels or attribute analysis.'],
       keywords: [title.toLowerCase(), 'coordinate', 'centroid coordinate'],
     },
-    execute: (c) => fn(requireToolInput(c, 'input'), toolParams<AttributeOptions>(c), c.runtime),
-  });
+  })((c) => fn(requireToolInput(c, 'input'), c.params, c.runtime));
 }
 export const xTool = coordinateTool('x', 'X', x);
 export const yTool = coordinateTool('y', 'Y', y);

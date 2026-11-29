@@ -7360,9 +7360,7 @@ describe('Emap.reproject', () => {
       throw mapFailure;
     });
     map.on('crschange', remainingMapListener);
-    map.on<{
-      error: unknown;
-    }>('error', mapReported);
+    map.on('error', mapReported);
     source.on('data', () => {
       observations.push({ event: 'data', canUndo: map.canUndo(), crs: map.getCRS() });
       throw sourceFailure;

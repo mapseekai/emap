@@ -481,8 +481,9 @@ export class CanvasRenderService {
 
   _renderEditOverlay(): void {
     this._overlayPending = false;
+    const hasHighlights = this.deps.document._highlightManager.size > 0;
     const hasOverlay = !!(
-      this.deps.document._highlightManager.size ||
+      hasHighlights ||
       this.deps.editState._editState.vertex ||
       this.deps.editState._editState.draw ||
       this.deps.editState._editState.measurement
@@ -493,7 +494,7 @@ export class CanvasRenderService {
     this._overlayPainter.setTransform(viewport.transform);
     this._overlayPainter.clear();
     this._overlayPainted = hasOverlay;
-    this._renderHighlight(viewport.transform, viewport.getLineScale());
+    if (hasHighlights) this._renderHighlight(viewport.transform, viewport.getLineScale());
     const vertexState = this.deps.editState._editState.vertex;
     const vertexArcFilter =
       this.deps.editState._editState.mode === 'vertex' && vertexState

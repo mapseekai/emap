@@ -11,8 +11,8 @@ import { settleContext } from '../../runtime/context/settle';
 import { nativeFiberStates } from '../../runtime/context/state';
 import { SourceLoadError } from './source-loading';
 import type { EmapEventMap } from '../core/event-map';
-import { EventDispatcher, type EventListener } from '../core/events';
-import { type FeatureEvent, type FeatureEventFilter } from '../core/feature-event-dispatcher';
+import { EventDispatcher } from '../core/events';
+import type { FeatureEventFilter, FeatureEventName } from '../core/feature-event-dispatcher';
 import type { Handler } from '../core/handler';
 import { type BoxSelectHandlerOptions } from '../core/handlers/box-select';
 import { type SelectHandlerOptions } from '../core/handlers/click-select';
@@ -27,7 +27,6 @@ import type { ScrollZoomOptions } from '../core/handlers/scroll-zoom';
 import { type SplitFeatureOptions } from '../core/handlers/split-feature';
 import { type TransformFeatureOptions } from '../core/handlers/transform-feature';
 import { type VertexEditOptions } from '../core/handlers/vertex-edit';
-import { type PointerMoveEvent } from '../core/pointer-event-dispatcher';
 import type { EditCommand } from '../../domain/edit/edit-command';
 import type { Transaction } from '../../domain/edit/transaction';
 import { Bounds } from '../../domain/geo/bounds';
@@ -82,6 +81,20 @@ import {
 export type { EmapOptions } from '../../runtime/services/options';
 export type * from './source-loading';
 export * from './types';
+
+type MapEvents = {
+  [Name in
+    | Exclude<keyof EmapEventMap, `feature:${string}`>
+    | FeatureEventName]: Name extends 'mousemove'
+    ? EmapEventMap[Name]
+    : { type: Name } & EmapEventMap[Name];
+};
+type SupportedEventName<Name extends string> =
+  Extract<Name, `feature:${string}`> extends FeatureEventName ? Name : never;
+type MapEvent<Name extends string, Payload> = Name extends keyof MapEvents
+  ? MapEvents[Name]
+  : { type: Name } & Payload;
+
 /** Public GIS façade. Every capability is obtained from the mounted plugin graph. */
 export class Emap extends EventDispatcher {
   /** The actual upstream Cordis context. */
@@ -250,56 +263,51 @@ export class Emap extends EventDispatcher {
   public getExpressionPolicy(): ExpressionEvaluationPolicy {
     return this.ctx.policy.getExpressionPolicy();
   }
-  override on(type: 'mousemove', listener: (e: PointerMoveEvent) => void): this;
-  override on<K extends keyof EmapEventMap>(
-    type: K,
-    listener: (
-      e: {
-        type: K;
-      } & EmapEventMap[K],
-    ) => void,
+  override on<Name extends keyof MapEvents>(
+    type: Name,
+    listener: (event: MapEvents[Name]) => void,
   ): this;
-  override on<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this;
-  override on(type: string, listener: (e: FeatureEvent) => void): this;
-  override on(type: string, filter: FeatureEventFilter, listener: (e: FeatureEvent) => void): this;
+  override on<Name extends string, Payload = Record<string, unknown>>(
+    type: SupportedEventName<Name>,
+    listener: (event: MapEvent<Name, Payload>) => void,
+  ): this;
+  override on<Name extends FeatureEventName>(
+    type: Name,
+    filter: FeatureEventFilter,
+    listener: (event: MapEvents[Name]) => void,
+  ): this;
   override on(type: string, filterOrListener: unknown, listener?: unknown): this {
     const target = this._eventTarget(type);
     // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
     Reflect.apply(target.on, target, [type, filterOrListener, listener]);
     return this;
   }
-  override off(type: 'mousemove', listener: (e: PointerMoveEvent) => void): this;
-  override off<K extends keyof EmapEventMap>(
-    type: K,
-    listener: (
-      e: {
-        type: K;
-      } & EmapEventMap[K],
-    ) => void,
+  override off<Name extends keyof MapEvents>(
+    type: Name,
+    listener: (event: MapEvents[Name]) => void,
   ): this;
-  override off<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this;
-  override off(type: string, listener: (e: FeatureEvent) => void): this;
+  override off<Name extends string, Payload = Record<string, unknown>>(
+    type: SupportedEventName<Name>,
+    listener: (event: MapEvent<Name, Payload>) => void,
+  ): this;
   override off(type: string, listener: unknown): this {
     const target = this._eventTarget(type);
     // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
     Reflect.apply(target.off, target, [type, listener]);
     return this;
   }
-  override once(type: 'mousemove', listener: (e: PointerMoveEvent) => void): this;
-  override once<K extends keyof EmapEventMap>(
-    type: K,
-    listener: (
-      e: {
-        type: K;
-      } & EmapEventMap[K],
-    ) => void,
+  override once<Name extends keyof MapEvents>(
+    type: Name,
+    listener: (event: MapEvents[Name]) => void,
   ): this;
-  override once<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this;
-  override once(type: string, listener: (e: FeatureEvent) => void): this;
-  override once(
-    type: string,
+  override once<Name extends string, Payload = Record<string, unknown>>(
+    type: SupportedEventName<Name>,
+    listener: (event: MapEvent<Name, Payload>) => void,
+  ): this;
+  override once<Name extends FeatureEventName>(
+    type: Name,
     filter: FeatureEventFilter,
-    listener: (e: FeatureEvent) => void,
+    listener: (event: MapEvents[Name]) => void,
   ): this;
   override once(type: string, filterOrListener: unknown, listener?: unknown): this {
     const target = this._eventTarget(type);

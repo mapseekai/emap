@@ -37,9 +37,9 @@ export interface FeatureEventMapHost {
 }
 
 const TYPES = ['feature:click', 'feature:hover', 'feature:enter', 'feature:leave'] as const;
-type FType = (typeof TYPES)[number];
+export type FeatureEventName = (typeof TYPES)[number];
 
-function isFeatureType(t: string): t is FType {
+function isFeatureType(t: string): t is FeatureEventName {
   return (TYPES as readonly string[]).includes(t);
 }
 function matches(filter: FeatureEventFilter | undefined, ref: FeatureRef): boolean {
@@ -50,7 +50,7 @@ function matches(filter: FeatureEventFilter | undefined, ref: FeatureRef): boole
 }
 
 export class FeatureEventDispatcher {
-  private _reg: Record<FType, Entry[]> = {
+  private _reg: Record<FeatureEventName, Entry[]> = {
     'feature:click': [],
     'feature:hover': [],
     'feature:enter': [],
@@ -92,7 +92,7 @@ export class FeatureEventDispatcher {
     this._lastRef = null;
   }
 
-  private _hit(x: number, y: number, types: readonly FType[]): FeatureRef | null {
+  private _hit(x: number, y: number, types: readonly FeatureEventName[]): FeatureRef | null {
     const entries = types.flatMap((type) => this._reg[type]);
     if (entries.length === 0) return null;
     let layers: string[] | undefined = [];
@@ -111,7 +111,7 @@ export class FeatureEventDispatcher {
     return null;
   }
 
-  private _emit(type: FType, ref: FeatureRef, ev: NormalizedPointerEvent): void {
+  private _emit(type: FeatureEventName, ref: FeatureRef, ev: NormalizedPointerEvent): void {
     const entries = [...this._reg[type]];
     if (entries.length === 0) return;
     let built: FeatureEvent | null = null;

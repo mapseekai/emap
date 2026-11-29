@@ -396,6 +396,10 @@ catalog. Choose the scope using the
 [verification rules](AGENTS.md#verification). Release preparation requires the
 complete gate in the [release checklist](docs/release-checklist.md).
 
+The full test suite reads build artifacts in `dist/`. Run `pnpm run build`
+before `pnpm run test:run`. For tests that run from source, use
+`pnpm exec vitest run <path>`.
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm run format:check
@@ -405,9 +409,9 @@ pnpm run typecheck:examples
 pnpm run test-layout:check
 pnpm run architecture:check
 pnpm run capabilities:check
+pnpm run build
 pnpm run test:run
 pnpm run test:duckdb
-pnpm run build
 pnpm run bundle:smoke
 pnpm run examples:verify
 pnpm run audit:prod

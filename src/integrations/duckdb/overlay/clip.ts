@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import type { DuckDbRuntime } from '../runtime';
 import { intersect, type IntersectOptions } from './intersect';
 
@@ -48,11 +48,11 @@ export const clipTool = defineDuckDbTool({
     whenToUse: ['Trim features to an area of interest.'],
     keywords: ['clip', 'mask', 'crop', 'area of interest'],
   },
-  execute: (context) =>
-    clip(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'mask'),
-      toolParams<ClipOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  clip(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'mask'),
+    context.params,
+    context.runtime,
+  ),
+);

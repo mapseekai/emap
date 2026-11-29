@@ -1,6 +1,6 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { resolveDatasetCRSMetadata, setDatasetCrsMetadata } from '../../../domain/geo/crs-resolver';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { processingValidation, runSingleInputTool, sqlString } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { preserveEmptyGeometryType, quoteIdentifier } from '../core/pipeline';
@@ -81,6 +81,4 @@ export const reprojectTool = defineDuckDbTool({
     ],
     keywords: ['reproject', 'transform crs', 'projection', 'epsg'],
   },
-  execute: (c) =>
-    reproject(requireToolInput(c, 'input'), toolParams<ReprojectOptions>(c), c.runtime),
-});
+})((c) => reproject(requireToolInput(c, 'input'), c.params, c.runtime));

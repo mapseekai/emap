@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { coverageCte, runTwoInputTool } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';
 import { quoteIdentifier } from '../core/pipeline';
@@ -58,11 +58,11 @@ export const unionTool = defineDuckDbTool({
     avoidWhen: ['You need full QGIS-style split overlay attributes from both layers.'],
     keywords: ['union', 'overlay', 'combine coverage'],
   },
-  execute: (context) =>
-    union(
-      requireToolInput(context, 'input'),
-      requireToolInput(context, 'overlay'),
-      toolParams<UnionOptions>(context),
-      context.runtime,
-    ),
-});
+})((context) =>
+  union(
+    requireToolInput(context, 'input'),
+    requireToolInput(context, 'overlay'),
+    context.params,
+    context.runtime,
+  ),
+);

@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { aggregateSql, runSingleInputTool } from '../core/runners/processing';
 import { quoteIdentifier } from '../core/pipeline';
 import { type DuckDbRuntime } from '../runtime';
@@ -73,6 +73,4 @@ export const pointToLineTool = defineDuckDbTool({
     whenToUse: ['Build tracks, routes or paths from point observations.'],
     keywords: ['point to line', 'connect points', 'track', 'route'],
   },
-  execute: (c) =>
-    pointToLine(requireToolInput(c, 'input'), toolParams<PointToLineOptions>(c), c.runtime),
-});
+})((c) => pointToLine(requireToolInput(c, 'input'), c.params, c.runtime));

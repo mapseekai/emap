@@ -2,9 +2,7 @@ import type {
   DuckDbToolCategory,
   DuckDbToolDefinition,
   DuckDbToolExecutionContext,
-  DuckDbToolParameter,
 } from './core/tool-definition';
-import { DuckDbOperationError } from './errors';
 import {
   clipTool,
   intersectTool,
@@ -144,132 +142,10 @@ function searchTools(
     .map((entry) => entry.tool);
 }
 
-function validationError(toolId: string, field: string, message: string): DuckDbOperationError {
-  return new DuckDbOperationError('validation', `DuckDB tool '${toolId}' ${message}`, { field });
-}
-
-function validateParameter(
-  toolId: string,
-  value: unknown,
-  parameter: DuckDbToolParameter,
-  field = parameter.name,
-): void {
-  if (value === undefined) {
-    if (parameter.required) throw validationError(toolId, field, `${field} is required`);
-    return;
-  }
-  switch (parameter.type) {
-    case 'string':
-      if (typeof value !== 'string') {
-        throw validationError(toolId, field, `${field} must be a string`);
-      }
-      break;
-    case 'number':
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        throw validationError(toolId, field, `${field} must be a finite number`);
-      }
-      if (parameter.minimum !== undefined && value < parameter.minimum) {
-        throw validationError(toolId, field, `${field} must be >= ${parameter.minimum}`);
-      }
-      if (parameter.exclusiveMinimum !== undefined && value <= parameter.exclusiveMinimum) {
-        throw validationError(toolId, field, `${field} must be > ${parameter.exclusiveMinimum}`);
-      }
-      break;
-    case 'boolean':
-      if (typeof value !== 'boolean') {
-        throw validationError(toolId, field, `${field} must be a boolean`);
-      }
-      break;
-    case 'enum':
-      if (typeof value !== 'string' || !parameter.enumValues?.includes(value)) {
-        throw validationError(
-          toolId,
-          field,
-          `${field} must be one of ${parameter.enumValues?.join(', ') ?? ''}`,
-        );
-      }
-      break;
-    case 'string[]':
-    case 'object[]': {
-      const strings = parameter.type === 'string[]';
-      if (!Array.isArray(value) || (strings && value.some((entry) => typeof entry !== 'string'))) {
-        throw validationError(
-          toolId,
-          field,
-          `${field} must be an array of ${strings ? 'strings' : 'objects'}`,
-        );
-      }
-      if (parameter.minItems !== undefined && value.length < parameter.minItems) {
-        throw validationError(
-          toolId,
-          field,
-          `${field} must contain at least ${parameter.minItems} item(s)`,
-        );
-      }
-      if (strings) break;
-      const properties = parameter.itemProperties ?? [];
-      const knownProperties = new Set(properties.map((property) => property.name));
-      value.forEach((entry: unknown, index) => {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          throw validationError(
-            toolId,
-            `${field}[${index}]`,
-            `${field}[${index}] must be an object`,
-          );
-        }
-        const record = entry as Record<string, unknown>;
-        for (const name of Object.keys(record)) {
-          if (!knownProperties.has(name)) {
-            throw validationError(
-              toolId,
-              `${field}[${index}].${name}`,
-              `${field}[${index}].${name} is not supported`,
-            );
-          }
-        }
-        for (const property of properties) {
-          validateParameter(
-            toolId,
-            record[property.name],
-            property,
-            `${field}[${index}].${property.name}`,
-          );
-        }
-      });
-      break;
-    }
-  }
-}
-
-function normalizeToolContext(
-  tool: DuckDbToolDefinition,
-  context: DuckDbToolExecutionContext,
-): DuckDbToolExecutionContext {
-  for (const input of tool.inputs) {
-    if (input.required && !context.inputs[input.name]) {
-      throw validationError(tool.id, input.name, `input '${input.name}' is required`);
-    }
-  }
-  const params: Record<string, unknown> = { ...(context.params ?? {}) };
-  const known = new Set(tool.parameters.map((parameter) => parameter.name));
-  for (const name of Object.keys(params)) {
-    if (!known.has(name)) {
-      throw validationError(tool.id, name, `parameter '${name}' is not supported`);
-    }
-  }
-  for (const parameter of tool.parameters) {
-    if (params[parameter.name] === undefined && parameter.default !== undefined) {
-      params[parameter.name] = parameter.default;
-    }
-    validateParameter(tool.id, params[parameter.name], parameter);
-  }
-  return { ...context, params };
-}
-
 async function executeTool(idOrAlias: string, context: DuckDbToolExecutionContext) {
   context.signal?.throwIfAborted();
   const tool = requireTool(idOrAlias);
-  const result = await tool.execute(normalizeToolContext(tool, context));
+  const result = await tool.execute(context);
   context.signal?.throwIfAborted();
   return result;
 }

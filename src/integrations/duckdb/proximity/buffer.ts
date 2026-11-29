@@ -1,7 +1,7 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { isGeographicCrs } from '../../../domain/geo/crs-resolver';
 import { DuckDbOperationError } from '../errors';
-import { defineDuckDbTool, requireToolInput, toolParams } from '../core/tool-definition';
+import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runUnaryGeometryTool } from '../core/runners/geometry';
 import type { ProcessingOptions } from '../core/types';
 import { type DuckDbRuntime } from '../runtime';
@@ -82,6 +82,4 @@ export const bufferTool = defineDuckDbTool({
     avoidWhen: ['The dataset is geographic and distance should be metric without reprojection.'],
     keywords: ['buffer', 'distance', 'proximity', 'zone'],
   },
-  execute: (context) =>
-    buffer(requireToolInput(context, 'input'), toolParams<BufferOptions>(context), context.runtime),
-});
+})((context) => buffer(requireToolInput(context, 'input'), context.params, context.runtime));

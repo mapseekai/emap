@@ -24,6 +24,7 @@ import {
   replaceCoverage,
   type RasterPatch,
 } from '../../../../src/engine/rendering/raster/coverage';
+import { cleanupGpu } from '../../../../src/integrations/luma/gpu-cleanup';
 import {
   NumericRasterRenderer,
   type NumericRasterTexture,
@@ -528,11 +529,9 @@ export class NativeRasterLayer {
     this.dependencies = new Map();
     this.copiedHalos.clear();
     this.patches = [];
-    for (const e of this.cache.values()) this.gpu.release(e);
     this.cache.clear();
-    this.source.dispose();
-    this.gpu.dispose();
     this.stats.pending = 0;
     this.queueStats();
+    cleanupGpu([() => this.source.dispose(), () => this.gpu.dispose()]);
   }
 }
