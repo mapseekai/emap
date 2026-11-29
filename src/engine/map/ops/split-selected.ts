@@ -220,12 +220,7 @@ async function splitSourceSelection(
           patchByLocation.set(`${patchLayerIndex}:${patch.featureId}`, patch);
         }
         for (const { featureId, shape } of plan.targetAfterShapes) {
-          let after: PathShape;
-          try {
-            after = translateShapeFromMini(translation, shape);
-          } catch {
-            return Err.validation('geometry', 'split result translation failed');
-          }
+          const after = translateShapeFromMini(translation, shape);
           const before = liveLayer.shapes[featureId] as PathShape | null;
           if (!before) return Err.validation('geometry', 'split result translation failed');
           patchByLocation.set(`${liveLayerIndex}:${featureId}`, {
@@ -236,14 +231,9 @@ async function splitSourceSelection(
           });
         }
 
-        let appendedShapes: PathShape[];
-        try {
-          appendedShapes = plan.appendedShapes.map((shape) =>
-            translateShapeFromMini(translation, shape),
-          );
-        } catch {
-          return Err.validation('geometry', 'split result translation failed');
-        }
+        const appendedShapes = plan.appendedShapes.map((shape) =>
+          translateShapeFromMini(translation, shape),
+        );
         const liveRecords = liveLayer.data?.getRecords?.();
         const appendedRecords = plan.appendedRecordSource.map((featureId) =>
           liveRecords ? { ...(liveRecords[featureId] ?? {}) } : null,

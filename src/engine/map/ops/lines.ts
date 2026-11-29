@@ -7,14 +7,11 @@ export const linesLayer = defineLayerOp<LinesOptions>({
   command: 'lines',
   geometry: 'polygon',
   label: (o) => `Lines ${o.target}`,
-  validate: (o) => {
+  options: (o) => {
     const fields = validateFieldList('fields', o.fields);
     if (!fields.ok) return fields;
-  },
-  options: (o) => {
     const linesOpts: Record<string, unknown> = {};
-    const fields = validateFieldList('fields', o.fields);
-    if (fields.ok && fields.value.length > 0) linesOpts.fields = fields.value;
+    if (fields.value.length > 0) linesOpts.fields = fields.value;
     if (o.name && o.name.trim()) linesOpts.name = o.name;
     if (o.noReplace) linesOpts.no_replace = true;
     return linesOpts;

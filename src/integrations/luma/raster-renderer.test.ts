@@ -62,6 +62,15 @@ function setup(backend: 'webgl' | 'webgpu' = 'webgl') {
   };
   return { gpu, device, copied, textures, tile, writes, copies };
 }
+it('rejects a WebGL wait when no completion fence can be created', async () => {
+  const { gpu, device } = setup();
+  Object.assign(device, {
+    gl: { SYNC_GPU_COMMANDS_COMPLETE: 1, fenceSync: () => null },
+  });
+
+  await expect(gpu.waitForIdle()).rejects.toThrow('Unable to create GPU completion fence.');
+});
+
 describe('numeric raster upload memory ownership', () => {
   it('reuses one bounded scratch buffer and releases it with textures', () => {
     const { gpu, tile, copied, textures } = setup();

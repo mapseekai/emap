@@ -1,7 +1,7 @@
 import { rasterWarpLocator } from '../../engine/rendering/raster/warp';
 import { describe, expect, it, vi } from 'vitest';
 import { GeoTIFFReader } from './reader';
-import { renderRasterBatch, renderRasterWindow } from './render-window';
+import { renderRasterBatch } from './render-window';
 import { planRasterTile, colorizeRasterTile } from '../../engine/rendering/raster/tile';
 import { makeRasterFixture } from '../../../test/utils/raster-fixture';
 
@@ -131,8 +131,7 @@ describe('off-thread raster pipeline', () => {
           )!;
           const samples = await reader.readWindow(plan.request);
           const expected = colorizeRasterTile(reader.metadata, plan, samples, style);
-          const actual = await renderRasterWindow(
-            reader,
+          const [actual] = await renderRasterBatch(reader, [
             structuredClone({
               read: plan.request,
               warp: plan.warp,
@@ -140,7 +139,7 @@ describe('off-thread raster pipeline', () => {
               height: plan.height,
               style,
             }),
-          );
+          ]);
           expect(actual.rgba).toEqual(expected);
           expect(actual.width).toBe(64);
           expect(await reader.readWindow(plan.request)).toEqual(samples);
@@ -177,13 +176,15 @@ describe('off-thread raster pipeline', () => {
         )!,
         samples = await reader.readWindow(plan.request),
         expected = colorizeRasterTile(reader.metadata, plan, samples, style),
-        actual = await renderRasterWindow(reader, {
-          read: plan.request,
-          warp: plan.warp,
-          width: plan.width,
-          height: plan.height,
-          style,
-        });
+        [actual] = await renderRasterBatch(reader, [
+          {
+            read: plan.request,
+            warp: plan.warp,
+            width: plan.width,
+            height: plan.height,
+            style,
+          },
+        ]);
       expect(actual.rgba).toEqual(expected);
       expect(actual.diagnostics).toMatchObject({ directRgb8Tiles: 1, deinterleaveMs: 0 });
     } finally {
@@ -260,10 +261,10 @@ describe('off-thread raster pipeline', () => {
     const read = vi.spyOn(reader, 'readWindow');
     const controller = new AbortController();
     controller.abort();
-    await expect(renderRasterWindow(reader, request, controller.signal)).rejects.toMatchObject({
+    await expect(renderRasterBatch(reader, [request], controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
     });
-    await expect(renderRasterWindow(reader, { ...request, width: 1e8 })).rejects.toMatchObject({
+    await expect(renderRasterBatch(reader, [{ ...request, width: 1e8 }])).rejects.toMatchObject({
       code: 'INVALID_RASTER_RENDER',
     });
     expect(read).not.toHaveBeenCalled();

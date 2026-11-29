@@ -24,6 +24,7 @@ import { rasterVS, rasterFS, rasterWGSL } from './raster-shaders';
 import { packRasterWindow } from './raster-packing';
 import type { RasterWindow } from '../../domain/raster/types';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
+import { waitForWebglFence } from './webgl-fence';
 
 function loseWebglContext(context: WebGL2RenderingContext | undefined): void {
   context?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -764,22 +765,10 @@ export class NumericRasterRenderer {
       ).handle.queue.onSubmittedWorkDone();
       return;
     }
-    const gl = (this.device as WebGLDevice).gl,
-      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) return;
-    gl.flush();
-    const start = performance.now();
-    try {
-      while (!this.disposed && !this.device.isLost) {
-        const r = gl.clientWaitSync(fence, 0, 0);
-        if (r === gl.CONDITION_SATISFIED || r === gl.ALREADY_SIGNALED) return;
-        if (r === gl.WAIT_FAILED || performance.now() - start > 30000)
-          throw new Error('Raster GPU fence failed.');
-        await new Promise((r) => setTimeout(r, 4));
-      }
-    } finally {
-      gl.deleteSync(fence);
-    }
+    await waitForWebglFence(
+      (this.device as WebGLDevice).gl,
+      () => !this.disposed && !this.device.isLost,
+    );
   }
   dispose(): void {
     if (this.disposed) return;

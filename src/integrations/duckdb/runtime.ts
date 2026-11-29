@@ -331,23 +331,25 @@ export async function createDuckDbRuntimeFromJsDelivr(
         `DuckDB-Wasm spatial extension fetch failed with HTTP ${response.status} for ${url}`,
       );
     }
-    let registered = false;
+    await db.registerFileBuffer(
+      SPATIAL_EXTENSION_FILE,
+      new Uint8Array(await response.arrayBuffer()),
+    );
     try {
-      await db.registerFileBuffer(
-        SPATIAL_EXTENSION_FILE,
-        new Uint8Array(await response.arrayBuffer()),
-      );
-      registered = true;
       await withSpatialConnection(async (conn) => {
         await conn.query(`LOAD ${quoteSqlString(SPATIAL_EXTENSION_FILE)};`);
       });
-    } catch (err) {
-      if (registered) {
-        try {
-          await db.dropFile(SPATIAL_EXTENSION_FILE);
-        } catch {}
+    } catch (error) {
+      try {
+        await db.dropFile(SPATIAL_EXTENSION_FILE);
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          'DuckDB-Wasm spatial extension setup and file rollback failed',
+          { cause: error },
+        );
       }
-      throw err;
+      throw error;
     }
   }
 

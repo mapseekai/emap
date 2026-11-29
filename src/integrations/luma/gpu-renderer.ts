@@ -43,6 +43,7 @@ import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
 import { shaderSource, shaderLayouts, type PipelineKind } from './portable-shaders';
 import type { GeometryBuffer, MeshPaint, Rect, PathDrawRange, FillDrawRange } from './types';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
+import { waitForWebglFence } from './webgl-fence';
 
 export interface GpuMesh {
   kind: GeometryBuffer['kind'];
@@ -1383,22 +1384,10 @@ export class GpuRenderer {
       await (device as import('@luma.gl/webgpu').WebGPUDevice).handle.queue.onSubmittedWorkDone();
       return;
     }
-    const gl = (device as WebGLDevice).gl;
-    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) throw new Error('Unable to create GPU completion fence.');
-    const deadline = performance.now() + 30000;
-    gl.flush();
-    try {
-      while (!this.disposed && !this.lost && device === this.device) {
-        const status = gl.clientWaitSync(fence, 0, 0);
-        if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) return;
-        if (status === gl.WAIT_FAILED || performance.now() > deadline)
-          throw new Error('GPU completion fence failed or timed out.');
-        await new Promise<void>((resolve) => setTimeout(resolve, 4));
-      }
-    } finally {
-      gl.deleteSync(fence);
-    }
+    await waitForWebglFence(
+      (device as WebGLDevice).gl,
+      () => !this.disposed && !this.lost && device === this.device,
+    );
   }
   private dashTexture(input: readonly number[]) {
     const values = input.filter((v) => Number.isFinite(v) && v >= 0);
@@ -1614,10 +1603,11 @@ export class GpuRenderer {
         entry.texture.destroy();
       }
     if (this.timedFrame && this.query) {
+      const query = this.query;
       const epoch = this.timingEpoch;
       this.timedFrame = false;
       this.queryBusy = true;
-      void this.query
+      void query
         .readTimestampDuration(0, 1)
         .then((ms) => {
           if (!this.disposed && epoch === this.timingEpoch && Number.isFinite(ms) && ms >= 0)
@@ -1625,7 +1615,7 @@ export class GpuRenderer {
         })
         .catch(() => {})
         .finally(() => {
-          if (epoch === this.timingEpoch) this.queryBusy = false;
+          if (this.query === query) this.queryBusy = false;
         });
     }
     for (const [image, entry] of this.images)

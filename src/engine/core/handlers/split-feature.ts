@@ -3,8 +3,7 @@ import { getHandlerManager } from '../handler-manager';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { FeatureRef, SplitFeatureOptions } from '../../map/types';
-import type { ArcCollection, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
-import type { MutableTopologySource } from '../../../domain/source/source';
+import type { ArcCollection, PathLayer } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
 import {
   collectPathShapeArcIds,
@@ -24,11 +23,7 @@ const DEFAULT_OPTIONS: SplitFeatureOptions = {
 type SnapTarget = SketchSnapTarget;
 type SelectionContext = PathSnapContext & {
   key: string;
-  refs: readonly FeatureRef[];
-  sourceId: string;
-  source: MutableTopologySource;
   layer: PathLayer;
-  shapes: readonly PathShape[];
 };
 
 /**
@@ -224,26 +219,20 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
     const vertexData = arcs?.getVertexData?.();
     if (!source || !arcs || !vertexData) return null;
 
-    const shapes: PathShape[] = [];
     const arcIds = new Set<number>();
     for (let index = 0; index < selected.length; index++) {
       const ref = selected[index];
       const shape = layer.shapes[ref.id];
       if (!collectPathShapeArcIds(shape, ref.id, layer.shapes.length, vertexData, arcIds))
         return null;
-      shapes.push(shape);
     }
     for (const arcId of arcIds) {
       if (!isValidPathArc(arcId, vertexData)) return null;
     }
     return {
       key: this._selectionKeyFor(selected),
-      refs: selected,
       layer,
       arcs,
-      sourceId: sourceId!,
-      source,
-      shapes,
       vertexData,
       arcIds: [...arcIds],
     };

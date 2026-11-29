@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { dissolveLayer } from '../../../src/engine/map/ops/dissolve';
 import { divideLayer } from '../../../src/engine/map/ops/divide';
 import { filterFields } from '../../../src/engine/map/ops/filter-fields';
@@ -105,6 +105,35 @@ describe('op field list validation', () => {
     const result = await linesLayer(ctx, { source: 's1', target: 'parks', fields: ['a,b'] });
     expectValidation(result);
     expect(calls).toHaveLength(0);
+  });
+
+  it('copies each field list once and dispatches the checked copies', async () => {
+    const { ctx, calls } = makeStubCtx([
+      { name: 'parks', geometry_type: 'polygon' },
+      { name: 'roads', geometry_type: 'polyline' },
+    ]);
+    const fields = ['region'];
+    const sumFields = ['population'];
+    const copyFields = ['name'];
+    const copyGroupByFields = vi.spyOn(fields, 'slice');
+    const copySumFields = vi.spyOn(sumFields, 'slice');
+    const copyCopiedFields = vi.spyOn(copyFields, 'slice');
+
+    await linesLayer(ctx, { source: 's1', target: 'parks', fields });
+    await divideLayer(ctx, { source: 's1', target: 'roads', divider: 'parks', fields });
+    await dissolveLayer(ctx, { source: 's1', target: 'parks', fields, sumFields, copyFields });
+    fields[0] = 'other_group';
+    sumFields[0] = 'other_sum';
+    copyFields[0] = 'other_copy';
+
+    expect(calls.map(({ cmds }) => cmds[1].options)).toEqual([
+      { fields: ['region'] },
+      { source: 'parks', fields: ['region'] },
+      { fields: ['region'], sum_fields: ['population'], copy_fields: ['name'] },
+    ]);
+    expect(copyGroupByFields).toHaveBeenCalledTimes(3);
+    expect(copySumFields).toHaveBeenCalledOnce();
+    expect(copyCopiedFields).toHaveBeenCalledOnce();
   });
 
   it('joinTable rejects invalid fields before dispatch', async () => {

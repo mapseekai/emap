@@ -516,6 +516,40 @@ describe('loadMapLibreOverlayStyle', () => {
     });
   });
 
+  it('resolves an empty remote sprite against the final response URL', async () => {
+    const style = { ...createFixture(), sprite: '' };
+    const url = 'https://redirected.example.test/released/bright.json';
+    const prepared = await loadMapLibreOverlayStyle(createStyleService(STYLE_URL), {
+      signal: new AbortController().signal,
+      fetch: vi.fn().mockResolvedValue(createResponse(style, { url })),
+    });
+
+    expect(prepared.style.sprite).toEqual([{ id: `${PREFIX}:default`, url }]);
+    expect(prepared.resourceUrls).toContain(url);
+  });
+
+  it('clones a remote overlay with embedded GeoJSON once', async () => {
+    const style = createFixture();
+    const source: maplibregl.GeoJSONSourceSpecification = {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    };
+    style.sources.places = source;
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const prepared = await loadMapLibreOverlayStyle(createStyleService(STYLE_URL), {
+        signal: new AbortController().signal,
+        fetch: vi.fn().mockResolvedValue(createResponse(style)),
+      });
+
+      expect(prepared.style.sources[`${PREFIX}:places`]).toEqual(source);
+      expect(prepared.style.sources[`${PREFIX}:places`]).not.toBe(source);
+      expect(clone).toHaveBeenCalledExactlyOnceWith(style);
+    } finally {
+      clone.mockRestore();
+    }
+  });
+
   it('rejects non-successful overlay style responses', async () => {
     await expect(
       loadMapLibreOverlayStyle(createStyleService(STYLE_URL), {

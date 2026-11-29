@@ -698,6 +698,31 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       expect(db.connections).toHaveLength(1);
     });
 
+    it('reports a failed file rollback with the bundled load error and allows retry', async () => {
+      stubExtensionFetch();
+      const runtime = await makeBundledRuntime(
+        fakeDuckDbModuleWithMainModule('https://cdn.test/duckdb-eh.wasm'),
+        { eh: extensionUrl },
+      );
+      const db = FakeAsyncDuckDB.instances[0]!;
+      const loadError = new Error('spatial extension load failed');
+      const rollbackError = new Error('spatial extension file rollback failed');
+      db.queryErrors.push(loadError);
+      const dropFile = vi.spyOn(db, 'dropFile').mockRejectedValueOnce(rollbackError);
+
+      const ready = runtime.ensureSpatial();
+      await expect(ready).rejects.toBeInstanceOf(AggregateError);
+      await expect(ready).rejects.toMatchObject({
+        cause: loadError,
+        errors: [loadError, rollbackError],
+      });
+      expect(dropFile).toHaveBeenCalledExactlyOnceWith(virtualExtensionFile);
+
+      await runtime.ensureSpatial();
+      expect(db.registeredFiles).toHaveLength(2);
+      expect(db.connections[1]?.closed).toBe(true);
+    });
+
     it('retries the bundled load after a failed fetch', async () => {
       const fetchMock = vi
         .fn(async () => new Response(extensionBytes))

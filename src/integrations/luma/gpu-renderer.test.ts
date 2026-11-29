@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { GpuRenderer } from './gpu-renderer';
 import { shaderLayouts } from './portable-shaders';
 import { flatPathGeometry } from '../../engine/rendering/luma/flat-path';
+import { AffineTransform } from '../../domain/geo/transform';
 
 it.each([
   false,
@@ -116,6 +117,60 @@ describe('nonblocking navigation completion probes', () => {
     await Promise.resolve();
     expect(failed.poll()).toBe('unavailable');
   });
+});
+
+it.each([
+  'resolved',
+  'rejected',
+])('resumes timestamp sampling after a %s read from the previous timing session', async (outcome) => {
+  const pending = Promise.withResolvers<number>();
+  const readTimestampDuration = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(2);
+  const renderer: GpuRenderer = Object.assign(Object.create(GpuRenderer.prototype), {
+    device: {
+      type: 'webgl',
+      features: new Set(['timestamp-query']),
+      createQuerySet: () => ({ readTimestampDuration }),
+      canvasContext: { getCurrentFramebuffer: () => ({}) },
+      beginRenderPass: () => ({ end: vi.fn() }),
+      submit: vi.fn(),
+    },
+    canvas: { width: 16, height: 16 },
+    width: 16,
+    height: 16,
+    pixelRatio: 1,
+    frameData: new Float32Array(60),
+    frame: 0,
+    stats: { frames: 0 },
+    timingEpoch: 0,
+    queryBusy: false,
+    gpuTimings: [],
+    circleQueue: [],
+    styles: new Map(),
+    dashes: new Map(),
+    images: new Map(),
+  });
+  const transform = new AffineTransform(1, -1, 0, 16);
+  const drawFrame = () => {
+    expect(renderer.begin(transform)).toBe(true);
+    renderer.end();
+  };
+  const settleReads = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  renderer.enableTiming(true);
+  drawFrame();
+  renderer.enableTiming(false);
+  renderer.enableTiming(true);
+  drawFrame();
+  expect(readTimestampDuration).toHaveBeenCalledOnce();
+
+  if (outcome === 'resolved') pending.resolve(1);
+  else pending.reject(new Error('timestamp unavailable'));
+  await settleReads();
+  expect(renderer.gpuTimings).toEqual([]);
+
+  drawFrame();
+  await settleReads();
+  expect(renderer.gpuTimings).toEqual([2]);
 });
 
 describe('GPU allocation failure cleanup', () => {

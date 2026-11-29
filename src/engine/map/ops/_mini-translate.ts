@@ -124,12 +124,7 @@ export function translateMiniDataset(opts: {
       const before = liveLayer.shapes?.[featureId] as PathShape | null;
       const miniShape = miniLayer.shapes?.[featureId] as PathShape | null;
       if (!before || !miniShape) continue;
-      let after: PathShape;
-      try {
-        after = translateShapeFromMini(translation, miniShape);
-      } catch {
-        return null;
-      }
+      const after = translateShapeFromMini(translation, miniShape);
       if (!sameShape(before, after)) {
         shapePatches.push({
           layer: liveLayer,

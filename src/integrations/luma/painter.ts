@@ -253,7 +253,7 @@ export class LumaPainter implements EditPainter {
   ) {
     this.screenPathFiltering = options.screenPathFiltering ?? false;
     this.colors = new GpuColors(canvas);
-    this.cache = new PainterGeometryCache(gpu, undefined, true, (incoming) =>
+    this.cache = new PainterGeometryCache(gpu, undefined, (incoming) =>
       this.chunks.admitExternal(incoming),
     );
     this.chunks = new GeometryChunkCache(gpu, {

@@ -55,14 +55,12 @@ export function stripedPrimaryCacheBytes(metadata: RasterMetadata, baseline: num
 
 export function commandLevel(command: GeoTIFFWorkerCommand): number | null {
   if (command.type === 'read' || command.type === 'texture') return command.request.level;
-  if (command.type === 'render') return command.request.read.level;
   if (command.type === 'render-batch') return command.requests[0]?.read.level ?? null;
   return null;
 }
 
 function commandWindow(command: GeoTIFFWorkerCommand): RasterReadRequest['window'] | null {
   if (command.type === 'read' || command.type === 'texture') return command.request.window;
-  if (command.type === 'render') return command.request.read.window;
   if (command.type === 'render-batch' && command.requests.length)
     return [
       Math.min(...command.requests.map((request) => request.read.window[0])),
@@ -76,9 +74,7 @@ function commandWindow(command: GeoTIFFWorkerCommand): RasterReadRequest['window
 export function commandRenderRequests(
   command: GeoTIFFWorkerCommand,
 ): readonly RasterRenderRequest[] {
-  if (command.type === 'render') return [command.request];
-  if (command.type === 'render-batch') return command.requests;
-  return [];
+  return command.type === 'render-batch' ? command.requests : [];
 }
 
 interface SourceBlockFootprint {

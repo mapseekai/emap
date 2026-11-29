@@ -475,7 +475,6 @@ class WorkerRasterSource implements RasterSource {
             : slot;
           this.pending.delete(job);
           if (
-            response.type === 'rendered' ||
             response.type === 'rendered-batch' ||
             response.type === 'result' ||
             response.type === 'texture'
@@ -483,8 +482,8 @@ class WorkerRasterSource implements RasterSource {
             this.recordNativeDeflateStatus(response.nativeDeflateStatus);
           if (executedSlot && (response.type === 'result' || response.type === 'texture'))
             recordSlotCacheMemory(executedSlot, response.result.diagnostics);
-          if (response.type === 'rendered' || response.type === 'rendered-batch') {
-            const rendered = response.type === 'rendered' ? [response.result] : response.results;
+          if (response.type === 'rendered-batch') {
+            const rendered = response.results;
             this.renderedTiles += rendered.length;
             const level = commandLevel(job.command);
             const levelStats = level === null ? null : this.levelStats(level);
@@ -619,21 +618,11 @@ class WorkerRasterSource implements RasterSource {
       },
       warp: { ...request.warp, points: request.warp.points.slice() },
     }));
-    const command =
-      messages.length === 1
-        ? ({ type: 'render', request: messages[0] } as const)
-        : ({ type: 'render-batch', requests: messages } as const);
-    const response = await this.submit(command, bytes, signal);
-    const results =
-      response.type === 'rendered'
-        ? [response.result]
-        : response.type === 'rendered-batch'
-          ? response.results
-          : null;
+    const response = await this.submit({ type: 'render-batch', requests: messages }, bytes, signal);
     if (
-      !results ||
-      results.length !== requests.length ||
-      results.some(
+      response.type !== 'rendered-batch' ||
+      response.results.length !== requests.length ||
+      response.results.some(
         (result, index) =>
           result.width !== requests[index].width ||
           result.height !== requests[index].height ||
@@ -641,7 +630,7 @@ class WorkerRasterSource implements RasterSource {
       )
     )
       throw new RasterError('RASTER_WORKER_PROTOCOL', 'Invalid rendered raster batch.');
-    return results;
+    return response.results;
   }
   getProcessingStats(): RasterProcessingStats {
     const slots = this.slots.filter((slot) => !slot.session.reclaimed);
