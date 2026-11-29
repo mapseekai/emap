@@ -1,6 +1,3 @@
-export const GEOTIFF_WORKER_PROTOCOL_VERSION = 13;
-export const GEOTIFF_READER_BYTES = 128 * 1024 ** 2;
-
 import type {
   RasterMetadata,
   RasterReadRequest,
@@ -11,6 +8,9 @@ import type {
   RasterBandStatistics,
   RasterNativeDeflateStatus,
 } from '../../domain/raster/types';
+
+export const GEOTIFF_WORKER_PROTOCOL_VERSION = 13;
+export const GEOTIFF_READER_BYTES = 128 * 1024 ** 2;
 
 export type GeoTIFFWorkerOpen = {
   type: 'open';

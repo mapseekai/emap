@@ -1,4 +1,3 @@
-import { copyDatasetForExport } from './export-snapshot';
 // Why this exists: the codebase reaches into `mapshaper.internal.*` from 13
 // production modules across 28 distinct symbols. Mapshaper has no stability
 // promise on these — they are versioned along with the public CLI but the
@@ -6,6 +5,7 @@ import { copyDatasetForExport } from './export-snapshot';
 // future mapshaper upgrade fail (or be forwarded to a shim) in exactly one
 // file instead of thirteen.
 
+import { copyDatasetForExport } from './export-snapshot';
 import { bindLayerFields, copyTableFieldOrder } from '../../domain/source/layer-fields';
 import { yieldToHost } from '../../shared/yield-to-host';
 import type {
@@ -19,12 +19,6 @@ import {
   runDatasetCommands,
   runParsedCommands,
 } from './command-pipeline';
-
-export type {
-  PackedSession,
-  ParsedCommand,
-  RunnerInputFiles,
-} from '../../shared/types/mapshaper-commands';
 import {
   absArcId,
   readDataTableRows,
@@ -36,6 +30,14 @@ import {
   type MapshaperLayer,
   type PathShape,
 } from '../../shared/types/mapshaper-types';
+import mapshaper from 'mapshaper';
+import mproj from 'mproj';
+
+export type {
+  PackedSession,
+  ParsedCommand,
+  RunnerInputFiles,
+} from '../../shared/types/mapshaper-commands';
 
 /** Single export-file output — `exportFileContent` / `exportPackedDatasets` shape. */
 export interface ExportedFile {
@@ -452,9 +454,6 @@ export interface MapshaperAdapter {
   ): Promise<MapshaperDataset>;
 }
 
-import mapshaper from 'mapshaper';
-import mproj from 'mproj';
-
 interface MapshaperProjectionInternals {
   parseCrsString(crs: string): unknown;
   wkt1ToProj(wkt: string): string;
@@ -733,8 +732,10 @@ function projectionForExport(
     typeof recipe === 'object' &&
     'clone' in recipe &&
     typeof recipe.clone === 'function'
-  )
-    return recipe.clone() as MapshaperRuntimeCrs;
+  ) {
+    // The bundled Mapshaper recipe rebuilds a native CRS from its recorded frames.
+    return (recipe as { clone(): MapshaperRuntimeCrs }).clone();
+  }
   if (adapter.cloneProjectionForExport) return adapter.cloneProjectionForExport(crs);
   if (canSerializeOpaqueProjection(adapter, nativeFormat)) return 'metadata';
   // A saved label cannot record later addFrame() calls on an opaque projection.

@@ -385,7 +385,7 @@ export class SourceServiceImpl {
     if (this.deps.document._removed || this.deps.signal.aborted) {
       throw sourceLoadError('source-load-cancelled', 'Cannot confirm a source after map removal');
     }
-    const pending = (this._pendingSourceCommits ??= new globalThis.Map<string, symbol>());
+    const pending = this._pendingSourceCommits;
     if (this.deps.document._sources.has(state.id) || pending.has(state.id)) {
       throw sourceLoadError(
         'source-id-conflict',
@@ -912,7 +912,7 @@ export class SourceServiceImpl {
     if (this.deps.document._activeTransaction) {
       throw new Error('Cannot remove a source during an active transaction');
     }
-    this._pendingSourceCommits?.delete(id);
+    this._pendingSourceCommits.delete(id);
     const source = this.deps.document._sources.get(id);
     if (!source) return;
     const registration = sourceRegistration(source);

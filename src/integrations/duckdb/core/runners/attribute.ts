@@ -1,4 +1,3 @@
-import type { Table } from 'apache-arrow';
 import type { MapshaperDataset } from '../../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../../errors';
 import {
@@ -25,10 +24,6 @@ export interface AttributeOperation {
   buildExpression?: (geometryColumn: string) => string;
 }
 
-export function resolveAttributeOutputColumn(table: Table, requestedName: string): string {
-  return resolveTableColumnName(table, requestedName);
-}
-
 export async function runAttributeTool(
   dataset: MapshaperDataset,
   opts: AttributeRunnerOptions,
@@ -47,7 +42,7 @@ export async function runAttributeTool(
   }
 
   const input = datasetToArrowInput(dataset, { layer: opts.layer, geometryColumn }, operation.id);
-  const outputColumn = resolveAttributeOutputColumn(input, trimmedOutputColumn);
+  const outputColumn = resolveTableColumnName(input, trimmedOutputColumn);
 
   return runPipeline({
     label: operation.id,

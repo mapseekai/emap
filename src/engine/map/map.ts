@@ -78,9 +78,6 @@ import {
   type QueryFeaturesOptions,
   type RenderRequest,
 } from './types';
-export type { EmapOptions } from '../../runtime/services/options';
-export type * from './source-loading';
-export * from './types';
 
 type MapEvents = {
   [Name in

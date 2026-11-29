@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Selection } from './selection';
-import type { FeatureRef } from './map';
+import type { FeatureRef } from '../../domain/edit/selection-types';
 
 const A: FeatureRef = { source: 's1', layer: 'l1', id: 1 };
 const B: FeatureRef = { source: 's1', layer: 'l1', id: 2 };

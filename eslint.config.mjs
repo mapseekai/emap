@@ -77,18 +77,19 @@ export default defineConfig(
     },
   },
   {
-    files: [
-      'src/integrations/mapshaper/adapter.ts',
-      'src/integrations/arrow/geometry-column.ts',
-      'src/integrations/arrow/table-to-dataset.ts',
-    ],
+    files: ['src/integrations/arrow/geometry-column.ts'],
     rules: {
-      '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
-      '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/no-unsafe-call': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
+    },
+  },
+  {
+    files: ['src/integrations/arrow/table-to-dataset.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
     },
   },
   {
