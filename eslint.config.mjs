@@ -1,6 +1,20 @@
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
+// Dependency declarations can expose Node globals even in the browser TypeScript project.
+const nodeGlobals = [
+  'Buffer',
+  '__dirname',
+  '__filename',
+  'clearImmediate',
+  'exports',
+  'global',
+  'module',
+  'process',
+  'require',
+  'setImmediate',
+];
+
 export default defineConfig(
   globalIgnores([
     '.worktrees/**',
@@ -75,6 +89,15 @@ export default defineConfig(
     ignores: ['**/*.test.ts', '**/*.test.tsx', '**/*.d.ts'],
     languageOptions: {
       parserOptions: { project: ['./tsconfig.json'] },
+    },
+    rules: {
+      'no-restricted-globals': ['error', ...nodeGlobals],
+      'no-restricted-properties': [
+        'error',
+        ...['globalThis', 'window', 'self'].flatMap((object) =>
+          nodeGlobals.map((property) => ({ object, property })),
+        ),
+      ],
     },
   },
   {

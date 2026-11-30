@@ -169,6 +169,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
   private _parsedRequest: StyleRequest | null = null;
   private _committedRequest: StyleRequest | null = null;
   private _readyStyle: ReadyStyle | null = null;
+  private _detachingFailedStyle = false;
   private _styleLoadListener: {
     map: maplibregl.Map;
     listener: (event?: unknown) => void;
@@ -1380,6 +1381,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       request.settled ||
       !request.readyToApply ||
       !map ||
+      this._detachingFailedStyle ||
       this._appliedRequest ||
       this._parsedRequest ||
       this._readyStyle?.requestRevision === request.revision
@@ -1413,6 +1415,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
     if (this._desiredRequest !== request) return;
 
+    const generation = ++this._styleGeneration;
+    this._readyStyle = null;
+    this._appliedRequest = request;
     try {
       let style: string | maplibregl.StyleSpecification;
       if (request.preparedOverlays.length === 0) {
@@ -1423,19 +1428,17 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         }
         style = request.composedStyle;
       }
-      const generation = ++this._styleGeneration;
-      this._readyStyle = null;
-      this._appliedRequest = request;
       this._attachStyleLoadListener(map, request, generation);
       map.setStyle(style, { diff: false });
       this._committedRequest = null;
     } catch (value) {
-      const error = toError(value);
-      this._errorPhases.set(error, 'style');
-      this._detachStyleLoadListener();
-      if (this._appliedRequest === request) this._appliedRequest = null;
-      this._detachFailedStyle();
-      this._handleAppliedStyleFailure(request, error);
+      if (
+        this._map === map &&
+        this._styleGeneration === generation &&
+        this._currentStyleRequests()[0] === request
+      ) {
+        this._failAppliedStyle(request, toError(value));
+      }
     }
   }
 
@@ -1770,14 +1773,13 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
   private _handleAppliedStyleFailure(
     request: StyleRequest,
     error: Error,
+    wasSettled: boolean,
     resourceOwner?: ServiceRecord,
   ): void {
     if (this._desiredRequest !== request) {
       this._startDesiredStyleIfIdle();
       return;
     }
-    const wasSettled = request.settled;
-    this._rejectStyleRequest(request, error);
     const trigger =
       resourceOwner ??
       (request.triggerServiceId ? this._registry.get(request.triggerServiceId) : undefined);
@@ -1940,16 +1942,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     generation: number,
   ): void {
     this._detachStyleLoadListener();
-    const listener = (): void => {
-      if (
-        this._destroyed ||
-        this._appliedRequest !== request ||
-        this._styleGeneration !== generation
-      ) {
-        return;
-      }
-      this._handleStyleLoad(request, generation);
-    };
+    const listener = (): void => this._handleStyleLoad(request, generation);
     this._styleLoadListener = { map, listener };
     map.on('style.load', listener);
   }
@@ -1960,15 +1953,54 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     subscription?.map.off('style.load', subscription.listener);
   }
 
-  private _detachFailedStyle(): void {
-    this._detachStyleLoadListener();
+  private _failAppliedStyle(
+    request: StyleRequest,
+    error: Error,
+    resourceOwner?: ServiceRecord,
+  ): void {
+    const map = this._map;
+    const style = map?.style;
+    const generation = this._styleGeneration;
+    const wasSettled = request.settled;
+    this._errorPhases.set(error, 'style');
+    const cleanupErrors: Error[] = [];
+    const attempt = (action: () => void): void => {
+      try {
+        action();
+      } catch (value) {
+        cleanupErrors.push(toError(value));
+      }
+    };
+
+    // Native teardown may synchronously select a new style or destroy the map.
+    this._detachingFailedStyle = true;
     try {
-      this._map?.setStyle(null);
-    } catch {}
-    this._readyStyle = null;
-    this._parsedRequest = null;
-    this._committedRequest = null;
-    this._overlayResources.reset();
+      this._appliedRequest = null;
+      this._parsedRequest = null;
+      this._committedRequest = null;
+      this._readyStyle = null;
+      this._overlayResources.reset();
+      if (this._desiredRequest === request) this._rejectStyleRequest(request, error);
+      attempt(() => this._detachStyleLoadListener());
+      if (
+        !this._destroyed &&
+        map &&
+        this._map === map &&
+        this._styleGeneration === generation &&
+        map.style === style
+      ) {
+        attempt(() => map.setStyle(null));
+      }
+    } finally {
+      this._detachingFailedStyle = false;
+    }
+
+    try {
+      this._handleAppliedStyleFailure(request, error, wasSettled, resourceOwner);
+    } finally {
+      for (const error of cleanupErrors)
+        this.fire('error', { phase: 'lifecycle', fatal: false, error });
+    }
   }
 
   private _currentStyleRequests(): StyleRequest[] {
@@ -1983,14 +2015,15 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
   }
 
   private _handleStyleLoad(request: StyleRequest, generation: number): void {
-    if (
-      this._destroyed ||
-      this._appliedRequest !== request ||
-      this._styleGeneration !== generation
-    ) {
-      return;
+    const isCurrent = () =>
+      !this._destroyed && this._appliedRequest === request && this._styleGeneration === generation;
+    if (!isCurrent()) return;
+    try {
+      this._detachStyleLoadListener();
+    } catch (value) {
+      this.fire('error', { phase: 'lifecycle', fatal: false, error: toError(value) });
     }
-    this._detachStyleLoadListener();
+    if (!isCurrent()) return;
     this._appliedRequest = null;
     if (request.bootstrapStyle) {
       request.bootstrapStyle = false;
@@ -2039,11 +2072,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       return;
     }
     if (request && (this._appliedRequest === request || owner)) {
-      if (this._appliedRequest === request) this._appliedRequest = null;
-      if (this._parsedRequest === request) this._parsedRequest = null;
-      this._errorPhases.set(error, 'style');
-      this._detachFailedStyle();
-      this._handleAppliedStyleFailure(request, error, owner);
+      this._failAppliedStyle(request, error, owner);
       return;
     }
     this.fire('error', { phase: 'lifecycle', fatal: false, error });

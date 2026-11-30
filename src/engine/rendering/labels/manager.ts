@@ -209,6 +209,8 @@ export class BoundLabelManager {
         b.pointRadius,
       ]),
     ]);
+    if (navigating && this.stats.pending && this.requestedContent === content)
+      return this.frameContent === content ? this.preview(view, width, height, scale) : EMPTY;
     const key = JSON.stringify([
       view.mx,
       view.my,
@@ -220,8 +222,6 @@ export class BoundLabelManager {
       content,
       scale,
     ]);
-    if (navigating && this.stats.pending && this.requestedContent === content)
-      return this.frameContent === content ? this.preview(view, width, height, scale) : EMPTY;
     if (!this.paused && key !== this.requested) {
       this.controller?.abort();
       const controller = (this.controller = new AbortController());

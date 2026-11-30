@@ -196,14 +196,30 @@ export function resolveStrokeStyle(
   };
 }
 
+export const POINT_MARKER_SHAPES = {
+  circle: true,
+  square: true,
+  triangle: true,
+  'triangle-down': true,
+  diamond: true,
+  pentagon: true,
+  star: true,
+  cross: true,
+  x: true,
+  hexagon: true,
+  octagon: true,
+} satisfies Record<PointMarkerShape, true>;
+
 export function resolvePointStyle(paint: CirclePaint | undefined): PointStyle {
   const p = paint || {};
+  const shape = p['circle-shape'];
   return {
     color:
       (typeof p['circle-color'] === 'string' ? p['circle-color'] : undefined) ||
       DEFAULT_LAYER_COLOR,
     radius: p['circle-radius'] ?? 4,
     fill: p['circle-fill'] !== false,
-    shape: typeof p['circle-shape'] === 'string' ? p['circle-shape'] : 'circle',
+    shape:
+      typeof shape === 'string' && Object.hasOwn(POINT_MARKER_SHAPES, shape) ? shape : 'circle',
   };
 }

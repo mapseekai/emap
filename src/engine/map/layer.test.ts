@@ -121,6 +121,16 @@ describe('resolvePointStyle', () => {
     expect(style).toEqual({ color: '#00f', radius: 8, fill: false, shape: 'star' });
   });
 
+  it.each([
+    { shape: 'square', expected: 'square' },
+    { shape: 'sqaure', expected: 'circle' },
+    { shape: ['get', 'marker'], expected: 'circle' },
+  ])('resolves runtime marker $shape to base shape $expected', ({ shape, expected }) => {
+    const paint: CirclePaint = {};
+    Reflect.set(paint, 'circle-shape', shape);
+    expect(resolvePointStyle(paint).shape).toBe(expected);
+  });
+
   it('defaults fill to true when circle-fill is not set', () => {
     const paint: CirclePaint = { 'circle-color': '#abc' };
     const style = resolvePointStyle(paint);

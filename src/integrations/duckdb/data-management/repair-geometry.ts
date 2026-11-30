@@ -10,7 +10,8 @@ import { type DuckDbRuntime } from '../runtime';
 export type RepairGeometryOptions = ProcessingOptions;
 /**
  * @example
- * const result = await repairGeometry(polygons, { outputLayer: 'repaired' });
+ * const result = await repairGeometry(polygons, { outputLayer: 'repaired' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function repairGeometry(
   input: MapshaperDataset,

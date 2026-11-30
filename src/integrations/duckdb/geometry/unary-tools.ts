@@ -74,7 +74,8 @@ export const centroidTool = defineUnaryTool('centroid', ['any'], {
 
 /**
  * @example
- * const result = await envelope(dataset, { outputLayer: 'envelopes' });
+ * const result = await envelope(dataset, { outputLayer: 'envelopes' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function envelope(
   input: MapshaperDataset,
@@ -95,7 +96,8 @@ export const envelopeTool = defineUnaryTool('envelope', ['any'], {
 
 /**
  * @example
- * const result = await convexHull(dataset, { outputLayer: 'hulls' });
+ * const result = await convexHull(dataset, { outputLayer: 'hulls' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function convexHull(
   input: MapshaperDataset,
@@ -116,7 +118,8 @@ export const convexHullTool = defineUnaryTool('convexHull', ['any'], {
 
 /**
  * @example
- * const result = await boundary(polygons, { outputLayer: 'boundaries' });
+ * const result = await boundary(polygons, { outputLayer: 'boundaries' }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export function boundary(
   input: MapshaperDataset,

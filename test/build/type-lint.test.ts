@@ -32,6 +32,63 @@ describe('type-aware lint gate', () => {
     30_000,
   );
 
+  it('rejects Node globals in browser source', async () => {
+    const [result] = await eslint.lintText(
+      `
+      export const probe = [
+        process.pid,
+        Buffer.from('emap'),
+        globalThis.process.pid,
+        window['Buffer'].from('emap'),
+        self.global,
+      ];
+      `,
+      { filePath: 'src/ui/simplify-control.ts' },
+    );
+    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([
+      'no-restricted-globals',
+      'no-restricted-globals',
+      'no-restricted-properties',
+      'no-restricted-properties',
+      'no-restricted-properties',
+    ]);
+  }, 30_000);
+
+  it('rejects Node globals destructured from globalThis', async () => {
+    const [result] = await eslint.lintText(
+      `
+      const { process, Buffer: Bytes } = globalThis;
+      export const result = [process.pid, Bytes.from('emap')];
+      `,
+      { filePath: 'src/ui/simplify-control.ts' },
+    );
+    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([
+      'no-restricted-properties',
+      'no-restricted-properties',
+    ]);
+  }, 30_000);
+
+  it.each([
+    ['src/ui/simplify-control.ts', 'export const pid = (process: { pid: number }) => process.pid;'],
+    [
+      'src/ui/simplify-control.ts',
+      'export type Probe = [typeof process, typeof globalThis.Buffer];',
+    ],
+    [
+      'src/shared/types/iconv-shim.ts',
+      'import { Buffer } from "buffer"; export const probe = Buffer.from("emap");',
+    ],
+    ['src/domain/edit/commands/feature-delete.test.ts', 'export const probe = process.pid;'],
+    ['vitest.config.ts', 'export const probe = process.pid;'],
+  ])(
+    'allows scoped and type-only references or Node tooling in %s',
+    async (filePath, source) => {
+      const [result] = await eslint.lintText(source, { filePath });
+      expect(result.messages).toEqual([]);
+    },
+    30_000,
+  );
+
   it.each(['vitest.config.ts'])('checks Promise ownership in %s', async (filePath) => {
     const [result] = await eslint.lintText('Promise.resolve(1);', { filePath });
     expect(

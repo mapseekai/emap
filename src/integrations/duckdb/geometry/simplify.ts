@@ -32,7 +32,8 @@ function normalize(input: MapshaperDataset, options: SimplifyOptions) {
 }
 /**
  * @example
- * const result = await simplify(lines, { tolerance: 2 });
+ * const result = await simplify(lines, { tolerance: 2 }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export async function simplify(
   input: MapshaperDataset,
@@ -53,7 +54,8 @@ export async function simplify(
 }
 /**
  * @example
- * const result = await simplifyPreserveTopology(polygons, { tolerance: 2 });
+ * const result = await simplifyPreserveTopology(polygons, { tolerance: 2 }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export async function simplifyPreserveTopology(
   input: MapshaperDataset,

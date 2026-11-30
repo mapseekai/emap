@@ -335,6 +335,34 @@ it('reprojects navigation anchors without scaling glyphs or CSS offsets, and imm
   f.manager.dispose();
 });
 
+it('reuses pending label layout during navigation without building another camera key', async () => {
+  const f = fixture();
+  try {
+    const frame = await prepare(f);
+    f.manager.request([f.binding], new AffineTransform(1, 1, 7, 0), 800, 600, 1);
+    expect(f.manager.stats.pending).toBe(true);
+
+    const stringify = vi.spyOn(JSON, 'stringify');
+    const preview = f.manager.request(
+      [f.binding],
+      new AffineTransform(1, 1, 14, 0),
+      800,
+      600,
+      1,
+      true,
+    );
+    const serializations = stringify.mock.calls.length;
+    stringify.mockRestore();
+
+    expect(serializations).toBe(1);
+    expect(preview.labels[0].raster).toBe(frame.labels[0].raster);
+    expect(preview.labels[0].x).toBeCloseTo(frame.labels[0].x + 14);
+  } finally {
+    f.manager.dispose();
+    await f.manager.settled();
+  }
+});
+
 it('keeps the last valid labels while the settled camera waits for an asynchronous layout', async () => {
   const f = fixture();
   const first = await prepare(f);
