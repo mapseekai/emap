@@ -6258,8 +6258,8 @@ describe('Emap useWorker routing', () => {
     // round-trip must swap it for a Proj.4 defn and restore the label on
     // the result (simplify does not change the CRS).
     beforeDs.info = { crs_string: 'EPSG:3857' };
+    /* oxlint-disable typescript/no-misused-promises -- The adapter test doubles intentionally return asynchronous results. */
     exportSpy.mockImplementationOnce(
-      // eslint-disable-next-line @typescript-eslint/no-misused-promises -- This adapter test double intentionally returns an asynchronous result.
       async (
         datasets: {
           info?: object;
@@ -6269,7 +6269,6 @@ describe('Emap useWorker routing', () => {
       }),
     );
     restoreSpy.mockImplementationOnce(
-      // eslint-disable-next-line @typescript-eslint/no-misused-promises -- This adapter test double intentionally returns an asynchronous result.
       async (packed: {
         datasets: {
           info?: object;
@@ -6278,6 +6277,7 @@ describe('Emap useWorker routing', () => {
         datasets: [{ layers: [], info: packed.datasets[0].info }],
       }),
     );
+    /* oxlint-enable typescript/no-misused-promises */
     const ok = await map.ops.simplifyLayer({ source: 'src1', target: 'states', percentage: 5 });
     expect(ok.ok).toBe(true);
     const [, packed] = runSpy.mock.calls[0] as unknown[];
@@ -6315,7 +6315,7 @@ describe('Emap useWorker routing', () => {
   });
   it('throws when worker response has no datasets', async () => {
     runSpy.mockImplementationOnce(async () => ({ datasets: [] }));
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises -- This adapter test double intentionally returns an asynchronous result.
+    // oxlint-disable-next-line typescript/no-misused-promises -- This adapter test double intentionally returns an asynchronous result.
     restoreSpy.mockImplementationOnce(async () => ({ datasets: [] }));
     const errors: any[] = [];
     map.on('error', (e: any) => errors.push(e));

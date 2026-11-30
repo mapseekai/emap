@@ -407,6 +407,7 @@ before `pnpm run test:run`. For tests that run from source, use
 ```bash
 pnpm install --frozen-lockfile
 pnpm run format:check
+pnpm run lint
 pnpm run typecheck
 pnpm run typecheck:contracts
 pnpm run typecheck:examples
@@ -421,6 +422,12 @@ pnpm run examples:verify
 pnpm run audit:prod
 pnpm pack --dry-run
 ```
+
+Oxlint runs the Lint gate with type information. The root `tsconfig.json` points
+to the browser, test, example, and tooling projects. Run `pnpm run typecheck`
+for the independent browser type check and use `pnpm run typecheck:tests`,
+`pnpm run typecheck:examples`, and `pnpm run typecheck:tooling` for the other
+projects. Biome formats the source and configuration files.
 
 Start or build examples locally:
 

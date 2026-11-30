@@ -1,7 +1,6 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": "../../tsconfig.browser.json",
   "compilerOptions": {
-    "baseUrl": ".",
     "moduleResolution": "bundler",
     "noEmit": true,
     "types": [
@@ -51,6 +50,8 @@
   },
   "include": [
     "src/**/*.ts",
+    "build/**/*.ts",
+    "../../docs-meta/**/*.ts",
     "../../src/shared/types/**/*.d.ts",
     "vite.config.ts"
   ]

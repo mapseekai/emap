@@ -1,8 +1,8 @@
 # 人工路由快照；非 Codex 原生配置。提交前按 dependency-feedback.md 重新核验。
 schema_version = 1
-verified_on = "2026-10-30"
+verified_on = "2026-11-30"
 source_repository = "https://github.com/mapseekai/emap"
-source_commit = "ca0a640789ba4494d2fdd184c4f30d68a92816c1"
+source_commit = "9cfdf7fd96167db75bef87b6a879530cc683640a"
 source_worktree_dirty = true
 lockfile = "pnpm-lock.yaml"
 manifests = ["package.json", "packages/examples/package.json"]
@@ -15,14 +15,14 @@ cli_version = "0.3.38"
 
 [coverage]
 scope = "所有直接外部依赖、workspace 包，以及全部已安装直接/间接依赖中的自有包。其他间接依赖在发现问题时核验并补齐路由。"
-lock_package_records = 756
-lock_snapshot_records = 757
-installed_external_name_version_pairs = 670
-uninstalled_optional_paths = 86
+lock_package_records = 695
+lock_snapshot_records = 696
+installed_external_name_version_pairs = 585
+uninstalled_optional_paths = 110
 owned_external_packages = ["@mapseekai/tasklane", "@zwishing/epsg-index"]
 repository_basis = "第三方仓库来自实际安装 package.json.repository（LZW 另核对 GitHub package.json）；尚未逐一在线核验迁移，反馈前必须核验规范仓库与 fork。"
 binding_gap = "已读取 mapseekai 工作区全部 17 个项目及其资源。除下列 targets 外，直接第三方包均未找到匹配的项目绑定，故省略 target；不得默认为 emap。出现真实问题时按规则复查并补齐必要项目，无法确认则留草稿。"
-installation_boundary = "pnpm 依赖树含当前 darwin/arm64 未安装的 86 个平台可选包路径；未将它们计入实际安装版本，也未为补齐覆盖安装依赖。"
+installation_boundary = "pnpm 依赖树含当前 linux/x64 未安装的 110 个平台可选包路径；未将它们计入实际安装版本，也未为补齐覆盖安装依赖。"
 
 [targets.emap]
 kind = "current-workspace"
@@ -65,15 +65,15 @@ evidence = "npm scope 仍为 @zwishing；已安装元数据指向 zwishing/epsg-
 
 [evidence]
 codex_version = "0.162.1"
-node_version = "22.23.1"
+node_version = "24.22.3"
 package_manager_declared = "pnpm@11.15.1"
-platform = "darwin/arm64"
+platform = "linux/x64"
 lzw_repository = "GitHub developmentseed/lzw-tiff-decoder 的 package.json 与已安装 @developmentseed/lzw-tiff-decoder@0.2.2 元数据一致；未误映射至 manzt 或 kylebarron 同名仓库。"
 lzw_source = "https://api.github.com/repos/developmentseed/lzw-tiff-decoder/contents/package.json"
-"package.json.sha256" = "b322ed12767963354d12a81d655a684e93abf4496c3e535e92c2e3818acb114a"
+"package.json.sha256" = "7400c72d9668336d1b146301cb82c64877d73ced213e574ac8e33a412ebefbc7"
 "packages/examples/package.json.sha256" = "d5cf92338f51aa0228262ac4728bb4e69fefc9c8bbc44dd61c0b73966e063175"
-"pnpm-workspace.yaml.sha256" = "dc15e0c365a1c95df461ee25bed94dd0374b3887220229a753bc1a933ebf2aac"
-"pnpm-lock.yaml.sha256" = "b37e29d9b41369065e4995b395bf0053bedb9e19cbe0cdfcc6ba427dd9f6a9c8"
+"pnpm-workspace.yaml.sha256" = "9ea3ff53932cf71239bbe320fc37db12e5d43f71a737ef23c36d25badd11f77f"
+"pnpm-lock.yaml.sha256" = "d89d8575377ed56bf7cbd3a6ee29380e6eb0a867695a4a01b1aa2af673cfeacf"
 
 # versions 为所有实际安装版本；多版本包的 direct_version 指明直接入口。
 # 未指定 target 的依赖先补齐已确认绑定；仓库地址不等于 Multica 项目 ID。
@@ -107,7 +107,6 @@ lzw_source = "https://api.github.com/repos/developmentseed/lzw-tiff-decoder/cont
 "cordis" = { repository = "https://github.com/cordiverse/cordis", versions = ["4.0.0-rc.10"], declared_in = ["package.json#dependencies"] }
 "earcut" = { repository = "https://github.com/mapbox/earcut", versions = ["3.2.3"], declared_in = ["package.json#dependencies"] }
 "esbuild" = { repository = "https://github.com/evanw/esbuild", versions = ["0.25.12", "0.28.1"], direct_version = "0.25.12", declared_in = ["package.json#devDependencies"] }
-"eslint" = { repository = "https://github.com/eslint/eslint", versions = ["10.13.0"], declared_in = ["package.json#devDependencies"] }
 "fflate" = { repository = "https://github.com/101arrowz/fflate", versions = ["0.8.3"], declared_in = ["package.json#dependencies"] }
 "flatbush" = { repository = "https://github.com/mourner/flatbush", versions = ["3.3.1", "4.6.2"], direct_version = "4.6.2", declared_in = ["package.json#dependencies"] }
 "flatgeobuf" = { repository = "https://github.com/flatgeobuf/flatgeobuf", versions = ["4.4.0"], declared_in = ["packages/examples/package.json#devDependencies"] }
@@ -121,6 +120,8 @@ lzw_source = "https://api.github.com/repos/developmentseed/lzw-tiff-decoder/cont
 "mapshaper" = { repository = "https://github.com/mbloch/mapshaper", versions = ["0.6.121"], declared_in = ["package.json#devDependencies"] }
 "mproj" = { repository = "https://github.com/mbloch/mapshaper-proj", versions = ["0.0.40", "0.1.3"], direct_version = "0.1.3", declared_in = ["package.json#dependencies"] }
 "msdfgen-wasm" = { repository = "https://github.com/md5crypt/msdfgen-wasm", versions = ["1.0.0"], declared_in = ["package.json#dependencies"] }
+"oxlint" = { repository = "https://github.com/oxc-project/oxc", versions = ["1.95.0"], declared_in = ["package.json#devDependencies"] }
+"oxlint-tsgolint" = { repository = "https://github.com/oxc-project/tsgolint", versions = ["7.0.2009"], declared_in = ["package.json#devDependencies"] }
 "parquet-wasm" = { repository = "https://github.com/kylebarron/parquet-wasm", versions = ["0.7.2"], declared_in = ["package.json#devDependencies", "package.json#peerDependencies"] }
 "parse5" = { repository = "https://github.com/inikulin/parse5", versions = ["8.0.1"], declared_in = ["packages/examples/package.json#devDependencies"] }
 "prettier" = { repository = "https://github.com/prettier/prettier", versions = ["3.9.10"], declared_in = ["packages/examples/package.json#devDependencies"] }
@@ -130,6 +131,5 @@ lzw_source = "https://api.github.com/repos/developmentseed/lzw-tiff-decoder/cont
 "shiki" = { repository = "https://github.com/shikijs/shiki", versions = ["4.5.0"], declared_in = ["packages/examples/package.json#devDependencies"] }
 "typedoc" = { repository = "https://github.com/TypeStrong/TypeDoc", versions = ["0.28.20"], declared_in = ["package.json#devDependencies"] }
 "typescript" = { repository = "https://github.com/microsoft/TypeScript", versions = ["5.9.3"], declared_in = ["package.json#devDependencies"] }
-"typescript-eslint" = { repository = "https://github.com/typescript-eslint/typescript-eslint", versions = ["8.71.2"], declared_in = ["package.json#devDependencies"] }
 "vite" = { repository = "https://github.com/vitejs/vite", versions = ["7.3.7"], declared_in = ["package.json#devDependencies"] }
 "vitest" = { repository = "https://github.com/vitest-dev/vitest", versions = ["4.1.9"], declared_in = ["package.json#devDependencies"] }

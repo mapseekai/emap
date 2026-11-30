@@ -1,0 +1,313 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "options": {
+    "typeAware": true,
+    "maxWarnings": 0,
+    "reportUnusedDisableDirectives": "error",
+    "respectEslintDisableDirectives": false
+  },
+  "ignorePatterns": [
+    ".worktrees/**",
+    ".delta/worktrees/**",
+    "dist/**",
+    "test-results/**",
+    "**/node_modules/**",
+    "packages/examples/dist/**"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/**/*.ts",
+        "test/**/*.ts",
+        "packages/**/*.ts",
+        "packages/**/*.tsx",
+        "docs-meta/**/*.ts",
+        "./*.mjs",
+        "./*.js",
+        "./*.ts",
+        "./*.mts"
+      ],
+      "rules": {
+        "eslint/no-unreachable": "error",
+        "eslint/eqeqeq": [
+          "error",
+          "always",
+          {
+            "null": "ignore"
+          }
+        ],
+        "eslint/no-duplicate-case": "error",
+        "typescript/no-unsafe-declaration-merging": "error",
+        "emap/no-unused-imports": "error"
+      }
+    },
+    {
+      "files": [
+        "scripts/api-example-utils.mjs",
+        "scripts/audit-production-dependencies.mjs",
+        "scripts/browser-runtime-imports.mjs",
+        "scripts/check-bundle-smoke.mjs",
+        "scripts/check-example-artifacts.mjs",
+        "scripts/check-plugin-architecture.mjs",
+        "scripts/check-release-tag.mjs",
+        "scripts/generate-capability-schemas.mjs",
+        "scripts/lazy-lzw-decoder.mjs",
+        "scripts/normalize-examples-build.mjs"
+      ],
+      "globals": {
+        "console": "readonly",
+        "process": "readonly",
+        "setTimeout": "readonly",
+        "WebAssembly": "readonly"
+      },
+      "rules": {
+        "eslint/no-undef": "error",
+        "eslint/no-unreachable": "error",
+        "eslint/no-unsafe-finally": "error",
+        "eslint/preserve-caught-error": "error"
+      }
+    },
+    {
+      "files": [
+        "src/**/*.ts",
+        "test/**/*.ts",
+        "packages/examples/**/*.ts",
+        "docs-meta/**/*.ts",
+        "./*.ts"
+      ],
+      "excludeFiles": ["**/*.d.ts", "**/*.test-d.ts"],
+      "rules": {
+        "eslint/no-var": "error",
+        "eslint/prefer-const": "error",
+        "eslint/prefer-rest-params": "error",
+        "eslint/prefer-spread": "error",
+        "typescript/no-array-delete": "error",
+        "typescript/no-duplicate-type-constituents": "error",
+        "typescript/no-floating-promises": "error",
+        "typescript/no-for-in-array": "error",
+        "typescript/no-implied-eval": "error",
+        "typescript/no-misused-promises": "error",
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-enum-comparison": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error",
+        "typescript/no-unsafe-unary-minus": "error",
+        "typescript/only-throw-error": "error",
+        "typescript/prefer-promise-reject-errors": [
+          "error",
+          {
+            "allowThrowingUnknown": true,
+            "allowThrowingAny": true
+          }
+        ],
+        "typescript/restrict-plus-operands": "error",
+        "typescript/unbound-method": "error",
+        "typescript/no-explicit-any": "error"
+      }
+    },
+    {
+      "files": ["src/**/*.ts", "src/**/*.tsx"],
+      "excludeFiles": ["**/*.test.ts", "**/*.test.tsx", "**/*.d.ts"],
+      "rules": {
+        "eslint/no-restricted-properties": [
+          "error",
+          {
+            "object": "globalThis",
+            "property": "Buffer"
+          },
+          {
+            "object": "globalThis",
+            "property": "__dirname"
+          },
+          {
+            "object": "globalThis",
+            "property": "__filename"
+          },
+          {
+            "object": "globalThis",
+            "property": "clearImmediate"
+          },
+          {
+            "object": "globalThis",
+            "property": "exports"
+          },
+          {
+            "object": "globalThis",
+            "property": "global"
+          },
+          {
+            "object": "globalThis",
+            "property": "module"
+          },
+          {
+            "object": "globalThis",
+            "property": "process"
+          },
+          {
+            "object": "globalThis",
+            "property": "require"
+          },
+          {
+            "object": "globalThis",
+            "property": "setImmediate"
+          },
+          {
+            "object": "window",
+            "property": "Buffer"
+          },
+          {
+            "object": "window",
+            "property": "__dirname"
+          },
+          {
+            "object": "window",
+            "property": "__filename"
+          },
+          {
+            "object": "window",
+            "property": "clearImmediate"
+          },
+          {
+            "object": "window",
+            "property": "exports"
+          },
+          {
+            "object": "window",
+            "property": "global"
+          },
+          {
+            "object": "window",
+            "property": "module"
+          },
+          {
+            "object": "window",
+            "property": "process"
+          },
+          {
+            "object": "window",
+            "property": "require"
+          },
+          {
+            "object": "window",
+            "property": "setImmediate"
+          },
+          {
+            "object": "self",
+            "property": "Buffer"
+          },
+          {
+            "object": "self",
+            "property": "__dirname"
+          },
+          {
+            "object": "self",
+            "property": "__filename"
+          },
+          {
+            "object": "self",
+            "property": "clearImmediate"
+          },
+          {
+            "object": "self",
+            "property": "exports"
+          },
+          {
+            "object": "self",
+            "property": "global"
+          },
+          {
+            "object": "self",
+            "property": "module"
+          },
+          {
+            "object": "self",
+            "property": "process"
+          },
+          {
+            "object": "self",
+            "property": "require"
+          },
+          {
+            "object": "self",
+            "property": "setImmediate"
+          }
+        ],
+        "emap/no-node-globals": [
+          "error",
+          "Buffer",
+          "__dirname",
+          "__filename",
+          "clearImmediate",
+          "exports",
+          "global",
+          "module",
+          "process",
+          "require",
+          "setImmediate"
+        ]
+      }
+    },
+    {
+      "files": ["src/integrations/arrow/geometry-column.ts"],
+      "rules": {
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off"
+      }
+    },
+    {
+      "files": ["src/integrations/arrow/table-to-dataset.ts"],
+      "rules": {
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-argument": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "test/**/*.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/unbound-method": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/only-throw-error": "off",
+        "typescript/prefer-promise-reject-errors": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/restrict-template-expressions": "off"
+      }
+    },
+    {
+      "files": ["src/domain/edit/commands/feature-delete.test.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error"
+      }
+    },
+    {
+      "files": ["test/build/examples-browser-boundaries.test.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "error"
+      }
+    }
+  ],
+  "jsPlugins": ["./oxlint-plugin.mjs"]
+}

@@ -18,7 +18,7 @@ function example(path: string): string {
 describe('README transaction examples match the live API', () => {
   it.each(['README.md', 'README.zh-CN.md'])('%s compiles against current source', (path) => {
     const code = example(path);
-    const configPath = resolve(root, 'tsconfig.json');
+    const configPath = resolve(root, 'tsconfig.browser.json');
     const config = ts.readConfigFile(configPath, ts.sys.readFile);
     const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
     const options: ts.CompilerOptions = {

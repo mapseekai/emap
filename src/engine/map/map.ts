@@ -275,7 +275,7 @@ export class Emap extends EventDispatcher {
   ): this;
   override on(type: string, filterOrListener: unknown, listener?: unknown): this {
     const target = this._eventTarget(type);
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
     Reflect.apply(target.on, target, [type, filterOrListener, listener]);
     return this;
   }
@@ -289,7 +289,7 @@ export class Emap extends EventDispatcher {
   ): this;
   override off(type: string, listener: unknown): this {
     const target = this._eventTarget(type);
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
     Reflect.apply(target.off, target, [type, listener]);
     return this;
   }
@@ -308,7 +308,7 @@ export class Emap extends EventDispatcher {
   ): this;
   override once(type: string, filterOrListener: unknown, listener?: unknown): this {
     const target = this._eventTarget(type);
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
     Reflect.apply(target.once, target, [type, filterOrListener, listener]);
     return this;
   }
@@ -349,7 +349,7 @@ export class Emap extends EventDispatcher {
     answers: SourceLoadAnswers = {},
   ): Promise<SourcePreflightResult> {
     const service = this.ctx.source;
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
     return Reflect.apply(service.preflightSource, service, [
       requestOrDraft,
       answers,

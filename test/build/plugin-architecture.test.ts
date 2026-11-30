@@ -17,7 +17,7 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
   try {
     write('package.json', JSON.stringify({ dependencies: { cordis: '4.0.0-rc.10' } }));
     write(
-      'tsconfig.json',
+      'tsconfig.browser.json',
       JSON.stringify({
         compilerOptions: {
           target: 'ES2022',

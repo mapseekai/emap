@@ -70,12 +70,12 @@ export const controlContextPlugin: Plugin.Object = {
           return interaction.require('measure', MeasureHandler);
         },
         off(...args: unknown[]) {
-          // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
+          // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
           Reflect.apply(routing.off, routing, args);
           return context;
         },
         on(...args: unknown[]) {
-          // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply supplies the owning receiver.
+          // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
           Reflect.apply(routing.on, routing, args);
           return context;
         },
