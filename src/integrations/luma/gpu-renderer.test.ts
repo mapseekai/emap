@@ -1391,7 +1391,7 @@ it('rebuilds a lost WebGPU device once, invalidates meshes, and discards a repla
     .mockResolvedValueOnce(a.device)
     .mockResolvedValueOnce(b.device)
     .mockImplementationOnce(
-      // eslint-disable-next-line @typescript-eslint/no-misused-promises -- This adapter test double intentionally returns an asynchronous result.
+      // oxlint-disable-next-line typescript/no-misused-promises -- This adapter test double intentionally returns an asynchronous result.
       () =>
         new Promise((resolve) => {
           release = resolve;

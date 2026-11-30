@@ -34,7 +34,7 @@ export class CapabilityRegistry implements CapabilityRegistryContract {
     if (typeof definition.execute !== 'function')
       throw new TypeError('Capability execute must be a function');
     const execute = definition.execute.bind(definition);
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Metadata omits the method; execution uses its bound copy.
+    // oxlint-disable-next-line typescript/unbound-method -- Metadata omits the method; execution uses its bound copy.
     const { execute: _execute, ...metadata } = definition;
     const descriptor = freezeJson(structuredClone(metadata));
     const entry = { descriptor, execute, controller: new AbortController() };

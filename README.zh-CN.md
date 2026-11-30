@@ -399,6 +399,7 @@ pnpm 11.15.1
 ```bash
 pnpm install --frozen-lockfile
 pnpm run format:check
+pnpm run lint
 pnpm run typecheck
 pnpm run typecheck:contracts
 pnpm run typecheck:examples
@@ -413,6 +414,8 @@ pnpm run examples:verify
 pnpm run audit:prod
 pnpm pack --dry-run
 ```
+
+`pnpm run lint` 使用 Oxlint 执行类型感知检查。根目录的 `tsconfig.json` 引用浏览器、测试、示例和工具配置。`pnpm run typecheck` 独立检查浏览器源码，其他项目分别运行 `typecheck:tests`、`typecheck:examples` 和 `typecheck:tooling`。Biome 负责格式化。
 
 本地启动或构建示例站：
 

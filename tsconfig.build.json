@@ -1,5 +1,5 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.browser.json",
   "compilerOptions": {
     "declaration": true,
     "declarationMap": false,

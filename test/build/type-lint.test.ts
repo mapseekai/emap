@@ -1,40 +1,95 @@
-import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import ts from 'typescript';
-import { resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-describe('type-aware lint gate', () => {
-  // Immutable CI Programs retain disk types when lintText replaces a file.
-  const eslint = new ESLint({
-    overrideConfig: {
-      languageOptions: {
-        parserOptions: { disallowAutomaticSingleRunInference: true },
+const root = resolve(import.meta.dirname, '../..');
+const browserSource = 'src/ui/simplify-control.ts';
+const strictTest = 'src/domain/edit/commands/feature-delete.test.ts';
+
+interface LintOutput {
+  diagnostics: { code?: string; message: string }[];
+  number_of_files: number;
+}
+
+// Oxlint reads the file and its TypeScript project from disk. Give each probe the
+// real configuration and path in an isolated directory.
+let fixture: string;
+beforeAll(() => {
+  fixture = mkdtempSync(join(tmpdir(), 'emap-oxlint-'));
+  mkdirSync(join(fixture, 'packages/examples'), { recursive: true });
+  for (const file of [
+    '.oxlintrc.json',
+    'oxlint-plugin.mjs',
+    'tsconfig.json',
+    'tsconfig.browser.json',
+    'tsconfig.test.json',
+    'tsconfig.tooling.json',
+    'packages/examples/tsconfig.json',
+  ]) {
+    copyFileSync(join(root, file), join(fixture, file));
+  }
+  // Model the Node types that browser dependencies can expose to the compiler.
+  const ambientTypes = join(fixture, 'src/shared/types/lint-probe.d.ts');
+  mkdirSync(dirname(ambientTypes), { recursive: true });
+  writeFileSync(ambientTypes, '/// <reference types="node" />');
+  writeFileSync(join(fixture, 'package.json'), '{"type":"module"}');
+  for (const directory of ['node_modules', 'packages/examples/node_modules']) {
+    symlinkSync(join(root, directory), join(fixture, directory), 'junction');
+  }
+});
+
+afterAll(() => rmSync(fixture, { recursive: true, force: true }));
+
+function lint(source: string, file = browserSource): LintOutput['diagnostics'] {
+  const path = join(fixture, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, source);
+  const result = spawnSync(
+    process.execPath,
+    [join(root, 'node_modules/oxlint/bin/oxlint'), '--format', 'json', file],
+    {
+      cwd: fixture,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: [join(root, 'node_modules/.bin'), process.env.PATH].join(delimiter),
       },
     },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.stdout.trim().startsWith('{'), result.stderr || result.stdout).toBe(true);
+  const output: LintOutput = JSON.parse(result.stdout);
+  expect(output.number_of_files).toBe(1);
+  expect(result.status, result.stderr || result.stdout).toBe(output.diagnostics.length ? 1 : 0);
+  expect(output.diagnostics.every(({ code }) => code && !code.includes('tsconfig-error'))).toBe(
+    true,
+  );
+  return output.diagnostics;
+}
+
+function codes(source: string, file?: string): (string | undefined)[] {
+  return lint(source, file).map(({ code }) => code);
+}
+
+describe('type-aware lint gate', () => {
+  it.each([
+    ['Promise.reject(new Error("ignored"));', 'no-floating-promises'],
+    ['const input: any = {}; input.call();', 'no-unsafe-call'],
+    ['[1].forEach(async () => {});', 'no-misused-promises'],
+    ['class Handler { run() { return this; } } const run = new Handler().run;', 'unbound-method'],
+    ['const input: any = {};', 'no-explicit-any'],
+    ['export const probe = -"1";', 'no-unsafe-unary-minus'],
+    ['export function probe() { return Promise.reject("bad"); }', 'prefer-promise-reject-errors'],
+  ])('rejects %s', (source, rule) => {
+    expect(codes(source)).toContain(`typescript(${rule})`);
   });
 
-  it.each([
-    ['Promise.reject(new Error("ignored"));', '@typescript-eslint/no-floating-promises'],
-    ['const input: any = {}; input.call();', '@typescript-eslint/no-unsafe-call'],
-    ['[1].forEach(async () => {});', '@typescript-eslint/no-misused-promises'],
-    [
-      'class Handler { run() { return this; } } const run = new Handler().run;',
-      '@typescript-eslint/unbound-method',
-    ],
-    ['const input: any = {};', '@typescript-eslint/no-explicit-any'],
-  ])(
-    'rejects %s',
-    async (source, rule) => {
-      const [result] = await eslint.lintText(source, { filePath: 'src/ui/simplify-control.ts' });
-      expect(result.messages.some((message) => message.ruleId === rule)).toBe(true);
-      expect(result.messages.every((message) => !message.fatal)).toBe(true);
-    },
-    30_000,
-  );
-
-  it('rejects Node globals in browser source', async () => {
-    const [result] = await eslint.lintText(
-      `
+  it('rejects Node globals in browser source', () => {
+    expect(
+      codes(`
       export const probe = [
         process.pid,
         Buffer.from('emap'),
@@ -42,85 +97,79 @@ describe('type-aware lint gate', () => {
         window['Buffer'].from('emap'),
         self.global,
       ];
-      `,
-      { filePath: 'src/ui/simplify-control.ts' },
-    );
-    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([
-      'no-restricted-globals',
-      'no-restricted-globals',
-      'no-restricted-properties',
-      'no-restricted-properties',
-      'no-restricted-properties',
+      `).sort(),
+    ).toEqual([
+      'emap(no-node-globals)',
+      'emap(no-node-globals)',
+      'eslint(no-restricted-properties)',
+      'eslint(no-restricted-properties)',
+      'eslint(no-restricted-properties)',
     ]);
-  }, 30_000);
+  });
 
-  it('rejects Node globals destructured from globalThis', async () => {
-    const [result] = await eslint.lintText(
-      `
+  it('rejects Node globals destructured from globalThis', () => {
+    expect(
+      codes(`
       const { process, Buffer: Bytes } = globalThis;
       export const result = [process.pid, Bytes.from('emap')];
-      `,
-      { filePath: 'src/ui/simplify-control.ts' },
+      `),
+    ).toEqual(['eslint(no-restricted-properties)', 'eslint(no-restricted-properties)']);
+  });
+
+  it('rejects a Node global declared by a global comment', () => {
+    expect(codes('/* global process */ export const probe = Boolean(process);')).toContain(
+      'emap(no-node-globals)',
     );
-    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([
-      'no-restricted-properties',
-      'no-restricted-properties',
-    ]);
-  }, 30_000);
+  });
 
   it.each([
-    ['src/ui/simplify-control.ts', 'export const pid = (process: { pid: number }) => process.pid;'],
-    [
-      'src/ui/simplify-control.ts',
-      'export type Probe = [typeof process, typeof globalThis.Buffer];',
-    ],
+    [browserSource, 'export const pid = (process: { pid: number }) => process.pid;'],
+    [browserSource, 'export type Probe = [typeof process, typeof globalThis.Buffer];'],
     [
       'src/shared/types/iconv-shim.ts',
       'import { Buffer } from "buffer"; export const probe = Buffer.from("emap");',
     ],
-    ['src/domain/edit/commands/feature-delete.test.ts', 'export const probe = process.pid;'],
+    [strictTest, 'export const probe = process.pid;'],
     ['vitest.config.ts', 'export const probe = process.pid;'],
-  ])(
-    'allows scoped and type-only references or Node tooling in %s',
-    async (filePath, source) => {
-      const [result] = await eslint.lintText(source, { filePath });
-      expect(result.messages).toEqual([]);
-    },
-    30_000,
-  );
+    ['packages/examples/src/lint-probe.ts', 'export const probe = import.meta.env.BASE_URL;'],
+    [browserSource, 'export function probe(reason: unknown) { return Promise.reject(reason); }'],
+    [
+      browserSource,
+      'export function probe(signal: AbortSignal) { return Promise.reject(signal.reason); }',
+    ],
+  ])('allows scoped and type-only references or project-specific globals in %s', (file, source) => {
+    expect(codes(source, file)).toEqual([]);
+  });
 
-  it.each(['vitest.config.ts'])('checks Promise ownership in %s', async (filePath) => {
-    const [result] = await eslint.lintText('Promise.resolve(1);', { filePath });
+  it('checks Promise ownership in Node tooling', () => {
     expect(
-      result.messages.some(
-        (message) => message.ruleId === '@typescript-eslint/no-floating-promises',
-      ),
-    ).toBe(true);
-    expect(result.messages.every((message) => !message.fatal)).toBe(true);
-  }, 30_000);
+      codes('import { readFile } from "node:fs/promises"; readFile("test");', 'vitest.config.ts'),
+    ).toEqual(['typescript(no-floating-promises)']);
+  });
 
-  it('rejects unsafe ordinary deletion fixtures', async () => {
-    const [result] = await eslint.lintText('const input: any = {}; input.call();', {
-      filePath: 'src/domain/edit/commands/feature-delete.test.ts',
-    });
-    expect(result.messages.map((message) => message.ruleId)).toContain(
-      '@typescript-eslint/no-unsafe-call',
+  it('rejects unsafe ordinary deletion fixtures', () => {
+    expect(codes('const input: any = {}; input.call();', strictTest)).toEqual(
+      expect.arrayContaining(['typescript(no-explicit-any)', 'typescript(no-unsafe-call)']),
     );
-  }, 30_000);
+  });
 
-  it('rejects explicit any in browser build boundaries', async () => {
-    const [result] = await eslint.lintText('const hook = {} as any;', {
-      filePath: 'test/build/examples-browser-boundaries.test.ts',
-    });
-    expect(result.messages.map((message) => message.ruleId)).toContain(
-      '@typescript-eslint/no-explicit-any',
+  it('rejects explicit any in browser build boundaries', () => {
+    expect(
+      codes('const hook = {} as any;', 'test/build/examples-browser-boundaries.test.ts'),
+    ).toEqual(['typescript(no-explicit-any)']);
+  });
+
+  it('keeps Arrow assignment exemptions local to the two interop files', () => {
+    const source = 'export const probe = JSON.parse("{}");';
+    expect(codes(source, 'src/integrations/arrow/geometry-column.ts')).toEqual([]);
+    expect(codes(source, 'src/integrations/arrow/table-to-dataset.ts')).toEqual([]);
+    expect(codes(source, 'src/integrations/arrow/lint-probe.ts')).toContain(
+      'typescript(no-unsafe-assignment)',
     );
-  }, 30_000);
+  });
 });
 
 describe('release script lint gate', () => {
-  const eslint = new ESLint();
-
   it.each([
     'scripts/audit-production-dependencies.mjs',
     'scripts/browser-runtime-imports.mjs',
@@ -128,10 +177,51 @@ describe('release script lint gate', () => {
     'scripts/check-release-tag.mjs',
     'scripts/lazy-lzw-decoder.mjs',
     'scripts/normalize-examples-build.mjs',
-  ])('checks undefined names in %s', async (filePath) => {
-    const [result] = await eslint.lintText('process.exitCode = syntaxProbe;', { filePath });
-    expect(result.messages.map((message) => message.ruleId)).toEqual(['no-undef']);
-    expect(result.messages[0]?.message).toContain("'syntaxProbe'");
+  ])('checks undefined names in %s', (file) => {
+    const messages = lint('process.exitCode = syntaxProbe;', file);
+    expect(messages.map(({ code }) => code)).toEqual(['eslint(no-undef)']);
+    expect(messages[0]?.message).toContain('syntaxProbe');
+  });
+});
+
+describe('migrated Biome lint checks', () => {
+  it('reports only unused import bindings', () => {
+    const messages = lint(`
+      import { Buffer, Blob } from 'buffer';
+      import 'node:fs';
+      import type {} from 'node:fs';
+      const unusedLocal = 1;
+      export type UsedInType = typeof Buffer;
+    `);
+    expect(messages.map(({ code }) => code)).toEqual(['emap(no-unused-imports)']);
+    expect(messages[0]?.message).toContain('Blob');
+  });
+
+  it('rejects an empty value import and keeps JSDoc type references', () => {
+    const messages = lint(`
+      import {} from 'buffer';
+      import type { Buffer } from 'buffer';
+      /** Describes a {@link Buffer}. */
+      export const probe = 'documentation';
+    `);
+    expect(messages.map(({ code }) => code)).toEqual(['emap(no-unused-imports)']);
+    expect(messages[0]?.message).toBe('Empty named import.');
+  });
+
+  it('reports an unused import mentioned only by a trailing comment', () => {
+    expect(
+      codes(`
+        import type { Buffer } from 'buffer'; /** {@link Buffer} */
+        export const probe = 'documentation';
+      `),
+    ).toEqual(['emap(no-unused-imports)']);
+  });
+
+  it('preserves the nullish comparison exception', () => {
+    expect(codes('export const probe = (value: unknown) => value == null;')).toEqual([]);
+    expect(codes('export const probe = (value: unknown) => value == 1;')).toEqual([
+      'eslint(eqeqeq)',
+    ]);
   });
 });
 
@@ -148,7 +238,7 @@ describe('semantic TypeScript coverage', () => {
   it('includes every authored TS/TSX file in a checked project', () => {
     const covered = new Set(
       [
-        'tsconfig.json',
+        'tsconfig.browser.json',
         'tsconfig.test.json',
         'tsconfig.type-tests.json',
         'packages/examples/tsconfig.json',

@@ -1,5 +1,6 @@
 {
   "$schema": "https://typedoc.org/schema.json",
+  "tsconfig": "tsconfig.browser.json",
   "entryPoints": [
     "src/index.ts",
     "src/integrations/arrow/index.ts",

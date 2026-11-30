@@ -218,7 +218,7 @@ function usesDom(node, checker) {
 }
 
 const violations = [];
-const config = ts.getParsedCommandLineOfConfigFile('tsconfig.json', {}, {
+const config = ts.getParsedCommandLineOfConfigFile('tsconfig.browser.json', {}, {
   ...ts.sys,
   onUnRecoverableConfigFileDiagnostic(diagnostic) {
     throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));

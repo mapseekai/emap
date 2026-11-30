@@ -37,7 +37,6 @@ function operationPlugins<Name extends string>(
     inject: ['capabilities', key],
     apply(ctx) {
       ctx.effect(function* () {
-        // eslint-disable-next-line @typescript-eslint/unbound-method -- The Cordis proxy forwards members with Reflect.apply below.
         const service = ctx[key] as unknown as Record<string, (...args: unknown[]) => unknown>;
         if (typeof service[name] !== 'function') {
           throw new TypeError(`Missing capability method ${prefix}.${name}`);

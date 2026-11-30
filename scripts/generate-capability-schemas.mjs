@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-const config = ts.readConfigFile('tsconfig.json', ts.sys.readFile);
+const config = ts.readConfigFile('tsconfig.browser.json', ts.sys.readFile);
 const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
 const program = ts.createProgram(parsed.fileNames, parsed.options);
 const checker = program.getTypeChecker();

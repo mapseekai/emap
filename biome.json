@@ -33,19 +33,7 @@
     "lineWidth": 100
   },
   "linter": {
-    "enabled": true,
-    "rules": {
-      "recommended": false,
-      "correctness": {
-        "noUnusedImports": "error",
-        "noUnreachable": "error"
-      },
-      "suspicious": {
-        "noDoubleEquals": "error",
-        "noDuplicateCase": "error",
-        "noUnsafeDeclarationMerging": "error"
-      }
-    }
+    "enabled": false
   },
   "javascript": {
     "formatter": {
