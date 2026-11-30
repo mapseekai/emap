@@ -8,6 +8,7 @@ import {
 } from '../../shared/types/mapshaper-types';
 import {
   DEFAULT_LAYER_COLOR,
+  POINT_MARKER_SHAPES,
   type CirclePaint,
   type FillLayerPaint,
   type LinePaint,
@@ -36,19 +37,6 @@ const LINE_DASH_STYLES: Record<string, true> = {
   dot: true,
   'dash-dot': true,
   'arrow-dot': true,
-};
-const POINT_MARKER_SHAPES: Record<string, true> = {
-  circle: true,
-  square: true,
-  triangle: true,
-  'triangle-down': true,
-  diamond: true,
-  pentagon: true,
-  star: true,
-  cross: true,
-  x: true,
-  hexagon: true,
-  octagon: true,
 };
 
 interface ExtraExpression {

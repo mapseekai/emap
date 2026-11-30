@@ -72,6 +72,65 @@ describe('asynchronous formal renderer lifecycle', () => {
     for (const p of painters) expect(p.dispose).toHaveBeenCalledOnce();
     host.remove();
   });
+  it.each([
+    'clearIcons',
+    'dispose',
+    'canvas resize',
+  ] as const)('continues renderer cleanup after a %s failure', async (operation) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const main = fakePainter();
+    const overlay = fakePainter();
+    const create: PainterFactoryContract['create'] = (_canvas, options) =>
+      options?.role === 'overlay' ? overlay : main;
+    const map = new Emap({ container: host, plugins: [provider(create)] });
+    try {
+      await map.ready;
+      const canvases = [...host.querySelectorAll('canvas')];
+      expect(canvases).toHaveLength(2);
+      for (const canvas of canvases) {
+        canvas.width = 1024;
+        canvas.height = 768;
+      }
+
+      const primary =
+        operation === 'canvas resize'
+          ? new DOMException('Cannot resize transferred canvas', 'InvalidStateError')
+          : new Error('Main painter cleanup failed');
+      if (operation === 'canvas resize') {
+        Object.defineProperty(canvases[0], 'width', {
+          get: () => 1024,
+          set: () => {
+            throw primary;
+          },
+        });
+      } else {
+        main[operation] = vi.fn().mockImplementationOnce(() => {
+          throw primary;
+        });
+        overlay.dispose = vi.fn().mockImplementationOnce(() => {
+          throw new Error('Overlay painter cleanup failed');
+        });
+      }
+      const dispose = vi.spyOn(map.ctx.render, 'dispose');
+
+      await map.dispose();
+
+      expect(main.dispose).toHaveBeenCalledOnce();
+      expect(overlay.dispose).toHaveBeenCalledOnce();
+      expect(dispose.mock.results[0]?.type).toBe('throw');
+      expect(dispose.mock.results[0]?.value).toBe(primary);
+      for (const [index, canvas] of canvases.entries()) {
+        expect(canvas.parentNode).toBeNull();
+        expect([canvas.width, canvas.height]).toEqual(
+          operation === 'canvas resize' && index === 0 ? [1024, 768] : [0, 0],
+        );
+      }
+    } finally {
+      await map.dispose();
+      host.remove();
+    }
+  });
   it('renders a painter invalidation only after both canvases are initialized', async () => {
     const host = document.createElement('div');
     document.body.append(host);

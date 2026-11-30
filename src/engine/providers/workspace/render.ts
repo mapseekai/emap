@@ -797,46 +797,61 @@ export class CanvasRenderService {
       .catch((error: unknown) => this.deps.events.fire('error', { error }));
   }
   dispose(): void {
-    if (this._disposed) {
-      this._labels?.dispose();
-      for (const labels of this._retiredLabels) labels.dispose();
-      this._painter?.dispose?.();
-      this._overlayPainter?.dispose?.();
-      return;
-    }
+    let failure: { error: unknown } | undefined;
+    const attempt = (release: () => void): void => {
+      try {
+        release();
+      } catch (error) {
+        failure ??= { error };
+      }
+    };
+
+    const firstDisposal = !this._disposed;
     this._disposed = true;
-    this._initialRenderRequested = false;
-    this._frameCurrent = () => false;
-    this._paintedTransform = null;
-    this._icons?.dispose();
-    this._icons = null;
-    this._painter?.clearIcons?.();
-    this._labels?.dispose();
-    for (const labels of this._retiredLabels) labels.dispose();
-    if (this._rafId !== 0) cancelAnimationFrame(this._rafId);
-    for (const id of this._passErrorFrames) cancelAnimationFrame(id);
-    this._passErrorFrames.clear();
-    this._rafId = 0;
-    this._pendingRender = 0;
-    this._overlayPending = false;
-    this._pendingAction = 'redraw';
-    this._pendingNavDelta = null;
-    this._navSnapshotTransform = null;
-    if (this._wheelSettleTimer !== null) clearTimeout(this._wheelSettleTimer);
-    this._wheelSettleTimer = null;
-    this._passes.clear();
-    this._scheduler?.dispose();
-    this.clearLodCache();
-    this._painter?.dispose?.();
-    this._overlayPainter?.dispose?.();
-    // Detaching a DOM node alone does not release backing pixels when a host
-    // still retains a disposed map/provider handle for diagnostics.
-    for (const canvas of [this._canvas, this._overlayCanvas]) {
-      if (!canvas) continue;
-      canvas.width = 0;
-      canvas.height = 0;
-      canvas.remove();
+    if (firstDisposal) {
+      this._initialRenderRequested = false;
+      this._frameCurrent = () => false;
+      this._paintedTransform = null;
+      attempt(() => this._icons?.dispose());
+      this._icons = null;
+      attempt(() => this._painter?.clearIcons?.());
     }
+
+    attempt(() => this._labels?.dispose());
+    for (const labels of this._retiredLabels) attempt(() => labels.dispose());
+
+    if (firstDisposal) {
+      if (this._rafId !== 0) cancelAnimationFrame(this._rafId);
+      for (const id of this._passErrorFrames) cancelAnimationFrame(id);
+      this._passErrorFrames.clear();
+      this._rafId = 0;
+      this._pendingRender = 0;
+      this._overlayPending = false;
+      this._pendingAction = 'redraw';
+      this._pendingNavDelta = null;
+      this._navSnapshotTransform = null;
+      if (this._wheelSettleTimer !== null) clearTimeout(this._wheelSettleTimer);
+      this._wheelSettleTimer = null;
+      this._passes.clear();
+      attempt(() => this._scheduler?.dispose());
+      attempt(() => this.clearLodCache());
+    }
+
+    attempt(() => this._painter?.dispose?.());
+    attempt(() => this._overlayPainter?.dispose?.());
+    if (firstDisposal) {
+      // Detaching a DOM node alone does not release backing pixels when a host
+      // still retains a disposed map/provider handle for diagnostics.
+      for (const canvas of [this._canvas, this._overlayCanvas]) {
+        if (!canvas) continue;
+        attempt(() => {
+          canvas.width = 0;
+          canvas.height = 0;
+        });
+        attempt(() => canvas.remove());
+      }
+    }
+    if (failure) throw failure.error;
   }
 
   getPointLodPick(

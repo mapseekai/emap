@@ -35,7 +35,8 @@ export function normalizeBufferOptions(
 }
 /**
  * @example
- * const result = await buffer(dataset, { distance: 10 });
+ * const result = await buffer(dataset, { distance: 10 }, runtime);
+ * @see {@link duckdb!createDuckDbRuntimeFromJsDelivr | Create and close a caller-owned runtime}
  */
 export async function buffer(
   input: MapshaperDataset,
