@@ -68,8 +68,13 @@ const noUnusedImports = {
 
 function getDocumentedTypes(sourceCode) {
   const names = new Set();
-  for (const { type, value } of sourceCode.getAllComments()) {
+  for (const comment of sourceCode.getAllComments()) {
+    const { type, value } = comment;
     if (type !== 'Block' || !value.startsWith('*')) continue;
+    const previous = sourceCode.getTokenBefore(comment);
+    if (previous?.loc.end.line === comment.loc.start.line || !sourceCode.getTokenAfter(comment)) {
+      continue;
+    }
     for (const [, name] of value.matchAll(/\{@(?:link|linkcode|linkplain|see)\s+([\w$]+)/g)) {
       names.add(name);
     }

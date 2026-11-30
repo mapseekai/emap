@@ -198,11 +198,20 @@ describe('migrated Biome lint checks', () => {
   });
 
   it('rejects an empty value import and keeps JSDoc type references', () => {
+    const messages = lint(`
+      import {} from 'buffer';
+      import type { Buffer } from 'buffer';
+      /** Describes a {@link Buffer}. */
+      export const probe = 'documentation';
+    `);
+    expect(messages.map(({ code }) => code)).toEqual(['emap(no-unused-imports)']);
+    expect(messages[0]?.message).toBe('Empty named import.');
+  });
+
+  it('reports an unused import mentioned only by a trailing comment', () => {
     expect(
       codes(`
-        import {} from 'buffer';
-        import type { Buffer } from 'buffer';
-        /** Describes a {@link Buffer}. */
+        import type { Buffer } from 'buffer'; /** {@link Buffer} */
         export const probe = 'documentation';
       `),
     ).toEqual(['emap(no-unused-imports)']);
