@@ -330,7 +330,9 @@ export class CanvasPainter implements EditPainter {
   private _submit(iterator: Generator<void>, arcs?: ArcCollection): void {
     if (this._disposed || this._frameOptions.signal?.aborted) return;
     if (!this._recording || this._executing) {
-      while (!iterator.next().done) {}
+      while (!iterator.next().done) {
+        // Drain the generator synchronously.
+      }
       return;
     }
     this._jobs.push({

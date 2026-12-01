@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript"],
+  "plugins": ["typescript", "vitest"],
   "categories": {
     "correctness": "off",
     "suspicious": "off",
@@ -25,6 +25,34 @@
     "packages/examples/dist/**"
   ],
   "overrides": [
+    {
+      "files": ["src/**/*.ts", "src/**/*.tsx"],
+      "excludeFiles": ["**/*.test.ts", "**/*.test.tsx", "**/*.d.ts"],
+      "rules": {
+        "eslint/no-debugger": "error",
+        "eslint/no-eval": "error",
+        "eslint/no-loss-of-precision": "error",
+        "eslint/no-unsafe-optional-chaining": "error",
+        "eslint/no-empty": "error",
+        "eslint/no-constant-binary-expression": "error",
+        "eslint/no-dupe-else-if": "error",
+        "eslint/no-async-promise-executor": "error",
+        "typescript/ban-ts-comment": [
+          "error",
+          {
+            "ts-ignore": true,
+            "ts-nocheck": true,
+            "ts-expect-error": true
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "test/**/*.spec.mjs"],
+      "rules": {
+        "vitest/no-focused-tests": "error"
+      }
+    },
     {
       "files": [
         "src/**/*.ts",

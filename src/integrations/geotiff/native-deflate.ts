@@ -72,7 +72,9 @@ async function nativeInflate(buffer: ArrayBufferLike, capacity: number): Promise
   } catch (error) {
     try {
       await writer.abort(error);
-    } catch {}
+    } catch {
+      // Preserve the original decoding error if abort also fails.
+    }
     throw error;
   }
   return total === output.length ? output.buffer : output.slice(0, total).buffer;
