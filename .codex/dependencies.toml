@@ -8,10 +8,13 @@ lockfile = "pnpm-lock.yaml"
 manifests = ["package.json", "packages/examples/package.json"]
 pending_directory = ".agent/dependency-feedback/pending"
 
-[multica]
+[linear]
+workspace_id = "8ef7e438-d1e3-4574-a640-87819ec59b6b"
 workspace_name = "mapseekai"
-workspace_id = "6265acfe-9f1b-4902-a197-16ea5437f872"
-cli_version = "0.3.38"
+workspace_url = "https://linear.app/mapseekai"
+team_id = "4bd36347-5e33-4e3a-9c4c-a1ca106cc431"
+team_key = "MAP"
+verified_on = "2026-11-29"
 
 [coverage]
 scope = "所有直接外部依赖、workspace 包，以及全部已安装直接/间接依赖中的自有包。其他间接依赖在发现问题时核验并补齐路由。"
@@ -21,43 +24,49 @@ installed_external_name_version_pairs = 585
 uninstalled_optional_paths = 110
 owned_external_packages = ["@mapseekai/tasklane", "@zwishing/epsg-index"]
 repository_basis = "第三方仓库来自实际安装 package.json.repository（LZW 另核对 GitHub package.json）；尚未逐一在线核验迁移，反馈前必须核验规范仓库与 fork。"
-binding_gap = "已读取 mapseekai 工作区全部 17 个项目及其资源。除下列 targets 外，直接第三方包均未找到匹配的项目绑定，故省略 target；不得默认为 emap。出现真实问题时按规则复查并补齐必要项目，无法确认则留草稿。"
+binding_gap = "下列 targets 已通过 Linear MCP 核实。其余第三方包的 Linear 归属尚未确认。缺少 target 时先核对。出现真实问题时按规则复查并补齐必要项目，无法确认则留草稿。"
 installation_boundary = "pnpm 依赖树含当前 linux/x64 未安装的 110 个平台可选包路径；未将它们计入实际安装版本，也未为补齐覆盖安装依赖。"
 
 [targets.emap]
 kind = "current-workspace"
 repository = "https://github.com/mapseekai/emap"
+linear_project_id = "5d93ef2d-1cdf-448b-ae7e-b4260a06c757"
+linear_project_identifier = "P-MAP-5"
+linear_project_url = "https://linear.app/mapseekai/project/emap-ce045ac551a7"
+linear_repository_url = "https://github.com/mapseekai/emap"
+linear_resource_id = "4e0b9430-5e35-4a28-82f2-09ba759097f7"
 repository_id = 1147949743
 repository_aliases = ["https://github.com/zwishing/emap"]
-project_name = "emap"
-project_id = "4006d7b8-7451-46e7-a385-5c5a806a306e"
-github_resource_id = "8bef058c-fa8e-4966-9d50-a21c05a6e149"
 binding = "verified"
-evidence = "origin 与 package.json；GitHub 旧 URL 重定向 ID 和新仓库 ID 一致；现有 Multica GitHub 资源从旧 URL 更新为规范 URL，保留原资源和本地目录关联。"
+evidence = "origin 与 package.json；GitHub 旧 URL 重定向 ID 和新仓库 ID 一致；Linear 项目仓库链接与 GitHub 规范地址一致。"
 
 [targets.tasklane]
 kind = "owned-external"
 repository = "https://github.com/mapseekai/tasklane"
+linear_project_id = "195e8646-9105-46fb-a9b7-e47f8d029634"
+linear_project_identifier = "P-MAP-15"
+linear_project_url = "https://linear.app/mapseekai/project/tasklane-a4998b35cf88"
+linear_repository_url = "https://github.com/mapseekai/tasklane"
+linear_resource_id = "88dce849-8579-481b-9a61-3b900bc27c67"
 repository_id = 1384655637
 fork = false
-project_name = "tasklane"
-project_id = "23cab55e-cf8e-4ae7-b895-acdc42d58ebe"
-github_resource_id = "21bf2257-8c07-495e-85f6-9819b6c95667"
 binding = "verified"
-evidence = "已安装 @mapseekai/tasklane@0.2.0-beta.2 的 repository、GitHub API 与 Multica github_repo 资源一致；复用现有项目。"
+evidence = "已安装 @mapseekai/tasklane@0.2.0-beta.2 的 repository、GitHub API 与 Linear 项目仓库链接一致；复用现有项目。"
 
 [targets.epsg-index]
 kind = "owned-external-fork"
 repository = "https://github.com/mapseekai/epsg-index"
+linear_project_id = "9119a7cd-fab2-4c2e-99f7-b56f91955c02"
+linear_project_identifier = "P-MAP-23"
+linear_project_url = "https://linear.app/mapseekai/project/epsg-index-4d24cdfe221e"
+linear_repository_url = "https://github.com/mapseekai/epsg-index"
+linear_resource_id = "e43c6941-c58e-4058-a7b0-5108f1fbf6fb"
 repository_id = 1264889294
 repository_aliases = ["https://github.com/zwishing/epsg-index"]
 fork = true
 upstream_repository = "https://github.com/derhuerst/epsg-index"
-project_name = "epsg-index"
-project_id = "292155f9-b91f-46c3-81f6-38158ee53c51"
-github_resource_id = "e08976c3-b197-4e48-a9e8-e04d0ad7292b"
 binding = "verified"
-evidence = "npm scope 仍为 @zwishing；已安装元数据指向 zwishing/epsg-index，GitHub 重定向 ID 与 mapseekai/epsg-index 一致；parent/source 为 derhuerst/epsg-index。Multica 已关联迁移后仓库，不能使用旧 homepage 推断目标。"
+evidence = "npm scope 仍为 @zwishing；已安装元数据指向 zwishing/epsg-index，GitHub 重定向 ID 与 mapseekai/epsg-index 一致；parent/source 为 derhuerst/epsg-index。Linear 已链接迁移后仓库，不能使用旧 homepage 推断目标。"
 
 [workspace_packages]
 "@mapseekai/emap" = { path = ".", version = "0.15.0", target = "emap" }
@@ -76,7 +85,7 @@ lzw_source = "https://api.github.com/repos/developmentseed/lzw-tiff-decoder/cont
 "pnpm-lock.yaml.sha256" = "d89d8575377ed56bf7cbd3a6ee29380e6eb0a867695a4a01b1aa2af673cfeacf"
 
 # versions 为所有实际安装版本；多版本包的 direct_version 指明直接入口。
-# 未指定 target 的依赖先补齐已确认绑定；仓库地址不等于 Multica 项目 ID。
+# 未指定 target 的依赖先补齐已确认绑定；仓库地址不等于 Linear 项目 UUID。
 [dependencies]
 "@biomejs/biome" = { repository = "https://github.com/biomejs/biome", versions = ["2.4.16"], declared_in = ["package.json#devDependencies"] }
 "@developmentseed/lzw-tiff-decoder" = { repository = "https://github.com/developmentseed/lzw-tiff-decoder", versions = ["0.2.2"], declared_in = ["package.json#dependencies"] }

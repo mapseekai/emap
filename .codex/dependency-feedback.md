@@ -4,7 +4,7 @@
 
 每项任务开始前，从 `git rev-parse --show-toplevel` 返回的本仓库根目录完整读取本文件和 [dependencies.toml](dependencies.toml)，在开发、集成、调试、测试和功能实现的全过程主动执行。进入子目录不改变规则路径。上下文压缩后若规则已不可见，应重读；配置或依赖变化后应重新核验。
 
-用户已授权：通过现有 `multica` CLI 向正确的依赖项目创建有依据的 Bug、API 不足或能力需求 Issue，以及添加必要的新证据评论；确认缺失且归属明确时补齐必要项目和 GitHub 资源关联。该授权不要求逐次提醒或再次批准，也不取代主机权限控制。复用全局 Multica、代码导航、文档查询和测试规范及适用 Skills。
+用户已授权：通过现有 Linear MCP 向正确的依赖项目创建有依据的 Bug、API 不足或能力需求 Issue，以及添加必要的新证据评论；确认缺失且归属明确时补齐必要项目和 GitHub 资源关联。该授权不要求逐次提醒或再次批准，也不取代主机权限控制。复用代码导航、文档查询和测试规范及适用 Skills。
 
 只读分析依赖源码；不改依赖仓库、`node_modules`、vendor，不生成或扩展依赖补丁。已有补丁是版本环境的一部分，需要注明，不在本流程中修改。不自动分配、启动或重跑其他 Agent；不使用 assignee、agent、squad、rerun、autopilot 等动作推动上游修复。反馈后继续本项目任务，必要时在当前项目的授权范围内做小范围绕行。不得因等待上游而停下独立工作。
 
@@ -24,40 +24,23 @@
 
 - 每次反馈记录 manifest 范围、锁文件解析值、实际安装版本、触发调用者到该版本的依赖链及必要的 peer/patch 信息。使用 `rtk proxy pnpm list --recursive --depth Infinity --json`、`pnpm why <包名> --recursive`、锁文件及实际解析路径下的 `package.json` 交叉核对。实际安装目录优先于顶层包链接；同包多版本分别记录，不能把锁文件中的未安装平台可选包称为已运行版本。
 - `@zwishing` / `@mapseekai` scope 和 GitHub owner 只是发现线索。核对已安装元数据、发布来源、GitHub 当前仓库 ID、重定向、fork 的 parent/source。例如 `@zwishing/epsg-index@3.0.0` 指向的旧地址已迁移到 `mapseekai/epsg-index`，其 parent 是 `derhuerst/epsg-index`，旧 homepage 不能用作提交目标。
-- `dependencies.<包>.target` 指向 `targets` 中已核验的路由。每次操作仍应显式传 `--workspace-id`，提交/列表显式传 `--project`。获取项目及 `github_repo` 资源，核对工作区、项目 ID、规范仓库地址及迁移关系；不依赖 CLI 当前默认工作区或名称模糊匹配。
-- 未设置 `target` 表示**尚无已确认的 Multica 项目绑定**，不是默认为 emap。搜索已授权工作区全部项目，包括不同状态/旧名称，并读取资源按规范仓库 URL 比对。当前 CLI 的 `project list` 和 `project resource list` 返回数组且无分页参数；升级后遵循实际帮助与响应，遇到截断或完整性不明则停止写入，保留草稿。
-- 确认缺失、仓库归属明确且确有问题需要交接时，可在已授权工作区创建必要依赖项目并 `--repo` 关联；已有项目仅缺关联则添加资源，迁移则更新对应资源，避免重复项目/资源。第三方项目是本工作区的依赖跟踪目标，不表示外部维护者已入驻。其他工作区、目标歧义或无法确认来源时记录缺口，不猜 ID、地址，也不擅自转发 GitHub Issue。
+- `dependencies.<包>.target` 指向 `targets` 中的路由。缺少 target 时先核对归属和 Linear 绑定。
 
-以下示例中的 `DF_WS`、`DF_PROJECT`、`DF_REPO`、`DF_ISSUE`、`DF_BODY` 必须从已核验映射/响应及本地草稿取得；不是待照抄的默认值。先查当前 CLI `--help`，不要为了匹配示例升级或安装替代工具。
+## 核对 Linear 归属与查重
 
-```sh
-rtk proxy multica --workspace-id "$DF_WS" project list --output json
-rtk proxy multica --workspace-id "$DF_WS" project get "$DF_PROJECT" --output json
-rtk proxy multica --workspace-id "$DF_WS" project resource list "$DF_PROJECT" --output json
-# 仅在上述核验确认必要且缺失时执行其中一种：
-rtk proxy multica --workspace-id "$DF_WS" project create --title "$DF_TITLE" --repo "$DF_REPO" --output json
-rtk proxy multica --workspace-id "$DF_WS" project resource add "$DF_PROJECT" --type github_repo --url "$DF_REPO" --output json
-```
+通过现有 Linear MCP 连接完成查询和提交。自有库的源码链接统一使用已核实的 GitHub 仓库 URL。以下工具名以连接中实际提供的 schema 为准。
 
-## 提交前查重（按实测 Multica 0.3.38）
+1. 调用 `get_workspace`，确认返回 ID 与映射中的 `linear.workspace_id` 一致。用项目 UUID 调用 `get_project`，设置 `includeResources: true`。确认项目有效、包含映射中的团队，并核对项目里的仓库链接。提交时显式传入团队 UUID 和项目 UUID。
+2. 用 `search` 分别查包名、API 名、错误原文和中英文根因关键词，传 `type: "issue"` 和 `includeArchived: true`。搜索按相关性返回线索。逐条对照项目、团队和根因，并检查跨项目或迁移前的相同问题。关键词命中和无命中都需要核实。
+3. 用 `list_issues` 按项目完整分页。传 `project`（项目 UUID）和 `includeArchived: true`，省略 `query`、`state` 和时间过滤，覆盖开放、完成、取消及归档记录。在各页标题和正文用关键词查找，再按根因比较。`hasNextPage` 为真时将返回的 `cursor` 用于下一页。全部页可读、Issue UUID 无重复且 `hasNextPage` 为假才算遍历完成。错误、游标未推进、截断或权限不足时先缩小每页条数或重新读取。仍无法确认完整性时留草稿。多团队项目须检查整个项目，写入时显式指定已核实的团队。
+4. 用 `get_issue` 核对候选的正文、项目和团队。需要读讨论时，用 `list_comments` 翻完相关页。相同根因复用原 Issue，即使它已关闭。仅在有新复现、新版本差异或新影响时加评论。记录已知 Multica 历史链接，避免把历史反馈当成本次新发现。
+5. 创建前再用最终标题确认并发期间是否新增了同根因 Issue。创建或评论的结果不明确时，重新查目标项目、完整标题、来源提交、正文特征和时间范围。读回 Issue 或评论之后再决定是否能重试。仍不确定时保留待提交草稿。
 
-1. 在正确工作区，用包名（含旧 scope）、API/符号名、错误原文和中英文症状关键词分开搜索，始终加 `--include-closed`。返回 JSON 是 `{ "issues": [...] }`。当前 `issue search` **没有 `--project` 或 offset/cursor 参数**：保存完整结果，在本地按 `project_id` 精确筛选；跨项目同根因记录也应查看，不擅自移动它们。
-2. 搜索 `--limit` 只限制返回量，不能证明无重复。无论是否命中，都补充 `issue list --project` 的完整分页，且不加状态过滤，以覆盖开放、done、cancelled 等所有状态。返回 `{issues, has_more, limit, offset, total}`；下一页使用响应 `offset + limit`，一直到 `has_more=false`。按 Issue ID 去重，核对唯一数量与 `total`；分页过程中数量漂移、重复/缺页或空页仍声称有下一页时重新读取，不能把截断结果当作“无重复”。
-3. 本地检索完整标题/正文，再 `issue get` 读取候选详情及必要评论。当前评论列表可折叠已解决线程；需历史证据时使用 `--full`，不要用 `--summary` 作为完整证据。若使用 `--recent` / `--thread --tail`，必须按实际返回的 `before` 和 `before-id` 成对分页；拿不到游标就不能声称看完历史。
-4. 同根因复用现有 Issue，关闭的也应先确认修复版本、回归或需求差异。只有新的复现、环境、影响或验收证据才评论，不重复贴相同内容或仅发“催进度”。不自动改状态、分配人员或唤醒 Agent。已有标签优先复用；标签操作先查 CLI 帮助。
-5. 建单保留 CLI 默认重复检查，**不使用 `--allow-duplicate`**。若默认检查拒绝，应查看其指向的问题；不能绕过拒绝强行建单。
+如映射无明确目标，先核验仓库归属，再用 `list_projects` 查找已有项目（含归档），读完分页并用 `get_project` 核对资源。确认缺失且归属明确时，可按原授权用 `save_project` 补齐必要的项目或仓库链接，并读回验证。保留项目已有资源。项目或链接写入结果不明时先查询确认。未知归属留档，避免投错团队或项目。
 
-```sh
-rtk proxy multica --workspace-id "$DF_WS" issue search "$DF_QUERY" --include-closed --limit 100 --output json
-rtk proxy multica --workspace-id "$DF_WS" issue list --project "$DF_PROJECT" --limit 100 --offset 0 --output json
-# 按返回 has_more / offset / limit 继续取后续页，再逐项核对候选：
-rtk proxy multica --workspace-id "$DF_WS" issue get "$DF_ISSUE" --output json
-rtk proxy multica --workspace-id "$DF_WS" issue comment list "$DF_ISSUE" --full --output json
-```
+## 准备可交接的 Issue 正文
 
-## 可交接正文与提交
-
-正文写入 UTF-8 文件，使用 `--description-file`；评论使用 `--content-file`，不用命令行内联多行正文。保存经过脱敏的最小合成样本和必要日志，不上传凭据、token、连接串、私有业务数据或整份无关调试输出。源代码位置使用提交 SHA + 仓库相对路径 + 行号，未提交内容明确标记。
+在本地忽略目录准备 UTF-8 的 `issue.md` 或 `comment.md`。保存经过脱敏的最小合成样本和必要日志，不上传凭据、token、连接串、私有业务数据或整份无关调试输出。源代码位置使用提交 SHA + 仓库相对路径 + 行号，未提交内容明确标记。
 
 每份 Issue 至少包含以下信息，未知项写明未知及原因：
 
@@ -71,7 +54,7 @@ rtk proxy multica --workspace-id "$DF_WS" issue comment list "$DF_ISSUE" --full 
 来源项目：emap，https://github.com/mapseekai/emap
 来源提交 SHA / 分支；工作区 clean/dirty；相关修改已提交/未提交：
 目标 GitHub 仓库（规范地址、fork/迁移关系）：
-目标 Multica workspace ID / project ID：
+目标 Linear 工作区 ID、团队 UUID 和项目 UUID：
 包名、声明范围、锁定版本、实际安装版本（可多个）及触发依赖链：
 现有 patch/override；OS/架构、Node/pnpm、浏览器/DPR/GPU/Worker 等相关环境：
 
@@ -85,26 +68,26 @@ rtk proxy multica --workspace-id "$DF_WS" issue comment list "$DF_ISSUE" --full 
 其他 Agent 可验证的验收条件及回归边界：
 
 ## 查重与本项目进展
-查询时间、关键词、workspace/project、搜索 limit、完整列表分页/total 核对：
+查询时间、关键词、Linear 工作区、团队、项目及完整分页核对：
 候选/相关 Issue ID 和已核实链接；复用或排除原因：
 本项目绕行方案、约束、当前阻塞点和可继续工作：
 ```
 
-```sh
-rtk proxy multica --workspace-id "$DF_WS" issue create --project "$DF_PROJECT" --title "$DF_TITLE" --description-file "$DF_BODY" --output json
-# 评论命令无 --project：先用 issue get 核实其 project_id，再评论。
-rtk proxy multica --workspace-id "$DF_WS" issue comment add "$DF_ISSUE" --content-file "$DF_BODY" --output json
-```
+## 通过 Linear MCP 提交与读回
 
-提交后立即 `issue get` 核对 `workspace_id`、`project_id`、正文、标识及目标仓库；评论后回读新增评论。报告真实 identifier / UUID 和已核实的链接，区分已创建、复用、仅保存草稿。CLI 未返回 Web URL 时从已配置 Multica 实例的实际 Issue 页面/已验证链接格式取得；无法核实则明确注明链接尚未取得，不编造。
+确认归属、正文和查重结果后，完整读取已审阅的 UTF-8 草稿。将文件内容原样传入 MCP 字符串，保留实际换行和反斜杠。
 
-任何创建/评论/项目绑定响应不明确或超时，先按标题、正文特征、时间及目标重新查询，确认是否成功；未确认前不重试写入，避免生成重复。创建后发现目标不符时停止进一步写入并报告，不擅自删除或移动记录。
+- 新建用 `save_issue`，传 `team`（团队 UUID）、`project`（项目 UUID）、`title` 和 `description`（`issue.md` 内容）。复用适用的已有标签，省略 `assignee`、`delegate`、`parentId` 和自动派工模板。
+- 评论前用 `get_issue` 核对归属。用 `save_comment` 传 `issueId` 和 `body`（`comment.md` 内容）。只补充新增证据，避免提及 Agent 或改变状态。
+- 写入后用 `get_issue` 或 `list_comments` 读回。核对 `projectId`、`teamId`、正文和本次结果。记录 Linear Issue 的公开标识、UUID 和工具返回的 URL。向用户报告已核实的标识和链接，链接缺失时注明。
 
 ## 失败留档与继续开发
 
+旧待提交草稿保留原路径。重试前按当前 Linear 映射核对历史提交状态，再重新查重。
+
 网络、认证、权限、查重或目标绑定失败时，在仓库已忽略的 `.agent/dependency-feedback/pending/` 保存完整 UTF-8 草稿（文件名建议 UTC 时间 + 包名 + 简短主题）。先用 `git check-ignore -v` 核验目录仍被忽略；不要为此改 `.gitignore`。若目录不再被忽略/不可写，使用主机允许的临时目录并在任务报告说明实际路径。
 
-在草稿附录记录失败时间、脱敏命令/错误、已完成查重证据、目标映射/具体缺口、是否处于“创建结果未知”、可能的 identifier 及下一步；完整待提交正文不能仅留一句摘要。报告阻塞并继续独立工作，不改凭据、扩大权限、安装替代工具或新建 HTTP 客户端来绕过失败。
+在草稿附录记录失败时间、脱敏 MCP 工具名和错误、已完成查重证据、目标映射/具体缺口、是否处于“创建结果未知”、可能的 identifier 及下一步；完整待提交正文不能仅留一句摘要。报告阻塞并继续独立工作，不改凭据、扩大权限、安装替代工具或新建 HTTP 客户端来绕过失败。
 
 后续任务开始时检查 pending，只在相关且可安全推进时重试；必须重新核验依赖、绑定并重新查重，不能复用旧“无重复”结论。成功后记录真实 ID/链接/回读结果，将该草稿移到同一忽略目录下的 `submitted/`，避免再提交。没有真实问题时不创建演示或验证 Issue。
 
@@ -113,12 +96,14 @@ rtk proxy multica --workspace-id "$DF_WS" issue comment add "$DF_ISSUE" --conten
 - 在当前项目根目录或其子目录新开 Codex 项目会话即可加载入口；已运行会话不能据此假定热更新。项目必须处于受信任状态，本规则不更改信任、权限、模型、凭据或全局配置。
 - [官方配置参考](https://learn.chatgpt.com/docs/config-file/config-reference) 将 `developer_instructions` 定义为额外 developer 指令。[配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic) 说明可信项目 `.codex/config.toml` 的加载和子目录覆盖。入口是 TOML 字符串中的阅读指令，Markdown 路径不是 TOML include；不使用替换内置指令的 `model_instructions_file`。
 - 本次初始项目没有 `developer_instructions`。以后新增规则要合并到现有字符串，保留其他键。更近的子目录配置、命令行覆盖或同名上层规则可能改变有效内容；不能假定跨层字符串自动拼接。
-- 变更 manifest/锁文件、升级依赖、迁移仓库或调整 Multica 绑定后，更新映射中的版本、来源证据、目标和核验日期。扫描直接及间接依赖的 scope 和仓库 owner；区分未安装的 optional 包、workspace、外部插件及已有补丁。映射中未绑定的第三方依赖在实际问题出现时先补齐已确认路由。
-- 已核验 Codex CLI **0.162.1** 支持 `codex debug prompt-input`；在根目录与实际子目录 `packages/examples` 分别运行，解析 JSON，断言 role 为 `developer` 的消息包含完整入口字符串。该命令不调用模型，不会自动读取入口指向的文件，也不测试在线 Issue 写入；`--strict-config` 当前不支持 `codex debug`，不要组合使用。
-- **入口已注入 ≠ 模型已实际读取并执行规则**。要验证后者，应在新项目会话中观察读取两份文件的工具记录及具体任务里的归属/查重/留档行为；不为验证启动上游 Agent 或创建无意义 Issue。本次只运行加载诊断、格式/覆盖检查及 Multica 只读查询，并核验必要的仓库关联更新。
+- 变更 manifest/锁文件、升级依赖、迁移仓库或调整 Linear 绑定后，更新映射中的版本、来源证据、目标和核验日期。扫描直接及间接依赖的 scope 和仓库 owner；区分未安装的 optional 包、workspace、外部插件及已有补丁。映射中未绑定的第三方依赖在实际问题出现时先补齐已确认路由。
+- 在根目录和 `packages/examples` 分别运行 `codex debug prompt-input`，检查 JSON 的 `developer` 消息是否包含完整入口。该命令不调用模型，不会自动读取入口指向的文件，也不测试在线 Issue 写入；`--strict-config` 当前不支持 `codex debug`，不要组合使用。
+- **入口已注入 ≠ 模型已实际读取并执行规则**。要验证后者，应在新项目会话中观察读取两份文件的工具记录及具体任务里的归属/查重/留档行为；不为验证启动上游 Agent 或创建无意义 Issue。
 
 ```sh
 # 从 emap 根目录执行；不使用 -c 覆盖来伪造加载成功：
 rtk proxy codex debug prompt-input
 # 在 packages/examples 作为当前目录执行同一命令。
 ```
+
+[Linear MCP 文档](https://linear.app/docs/mcp)
