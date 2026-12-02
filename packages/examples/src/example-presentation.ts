@@ -64,7 +64,7 @@ export function installExamplePresentation(root: Document = document): (() => vo
   const logo = element(root, 'img', '');
   logo.src = `${base}emap.svg`;
   logo.alt = '';
-  logo.width = logo.height = 24;
+  logo.width = logo.height = 22;
   brand.setAttribute('aria-label', 'Emap 示例首页');
   brand.append(logo, 'Emap');
   const siteNav = element(root, 'nav', 'example-site-links');
@@ -77,12 +77,14 @@ export function installExamplePresentation(root: Document = document): (() => vo
   const layout = element(root, 'div', 'example-detail-layout');
   const navigation = element(root, 'aside', 'example-navigation');
   navigation.id = 'example-navigation';
-  navigation.append(link(root, '全部示例', base, 'example-back-link'));
+  const navHeader = element(root, 'div', 'example-nav-header');
+  navHeader.append(link(root, '全部示例', base, 'example-back-link'));
   const search = element(root, 'input', 'example-nav-search');
   search.type = 'search';
   search.placeholder = '搜索示例…';
   search.setAttribute('aria-label', '搜索示例导航');
-  navigation.append(search);
+  navHeader.append(search);
+  navigation.append(navHeader);
   for (const [category] of exampleCategories) {
     const group = element(root, 'details', 'example-nav-group');
     group.open = category === example.category;
