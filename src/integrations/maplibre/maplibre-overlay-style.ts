@@ -249,14 +249,44 @@ export type MapLibreStyleFetch = (
 export interface LoadMapLibreOverlayStyleOptions {
   signal: AbortSignal;
   transformRequest?: maplibregl.RequestTransformFunction;
+  validateStyle?: boolean;
   fetch: MapLibreStyleFetch;
   timeoutMs?: number;
+}
+
+function findMapLibreStyleError(
+  style: maplibregl.StyleSpecification,
+  { latest, validateStyleMin }: typeof import('@maplibre/maplibre-gl-style-spec'),
+): maplibregl.ValidationError | undefined {
+  const errors = validateStyleMin(style).filter(({ severity }) => severity !== 'warning');
+  if (errors.length === 0) return;
+
+  const sourceTypes = new Set(
+    Object.keys(latest)
+      .filter((key) => key.startsWith('source_'))
+      .map((key) => key.slice('source_'.length).replaceAll('_', '-')),
+  );
+  const delegatedSourceErrors = new Set<string>();
+  for (const [id, source] of Object.entries(style.sources)) {
+    if (typeof source.type !== 'string' || !source.type || sourceTypes.has(source.type)) {
+      continue;
+    }
+    // Validate the source alone to match its exact diagnostics even when other IDs contain dots.
+    for (const { message } of validateStyleMin({
+      version: 8,
+      sources: { [id]: source },
+      layers: [],
+    })) {
+      delegatedSourceErrors.add(message);
+    }
+  }
+  return errors.find(({ message }) => !delegatedSourceErrors.has(message));
 }
 
 async function fetchMapLibreStyle(
   styleUrl: string,
   options: LoadMapLibreOverlayStyleOptions,
-): Promise<{ style: unknown; baseUrl: string }> {
+): Promise<{ style: maplibregl.StyleSpecification; baseUrl: string }> {
   const timeoutController = new AbortController();
   const scope = createAbortScope([options.signal, timeoutController.signal]);
   const timeoutMs = options.timeoutMs ?? 30_000;
@@ -287,6 +317,15 @@ async function fetchMapLibreStyle(
       throw new Error(`MapLibre style request failed: HTTP ${response.status}`);
     }
     const style: unknown = await awaitWithSignal(response.json(), scope.signal);
+    assertMapLibreStyle(style, 'MapLibre');
+    if (options.validateStyle !== false) {
+      const styleSpec = await awaitWithSignal(
+        import('@maplibre/maplibre-gl-style-spec'),
+        scope.signal,
+      );
+      const error = findMapLibreStyleError(style, styleSpec);
+      if (error) throw new Error(`MapLibre style is invalid: ${error.message}`);
+    }
     return { style, baseUrl: response.url };
   } catch (error) {
     if (error === timeoutReason) {
@@ -304,7 +343,6 @@ export async function loadMapLibreStyle(
   options: LoadMapLibreOverlayStyleOptions,
 ): Promise<maplibregl.StyleSpecification> {
   const { style, baseUrl } = await fetchMapLibreStyle(styleUrl, options);
-  assertMapLibreStyle(style, 'MapLibre');
   return normalizeMapLibreStyleUrls(style, baseUrl);
 }
 

@@ -6,6 +6,9 @@
 // file instead of thirteen.
 
 import { copyDatasetForExport } from './export-snapshot';
+import { prepareDisplayLod as buildDisplayLod } from './display-lod';
+import { createCrsResolver } from '../../domain/geo/crs-resolver';
+import type { GeographicCoordinateTransformer } from '../../domain/geo/coordinate-transformer';
 import { bindLayerFields, copyTableFieldOrder } from '../../domain/source/layer-fields';
 import { yieldToHost } from '../../shared/yield-to-host';
 import type {
@@ -22,10 +25,12 @@ import {
 import {
   absArcId,
   readDataTableRows,
+  type AppendedArc,
   type ArcCollection,
   type ArcVertexData,
   type DataTable,
   type DataTableRow,
+  type MapshaperDataFactory,
   type MapshaperDataset,
   type MapshaperLayer,
   type PathShape,
@@ -38,6 +43,8 @@ export type {
   ParsedCommand,
   RunnerInputFiles,
 } from '../../shared/types/mapshaper-commands';
+export type { AppendedArc } from '../../shared/types/mapshaper-types';
+export type { GeographicCoordinateTransformer } from '../../domain/geo/coordinate-transformer';
 
 /** Single export-file output — `exportFileContent` / `exportPackedDatasets` shape. */
 export interface ExportedFile {
@@ -111,20 +118,13 @@ export interface ExportedPathData {
   pathData: ExportedPath[];
   pointCount: number;
 }
-/** Vertex data for one arc to append onto an `ArcCollection`. */
-export interface AppendedArc {
-  xx: Float64Array;
-  yy: Float64Array;
-  zz?: Float64Array | null;
-}
-
 /**
  * The mapshaper internal API surface the editor depends on. Methods are
  * grouped by purpose to make it obvious which mapshaper subsystem each one
  * pokes; signatures match the underlying mapshaper functions exactly so the
  * default adapter implementation can stay a one-line delegation.
  */
-export interface MapshaperAdapter {
+export interface MapshaperAdapter extends MapshaperDataFactory {
   /**
    * Rebuild an opaque mixed projection created by another Mapshaper distribution.
    * Supply its original frames and return an independent projection with fresh native methods.
@@ -185,9 +185,6 @@ export interface MapshaperAdapter {
    * someone else would corrupt history invariants.
    */
   truncateArcs(arcs: ArcCollection, targetArcCount: number): void;
-
-  /** Standalone-collection factory (canonical mapshaper constructor). */
-  createArcCollection(arcsToAppend: AppendedArc[]): ArcCollection;
 
   /**
    * Find every vertex id that shares the same topological node as the
@@ -382,9 +379,6 @@ export interface MapshaperAdapter {
   /** Convert imported per-ring arcs into shared-arc topology in place. */
   buildTopology(dataset: MapshaperDataset): void;
 
-  /** Wrap a records array in a mapshaper `DataTable`. */
-  createDataTable(records: Array<Record<string, unknown>>): DataTable;
-
   /**
    * Per-feature absolute coordinates for export, traversing arcs in shape
    * order (reversed arcs walked backwards). `type` selects ring-validity
@@ -471,15 +465,6 @@ interface MprojInternals {
   get_normalized_proj_defn(projection: unknown): string;
   wkt2_to_proj4(wkt: string): string;
   wkt_from_proj4(definition: string): string;
-}
-
-export interface GeographicCoordinateTransformer {
-  readonly isGeographic: boolean;
-  readonly isEarthCompatible: boolean;
-  readonly semiMajorAxis: number;
-  readonly flattening: number;
-  inverse(point: readonly [number, number]): [number, number] | null;
-  forward(lngLat: readonly [number, number]): [number, number] | null;
 }
 
 interface MprojProjection {
@@ -1466,3 +1451,70 @@ export function restoreTransferredArcs(
   };
   return new internals.ArcCollection(data.nn, data.xx, data.yy);
 }
+
+export function prepareDisplayLod(
+  arcs: ArcCollection,
+  signal: AbortSignal,
+): ReturnType<typeof buildDisplayLod> {
+  return buildDisplayLod(arcs, signal, restoreTransferredArcs);
+}
+
+export const {
+  /**
+   * Resolve a canonical CRS identifier (typically `EPSG:NNNN` or a passthrough
+   * label) for a mapshaper dataset.
+   *
+   * Lookup order, first hit wins:
+   *
+   *   1. `info.crs_string` — normalised via {@link normalizeCrsString}.
+   *   2. `info.prj` (raw WKT) — `AUTHORITY["EPSG", "..."]` clause first;
+   *      then Web-Mercator / WGS84 datum heuristics.
+   *   3. `info.crs` (mapshaper's parsed Proj4 descriptor) —
+   *      `is_latlong` ⇒ EPSG:4326; spheroid `merc` + `a=6378137` ⇒ EPSG:3857.
+   *   4. 'unknown' for an explicitly unknown CRS, otherwise {@link DEFAULT_CRS}.
+   *
+   * @function
+   */
+  resolveDatasetCRS,
+  resolveDatasetCRSMetadata,
+  /**
+   * Map a free-text CRS label (`'wgs84'`, `'webmercator'`, `'epsg:4326'`, …)
+   * onto a canonical `EPSG:NNNN` string when possible. Inputs that look like
+   * EPSG codes are upper-cased; anything else (proj4 strings, named aliases
+   * mapshaper understands directly) passes through unchanged so case-sensitive
+   * tokens like `+proj=utm` survive.
+   *
+   * This is the inbound direction of the boundary translation: external/raw
+   * metadata → canonical EPSG. Use `normalizeProjectCrs` for the outbound
+   * direction before handing CRS labels to mapshaper's `-proj`.
+   *
+   * @function
+   */
+  normalizeCrsString,
+  normalizeProjectCrs,
+  normalizeProjectCrsMetadata,
+  isGeographicCrsString,
+  isGeographicCrs,
+  resolveProjectCrs,
+  resolveProjectCrsDefinition,
+  resolveShapefilePrj,
+  /**
+   * Heuristic-extract a CRS identifier from a raw WKT `.prj` body.
+   * Returns `null` when nothing matches; callers fall through to the next
+   * resolver stage.
+   *
+   * Recognised:
+   *   - A top-level EPSG authority → `EPSG:<code>`.
+   *   - Web-Mercator name fragments → `EPSG:3857`.
+   *   - WGS_1984 datum + GEOGCS top-level → `EPSG:4326`.
+   *   - Other supported WKT definitions → Proj.4.
+   *
+   * @function
+   */
+  inferFromPrj,
+} = /* @__PURE__ */ createCrsResolver({
+  proj4FromWkt1,
+  proj4FromWkt2,
+  wkt1FromProj4,
+  resolveCrsSignature: resolveMapshaperCrsSignature,
+});

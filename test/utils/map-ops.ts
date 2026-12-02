@@ -1,5 +1,5 @@
 import { OK } from '../../src/shared/op-result';
-import { TopologySource } from '../../src/domain/source/topology-source';
+import { TopologySource } from '../../src/engine/map/topology-source';
 import { asMutableTopologySource } from '../../src/domain/source/source';
 import { EditHistory } from '../../src/domain/edit/edit-history';
 import { Selection } from '../../src/engine/map/selection';

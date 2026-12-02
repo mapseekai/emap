@@ -2,12 +2,12 @@ import { createTestMap } from '../../utils/plugin-test-map';
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Emap } from '../../../src/engine/map/map';
-import { Projection } from '../../../src/domain/geo/projection';
+import { Projection } from '../../../src/engine/map/projection';
 import { Viewport } from '../../../src/domain/geo/viewport';
 import { Selection } from '../../../src/engine/map/selection';
 import { EditHistory } from '../../../src/domain/edit/edit-history';
 import { DatasetReplaceCommand } from '../../../src/domain/edit/commands/dataset-replace';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { AttributeOps } from '../../../src/engine/map/attribute-ops';
 import { HistoryControl } from '../../../src/ui/history-control';

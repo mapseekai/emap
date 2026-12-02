@@ -6,7 +6,7 @@ import type {
   FitBoundsOptions,
   FlyToOptions,
 } from '../../../domain/geo/camera';
-import type { Projection } from '../../../domain/geo/projection';
+import type { Projection } from '../../../engine/map/projection';
 import type { AffineTransform } from '../../../domain/geo/transform';
 import type { Viewport } from '../../../domain/geo/viewport';
 import type { MapOptions } from '../../../engine/map/types';

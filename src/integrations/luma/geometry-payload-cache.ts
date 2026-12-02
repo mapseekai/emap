@@ -6,7 +6,7 @@ import {
   type GeometryPacket,
 } from '../../engine/rendering/luma/geometry-jobs';
 import type { GeometryResult } from '../../engine/rendering/luma/geometry-packet';
-import type { GeometryEntry, GeometryOwner, GeometryRequest } from './geometry-cache';
+import type { GeometryEntry, GeometryOwner, GeometryRequest } from './geometry-cache-types';
 import { hashJob, sameJob } from './geometry-job-key';
 
 interface PackedSource {

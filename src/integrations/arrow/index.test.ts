@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerArrowFormats } from './index';
 import { setArrowTable, toArrowTableFromSource } from './index';
 import { FormatRegistry } from '../../domain/source/format-registry';
-import { TopologySource } from '../../domain/source/topology-source';
+import { TopologySource } from '../../engine/map/topology-source';
 import { datasetFromGeoJSON, injectParquetWasmForTests } from '../../../test/utils/arrow';
 import { toArrowTable } from './dataset-to-table';
 import { Emap } from '../../engine/map/map';

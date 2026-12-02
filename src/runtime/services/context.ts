@@ -31,7 +31,7 @@ import type { SourceContract } from './contracts/source';
 import type { SurfaceContract } from './contracts/surface';
 import type { ValidationContract } from './contracts/validation';
 import type { ViewContract } from './contracts/view';
-import type { SourceFactoryContract } from './source-factory';
+import type { FactoryTopologySource, SourceFactoryContract } from './source-factory';
 import type { ControlContext } from './controls';
 import type { EmapOptions } from './options';
 
@@ -63,7 +63,7 @@ declare module 'cordis' {
     mapEvents: EventDispatcher;
     signals: RenderSignalsContract;
     host: EmapHostInternal;
-    sourceFactory: SourceFactoryContract;
+    sourceFactory: SourceFactoryContract<FactoryTopologySource>;
     controlContext: ControlContext;
     options: EmapOptions;
     ops: Pick<MapshaperOps, keyof MapshaperOps>;

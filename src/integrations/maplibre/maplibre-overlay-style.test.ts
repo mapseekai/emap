@@ -581,7 +581,7 @@ describe('loadMapLibreOverlayStyle', () => {
     [{ sources: { bad: null } }, 'style source "bad" must be an object'],
     [{ layers: [null] }, 'style layer at index 0 must be an object'],
     [{ sprite: [null] }, 'style sprite at index 0 must have string id and url'],
-  ])('reports the invalid style entry before normalizing the response', async (invalid, message) => {
+  ])('rejects invalid style structure even with schema validation disabled', async (invalid, message) => {
     const fetch = vi.fn().mockResolvedValue(
       createResponse({
         version: 8,
@@ -590,12 +590,107 @@ describe('loadMapLibreOverlayStyle', () => {
         ...invalid,
       }),
     );
-    const options = { fetch, signal: new AbortController().signal };
+    const options = { fetch, signal: new AbortController().signal, validateStyle: false };
 
     await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(`MapLibre ${message}`);
     await expect(loadMapLibreOverlayStyle(createStyleService(STYLE_URL), options)).rejects.toThrow(
       `MapLibre overlay ${message}`,
     );
+  });
+
+  it.each(['basemap', 'overlay'] as const)('rejects invalid %s paint properties', async (kind) => {
+    const fetch = vi.fn().mockResolvedValue(
+      createResponse({
+        version: 8,
+        sources: { places: { type: 'geojson', data: './places.geojson' } },
+        layers: [
+          { id: 'places', type: 'circle', source: 'places', paint: { 'circle-radius': true } },
+        ],
+      }),
+    );
+    const options = { fetch, signal: new AbortController().signal };
+    const loading =
+      kind === 'basemap'
+        ? loadMapLibreStyle(STYLE_URL, options)
+        : loadMapLibreOverlayStyle(createStyleService(STYLE_URL), options);
+
+    const owner = kind === 'basemap' ? 'MapLibre' : 'MapLibre overlay';
+    await expect(loading).rejects.toThrow(
+      `${owner} style is invalid: layers[0].paint.circle-radius: number expected`,
+    );
+  });
+
+  it('accepts style warnings and still rejects a fatal paint error', async () => {
+    const layer = {
+      id: 'rail',
+      type: 'circle',
+      source: 'places',
+      filter: ['all', ['==', ['get', 'class'], 'rail'], ['==', 'name', 'a']],
+    };
+    const style = {
+      version: 8,
+      sources: { places: { type: 'geojson', data: './places.geojson' } },
+      layers: [layer],
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(createResponse(style))
+      .mockResolvedValueOnce(
+        createResponse({ ...style, layers: [{ ...layer, paint: { 'circle-radius': true } }] }),
+      );
+    const options = { fetch, signal: new AbortController().signal };
+
+    await expect(loadMapLibreStyle(STYLE_URL, options)).resolves.toMatchObject({ layers: [layer] });
+    await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(
+      'layers[0].paint.circle-radius: number expected',
+    );
+  });
+
+  it.each([
+    {
+      type: 'canvas',
+      canvas: 'map-canvas',
+      coordinates: [
+        [-1, 1],
+        [1, 1],
+        [1, -1],
+        [-1, -1],
+      ],
+    },
+    { type: 'runtime-tiles' },
+  ])('preserves the $type source for validation by the renderer', async (source) => {
+    const style = {
+      version: 8,
+      sources: { extension: source },
+      layers: [{ id: 'extension', type: 'raster', source: 'extension' }],
+    };
+    const options = {
+      signal: new AbortController().signal,
+      fetch: vi.fn().mockResolvedValue(createResponse(style)),
+    };
+
+    await expect(loadMapLibreStyle(STYLE_URL, options)).resolves.toEqual(style);
+  });
+
+  it.each([
+    [{}, 'sources.extension.ordinary: "type" is required'],
+    [{ type: 'vector', minzoom: true }, 'sources.extension.ordinary.minzoom: number expected'],
+  ])('validates ordinary sources with IDs prefixed by an extension source ID', async (source, message) => {
+    const options = {
+      signal: new AbortController().signal,
+      fetch: vi.fn().mockResolvedValue(
+        createResponse({
+          version: 8,
+          sources: {
+            extension: { type: 'runtime-tiles' },
+            'extension.ordinary': source,
+          },
+          layers: [],
+        }),
+      ),
+    };
+
+    await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(message);
   });
 
   it('identifies a basemap style validation failure without attributing it to an overlay', async () => {

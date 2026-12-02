@@ -2,7 +2,7 @@ import { createEmapWorkerRuntime } from '../../../integrations/tasklane/runtime'
 import { EventDispatcher } from '../../core/events';
 import type { Plugin } from 'cordis';
 import type { EmapOptions } from '../../../runtime/services/options';
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../../map/topology-source';
 import { RenderSignals } from './signals';
 
 function toMapError(cause: unknown): Error {

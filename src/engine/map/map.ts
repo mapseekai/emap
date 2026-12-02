@@ -47,7 +47,7 @@ import type { DrawOverlayState, MeasurementOverlayState } from '../rendering/pai
 import type { EmapOptions } from '../../runtime/services/options';
 import type { CreateLayerOptions } from '../../domain/source/create-layer';
 import { type TopologySource } from '../../domain/source/source';
-import { TopologySource as ConcreteTopologySource } from '../../domain/source/topology-source';
+import { TopologySource as ConcreteTopologySource } from './topology-source';
 import type { Control, ControlPosition } from '../../ui/control';
 import { ValidatorRegistry } from './validation/registry';
 import { AttributeOps } from './attribute-ops';

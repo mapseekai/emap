@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { isGeographicCrs } from '../../../domain/geo/crs-resolver';
+import { isGeographicCrs } from '../../mapshaper/adapter';
 import { DuckDbOperationError } from '../errors';
 import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { runUnaryGeometryTool } from '../core/runners/geometry';

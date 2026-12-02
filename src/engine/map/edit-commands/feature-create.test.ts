@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mapshaper from 'mapshaper';
 import { FeatureCreateCommand } from './feature-create';
-import type { TopologySource } from '../../source/source';
+import type { TopologySource } from '../../../domain/source/source';
 import type { ArcCollection } from '../../../shared/types/mapshaper-types';
 
 function makeArcs(): ArcCollection {

@@ -1,13 +1,16 @@
 import type { FormatRegistryContract } from '../../../runtime/services/formats';
-import type { SourceFactoryContract } from '../../../runtime/services/source-factory';
+import type {
+  FactoryTopologySource,
+  SourceFactoryContract,
+} from '../../../runtime/services/source-factory';
 import { EventDispatcher, type EventListener } from '../../core/events';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import {
   normalizeProjectCrsMetadata,
   resolveDatasetCRSMetadata,
   resolveProjectCrsDefinition,
-  setDatasetCrsMetadata,
-} from '../../../domain/geo/crs-resolver';
+} from '../../../integrations/mapshaper/adapter';
+import { setDatasetCrsMetadata } from '../../../domain/geo/crs-resolver';
 import type { UnpackedSnapshot } from '../../map/snapshot';
 import { type LayerSpecification } from '../../map/layer';
 import {
@@ -37,7 +40,7 @@ import {
   type MutableTopologySource,
   type TopologySource,
 } from '../../../domain/source/source';
-import { TopologySource as ConcreteTopologySource } from '../../../domain/source/topology-source';
+import { TopologySource as ConcreteTopologySource } from '../../map/topology-source';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import type { CacheContract as WorkspaceCache } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
@@ -116,7 +119,7 @@ interface Dependencies {
   selection: Pick<SelectionServiceImpl, '_fireSelectionChange'>;
   signal: AbortSignal;
   signals: RenderSignals;
-  sourceFactory: SourceFactoryContract;
+  sourceFactory: SourceFactoryContract<FactoryTopologySource>;
   view: Pick<ViewServiceImpl, '_projection' | '_viewport'>;
 }
 
@@ -192,9 +195,8 @@ export class SourceServiceImpl {
       if ('source' in requestOrDraft) {
         source = requestOrDraft.source;
       } else {
-        let parsedSource: ConcreteTopologySource;
         try {
-          parsedSource = await this.deps.sourceFactory.fromInput(
+          source = await this.deps.sourceFactory.fromInput(
             id,
             requestOrDraft.input,
             requestOrDraft.sourceOptions,
@@ -206,7 +208,6 @@ export class SourceServiceImpl {
             diagnostics: [{ code: 'source-load-rejected', severity: 'error', message }],
           };
         }
-        source = parsedSource;
       }
 
       if (!isMutableTopologySource(source)) {
@@ -608,7 +609,7 @@ export class SourceServiceImpl {
       for (const [index, packed] of datasets.entries()) {
         assertActive();
         const id = resolvedIds[index];
-        const source: TopologySource = this.deps.sourceFactory.fromDataset(id, packed);
+        const source = this.deps.sourceFactory.fromDataset(id, packed);
         if (!isMutableTopologySource(source) || occupied.has(source))
           throw sourceLoadError(
             'source-load-rejected',

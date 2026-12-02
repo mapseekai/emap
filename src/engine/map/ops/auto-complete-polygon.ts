@@ -14,7 +14,7 @@ import type { AutoCompletePolygonOptions, AutoCompletePolygonResult } from '../t
 import { getLayerId } from '../../../domain/source/layer-utils';
 import type { OpContext } from './_context';
 import { runFirstPreparedEditCommand } from './_runner';
-import { SplitFeaturesCommand } from '../../../domain/edit/commands/split-features';
+import { SplitFeaturesCommand } from '../edit-commands/split-features';
 import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset, translateShapeFromMini } from './_mini-translate';
 import { reshapeLineBounds } from './_reshape-plan';

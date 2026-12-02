@@ -1,10 +1,10 @@
-import { asMutableTopologySource } from './source';
 import { describe, expect, it } from 'vitest';
-import { TopologySource } from './topology-source';
-import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
-import { FieldRemoveCommand } from '../edit/commands/field-remove';
-import { FieldRenameCommand } from '../edit/commands/field-rename';
-import { FieldAddCommand } from '../edit/commands/field-add';
+import { FieldAddCommand } from '../../../src/domain/edit/commands/field-add';
+import { FieldRemoveCommand } from '../../../src/domain/edit/commands/field-remove';
+import { FieldRenameCommand } from '../../../src/domain/edit/commands/field-rename';
+import { asMutableTopologySource } from '../../../src/domain/source/source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
+import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 
 describe('TopologySource.create', () => {
   it('synchronizes defaults between chained and mixed field commands', async () => {

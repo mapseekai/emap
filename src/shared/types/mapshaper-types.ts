@@ -19,6 +19,13 @@ export interface ArcVertexData {
   bb?: Float64Array;
 }
 
+/** Vertex data for one arc to append onto an `ArcCollection`. */
+export interface AppendedArc {
+  xx: Float64Array;
+  yy: Float64Array;
+  zz?: Float64Array | null;
+}
+
 /** Numeric buffer view that permits indexed reads without exposing mutating typed-array methods. */
 export interface ReadonlyNumericArray {
   readonly length: number;
@@ -159,6 +166,14 @@ export interface DataTable<Row extends DataTableRow = Record<string, unknown>> {
   getRecords?(): Row[];
   getFields?(): string[];
   size?(): number;
+}
+
+/** Constructs standalone geometry and attribute storage for Mapshaper datasets. */
+export interface MapshaperDataFactory {
+  /** Standalone-collection factory (canonical mapshaper constructor). */
+  createArcCollection(arcsToAppend: AppendedArc[]): ArcCollection;
+  /** Wrap a records array in a mapshaper `DataTable`. */
+  createDataTable(records: Array<Record<string, unknown>>): DataTable;
 }
 
 /** Bulk tables preserve holes. An indexed reader can report only the value at each position. */

@@ -1,6 +1,7 @@
 import { applyEditCommands } from './composite';
 import { describe, it, expect } from 'vitest';
-import { planSharedArcSplit, SplitSharedArcsCommand } from './split-shared-arcs';
+import { planSharedArcSplit } from './split-shared-arcs';
+import { SplitSharedArcsCommand } from '../../../engine/map/edit-commands/split-shared-arcs';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import { EventDispatcher } from '../../../shared/events';
 import type {

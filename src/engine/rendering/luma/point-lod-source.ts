@@ -4,7 +4,7 @@ import { normalizePointShape } from '../../../domain/source/layer-utils';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import type { GeometryBuffer } from '../../../integrations/luma/types';
 import { pointsFromShapes } from './geometry';
-import type { SpatialChunk } from './spatial-chunks';
+import type { SpatialChunk } from './spatial-chunk';
 
 export const DEFAULT_LUMA_POINT_LOD_CELL_SIZE = 3;
 export interface PointLodRequest {

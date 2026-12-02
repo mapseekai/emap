@@ -8,7 +8,7 @@ import {
 } from '../../../src/integrations/geopackage/transfer';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { Emap } from '../../../src/engine/map/map';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import {
   collection,
   fixtureGeoPackage,

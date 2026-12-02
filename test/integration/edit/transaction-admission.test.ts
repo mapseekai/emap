@@ -2,7 +2,7 @@ import { assert, expect, it } from 'vitest';
 import { getEditScope } from '../../../src/domain/edit/transaction';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { Emap } from '../../../src/engine/map/map';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 
 async function addPoints(map: Emap, id: string) {
   const bytes = new TextEncoder().encode(

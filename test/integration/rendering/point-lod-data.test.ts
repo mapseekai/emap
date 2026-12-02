@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { asMutableTopologySource } from '../../../src/domain/source/source';
 import { FeatureTranslateCommand } from '../../../src/domain/edit/commands/feature-translate';
 import { exportSnapshotFromSources, unpackSnapshot } from '../../../src/engine/map/snapshot';

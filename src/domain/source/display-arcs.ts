@@ -1,6 +1,15 @@
 import type { ArcCollection } from '../../shared/types/mapshaper-types';
-import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
-import { prepareDisplayLod } from '../../integrations/mapshaper/display-lod';
+
+interface DisplayLodOperations {
+  getAdapter(): {
+    getAvgSegment(arcs: ArcCollection): number;
+    simplifyArcsFast(arcs: ArcCollection, segmentLength: number): ArcCollection;
+  };
+  prepare(
+    arcs: ArcCollection,
+    signal: AbortSignal,
+  ): Promise<{ arcs: ArcCollection; segmentLength: number }>;
+}
 
 const LARGE_DATASET_THRESHOLD = 5e5;
 
@@ -22,6 +31,7 @@ export class DisplayArcs {
 
   constructor(
     arcs: ArcCollection,
+    private readonly operations: DisplayLodOperations,
     private readonly onReady?: () => void,
     private readonly onError?: (error: unknown) => void,
   ) {
@@ -46,7 +56,8 @@ export class DisplayArcs {
     this._controller?.abort();
     const controller = (this._controller = new AbortController());
     this._dirty = false;
-    this._ready = prepareDisplayLod(this._unfilteredArcs, controller.signal)
+    this._ready = this.operations
+      .prepare(this._unfilteredArcs, controller.signal)
       .then((result) => {
         if (controller.signal.aborted || this._disposed) return;
         this._filteredArcs = result.arcs;
@@ -76,10 +87,10 @@ export class DisplayArcs {
       this._filteredArcs = arcs.setRetainedInterval?.(filterZ)?.getFilteredCopy?.() ?? null;
       arcs.setRetainedInterval?.(currInterval);
       if (this._filteredArcs) {
-        this._filteredSegLen = getDefaultMapshaperAdapter().getAvgSegment(this._filteredArcs);
+        this._filteredSegLen = this.operations.getAdapter().getAvgSegment(this._filteredArcs);
       }
     } else {
-      const adapter = getDefaultMapshaperAdapter();
+      const adapter = this.operations.getAdapter();
       this._filteredSegLen = adapter.getAvgSegment(arcs) * 4;
       this._filteredArcs = adapter.simplifyArcsFast(arcs, this._filteredSegLen);
     }

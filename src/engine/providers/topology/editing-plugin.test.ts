@@ -2,7 +2,7 @@ import { contextFibers } from '../../../runtime/context/inspection';
 import { settleContext } from '../../../runtime/context/settle';
 import { describe, expect, it } from 'vitest';
 import { Emap } from '../../map/map';
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../../map/topology-source';
 describe('live edit ownership', () => {
   it('cancels an uncommitted preview when its provider is unloaded', async () => {
     const map = await Emap.create({ preset: 'headless' });

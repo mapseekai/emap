@@ -1,5 +1,5 @@
 import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import { PathGeometryPatchCommand } from '../../../domain/edit/commands/path-geometry-patch';
+import { PathGeometryPatchCommand } from '../edit-commands/path-geometry-patch';
 import type { MutableTopologySource } from '../../../domain/source/source';
 import type { Selection, SelectionDiff } from '../selection';
 import type {

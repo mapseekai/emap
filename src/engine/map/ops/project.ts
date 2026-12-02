@@ -1,18 +1,15 @@
-import { resolveLayerInList } from '../layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import type { ProjectLayerExport, ProjectOptions } from '../types';
 import type { OpContext } from './_context';
 import {
   getDefaultMapshaperAdapter,
-  type ParsedCommand,
-} from '../../../integrations/mapshaper/adapter';
-import {
-  EpsgProjectionError,
   normalizeProjectCrsMetadata,
   resolveProjectCrs,
-  setDatasetCrsMetadata,
-} from '../../../domain/geo/crs-resolver';
-import { TopologySource } from '../../../domain/source/topology-source';
+  type ParsedCommand,
+} from '../../../integrations/mapshaper/adapter';
+import { EpsgProjectionError, setDatasetCrsMetadata } from '../../../domain/geo/crs-resolver';
+import { TopologySource } from '../topology-source';
 import type { ExportFormat } from '../../../domain/source/source';
 
 const PROJECT_EXPORT_EXTENSIONS: Record<ExportFormat, string> = {

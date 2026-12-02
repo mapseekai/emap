@@ -1,4 +1,4 @@
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../topology-source';
 import { asMutableTopologySource } from '../../../domain/source/source';
 import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';

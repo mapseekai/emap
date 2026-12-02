@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PathGeometryPatchCommand } from './path-geometry-patch';
-import { Selection } from '../../../engine/map/selection';
+import { Selection } from '../selection';
 import {
   DefaultMapshaperAdapter,
   getDefaultMapshaperAdapter,
+  setDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
 
@@ -95,6 +96,31 @@ describe('PathGeometryPatchCommand', () => {
     expect(Array.from(state().xx)).toEqual([0, 1]);
     expect(layer.shapes[0]).toEqual([[0]]);
     expect(selection.getAll()).toEqual([]);
+  });
+
+  it('uses the current default adapter when applying and undoing the patch', () => {
+    const { arcs } = makeArcs();
+    const source = makeSource(arcs);
+    const layer = { geometry_type: 'polygon' as const, shapes: [[[0]]] };
+    const originalAdapter = getDefaultMapshaperAdapter();
+    const doAdapter = new DefaultMapshaperAdapter();
+    const undoAdapter = new DefaultMapshaperAdapter();
+    const append = vi.spyOn(doAdapter, 'appendArcs');
+    const truncate = vi.spyOn(undoAdapter, 'truncateArcs');
+    const { command } = makeCommand(arcs, source, layer, new Selection());
+
+    try {
+      setDefaultMapshaperAdapter(doAdapter);
+      command.do();
+      expect(append).toHaveBeenCalledOnce();
+
+      setDefaultMapshaperAdapter(undoAdapter);
+      command.undo();
+      expect(truncate).toHaveBeenCalledExactlyOnceWith(arcs, 1);
+      expect(layer.shapes[0]).toEqual([[0]]);
+    } finally {
+      setDefaultMapshaperAdapter(originalAdapter);
+    }
   });
 
   it('redo reproduces identical arc ids across multiple undo/redo rounds', () => {

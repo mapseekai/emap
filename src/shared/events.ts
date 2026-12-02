@@ -1,6 +1,7 @@
 export type EventListener<T = Record<string, unknown>> = (event: { type: string } & T) => void;
 
 export class EventDispatcher {
+  /** @internal */
   private _listeners: Record<string, EventListener[]> = Object.create(null) as Record<
     string,
     EventListener[]

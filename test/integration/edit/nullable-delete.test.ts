@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { TopologySource as ITopologySource } from '../../../src/domain/source/source';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { Emap } from '../../../src/engine/map/map';
 import { DefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import type { DataTable, DataTableRow } from '../../../src/shared/types/mapshaper-types';

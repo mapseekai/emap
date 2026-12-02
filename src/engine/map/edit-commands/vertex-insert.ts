@@ -1,11 +1,11 @@
-import type { EditCommand } from '../edit-command';
+import type { EditCommand } from '../../../domain/edit/edit-command';
 import type { ArcCollection } from '../../../shared/types/mapshaper-types';
-import type { TopologySource } from '../../source/source';
+import type { TopologySource } from '../../../domain/source/source';
 import {
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
-import { markSourceChanged } from './_shared';
+import { markSourceChanged } from '../../../domain/edit/commands/_shared';
 
 export interface VertexInsertCommandOptions {
   /** Global vertex index where the new vertex was inserted. */

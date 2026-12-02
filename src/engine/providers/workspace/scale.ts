@@ -6,6 +6,10 @@ import {
   type ScaleViewMetrics,
 } from '../../../domain/geo/scale-calculator';
 import { Viewport } from '../../../domain/geo/viewport';
+import {
+  createGeographicCoordinateTransformer,
+  resolveProjectCrsDefinition,
+} from '../../../integrations/mapshaper/adapter';
 import type { ViewContract as ViewServiceImpl } from '../../../runtime/services/contracts/view';
 
 interface ScaleViewSample {
@@ -94,7 +98,10 @@ export class ScaleServiceImpl {
   }
 
   _scaleCalculatorInstance(): ScaleCalculator {
-    return this._scaleCalculator ?? (this._scaleCalculator = new ScaleCalculator());
+    return (this._scaleCalculator ??= new ScaleCalculator({
+      resolveProjectCrsDefinition,
+      createTransformer: createGeographicCoordinateTransformer,
+    }));
   }
 
   constructor(private readonly deps: Dependencies) {}

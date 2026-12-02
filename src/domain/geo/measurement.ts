@@ -1,8 +1,9 @@
-import { createWgs84CoordinateTransformer } from '../../integrations/mapshaper/adapter';
-import type { GeographicCoordinateTransformer } from '../../integrations/mapshaper/adapter';
 import { Geodesic } from 'geographiclib-geodesic';
+import type {
+  CoordinateCalculatorOperations,
+  GeographicCoordinateTransformer,
+} from './coordinate-transformer';
 import { geodesicDistanceMeters, type GeodesicInstance } from './geodesic';
-import { resolveProjectCrsDefinition } from './crs-resolver';
 
 const DEGREES_TO_RADIANS = Math.PI / 180;
 const WGS84_SEMI_MAJOR_AXIS = 6_378_137;
@@ -22,9 +23,11 @@ export interface MeasurementContext {
 export class MeasurementCalculator {
   private _projection?: { signature: string; context: MeasurementContext | null };
 
+  constructor(private readonly operations: CoordinateCalculatorOperations) {}
+
   async getContext(crs: string): Promise<MeasurementContext | null> {
     try {
-      const { definition, signature } = await resolveProjectCrsDefinition(crs);
+      const { definition, signature } = await this.operations.resolveProjectCrsDefinition(crs);
       if (this._projection?.signature === signature) return this._projection.context;
       const context = this._createContext(definition);
       this._projection = { signature, context };
@@ -35,7 +38,7 @@ export class MeasurementCalculator {
   }
 
   private _createContext(definition: string): MeasurementContext | null {
-    const transformer = createWgs84CoordinateTransformer(definition);
+    const transformer = this.operations.createTransformer(definition);
     if (!transformer.isEarthCompatible) return null;
 
     const geodesic = WGS84_GEODESIC;

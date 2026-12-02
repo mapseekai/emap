@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../topology-source';
 import { asMutableTopologySource, type MutableTopologySource } from '../../../domain/source/source';
 
 import type {
@@ -12,7 +12,7 @@ import { makeStubCtx } from '../../../../test/utils/map-ops';
 
 import { EditHistory } from '../../../domain/edit/edit-history';
 import { beginEditTransaction } from '../../../domain/edit/transaction';
-import { VertexMoveCommand } from '../../../domain/edit/commands/vertex-move';
+import { VertexMoveCommand } from '../edit-commands/vertex-move';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { EmapHostInternal } from '../emap-host';
 import { MapshaperOps } from '../mapshaper-ops';

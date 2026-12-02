@@ -1,5 +1,5 @@
 import { createBrowserTestMap } from '../../utils/plugin-test-map';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { Bounds } from '../../../src/domain/geo/bounds';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 // @vitest-environment jsdom

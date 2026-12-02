@@ -4,7 +4,7 @@ import mapshaper from 'mapshaper';
 import { Emap } from '../../../src/engine/map/map';
 import { Selection } from '../../../src/engine/map/selection';
 import { EditHistory } from '../../../src/domain/edit/edit-history';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 function setPrivate(target: object, key: string, value: unknown): void {
   fixtureSet(target, key, value);
 }

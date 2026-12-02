@@ -29,10 +29,10 @@ import {
   createTableFromRows,
   getDefaultMapshaperAdapter,
   resolveMapshaperCrsSignature,
+  resolveProjectCrs,
   type PackedSession,
   type ParsedCommand,
 } from '../../../integrations/mapshaper/adapter';
-import { resolveProjectCrs } from '../../../domain/geo/crs-resolver';
 import { shouldUseWorkerForHeads } from '../worker-routing';
 import type {
   DatasetEditScope,

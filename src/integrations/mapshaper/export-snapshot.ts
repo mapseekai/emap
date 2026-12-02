@@ -4,11 +4,11 @@ import type {
   ArcCollection,
   DataTable,
   DataTableRow,
+  MapshaperDataFactory,
   MapshaperDataset,
   MapshaperLayer,
   ShapefileDataTable,
 } from '../../shared/types/mapshaper-types';
-import type { MapshaperAdapter } from './adapter';
 
 interface NativeExportTables {
   DataTable: new <Row extends DataTableRow>(records: Row[]) => DataTable<Row>;
@@ -17,7 +17,7 @@ interface NativeExportTables {
 
 export function copyArcsAtFullDetail(
   arcs: ArcCollection,
-  adapter: MapshaperAdapter,
+  adapter: MapshaperDataFactory,
 ): ArcCollection {
   // Mapshaper's copyDataset uses getFilteredCopy, which can drop vertices.
   const copy = arcs.getCopy?.();
@@ -217,7 +217,7 @@ function hasOnlyRecords(rows: DataTableRow[]): rows is Record<string, unknown>[]
 function copyExportTable(
   data: DataTable<DataTableRow>,
   layer: MapshaperLayer<DataTableRow>,
-  adapter: MapshaperAdapter,
+  adapter: MapshaperDataFactory,
   passthroughDbf: boolean,
   nativeTables: NativeExportTables,
   copies: ExportValueCopies,
@@ -266,7 +266,7 @@ function copyExportTable(
 
 export function copyDatasetForExport(
   source: MapshaperDataset<DataTableRow>,
-  adapter: MapshaperAdapter,
+  adapter: MapshaperDataFactory,
   passthroughDbf: boolean,
   nativeTables: NativeExportTables,
   freshProjection?: object | 'metadata',

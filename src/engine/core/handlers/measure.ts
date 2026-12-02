@@ -10,6 +10,10 @@ import {
   type MeasurementMode,
   type MeasurementPoint,
 } from '../../../domain/geo/measurement';
+import {
+  createWgs84CoordinateTransformer,
+  resolveProjectCrsDefinition,
+} from '../../../integrations/mapshaper/adapter';
 import type { MeasurementOverlayState, MeasurementSegmentLabel } from '../../rendering/painter';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import type { EditHandlerHost } from './edit-handler-host';
@@ -65,7 +69,10 @@ export class MeasureHandler implements Handler<MeasureOptions> {
   constructor(
     map: EditHandlerHost,
     options: Partial<MeasureOptions> = {},
-    resolver: MeasurementContextResolver = new MeasurementCalculator(),
+    resolver: MeasurementContextResolver = new MeasurementCalculator({
+      resolveProjectCrsDefinition,
+      createTransformer: createWgs84CoordinateTransformer,
+    }),
   ) {
     this._map = map;
     this._opts = { ...DEFAULT_OPTIONS, ...options };

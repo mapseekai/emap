@@ -2,10 +2,10 @@ import type {
   DataTable,
   DataTableRow,
   LayerFieldDefinition,
-  MapshaperDataset,
   MapshaperLayer,
 } from '../../shared/types/mapshaper-types';
-import type { PackedSession, ParsedCommand } from '../../shared/types/mapshaper-commands';
+
+export type LayerFieldEntry = [name: string, field: LayerFieldDefinition | null];
 
 const copiedFieldOrders = new WeakSet<DataTable<DataTableRow>>();
 const renamedFieldLayers = new WeakMap<
@@ -53,7 +53,7 @@ export function setRenamedTableFieldOrder(
   };
 }
 
-function hasLayerFieldSchema(layer: MapshaperLayer): boolean {
+export function hasLayerFieldSchema(layer: MapshaperLayer): boolean {
   const { data } = layer;
   return (
     layer.fields !== undefined ||
@@ -92,90 +92,33 @@ export function bindLayerFields(layer: MapshaperLayer<DataTableRow>): void {
     );
 }
 
-export function packLayerFields(packed: PackedSession, datasets: MapshaperDataset[]): void {
-  if (!datasets.some((dataset) => dataset.layers.some((layer) => layer.fields))) return;
-  packed.emapLayerFields = datasets.map((dataset) => dataset.layers.map((layer) => layer.fields));
+export function getLayerFieldEntries(layer: MapshaperLayer): LayerFieldEntry[] {
+  return (layer.data?.getFields?.() ?? []).map((name) => [
+    name,
+    layer.fields?.find((field) => field.name === name) ?? null,
+  ]);
 }
 
-export function restoreLayerFields(packed: PackedSession, datasets: MapshaperDataset[]): void {
-  const schemas = packed.emapLayerFields as (LayerFieldDefinition[] | undefined)[][] | undefined;
-  if (!Array.isArray(schemas)) return;
-  datasets.forEach((dataset, i) =>
-    dataset.layers.forEach((layer, j) => {
-      const fields = schemas[i]?.[j];
-      if (!Array.isArray(fields)) return;
-      layer.fields = fields.map((field) => ({ ...field }));
-      bindLayerFields(layer);
-    }),
-  );
-}
-
-export async function runWithLayerFields(
-  dataset: MapshaperDataset,
-  commands: ParsedCommand[],
-  run: (commands: ParsedCommand[]) => Promise<MapshaperDataset>,
-  createTable: (records: Record<string, unknown>[]) => DataTable,
-  targets: () => MapshaperLayer[],
-  runSchema: (dataset: MapshaperDataset, commands: ParsedCommand[]) => Promise<MapshaperDataset>,
-): Promise<MapshaperDataset> {
-  for (const layer of dataset.layers) bindLayerFields(layer);
-  if (
-    !dataset.layers.some(hasLayerFieldSchema) ||
-    !commands.some(
-      (command) => command.name === 'rename-fields' || command.name === 'filter-fields',
-    )
-  )
-    return run(commands);
-  let result = dataset;
-  for (const command of commands) {
-    const updates: Array<{
-      layer: MapshaperLayer;
-      entries: Array<[string, unknown]>;
-    }> = [];
-    if (command.name === 'rename-fields' || command.name === 'filter-fields') {
-      for (const layer of targets()) {
-        if (!hasLayerFieldSchema(layer)) continue;
-        bindLayerFields(layer);
-        const record = Object.fromEntries(
-          (layer.data?.getFields?.() ?? []).map((name) => [
-            name,
-            layer.fields?.find((field) => field.name === name) ?? null,
-          ]),
-        );
-        const { target: _target, ...options } = command.options;
-        const schema = await runSchema(
-          {
-            layers: [{ name: layer.name, shapes: [null], data: createTable([record]) }],
-          },
-          [{ name: command.name, options }],
-        );
-        const entries = Object.entries(schema.layers[0].data?.getRecords?.()[0] ?? {});
-        updates.push({ layer, entries });
-      }
-    }
-    result = await run([command]);
-    for (const { layer, entries } of updates) {
-      if (layer.fields) {
-        layer.fields = entries
-          .filter(([, field]) => field !== null)
-          .map(([name, field]) => ({ ...(field as LayerFieldDefinition), name }));
-      }
-      const { data } = layer;
-      if (data && renamedFieldLayers.has(data)) {
-        setRenamedTableFieldOrder(
-          data,
-          entries.map(([name]) => name),
-          layer,
-        );
-      } else if (layer.fields) {
-        bindLayerFields(layer);
-      } else if (data) {
-        setTableFieldOrder(
-          data,
-          entries.map(([name]) => name),
-        );
-      }
-    }
+export function applyLayerFieldEntries(
+  layer: MapshaperLayer,
+  entries: readonly LayerFieldEntry[],
+): void {
+  if (layer.fields) {
+    layer.fields = entries.flatMap(([name, field]) => (field === null ? [] : [{ ...field, name }]));
   }
-  return result;
+  const { data } = layer;
+  if (data && renamedFieldLayers.has(data)) {
+    setRenamedTableFieldOrder(
+      data,
+      entries.map(([name]) => name),
+      layer,
+    );
+  } else if (layer.fields) {
+    bindLayerFields(layer);
+  } else if (data) {
+    setTableFieldOrder(
+      data,
+      entries.map(([name]) => name),
+    );
+  }
 }

@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TopologySource } from '../../source/source';
 import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
-import { planTopologyNodeDeletion } from './vertex-delete';
+import { SplitSharedArcsCommand } from '../../../engine/map/edit-commands/split-shared-arcs';
+import type { SplitSharedArcsCommandOptions } from './split-shared-arcs';
+import { planTopologyNodeDeletion } from './topology-node-deletion';
+
+function createBridgeCommand(options: SplitSharedArcsCommandOptions): SplitSharedArcsCommand {
+  return new SplitSharedArcsCommand(options);
+}
 
 function makeArcs(lengths: number[], x: number[], y: number[]) {
   let nn = Int32Array.from(lengths);
@@ -50,7 +56,7 @@ describe('planTopologyNodeDeletion', () => {
       shapes: [[[0]], [[~0]]],
     } as MapshaperLayer;
     const { source } = makeSource(arcs, [layer]);
-    const deletion = planTopologyNodeDeletion(source, [1], [layer]);
+    const deletion = planTopologyNodeDeletion(source, [1], [layer], createBridgeCommand);
 
     expect(deletion).not.toBeNull();
     deletion?.command.do();
@@ -75,7 +81,7 @@ describe('planTopologyNodeDeletion', () => {
       shapes: [[[0, 1]], [[~1, ~0]]],
     } as MapshaperLayer;
     const { source } = makeSource(arcs, [layer]);
-    const deletion = planTopologyNodeDeletion(source, [1, 2], [layer]);
+    const deletion = planTopologyNodeDeletion(source, [1, 2], [layer], createBridgeCommand);
 
     deletion?.command.do();
     expect(Array.from(data().nn)).toEqual([1, 1, 2]);
@@ -100,7 +106,7 @@ describe('planTopologyNodeDeletion', () => {
       shapes: [[[0, 1, 2, 3]]],
     } as MapshaperLayer;
     const { source } = makeSource(arcs, [layer]);
-    const deletion = planTopologyNodeDeletion(source, [0, 7], [layer]);
+    const deletion = planTopologyNodeDeletion(source, [0, 7], [layer], createBridgeCommand);
 
     deletion?.command.do();
     expect(Array.from(data().nn)).toEqual([1, 2, 2, 1, 2]);
@@ -130,7 +136,7 @@ describe('planTopologyNodeDeletion', () => {
     } as MapshaperLayer;
     const layers = [polygonLayer, lineLayer];
     const { source } = makeSource(arcs, layers);
-    const deletion = planTopologyNodeDeletion(source, [1, 4], layers);
+    const deletion = planTopologyNodeDeletion(source, [1, 4], layers, createBridgeCommand);
 
     expect(deletion?.deletedFeatureCount).toBe(2);
     deletion?.command.do();

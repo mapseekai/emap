@@ -4,7 +4,7 @@ import {
 } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset, PathShape } from '../../../shared/types/mapshaper-types';
 import { isPathLayer, type PathLayer } from '../../../shared/types/mapshaper-types';
-import { PathGeometryPatchCommand } from '../../../domain/edit/commands/path-geometry-patch';
+import { PathGeometryPatchCommand } from '../edit-commands/path-geometry-patch';
 import { FeatureAppendCommand } from '../../../domain/edit/commands/feature-append';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { AddRingOptions, DeleteRingOptions, FillRingOptions } from '../types';

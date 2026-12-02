@@ -1,9 +1,9 @@
 import { createTestMap, fixtureSet } from '../../../test/utils/plugin-test-map';
 import { describe, expect, it, vi } from 'vitest';
-import { Projection } from '../../domain/geo/projection';
+import { Projection } from './projection';
 import { Viewport } from '../../domain/geo/viewport';
 import { EditHistory } from '../../domain/edit/edit-history';
-import { TopologySource } from '../../domain/source/topology-source';
+import { TopologySource } from './topology-source';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { Emap } from './map';
 import { Selection } from './selection';

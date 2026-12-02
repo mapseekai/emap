@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Emap } from '../../../src/engine/map/map';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { renderLayers } from '../../../src/engine/map/layer-renderer';
 import type { CorePainter } from '../../../src/engine/rendering/painter';

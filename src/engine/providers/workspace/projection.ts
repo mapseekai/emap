@@ -2,12 +2,12 @@ import { EventDispatcher } from '../../core/events';
 import { ReprojectMapCommand } from '../../../domain/edit/commands/reproject-map';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import { Bounds } from '../../../domain/geo/bounds';
+import { EpsgProjectionError } from '../../../domain/geo/crs-resolver';
 import {
-  EpsgProjectionError,
   normalizeProjectCrs,
   normalizeProjectCrsMetadata,
   resolveProjectCrs,
-} from '../../../domain/geo/crs-resolver';
+} from '../../../integrations/mapshaper/adapter';
 import type { CacheContract as WorkspaceCache } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 import type { HistoryContract as HistoryServiceImpl } from '../../../runtime/services/contracts/history';

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Projection } from './projection';
 
 describe('Projection.getScale (inverse of getZoom)', () => {

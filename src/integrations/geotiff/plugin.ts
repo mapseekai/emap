@@ -1,5 +1,5 @@
 import type { Plugin } from 'cordis';
-import '../../runtime/plugins/raster/plugin';
+import type {} from '../../runtime/plugins/raster/plugin';
 import { pluginSignal } from '../../runtime/context/cancellation';
 import { RasterError } from '../../domain/raster/policy';
 import type { RasterMetadata, RasterStyle } from '../../domain/raster/types';

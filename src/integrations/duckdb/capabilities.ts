@@ -1,6 +1,6 @@
 import type { Plugin } from 'cordis';
-import { type InputSchema } from '../../runtime/services/capabilities';
-import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import type { InputSchema } from '../../runtime/services/capabilities';
+import { resolveDatasetCRSMetadata } from '../mapshaper/adapter';
 import type { DuckDbToolParameter, DuckDbToolObjectProperty } from './core/tool-definition';
 import { duckDbToolbox } from './toolbox';
 function parameterSchema(parameter: DuckDbToolParameter | DuckDbToolObjectProperty): InputSchema {

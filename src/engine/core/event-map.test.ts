@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeAll } from 'vitest';
 import { Emap } from '../map/map';
-import { TopologySource } from '../../domain/source/topology-source';
+import { TopologySource } from '../map/topology-source';
 beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = () =>
     ({

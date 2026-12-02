@@ -1,4 +1,4 @@
-import { resolveLayerInList } from '../layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err } from '../../../shared/op-result';
 import type { ClipEraseOptions } from '../types';
 import { defineLayerOp } from './_define';

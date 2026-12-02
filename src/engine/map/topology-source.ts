@@ -1,14 +1,17 @@
-import type { FormatRegistryContract } from './format-registry';
+import type { FormatRegistryContract } from '../../domain/source/format-registry';
 import { EventDispatcher } from '../../shared/events';
-import { createLayerDataset, type CreateLayerOptions } from './create-layer';
-import { bindLayerFields } from './layer-fields';
-import type { TopologySource as ITopologySource } from './source';
-import { Bounds } from '../geo/bounds';
-import { suspendSourcePreviews } from '../edit/edit-previews';
+import { createLayerDataset, type CreateLayerOptions } from '../../domain/source/create-layer';
+import { bindLayerFields } from '../../domain/source/layer-fields';
+import type { TopologySource as ITopologySource } from '../../domain/source/source';
+import { Bounds } from '../../domain/geo/bounds';
+import { suspendSourcePreviews } from '../../domain/edit/edit-previews';
 import { strFromU8, zipSync } from 'fflate';
 import { fetchSourceFile } from './source-file';
-import { extractShapefileArchive, type ZipExtractionLimits } from './shapefile-archive';
-import { DisplayArcs } from './display-arcs';
+import {
+  extractShapefileArchive,
+  type ZipExtractionLimits,
+} from '../../domain/source/shapefile-archive';
+import { DisplayArcs } from '../../domain/source/display-arcs';
 import { bumpEditVersion } from '../../shared/types/mapshaper-types';
 import type {
   DataTableRow,
@@ -22,10 +25,17 @@ import type {
   ExportFormat,
   ExportOptions,
   NormalizedDatasetCommit,
-} from './source';
+} from '../../domain/source/source';
 import {
   getDefaultMapshaperAdapter,
+  normalizeProjectCrsMetadata,
   parseMapshaperCrs,
+  prepareDisplayLod,
+  resolveDatasetCRS,
+  resolveDatasetCRSMetadata,
+  resolveProjectCrs,
+  resolveProjectCrsDefinition,
+  resolveShapefilePrj,
   snapshotDatasetForExport,
   type MapshaperAdapter,
 } from '../../integrations/mapshaper/adapter';
@@ -33,25 +43,24 @@ import {
   transferExportSnapshotCache,
   type DatasetWithExportSnapshotCache,
 } from '../../shared/export-snapshot-cache';
+import { setDatasetCrsMetadata } from '../../domain/geo/crs-resolver';
 import {
-  normalizeProjectCrsMetadata,
-  resolveDatasetCRS,
-  resolveDatasetCRSMetadata,
-  resolveProjectCrs,
-  setDatasetCrsMetadata,
-} from '../geo/crs-resolver';
-import { FormatRegistry, getFileExtension, isKnownPluginExtension } from './format-registry';
+  FormatRegistry,
+  getFileExtension,
+  isKnownPluginExtension,
+} from '../../domain/source/format-registry';
 import {
   assertImportInputBytes,
   resolveImportResourceLimits,
   type ImportResourceLimits,
 } from '../../shared/import-resource-limits';
 
-export type { ZipExtractionLimits } from './shapefile-archive';
+export type { ZipExtractionLimits } from '../../domain/source/shapefile-archive';
 
 export type TopologySourceData = string | { filename: string; content: Uint8Array };
 
 const DEFAULT_WGS84_FORMAT_RE = /\.(geojson|topojson|json|kml)$/i;
+const displayLod = { getAdapter: getDefaultMapshaperAdapter, prepare: prepareDisplayLod };
 
 /**
  * Input shapes accepted by {@link TopologySource.setData}:
@@ -129,7 +138,11 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
   /** Create a detached empty layer with a name, CRS and optional field defaults. */
   static async create(id: string, options: CreateLayerOptions): Promise<TopologySource> {
     if (!id.trim()) throw new Error('Source id is required');
-    const dataset = await createLayerDataset(options);
+    const dataset = await createLayerDataset(options, {
+      getAdapter: getDefaultMapshaperAdapter,
+      normalizeProjectCrsMetadata,
+      resolveProjectCrsDefinition,
+    });
     const source = new TopologySource(id);
     source.setDataset(dataset, false);
     return source;
@@ -707,6 +720,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     if (this._dataset?.arcs) {
       const display = new DisplayArcs(
         this._dataset.arcs,
+        displayLod,
         () => {
           if (this._displayArcs === display) this.fire('display');
         },
@@ -851,6 +865,6 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
   }
 
   private _extractZip(data: Uint8Array): Promise<Record<string, Uint8Array | string>> {
-    return extractShapefileArchive(data, this._options.zipLimits);
+    return extractShapefileArchive(data, resolveShapefilePrj, this._options.zipLimits);
   }
 }

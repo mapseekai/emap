@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TopologySource } from '../../src/domain/source/topology-source';
+import { TopologySource } from '../../src/engine/map/topology-source';
 import type { MapshaperDataset } from '../../src/shared/types/mapshaper-types';
 import {
   DefaultMapshaperAdapter,

@@ -1,4 +1,19 @@
-import type { ControlIconName } from './control-icons';
+export type ControlIconName =
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'home'
+  | 'simplify'
+  | 'polyline'
+  | 'polygon'
+  | 'point'
+  | 'edit'
+  | 'auto-complete'
+  | 'basemap'
+  | 'layers'
+  | 'undo'
+  | 'redo'
+  | 'measure-length'
+  | 'measure-area';
 
 export const CONTROL_ICON_PATHS: Readonly<
   Record<

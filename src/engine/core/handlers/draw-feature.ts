@@ -3,10 +3,10 @@ import { bindEditorKeydown } from '../edit-keyboard';
 import type { Handler, HandlerResult, NormalizedPointerEvent } from '../handler';
 import { getHandlerManager } from '../handler-manager';
 import type { DrawOverlaySnapKind } from '../../rendering/painter';
-import { getLayerId } from '../../../domain/source/layer-utils';
+import { getLayerId, resolveLayerInList } from '../../../domain/source/layer-utils';
 import { createLayerRecord } from '../../../domain/source/create-layer';
 import type { MutableTopologySource } from '../../../domain/source/source';
-import { FeatureCreateCommand } from '../../../domain/edit/commands/feature-create';
+import { FeatureCreateCommand } from '../../map/edit-commands/feature-create';
 import type {
   MapshaperLayer,
   ArcCollection,
@@ -19,7 +19,6 @@ import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { markShapeCountChanged } from '../../../domain/edit/commands/_shared';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import { Err } from '../../../shared/op-result';
-import { resolveLayerInList } from '../../map/layer-registry';
 import { validatePolygon } from '../../map/ops/geometry-2d';
 import { SplitGeometryValidationError } from '../../map/ops/split-selected-error';
 

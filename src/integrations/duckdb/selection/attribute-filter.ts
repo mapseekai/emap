@@ -1,5 +1,5 @@
 import type { Table } from 'apache-arrow';
-import { resolveLayerInList } from '../../../engine/map/layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
 import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { toArrowTable } from '../../arrow/dataset-to-table';

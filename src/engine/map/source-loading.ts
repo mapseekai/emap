@@ -5,10 +5,7 @@ import type {
   MutableTopologySource,
   TopologySource,
 } from '../../domain/source/source';
-import type {
-  TopologySourceInput,
-  TopologySourceOptions,
-} from '../../domain/source/topology-source';
+import type { TopologySourceInput, TopologySourceOptions } from './topology-source';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 
 /**

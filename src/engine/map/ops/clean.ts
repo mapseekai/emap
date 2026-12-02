@@ -6,7 +6,7 @@ import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adap
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
 import { validatePolygon, validatePolygonArcReferences } from './geometry-2d';
 import { SplitGeometryValidationError } from './split-selected-error';
-import { resolveLayerInList } from '../layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 
 const runCleanLayer = defineLayerOp<CleanOptions>({
   name: 'cleanLayer',

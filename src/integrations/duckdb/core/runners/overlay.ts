@@ -1,4 +1,4 @@
-import { resolveLayerInList } from '../../../../engine/map/layer-registry';
+import { resolveLayerInList } from '../../../../domain/source/layer-utils';
 import type { Table } from 'apache-arrow';
 import type { MapshaperDataset, MapshaperLayer } from '../../../../shared/types/mapshaper-types';
 import { alignSecondaryDatasetCrs } from '../dataset-crs';

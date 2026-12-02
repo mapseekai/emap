@@ -1,10 +1,9 @@
 import { tableFromIPC, tableToIPC, type Data, type Table } from 'apache-arrow';
-import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
 import { transferExportSnapshotCache } from '../../shared/export-snapshot-cache';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
-import type { ToArrowTableOptions } from './dataset-to-table';
+import type { ToArrowTableOptions } from './table-options';
 import { detectGeometryColumn } from './geometry-column';
-import { getDefaultMapshaperAdapter } from '../mapshaper/adapter';
+import { getDefaultMapshaperAdapter, resolveDatasetCRSMetadata } from '../mapshaper/adapter';
 import { groupPolygonRings } from './group-polygon-rings';
 import {
   ARROW_EXTENSION_NAME,

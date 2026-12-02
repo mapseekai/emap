@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { TopologySource } from '../../src/domain/source/topology-source';
+import { TopologySource } from '../../src/engine/map/topology-source';
 import { FormatRegistry } from '../../src/domain/source/format-registry';
 import { getDefaultMapshaperAdapter } from '../../src/index';
 import { installFlatGeobufFormat } from '../../packages/examples/src/flatgeobuf-format';

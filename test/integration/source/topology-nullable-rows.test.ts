@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { unzipSync } from 'fflate';
 import { FormatRegistry, registerFormat } from '../../../src/domain/source/format-registry';
 import type { TopologySource as ITopologySource } from '../../../src/domain/source/source';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { Emap } from '../../../src/engine/map/map';
 import {
   DefaultMapshaperAdapter,

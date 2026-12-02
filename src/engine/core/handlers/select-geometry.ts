@@ -1,5 +1,4 @@
-import { normalizePointShape } from '../../../domain/source/layer-utils';
-import { resolveLayerInList } from '../../map/layer-registry';
+import { normalizePointShape, resolveLayerInList } from '../../../domain/source/layer-utils';
 import type {
   ArcCollection,
   MapshaperLayer,

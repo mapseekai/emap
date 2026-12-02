@@ -1,23 +1,8 @@
-import { CONTROL_ICON_PATHS } from './control-icon-paths';
+import { CONTROL_ICON_PATHS, type ControlIconName } from './control-icon-paths';
+
+export type { ControlIconName } from './control-icon-paths';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
-
-export type ControlIconName =
-  | 'zoom-in'
-  | 'zoom-out'
-  | 'home'
-  | 'simplify'
-  | 'polyline'
-  | 'polygon'
-  | 'point'
-  | 'edit'
-  | 'auto-complete'
-  | 'basemap'
-  | 'layers'
-  | 'undo'
-  | 'redo'
-  | 'measure-length'
-  | 'measure-area';
 
 export function createControlIcon(name: ControlIconName): SVGSVGElement {
   const { viewBox = '0 0 100 100', paths } = CONTROL_ICON_PATHS[name];

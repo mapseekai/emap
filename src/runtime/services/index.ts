@@ -40,7 +40,12 @@ export type { DocumentContract } from './contracts/document';
 export type { PainterFactoryContract } from './contracts/painter-factory';
 export type { RoutingContract } from './contracts/routing';
 export type { RenderSignalsContract } from './contracts/signals';
-export type { SourceFactoryContract } from './source-factory';
+export type { FactoryTopologySource, SourceFactoryContract } from './source-factory';
+export type {
+  DatasetNormalizer,
+  EditableTopologySource,
+  NormalizedDatasetCommit,
+} from '../../domain/source/source';
 export type { RenderAction, AffineDelta } from '../../engine/map/types';
 
 export type { RenderPass, RenderFrame } from './contracts/render-pass';

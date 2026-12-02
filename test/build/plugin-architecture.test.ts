@@ -23,6 +23,7 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
           target: 'ES2022',
           module: 'ESNext',
           moduleResolution: 'Bundler',
+          verbatimModuleSyntax: true,
           paths: { '@/*': ['./src/*'] },
         },
         include: ['src'],
@@ -41,7 +42,29 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
     `,
     );
     write('src/integrations/duckdb/runtime.ts', 'export {};');
-    write('src/integrations/mapshaper/adapter.ts', 'export { default } from "mapshaper";');
+    write('src/runtime/services/capabilities.ts', 'export interface InputSchema {}');
+    write(
+      'src/integrations/duckdb/capabilities.ts',
+      "import type { InputSchema } from '../../runtime/services/capabilities'; export type Schema = InputSchema;",
+    );
+    write(
+      'src/integrations/duckdb/schema-export.ts',
+      "export type { InputSchema } from '../../runtime/services/capabilities';",
+    );
+    write('src/runtime/plugins/raster/plugin.ts', 'export const rasterPlugin = {};');
+    write(
+      'src/integrations/geotiff/index.ts',
+      "export { rasterPlugin } from '../../runtime/plugins/raster/plugin';",
+    );
+    write(
+      'src/integrations/geotiff/plugin.ts',
+      "import type {} from '../../runtime/plugins/raster/plugin';",
+    );
+    write(
+      'src/integrations/mapshaper/adapter.ts',
+      'export { default } from "mapshaper"; export interface AppendedArc { xx: Float64Array }',
+    );
+    write('src/integrations/mapshaper/display-lod.ts', 'export {};');
     write('src/engine/worker/mapshaper-worker.ts', 'import "mapshaper";');
     write('src/shared/types/mapshaper.d.ts', 'declare module "mapshaper" {}');
     write(
@@ -87,6 +110,9 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
       export const root = document.body;
       export type Bridge = ControlContext & Context;
       import '../integrations/mapshaper/adapter';
+      export const page = globalThis.location.href;
+      export const dynamic = () => import('../integrations/mapshaper/' + 'adapter');
+      export const required = () => require('../integrations/mapshaper/' + 'adapter');
     `,
     );
     write(
@@ -98,6 +124,34 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
       }
       export const wrapper = () => import('mapshaper/internal');
     `,
+    );
+    write(
+      'src/domain/source/display-arcs.ts',
+      `import '../../integrations/mapshaper/adapter';
+       import '../../integrations/mapshaper/display-lod';`,
+    );
+    write(
+      'src/domain/edit/commands/split-shared-arcs.ts',
+      `export type { AppendedArc } from '../../../integrations/mapshaper/adapter';`,
+    );
+    write(
+      'src/integrations/duckdb/capabilities.ts',
+      "import { type InputSchema } from '../../runtime/services/capabilities'; export type Schema = InputSchema;",
+    );
+    write(
+      'src/integrations/duckdb/schema-export.ts',
+      "export { type InputSchema } from '../../runtime/services/capabilities';",
+    );
+    write('src/integrations/geotiff/plugin.ts', "import '../../runtime/plugins/raster/plugin';");
+    write('src/engine/map/layer-registry.ts', 'export {};');
+    write('src/integrations/arrow/wrong-registry.ts', "import '../../engine/map/layer-registry';");
+    write(
+      'src/shared/inline-cycle-a.ts',
+      "import { type B } from './inline-cycle-b'; export interface A { b?: B }",
+    );
+    write(
+      'src/shared/inline-cycle-b.ts',
+      "import { type A } from './inline-cycle-a'; export interface B { a?: A }",
     );
     const invalid = run();
     expect(invalid.status).toBe(1);
@@ -114,11 +168,53 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
     expect(invalid.stderr).toContain(
       'disallowed runtime dependency on src/integrations/mapshaper/adapter.ts',
     );
+    expect(invalid.stderr).toContain(
+      'src/domain/source/display-arcs.ts:1: disallowed runtime dependency on src/integrations/mapshaper/adapter.ts',
+    );
+    expect(invalid.stderr).toContain(
+      'src/domain/source/display-arcs.ts:2: disallowed runtime dependency on src/integrations/mapshaper/display-lod.ts',
+    );
+    expect(invalid.stderr).toContain(
+      'src/domain/edit/commands/split-shared-arcs.ts:1: disallowed type dependency on src/integrations/mapshaper/adapter.ts',
+    );
     expect(invalid.stderr).toContain('domain depends on DOM global document');
     expect(invalid.stderr).toContain('direct Mapshaper import mapshaper/internal');
     expect(invalid.stderr).toContain(
       'resolve dataset layers via LayerRegistry.resolve or resolveLayerInList',
     );
+    expect.soft(invalid.stderr).toContain('domain depends on DOM global location');
+    expect
+      .soft(invalid.stderr)
+      .toContain(
+        'src/domain/wrong-boundary.ts:8: dynamic module loading requires a string literal',
+      );
+    expect
+      .soft(invalid.stderr)
+      .toContain(
+        'src/domain/wrong-boundary.ts:9: dynamic module loading requires a string literal',
+      );
+    for (const file of ['capabilities', 'schema-export']) {
+      expect
+        .soft(invalid.stderr)
+        .toContain(
+          `src/integrations/duckdb/${file}.ts:1: disallowed runtime dependency on src/runtime/services/capabilities.ts`,
+        );
+    }
+    expect
+      .soft(invalid.stderr)
+      .toContain(
+        'src/integrations/geotiff/plugin.ts:1: disallowed runtime dependency on src/runtime/plugins/raster/plugin.ts',
+      );
+    expect
+      .soft(invalid.stderr)
+      .toContain(
+        'src/integrations/arrow/wrong-registry.ts:1: disallowed runtime dependency on src/engine/map/layer-registry.ts',
+      );
+    expect
+      .soft(invalid.stderr)
+      .toMatch(
+        /Runtime import cycle: [^\n]*src\/shared\/inline-cycle-a\.ts -> src\/shared\/inline-cycle-b\.ts/,
+      );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

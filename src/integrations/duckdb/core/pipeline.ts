@@ -1,5 +1,5 @@
 import type { Table } from 'apache-arrow';
-import { resolveLayerInList } from '../../../engine/map/layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { toCachedArrowTable } from '../../arrow/dataset-to-table';
 import { fromArrowTable } from '../../arrow/table-to-dataset';
 import { getSeededArrowTable, refreshSeededArrowCrs } from '../../arrow/table-cache';

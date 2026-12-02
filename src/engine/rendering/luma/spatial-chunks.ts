@@ -19,18 +19,11 @@ import {
 import { arcIdsFromShapes, pointGeometry, polygonGeometry, readPart, type Point } from './geometry';
 import { pathGeometry } from './path-geometry';
 import type { GeometryBuffer, Rect } from '../../../integrations/luma/types';
+import type { SpatialChunk } from './spatial-chunk';
 
 export { lodYield };
-export interface SpatialChunk {
-  id: number;
-  layer: number;
-  kind: 'point' | 'line' | 'fill';
-  bounds: Rect;
-  ids: Uint32Array;
-  points?: readonly Point[];
-  shapes?: readonly (FeatureShape | null)[];
-  rawVertices: number;
-}
+export type { SpatialChunk } from './spatial-chunk';
+
 export interface DisplayChunk {
   chunk: SpatialChunk;
   level: number;

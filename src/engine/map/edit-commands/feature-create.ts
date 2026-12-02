@@ -1,15 +1,15 @@
-import type { EditCommand } from '../edit-command';
+import type { EditCommand } from '../../../domain/edit/edit-command';
 import {
   type ArcCollection,
   type FeatureShape,
   type MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
-import type { TopologySource } from '../../source/source';
+import type { TopologySource } from '../../../domain/source/source';
 import {
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
-import { markShapeCountChanged } from './_shared';
+import { markShapeCountChanged } from '../../../domain/edit/commands/_shared';
 
 export type FeatureGeometryType = 'point' | 'polyline' | 'polygon';
 

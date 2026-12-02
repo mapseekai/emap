@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HighlightManager } from './highlight-manager';
 import { AffineTransform } from '../../domain/geo/transform';
 import type { CorePainter } from '../rendering/painter';
-import { TopologySource } from '../../domain/source/topology-source';
+import { TopologySource } from './topology-source';
 import { asMutableTopologySource, type MutableTopologySource } from '../../domain/source/source';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import { isPathLayer } from '../../shared/types/mapshaper-types';

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { copyTableFieldOrder } from '../../../src/domain/source/layer-fields';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { Emap } from '../../../src/engine/map/map';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 

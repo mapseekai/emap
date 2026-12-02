@@ -6,7 +6,7 @@ import { DatasetReplaceSelectionCommand } from '../../../domain/edit/commands/da
 import { EditHistory } from '../../../domain/edit/edit-history';
 import { Selection } from '../selection';
 import { Err } from '../../../shared/op-result';
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../topology-source';
 import { beginEditTransaction } from '../../../domain/edit/transaction';
 import { LayerRegistry } from '../layer-registry';
 import { MapshaperOps } from '../mapshaper-ops';

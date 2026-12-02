@@ -1,5 +1,5 @@
 import { Bounds } from '../../domain/geo/bounds';
-import { normalizePointShape } from '../../domain/source/layer-utils';
+import { normalizePointShape, resolveLayerInList } from '../../domain/source/layer-utils';
 import type { MutableTopologySource } from '../../domain/source/source';
 import type { EditCommand } from '../../domain/edit/edit-command';
 import { CompositeCommand } from '../../domain/edit/commands/composite';
@@ -8,7 +8,6 @@ import {
   type BulkFeatureDeleteCommandOptions,
 } from '../../domain/edit/commands/feature-delete';
 import type { DataTableRow, MapshaperLayer, PathShape } from '../../shared/types/mapshaper-types';
-import { resolveLayerInList } from './layer-registry';
 import type { FeatureRef } from './types';
 
 export interface SelectedFeatureDeletion {

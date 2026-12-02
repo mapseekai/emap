@@ -12,8 +12,7 @@ import {
 } from '../../../../src/engine/rendering/labels/manager';
 import { cloneLabelOptions, type LabelOptions } from '../../../../src/engine/map/label';
 import { cloneLayerSpecification, type LayerSpecification } from '../../../../src/engine/map/layer';
-import { resolveLayerInList } from '../../../../src/engine/map/layer-registry';
-import { getLayerId } from '../../../../src/domain/source/layer-utils';
+import { getLayerId, resolveLayerInList } from '../../../../src/domain/source/layer-utils';
 import {
   perspectiveActive,
   cameraUniforms,

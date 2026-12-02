@@ -12,7 +12,7 @@ import type {
 } from '../../../engine/map/source-loading';
 import type { CreateLayerOptions } from '../../../domain/source/create-layer';
 import type { MutableTopologySource, TopologySource } from '../../../domain/source/source';
-import type { TopologySource as ConcreteTopologySource } from '../../../domain/source/topology-source';
+import type { TopologySource as ConcreteTopologySource } from '../../../engine/map/topology-source';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 
 interface PreparedSourceRegistration {
