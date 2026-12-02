@@ -1,4 +1,4 @@
-# emap
+# Emap
 
 <p align="center">
   <img src="packages/examples/public/emap.svg" alt="Emap logo" width="144" />
