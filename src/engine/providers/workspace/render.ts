@@ -2,6 +2,10 @@ import { settleDisposals } from '../../../shared/settle-disposals';
 import { awaitWithSignal } from '../../../shared/await-with-signal';
 import { PointIconImages } from '../../rendering/icons/images';
 import { BoundLabelManager, type LabelBinding } from '../../rendering/labels/manager';
+import { SdfLabelAtlas } from '../../rendering/labels/atlas';
+import { MeasurementText } from '../../rendering/measurement-text';
+import { DEFAULT_FONT_STACK, validateFontStack } from '../../map/label';
+import { GlyphStore, type GlyphSource } from '../../../integrations/glyphs/glyph-store';
 import type { RenderPass, RenderFrame } from '../../../runtime/services/contracts/render-pass';
 import { EventDispatcher } from '../../core/events';
 import { relativeAffineDelta, type AffineTransform } from '../../../domain/geo/transform';
@@ -33,6 +37,8 @@ import type { SurfaceContract as SurfaceServiceImpl } from '../../../runtime/ser
 import type { ViewContract as ViewServiceImpl } from '../../../runtime/services/contracts/view';
 
 interface Dependencies {
+  glyphs?: string;
+  defaultFontStack?: readonly string[];
   cache: Pick<WorkspaceCache, '_featureQuery' | '_getLayerArcIds'>;
   document: Pick<
     WorkspaceDocument,
@@ -60,7 +66,36 @@ export class CanvasRenderService {
     return this._painter?.backend ?? null;
   }
   private _labels: BoundLabelManager | null = null;
-  private _initialLabelsQueued = false;
+  private readonly _glyphs: GlyphStore;
+  private readonly _fontStack: readonly string[];
+  private _measurementText?: MeasurementText;
+
+  setStyleGlyphs(source?: GlyphSource): void {
+    if (this._disposed) return;
+    const previous = this._glyphs.generation;
+    try {
+      this._glyphs.setSource(source ?? (this.deps.glyphs ? { url: this.deps.glyphs } : undefined));
+    } catch (error) {
+      // A third-party style may reference a protocol the native glyph reader does not support.
+      this._glyphs.setSource(undefined);
+      this.deps.events.fire('error', { error });
+    }
+    if (this._glyphs.generation === previous) return;
+    this._retireLabels();
+    this._painter?.clearLabels?.();
+    this._overlayPainter?.clearLabels?.();
+    this._measurementText?.dispose();
+    this._measurementText = undefined;
+    this._scheduleRender();
+  }
+
+  private _newLabelAtlas(): SdfLabelAtlas {
+    return new SdfLabelAtlas(
+      this._glyphs,
+      this._fontStack,
+      this._canvas?.ownerDocument ?? globalThis.document,
+    );
+  }
   private _initialRenderRequested = false;
   private _icons: PointIconImages | null = null;
   private readonly _passes = new Map<RenderPass, RenderPassStage>();
@@ -276,30 +311,6 @@ export class CanvasRenderService {
     if (this._rafId === 0) {
       this._rafId = requestAnimationFrame(() => this._doRender());
     }
-    if (
-      action === 'redraw' &&
-      this._painter?.prepareInitialLabels &&
-      !this._labels &&
-      !this._initialLabelsQueued
-    ) {
-      this._initialLabelsQueued = true;
-      queueMicrotask(() => {
-        this._initialLabelsQueued = false;
-        if (
-          this._disposed ||
-          this.deps.signal.aborted ||
-          !this._pendingRender ||
-          this._labels ||
-          this._navSnapshotTransform
-        )
-          return;
-        try {
-          this._requestBoundLabels();
-        } catch (error) {
-          this.deps.events.fire('error', { error });
-        }
-      });
-    }
   }
 
   private _schedulePreparedRender(): void {
@@ -481,6 +492,12 @@ export class CanvasRenderService {
 
   _renderEditOverlay(): void {
     this._overlayPending = false;
+    const edit = this.deps.editState._editState;
+    const measurement = edit.mode === 'measure' ? edit.measurement : null;
+    if (!measurement && this._measurementText) {
+      this._measurementText.dispose();
+      this._measurementText = undefined;
+    }
     const hasHighlights = this.deps.document._highlightManager.size > 0;
     const hasOverlay = !!(
       hasHighlights ||
@@ -506,6 +523,13 @@ export class CanvasRenderService {
       this.deps.editState._editState.draw,
       this.deps.editState._editState.measurement,
       vertexArcFilter,
+      measurement
+        ? (this._measurementText ??= new MeasurementText(
+            this._newLabelAtlas(),
+            () => this._scheduleOverlayRender(),
+            (error) => this.deps.events.fire('error', { error }),
+          )).request(measurement, window.devicePixelRatio || 1)
+        : undefined,
     );
   }
 
@@ -642,8 +666,7 @@ export class CanvasRenderService {
     this._labels ??= new BoundLabelManager(
       () => this._schedulePreparedRender(),
       (error) => this.deps.events.fire('error', { error }),
-      globalThis.document,
-      this._painter.createLabelAtlas?.(),
+      this._newLabelAtlas(),
     );
     this._labels.pause(this._navSnapshotTransform !== null && !this._painter.renderNavigation);
     const view = this.deps.view._viewport;
@@ -778,23 +801,11 @@ export class CanvasRenderService {
     if (interrupted && !this._disposed) this._scheduleRender();
   }
   get closed(): Promise<void> {
-    return settleDisposals([
-      this._labels?.closed,
-      this._painter?.closed,
-      this._overlayPainter?.closed,
-      ...[...this._retiredLabels].map((labels) => labels.closed),
-    ]);
+    return settleDisposals([this._painter?.closed, this._overlayPainter?.closed]);
   }
-  private readonly _retiredLabels = new Set<BoundLabelManager>();
   private _retireLabels(): void {
-    const labels = this._labels;
-    if (!labels) return;
-    this._retiredLabels.add(labels);
+    this._labels?.dispose();
     this._labels = null;
-    labels.dispose();
-    void labels.closed
-      .then(() => this._retiredLabels.delete(labels))
-      .catch((error: unknown) => this.deps.events.fire('error', { error }));
   }
   dispose(): void {
     let failure: { error: unknown } | undefined;
@@ -810,6 +821,9 @@ export class CanvasRenderService {
     this._disposed = true;
     if (firstDisposal) {
       this._initialRenderRequested = false;
+      attempt(() => this._measurementText?.dispose());
+      this._measurementText = undefined;
+      attempt(() => this._glyphs.dispose());
       this._frameCurrent = () => false;
       this._paintedTransform = null;
       attempt(() => this._icons?.dispose());
@@ -818,7 +832,6 @@ export class CanvasRenderService {
     }
 
     attempt(() => this._labels?.dispose());
-    for (const labels of this._retiredLabels) attempt(() => labels.dispose());
 
     if (firstDisposal) {
       if (this._rafId !== 0) cancelAnimationFrame(this._rafId);
@@ -922,5 +935,13 @@ export class CanvasRenderService {
     };
   }
 
-  constructor(private readonly deps: Dependencies) {}
+  constructor(private readonly deps: Dependencies) {
+    const stack = deps.defaultFontStack ?? DEFAULT_FONT_STACK;
+    validateFontStack(stack);
+    this._fontStack = [...stack];
+    this._glyphs = new GlyphStore(
+      deps.glyphs === undefined ? undefined : { url: deps.glyphs },
+      (error) => this.deps.events.fire('error', { error }),
+    );
+  }
 }

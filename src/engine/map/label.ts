@@ -7,13 +7,10 @@ export interface LabelOptions {
   field?: string;
   /** Literal text or the existing safe style-expression subset (no JavaScript evaluation). */
   text?: string | StyleExpression;
-  fontFamily?: string;
-  /** Font outline URL for MSDF (TTF/OTF/WOFF1); resolved by the host, fetched locally in its Worker. */
-  fontUrl?: string;
+  /** Ordered server font names requested together through the MapLibre glyphs template. */
+  fontStack?: readonly string[];
   /** Base CSS-pixel size; zoom-out stops at 12px, or this size when it is smaller. */
   fontSize?: number;
-  fontWeight?: 'normal' | 'bold' | number;
-  fontStyle?: 'normal' | 'italic';
   color?: string;
   haloColor?: string;
   haloWidth?: number;
@@ -36,11 +33,8 @@ const allowed = new Set([
   'enabled',
   'field',
   'text',
-  'fontFamily',
-  'fontUrl',
+  'fontStack',
   'fontSize',
-  'fontWeight',
-  'fontStyle',
   'color',
   'haloColor',
   'haloWidth',
@@ -69,6 +63,20 @@ function expression(value: unknown): asserts value is StyleExpression {
   compileStyleExpression(value);
 }
 
+export const DEFAULT_FONT_STACK = ['Open Sans Regular', 'Arial Unicode MS Regular'] as const;
+
+export function validateFontStack(stack: unknown): asserts stack is readonly string[] {
+  if (
+    !Array.isArray(stack) ||
+    stack.length === 0 ||
+    stack.length > 32 ||
+    !Array.from(stack).every(
+      (name) => typeof name === 'string' && name.trim() && name.length <= 256,
+    )
+  )
+    throw new Error('A font stack must contain 1–32 nonempty server font names.');
+}
+
 export function validateLabelOptions(options: LabelOptions): void {
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new Error('label must be an options object.');
@@ -91,22 +99,16 @@ export function validateLabelOptions(options: LabelOptions): void {
       if (options.text.length > 2048) throw new Error('Label text is too long.');
     } else expression(options.text);
   }
-  for (const key of ['fontFamily', 'color', 'haloColor'] as const)
+  for (const key of ['color', 'haloColor'] as const)
     if (
       options[key] !== undefined &&
       (typeof options[key] !== 'string' || !options[key]!.trim() || options[key]!.length > 256)
     )
       throw new Error(`Invalid label.${key}.`);
-  if (
-    options.fontUrl !== undefined &&
-    (typeof options.fontUrl !== 'string' ||
-      !options.fontUrl.trim() ||
-      options.fontUrl.length > 4096)
-  )
-    throw new Error('Invalid label.fontUrl.');
+  if (options.fontStack !== undefined) validateFontStack(options.fontStack);
   const ranges = {
     fontSize: [6, 96],
-    haloWidth: [0, 12],
+    haloWidth: [0, (options.fontSize ?? 14) / 4],
     padding: [0, 64],
     maxLabels: [1, 10000],
     minScale: [0, Number.MAX_VALUE],
@@ -122,20 +124,6 @@ export function validateLabelOptions(options: LabelOptions): void {
     throw new Error('label.maxLabels must be an integer.');
   if ((options.minScale ?? 0) > (options.maxScale ?? Infinity))
     throw new Error('Invalid label scale range.');
-  if (
-    options.fontWeight !== undefined &&
-    options.fontWeight !== 'normal' &&
-    options.fontWeight !== 'bold' &&
-    !(
-      typeof options.fontWeight === 'number' &&
-      Number.isInteger(options.fontWeight) &&
-      options.fontWeight >= 100 &&
-      options.fontWeight <= 900
-    )
-  )
-    throw new Error('Invalid label.fontWeight.');
-  if (options.fontStyle !== undefined && !['normal', 'italic'].includes(options.fontStyle))
-    throw new Error('Invalid label.fontStyle.');
   if (
     options.placement !== undefined &&
     !['auto', 'horizontal', 'parallel'].includes(options.placement)

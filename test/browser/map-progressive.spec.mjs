@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 const base='/mapseekai/emap/examples/';
 async function boot(page,renderer,screenPathFiltering=false){
+ const requests=await installGlyphFixtures(page);
  await page.goto(base+'luma-benchmark/');await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
- await page.evaluate(async({renderer,screenPathFiltering})=>{
+ await page.evaluate(async({renderer,screenPathFiltering,glyphOptions})=>{
   lumaBenchmark.dispose();document.body.replaceChildren();
   const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;width:800px;height:600px;background:#fff';document.body.append(host);
-  window.progressMap=await emap.Emap.create({container:host,renderer,screenPathFiltering,preset:'viewer'});
+  window.progressMap=await emap.Emap.create({container:host,renderer,screenPathFiltering,preset:'viewer',...glyphOptions});
   window.progressErrors=[];progressMap.on('error',e=>progressErrors.push(String(e.error)));
   window.square=(x,y,w=1)=>[[x,y],[x+w,y],[x+w,y+w],[x,y+w],[x,y]];
   window.feature=(geometry,properties={})=>({type:'Feature',properties,geometry});
@@ -16,7 +18,8 @@ async function boot(page,renderer,screenPathFiltering=false){
    source.getDisplayArcs=()=>null;
    await progressMap.addSource(id,source);return source;
   };
- },{renderer,screenPathFiltering});
+ },{renderer,screenPathFiltering,glyphOptions:glyphFixtureOptions(page)});
+ return requests;
 }
 async function settled(page){
  await expect.poll(()=>page.evaluate(()=>progressErrors),{timeout:30000}).toEqual([]);
@@ -157,8 +160,8 @@ for(const renderer of ['webgl2','webgpu']){
   const green=await pixels(page,'pixel',[14.4,2.4]);expect(green[1]).toBeGreaterThan(130);expect(green[0]).toBeLessThan(80);
   await page.mouse.up();await settled(page);await dispose(page);
  });
- test(`${renderer}: native navigation keeps actual MSDF pixel height and point-label offsets at the requested size`,async({page})=>{
-  await boot(page,renderer);
+ test(`${renderer}: native navigation keeps actual SDF pixel height and point-label offsets at the requested size`,async({page})=>{
+  const requests=await boot(page,renderer);
   await page.evaluate(async()=>{
    await addProgressSource('point',[feature({type:'Point',coordinates:[0,0]},{name:'Label'})]);
    progressMap.addLayer({id:'point',source:'point',type:'circle',symbol:{layout:{'text-field':['get','name'],'text-size':24},paint:{'text-color':'#ff00ff','text-halo-width':0}}});
@@ -172,6 +175,7 @@ for(const renderer of ['webgl2','webgpu']){
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._painter.stats.presentation.replays)).toBeGreaterThan(0);
   const after=await pixels(page,'text');expect(after.n).toBeGreaterThan(10);expect(Math.abs(after.height-before.height)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(()=>progressMap.ctx.render._painter.stats.text.textureUploads)).toBe(uploads);
+  expect(requests.map(({range}) => range)).toEqual(['0-255']);
   expect(await page.evaluate(()=>progressMap.ctx.render._canvas.style.transform)).toBe('');
   await page.evaluate(()=>progressMap.ctx.render.endNavigation());await settled(page);await dispose(page);
  });

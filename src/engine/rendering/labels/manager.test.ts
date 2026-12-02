@@ -1,33 +1,65 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BoundLabelManager, drawCanvasLabels, type LabelBinding } from './manager';
+import { BoundLabelManager, type LabelBinding } from './manager';
+import { SdfLabelAtlas } from './atlas';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { PerspectiveTransform } from '../../../domain/geo/perspective-transform';
+import { GlyphStore } from '../../../integrations/glyphs/glyph-store';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import type { PathLayer } from '../../../shared/types/mapshaper-types';
+import type {
+  Coord2,
+  DataTable,
+  PathLayer,
+  PointLayer,
+} from '../../../shared/types/mapshaper-types';
 import Flatbush from 'flatbush';
 
-const ctx = {
-  font: '',
-  save: vi.fn(),
-  restore: vi.fn(),
-  translate: vi.fn(),
-  scale: vi.fn(),
-  clearRect: vi.fn(),
-  strokeText: vi.fn(),
-  fillText: vi.fn(),
-  measureText: (s: string) => ({
-    width: Array.from(s).length * 8,
-    actualBoundingBoxAscent: 11,
-    actualBoundingBoxDescent: 3,
-  }),
+const bitmap = new Uint8Array(19 * 24).fill(230);
+function cachedAtlas() {
+  return new SdfLabelAtlas(
+    {
+      generation: 0,
+      get: (_stack, id) => ({
+        id,
+        width: 13,
+        height: 18,
+        left: 0,
+        top: -10,
+        advance: 14,
+        bitmap,
+      }),
+      load: async () => {},
+      waitForCapacity: async () => {},
+    },
+    ['Default'],
+    document,
+  );
+}
+
+const glyphFixture = (range: string) =>
+  readFileSync(
+    new URL('../../../../test/fixtures/glyphs/NotoCJK/' + range + '.pbf', import.meta.url),
+  );
+const glyphSource = {
+  url: 'https://glyphs.example.test/{fontstack}/{range}.pbf',
 };
 beforeEach(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as any);
+  const prototype: { getContext(id: '2d'): CanvasRenderingContext2D | null } =
+    HTMLCanvasElement.prototype;
+  vi.spyOn(prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    return {
+      canvas: this,
+      clearRect() {},
+      fillRect() {},
+      getImageData: () => ({ data: [36, 52, 71, 255] }),
+    } as unknown as CanvasRenderingContext2D;
+  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  ctx.fillText.mockClear();
+  vi.unstubAllGlobals();
 });
 const view = new AffineTransform();
 const records = [
@@ -35,8 +67,8 @@ const records = [
   { name: '上海', rank: 2 },
   { name: '', rank: 0 },
 ];
-function fixture() {
-  const layer: any = {
+function fixture(atlas = cachedAtlas()) {
+  const layer: Omit<PointLayer, 'shapes' | 'data'> & { shapes: Coord2[][]; data: DataTable } = {
     geometry_type: 'point',
     shapes: [[[100, 100]], [[350, 250]], [[200, 200]]],
     data: { getRecordAt: (id: number) => records[id] },
@@ -44,8 +76,14 @@ function fixture() {
   const dataset = { layers: [layer], editVersion: 0, attributeVersion: 0 };
   const invalidate = vi.fn(),
     report = vi.fn(),
-    manager = new BoundLabelManager(invalidate, report);
-  return { manager, report, binding: { id: 'cities', dataset, layer, options: { field: 'name' } } };
+    manager = new BoundLabelManager(invalidate, report, atlas);
+  const binding = {
+    id: 'cities',
+    dataset,
+    layer,
+    options: { field: 'name' },
+  } satisfies LabelBinding;
+  return { atlas, manager, report, invalidate, binding };
 }
 async function prepare(f: ReturnType<typeof fixture>, camera = view) {
   f.manager.request([f.binding], camera, 800, 600, 1);
@@ -58,7 +96,7 @@ describe('asynchronous owner-bound labels', () => {
     const frame = await prepare(f);
     for (const label of frame.labels) {
       const point = f.binding.layer.shapes[label.featureId][0];
-      const [x, y] = view.project(...(point as [number, number]));
+      const [x, y] = view.project(...point);
       expect(label.x).toBe(x);
       expect(label.y + label.raster.height / 2).toBe(y - 7);
       expect(label.bounds[3]).toBeLessThan(y - 4);
@@ -66,7 +104,11 @@ describe('asynchronous owner-bound labels', () => {
     f.manager.dispose();
   });
   it('places polygon labels using their own dataset when two sources share a layer', async () => {
-    const layer: PathLayer = { name: 'squares', geometry_type: 'polygon', shapes: [[[0]]] };
+    const layer: PathLayer = {
+      name: 'squares',
+      geometry_type: 'polygon',
+      shapes: [[[0]]],
+    };
     const adapter = getDefaultMapshaperAdapter();
     const binding = (id: string, x: number): LabelBinding => ({
       id,
@@ -85,7 +127,7 @@ describe('asynchronous owner-bound labels', () => {
     });
     const bindings = [binding('west', 100), binding('east', 300)];
     const report = vi.fn();
-    const manager = new BoundLabelManager(vi.fn(), report);
+    const manager = new BoundLabelManager(vi.fn(), report, cachedAtlas());
     try {
       manager.request(bindings, view, 800, 600, 1);
       await manager.settled();
@@ -159,66 +201,138 @@ describe('asynchronous owner-bound labels', () => {
     }
     f.manager.dispose();
   });
-  it('prepares healthy owners together so glyph pages are pinned before allocation', async () => {
-    const f = fixture(),
-      atlas = (f.manager as any).atlas;
-    atlas.prepare = vi.fn();
-    atlas.prepareGlyphs = vi.fn();
-    const other = {
+  it('draws an available label first and replaces it when a higher-priority range arrives', async () => {
+    const delayed = Promise.withResolvers<Response>();
+    const fetchGlyphs = vi.fn((url: string) =>
+      url.endsWith('/0-255.pbf')
+        ? Promise.resolve(new Response(glyphFixture('0-255')))
+        : delayed.promise,
+    );
+    vi.stubGlobal('fetch', fetchGlyphs);
+    const store = new GlyphStore(glyphSource, vi.fn());
+    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+    f.binding.layer.shapes = [[[150, 150]]];
+    const low = { ...f.binding, options: { text: 'A', priority: 1 } };
+    const high = {
       ...f.binding,
       id: 'other',
-      options: { text: 'other', allowOverlap: true, offset: [80, 0] as const },
+      options: { text: '上', priority: 2 },
     };
-    f.manager.request([f.binding, other], view, 800, 600, 1);
-    await f.manager.settled();
-    expect(atlas.prepare).toHaveBeenCalledTimes(1);
-    expect(atlas.prepareGlyphs).toHaveBeenCalledTimes(1);
-    expect(new Set(atlas.prepareGlyphs.mock.calls[0][0].map((r: any) => r.ownerId))).toEqual(
-      new Set(['cities', 'other']),
-    );
-    f.manager.dispose();
+    const render = () => f.manager.request([low, high], view, 800, 600, 1);
+    try {
+      render();
+      await vi.waitFor(() => expect(f.manager.placements.map((l) => l.text)).toEqual(['A']));
+      const partial = render();
+      expect(f.manager.stats.pending).toBe(true);
+      expect(f.manager.stats.glyphCount).toBe(1);
+      delayed.resolve(new Response(glyphFixture('19968-20223')));
+      await f.manager.settled();
+      const complete = render();
+      expect(complete.labels.map((l) => l.text)).toEqual(['上']);
+      expect(complete.key).not.toBe(partial.key);
+      expect(f.manager.stats.pending).toBe(false);
+      expect(render()).toBe(complete);
+      expect(fetchGlyphs).toHaveBeenCalledTimes(2);
+    } finally {
+      f.manager.dispose();
+      store.dispose();
+    }
   });
-  it('cancels a failed old layout without reporting it or excluding the layer from the replacement', async () => {
-    const f = fixture(),
-      atlas = (f.manager as any).atlas;
-    let reject!: (error: Error) => void;
-    atlas.prepare = vi.fn().mockImplementationOnce(
-      () =>
-        new Promise<void>((_, fail) => {
-          reject = fail;
-        }),
-    );
-    f.manager.request([f.binding], view, 800, 600, 1);
-    await vi.waitFor(() => expect(reject).toBeDefined());
-    f.binding.dataset.attributeVersion++;
-    f.manager.request([f.binding], view, 800, 600, 1);
-    reject(new Error('Cancelled font request'));
-    await f.manager.settled();
-    expect(f.manager.request([f.binding], view, 800, 600, 1).labels).toHaveLength(2);
-    expect(f.report).not.toHaveBeenCalled();
-    f.manager.dispose();
+
+  it('keeps one request when a layer stops waiting for a range another layer shares', async () => {
+    const delayed = Promise.withResolvers<Response>();
+    const fetchGlyphs = vi.fn((_url: string, _init?: RequestInit) => delayed.promise);
+    vi.stubGlobal('fetch', fetchGlyphs);
+    const store = new GlyphStore(glyphSource, vi.fn());
+    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+    f.binding.layer.shapes = [[[150, 150]]];
+    const surviving = { ...f.binding, options: { text: 'A' } };
+    const leaving = { ...f.binding, id: 'leaving', options: { text: 'B' } };
+    try {
+      f.manager.request([leaving, surviving], view, 800, 600, 1);
+      await vi.waitFor(() => expect(f.manager.stats.layouts).toBe(1));
+      expect(fetchGlyphs).toHaveBeenCalledTimes(1);
+      f.manager.request([surviving], view, 800, 600, 1);
+      await vi.waitFor(() => expect(f.manager.stats.layouts).toBe(2));
+      expect(fetchGlyphs.mock.calls[0][1]?.signal?.aborted).toBe(false);
+      delayed.resolve(new Response(glyphFixture('0-255')));
+      await f.manager.settled();
+      expect(f.manager.placements.map((l) => [l.ownerId, l.text])).toEqual([['cities', 'A']]);
+      expect(fetchGlyphs).toHaveBeenCalledTimes(1);
+    } finally {
+      f.manager.dispose();
+      store.dispose();
+    }
   });
+
+  it('does not publish a late old source or any additional layouts after disposal', async () => {
+    const old = Promise.withResolvers<Response>();
+    const last = Promise.withResolvers<Response>();
+    const fetchGlyphs = vi.fn((url: string) =>
+      url.includes('/old/')
+        ? old.promise
+        : url.includes('/last/')
+          ? last.promise
+          : Promise.resolve(new Response(glyphFixture('0-255'))),
+    );
+    vi.stubGlobal('fetch', fetchGlyphs);
+    const source = (name: string) => ({
+      url: 'https://glyphs.example.test/' + name + '/{fontstack}/{range}.pbf',
+    });
+    const store = new GlyphStore(source('old'), vi.fn());
+    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+    f.binding.layer.shapes = [[[150, 150]]];
+    const run = (text: string) =>
+      f.manager.request([{ ...f.binding, options: { text } }], view, 800, 600, 1);
+    try {
+      run('A');
+      await vi.waitFor(() => expect(fetchGlyphs).toHaveBeenCalledOnce());
+      store.setSource(source('new'));
+      run('B');
+      await f.manager.settled();
+      expect(f.manager.placements.map((l) => l.text)).toEqual(['B']);
+      const commits = f.invalidate.mock.calls.length;
+      old.resolve(new Response(glyphFixture('0-255')));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(f.manager.placements.map((l) => l.text)).toEqual(['B']);
+      expect(f.invalidate).toHaveBeenCalledTimes(commits);
+
+      store.setSource(source('last'));
+      expect(f.manager.preview(view, 800, 600).labels).toEqual([]);
+      run('C');
+      await vi.waitFor(() => expect(fetchGlyphs).toHaveBeenCalledTimes(3));
+      f.manager.dispose();
+      const before = f.invalidate.mock.calls.length;
+      last.resolve(new Response(glyphFixture('0-255')));
+      await f.manager.settled();
+      expect(f.manager.placements).toEqual([]);
+      expect(f.invalidate).toHaveBeenCalledTimes(before);
+      expect(f.report).not.toHaveBeenCalled();
+    } finally {
+      f.manager.dispose();
+      store.dispose();
+    }
+  });
+
   it.each([
-    'prepare',
-    'prepareGlyphs',
     'measure',
-    'reserve',
     'get',
-  ] as const)('isolates a layer whose atlas %s fails and retries it after its configuration is repaired', async (stage) => {
+  ] as const)('isolates a layer whose atlas %s fails and retries a repaired configuration', async (stage) => {
     const f = fixture();
-    const atlas = (f.manager as any).atlas;
-    const original = atlas[stage]?.bind(atlas);
-    const failure = new Error('Font failed');
-    atlas[stage] = (...args: any[]) => {
-      const requests =
-        stage === 'prepare' || stage === 'prepareGlyphs' ? args[0] : [{ options: args[1] }];
-      if (requests.some((r: any) => r.options.fontFamily === 'broken')) throw failure;
-      return original?.(...args);
-    };
+    const original = f.atlas[stage].bind(f.atlas);
+    vi.spyOn(f.atlas, stage).mockImplementation((text, options, dpr) => {
+      if (options.fontStack?.includes('broken')) throw new Error('Font failed');
+      return original(text, options, dpr) as ReturnType<typeof f.atlas.get>;
+    });
     const bad = {
       ...f.binding,
       id: 'bad-font',
-      options: { text: 'bad', fontFamily: 'broken', priority: 100 },
+      options: {
+        text: 'bad',
+        fontStack: ['broken'],
+        priority: 100,
+        offset: [0, 30] as const,
+      },
     };
     f.manager.request([f.binding, bad], view, 800, 600, 1);
     await f.manager.settled();
@@ -228,14 +342,10 @@ describe('asynchronous owner-bound labels', () => {
     expect(f.manager.stats.pending).toBe(false);
     expect(f.report).toHaveBeenCalledTimes(1);
     expect(f.report.mock.calls[0][0].message).toContain('bad-font');
-    bad.options.fontFamily = 'sans-serif';
+    bad.options.fontStack = ['ready'];
     f.manager.request([f.binding, bad], view, 800, 600, 1);
     await f.manager.settled();
-    expect(
-      f.manager
-        .request([f.binding, bad], view, 800, 600, 1)
-        .labels.some((l) => l.ownerId === 'bad-font'),
-    ).toBe(true);
+    expect(f.manager.placements.some((l) => l.ownerId === 'bad-font')).toBe(true);
     expect(f.report).toHaveBeenCalledTimes(1);
     f.manager.dispose();
   });
@@ -246,9 +356,9 @@ describe('asynchronous owner-bound labels', () => {
     expect(first.labels).toHaveLength(2);
     expect(f.report).not.toHaveBeenCalled();
     expect(first.labels.map((l) => l.ownerId)).toEqual(['cities', 'cities']);
-    const writes = ctx.fillText.mock.calls.length;
+    const version = first.labels[0].raster.glyphs[0].page.version;
     expect(await prepare(f)).toBe(first);
-    expect(ctx.fillText.mock.calls.length).toBe(writes);
+    expect(first.labels[0].raster.glyphs[0].page.version).toBe(version);
     expect(f.manager.stats.layouts).toBe(1);
     expect(JSON.stringify(f.binding.dataset)).toBe(before);
     f.manager.dispose();
@@ -256,7 +366,7 @@ describe('asynchronous owner-bound labels', () => {
   });
   it('inherits filter masks and drops labels when the parent disappears', async () => {
     const f = fixture();
-    (f.binding as any).mask = new Uint8Array([0, 1, 1]);
+    Object.assign(f.binding, { mask: new Uint8Array([0, 1, 1]) });
     const frame = await prepare(f);
     expect(frame.labels.map((l) => l.featureId)).toEqual([1]);
     expect(f.manager.request([], view, 800, 600, 1).labels).toHaveLength(0);
@@ -265,8 +375,10 @@ describe('asynchronous owner-bound labels', () => {
   });
   it('applies priority before per-layer budgets and reacts to geometry edits', async () => {
     const f = fixture();
-    (f.binding.options as any).priority = ['get', 'rank'];
-    (f.binding.options as any).maxLabels = 1;
+    Object.assign(f.binding.options, {
+      priority: ['get', 'rank'],
+      maxLabels: 1,
+    });
     expect((await prepare(f)).labels[0].featureId).toBe(1);
     f.binding.layer.shapes[1] = [[400, 250]];
     f.binding.dataset.editVersion++;
@@ -284,7 +396,10 @@ describe('asynchronous owner-bound labels', () => {
     await prepare(f);
     expect(f.manager.stats.layouts).toBe(0);
     f.manager.pause(false);
-    const t = new PerspectiveTransform(view, 800, 600, { pitch: 50, bearing: 30 });
+    const t = new PerspectiveTransform(view, 800, 600, {
+      pitch: 50,
+      bearing: 30,
+    });
     const frame = await prepare(f, t);
     expect(frame.labels.length).toBeGreaterThan(0);
     expect(frame.labels[0].x).not.toBe(100);
@@ -293,33 +408,10 @@ describe('asynchronous owner-bound labels', () => {
   });
 });
 
-it('scales Canvas2D glyphs and halos around the placed anchor', () => {
-  const canvas = {
-    save: vi.fn(),
-    restore: vi.fn(),
-    setTransform: vi.fn(),
-    translate: vi.fn(),
-    rotate: vi.fn(),
-    scale: vi.fn(),
-    drawImage: vi.fn(),
-  };
-  const label: any = {
-    x: 100,
-    y: 120,
-    angle: 0,
-    scale: 0.5,
-    raster: { page: { canvas: {} }, rect: [0, 0, 20, 30], width: 20, height: 30 },
-  };
-  drawCanvasLabels(canvas as any, { key: 'scaled', labels: [label] }, 2);
-  expect(canvas.translate).toHaveBeenCalledWith(100, 120);
-  expect(canvas.scale).toHaveBeenCalledWith(0.5, 0.5);
-});
-
 it('reprojects navigation anchors without scaling glyphs or CSS offsets, and immediately invalidates filtered content', async () => {
   const f = fixture(),
     frame = await prepare(f),
-    label = frame.labels[0],
-    writes = ctx.fillText.mock.calls.length;
+    label = frame.labels[0];
   const moved = new AffineTransform(2, 2, -100, -100),
     preview = f.manager.preview(moved, 800, 600);
   const next = preview.labels.find((l) => l.featureId === label.featureId)!;
@@ -327,8 +419,7 @@ it('reprojects navigation anchors without scaling glyphs or CSS offsets, and imm
   expect(next.raster).toBe(label.raster);
   expect(next.x - moved.project(...next.anchor!)[0]).toBeCloseTo(label.screenOffset![0]);
   expect(next.y - moved.project(...next.anchor!)[1]).toBeCloseTo(label.screenOffset![1]);
-  expect(ctx.fillText.mock.calls.length).toBe(writes);
-  (f.binding as any).mask = new Uint8Array([0, 1, 1]);
+  Object.assign(f.binding, { mask: new Uint8Array([0, 1, 1]) });
   expect(f.manager.request([f.binding], moved, 800, 600, 1, true).labels).toHaveLength(0);
   expect(f.manager.preview(moved, 800, 600).labels).toHaveLength(0);
   await f.manager.settled();
@@ -366,19 +457,12 @@ it('reuses pending label layout during navigation without building another camer
 it('keeps the last valid labels while the settled camera waits for an asynchronous layout', async () => {
   const f = fixture();
   const first = await prepare(f);
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => (release = resolve));
-  const atlas = (f.manager as any).atlas;
-  atlas.prepare = vi.fn(() => pending);
   const moved = new AffineTransform(1, 1, 7, 0);
   const preview = f.manager.request([f.binding], moved, 800, 600, 1, false);
   expect(preview.labels).toHaveLength(first.labels.length);
   expect(preview.labels[0].x).toBeCloseTo(first.labels[0].x + 7);
   expect(preview.labels[0].raster).toBe(first.labels[0].raster);
   expect(f.manager.stats.pending).toBe(true);
-  await vi.waitFor(() => expect(atlas.prepare).toHaveBeenCalled());
-  expect(f.manager.request([f.binding], moved, 800, 600, 1).labels).toHaveLength(2);
-  release();
   await f.manager.settled();
   expect(f.manager.request([f.binding], moved, 800, 600, 1).labels).toHaveLength(2);
   f.binding.dataset.attributeVersion++;
@@ -390,7 +474,10 @@ it('keeps the last valid labels while the settled camera waits for an asynchrono
 it('reprojects retained labels when only perspective orientation changes', async () => {
   const f = fixture();
   const first = await prepare(f);
-  const tilted = new PerspectiveTransform(view, 800, 600, { pitch: 30, bearing: 10 });
+  const tilted = new PerspectiveTransform(view, 800, 600, {
+    pitch: 30,
+    bearing: 10,
+  });
   f.manager.pause(true);
   const preview = f.manager.request([f.binding], tilted, 800, 600, 1);
   const label = preview.labels.find((l) => l.featureId === first.labels[0].featureId)!;
@@ -404,14 +491,19 @@ it('reprojects retained labels when only perspective orientation changes', async
 
 it('stops shaping exhausted layer quotas without skipping candidates in other layers', async () => {
   const f = fixture();
-  const atlas = (f.manager as any).atlas;
   const shaped: string[] = [];
-  atlas.prepare = vi.fn(async (requests: { text: string }[]) => {
+  vi.spyOn(f.atlas, 'prepare').mockImplementation(async (requests) => {
     shaped.push(...requests.map((r) => r.text));
   });
   f.binding.layer.shapes = Array.from({ length: 1024 }, () => [[100, 100]]);
-  f.binding.layer.data = { getRecordAt: (id: number) => ({ name: String(id) }) };
-  Object.assign(f.binding.options, { maxLabels: 1, allowOverlap: true, priority: 1 });
+  f.binding.layer.data = {
+    getRecordAt: (id: number) => ({ name: String(id) }),
+  };
+  Object.assign(f.binding.options, {
+    maxLabels: 1,
+    allowOverlap: true,
+    priority: 1,
+  });
   const other = {
     ...f.binding,
     id: 'other',
@@ -430,7 +522,10 @@ it('stops shaping exhausted layer quotas without skipping candidates in other la
 
 it('keeps priority collision winners and draw order through navigation without sorting each preview', async () => {
   const f = fixture();
-  Object.assign(f.binding.options, { priority: ['get', 'rank'], offset: [0, 0] });
+  Object.assign(f.binding.options, {
+    priority: ['get', 'rank'],
+    offset: [0, 0],
+  });
   await prepare(f);
   const camera = new AffineTransform(0.01, 0.01, 200, 200);
   const sort = vi.spyOn(Array.prototype, 'sort');
@@ -457,7 +552,9 @@ it('bounds index builds and full-view queries, and finds later chunks after pann
   const f = fixture(),
     count = 100000;
   f.binding.layer.shapes = Array.from({ length: count }, (_, i) => [[i + 100, 100]]);
-  f.binding.layer.data = { getRecordAt: (id: number) => ({ name: String(id), rank: id }) };
+  f.binding.layer.data = {
+    getRecordAt: (id: number) => ({ name: String(id), rank: id }),
+  };
   Object.assign(f.binding.options, { maxLabels: 1, priority: ['get', 'rank'] });
   const sizes: number[] = [],
     finish = Flatbush.prototype.finish;
@@ -494,7 +591,7 @@ it.each([
       name: exclusion === 'empty text' && id < 32768 ? '' : String(id),
     }),
   };
-  f.binding.options = { field: 'name', maxLabels: 1 } as any;
+  Object.assign(f.binding.options, { maxLabels: 1 });
   if (exclusion === 'mask') {
     const mask = new Uint8Array(count);
     mask.fill(1, 32768);
@@ -526,14 +623,21 @@ it('keeps global priority across chunks and layers with bounded sorting and per-
   const f = fixture(),
     count = 33000;
   f.binding.layer.shapes = Array.from({ length: count }, () => [[100, 100]]);
-  f.binding.layer.data = { getRecordAt: (id: number) => ({ name: String(id), rank: id }) };
+  f.binding.layer.data = {
+    getRecordAt: (id: number) => ({ name: String(id), rank: id }),
+  };
   Object.assign(f.binding.options, { priority: ['get', 'rank'], maxLabels: 1 });
   const layer: any = {
     geometry_type: 'point',
     shapes: [[[300, 100]]],
     data: { getRecordAt: () => ({ name: 'other', rank: count }) },
   };
-  const other = { ...f.binding, id: 'other', dataset: { layers: [layer] }, layer };
+  const other = {
+    ...f.binding,
+    id: 'other',
+    dataset: { layers: [layer] },
+    layer,
+  };
   const sizes: number[] = [],
     sort = Array.prototype.sort;
   const spy = vi.spyOn(Array.prototype, 'sort').mockImplementation(function (this: any[], compare) {

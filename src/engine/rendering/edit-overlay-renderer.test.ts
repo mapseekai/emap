@@ -182,11 +182,12 @@ describe('EditOverlayRenderer', () => {
     const painter = makePainter();
     const renderer = new EditOverlayRenderer(painter);
 
-    renderer.render('measure', null, null, measurementState);
+    const resolveText = vi.fn(() => null);
+    renderer.render('measure', null, null, measurementState, undefined, resolveText);
     renderer.render('draw', null, null, measurementState);
 
     expect(painter.drawMeasurementOverlay).toHaveBeenCalledTimes(1);
-    expect(painter.drawMeasurementOverlay).toHaveBeenCalledWith(measurementState);
+    expect(painter.drawMeasurementOverlay).toHaveBeenCalledWith(measurementState, resolveText);
   });
 
   it('routes split sketches through the draw overlay', () => {

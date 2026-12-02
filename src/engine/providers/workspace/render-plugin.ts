@@ -7,6 +7,7 @@ export const renderPlugin: Plugin.Object = {
     'document',
     'editState',
     'mapEvents',
+    'options',
     'layers',
     'painterFactory',
     'query',
@@ -25,6 +26,8 @@ export const renderPlugin: Plugin.Object = {
     // Await the effect: fire-and-forget async effects do not keep the provider LOADING.
     await ctx.effect(async function* () {
       const value = new CanvasRenderService({
+        glyphs: ctx.options.glyphs,
+        defaultFontStack: ctx.options.defaultFontStack,
         cache: ctx.cache,
         document: ctx.document,
         editState: ctx.editState,

@@ -13,11 +13,12 @@ const image: SymbolImage = { url: '/marker.png', size: [24, 32] };
 const layout: SymbolLayout = {
   'icon-image': 'marker',
   'icon-anchor': 'bottom',
+  'text-font': ['Noto Sans Bold'],
   'text-field': ['get', 'name'],
   'text-offset': [0, 1.2],
 };
 const paint: SymbolPaint = { 'text-color': '#243447', 'text-halo-width': 1.5, 'icon-opacity': 1 };
-const labeling: SymbolLabeling = { placement: 'auto', fontWeight: 700 };
+const labeling: SymbolLabeling = { placement: 'auto' };
 const icon: SymbolIconSettings = { enabled: true };
 const symbol: SymbolStyle = { images: { marker: image }, layout, paint, labeling, icon };
 const layer: LayerSpecification = { id: 'poi', source: 'poi', type: 'circle', symbol };

@@ -43,7 +43,7 @@ function overlayPrefix(serviceId: string): string {
   return `emap-overlay:${encodeURIComponent(serviceId)}`;
 }
 
-function resolveUrl(url: string, baseUrl: string | undefined): string {
+export function resolveStyleUrl(url: string, baseUrl: string | undefined): string {
   if (/^[A-Za-z][A-Za-z\d+.-]*:/.test(url) || !baseUrl) return url;
   try {
     return new URL(url, baseUrl).href.replaceAll('%7B', '{').replaceAll('%7D', '}');
@@ -64,14 +64,14 @@ function normalizeSprite(
   baseUrl: string | undefined,
   resourceUrls: Set<string>,
 ): { sprites: SpriteEntry[]; namespace?: SpriteNamespace } {
-  const spriteInput = sprite === '' ? resolveUrl(sprite, baseUrl) : sprite;
+  const spriteInput = sprite === '' ? resolveStyleUrl(sprite, baseUrl) : sprite;
   if (!spriteInput) return { sprites: [] };
 
   const input: SpriteEntry[] =
     typeof spriteInput === 'string' ? [{ id: 'default', url: spriteInput }] : spriteInput;
   if (input.length === 0) return { sprites: [] };
   const sprites = input.map(({ id, url }) => {
-    const normalizedUrl = resolveUrl(url, baseUrl);
+    const normalizedUrl = resolveStyleUrl(url, baseUrl);
     resourceUrls.add(normalizedUrl);
     return { id: `${prefix}:${id}`, url: normalizedUrl };
   });
@@ -192,12 +192,12 @@ function normalizeSourceUrls(
   resourceUrls: Set<string>,
 ): void {
   if (typeof source.url === 'string') {
-    const normalizedUrl = resolveUrl(source.url, baseUrl);
+    const normalizedUrl = resolveStyleUrl(source.url, baseUrl);
     source.url = normalizedUrl;
     resourceUrls.add(normalizedUrl);
   }
   if (source.type === 'geojson' && typeof source.data === 'string') {
-    const normalizedUrl = resolveUrl(source.data, baseUrl);
+    const normalizedUrl = resolveStyleUrl(source.data, baseUrl);
     source.data = normalizedUrl;
     resourceUrls.add(normalizedUrl);
   }
@@ -206,7 +206,7 @@ function normalizeSourceUrls(
     if (!Array.isArray(urls)) continue;
     source[property] = urls.map((url: unknown) => {
       if (typeof url !== 'string') return url;
-      const normalizedUrl = resolveUrl(url, baseUrl);
+      const normalizedUrl = resolveStyleUrl(url, baseUrl);
       resourceUrls.add(normalizedUrl);
       return normalizedUrl;
     });
@@ -228,9 +228,9 @@ export function normalizeMapLibreStyleUrls(
   );
   const sprite =
     typeof style.sprite === 'string'
-      ? resolveUrl(style.sprite, baseUrl)
-      : style.sprite?.map((entry) => ({ ...entry, url: resolveUrl(entry.url, baseUrl) }));
-  const glyphs = style.glyphs && resolveUrl(style.glyphs, baseUrl);
+      ? resolveStyleUrl(style.sprite, baseUrl)
+      : style.sprite?.map((entry) => ({ ...entry, url: resolveStyleUrl(entry.url, baseUrl) }));
+  const glyphs = style.glyphs && resolveStyleUrl(style.glyphs, baseUrl);
 
   return {
     ...style,
@@ -283,10 +283,16 @@ function findMapLibreStyleError(
   return errors.find(({ message }) => !delegatedSourceErrors.has(message));
 }
 
-async function fetchMapLibreStyle(
+export function usesMapLibreProtocol(url: string): boolean {
+  return /^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:/i.test(url);
+}
+
+async function fetchMapLibreStyle<T>(
   styleUrl: string,
   options: LoadMapLibreOverlayStyleOptions,
-): Promise<{ style: maplibregl.StyleSpecification; baseUrl: string }> {
+  prepare: (style: maplibregl.StyleSpecification, baseUrl: string) => T,
+  delegateProtocol?: (request: maplibregl.RequestParameters) => T,
+): Promise<T> {
   const timeoutController = new AbortController();
   const scope = createAbortScope([options.signal, timeoutController.signal]);
   const timeoutMs = options.timeoutMs ?? 30_000;
@@ -301,6 +307,7 @@ async function fetchMapLibreStyle(
         )
       : undefined;
     const request = transformed ?? { url: styleUrl };
+    if (delegateProtocol && usesMapLibreProtocol(request.url)) return delegateProtocol(request);
     const response = await awaitWithSignal(
       options.fetch(request.url, {
         signal: scope.signal,
@@ -326,7 +333,7 @@ async function fetchMapLibreStyle(
       const error = findMapLibreStyleError(style, styleSpec);
       if (error) throw new Error(`MapLibre style is invalid: ${error.message}`);
     }
-    return { style, baseUrl: response.url };
+    return prepare(style, response.url);
   } catch (error) {
     if (error === timeoutReason) {
       throw new Error(`MapLibre style request timed out after ${timeoutMs}ms`, { cause: error });
@@ -338,12 +345,17 @@ async function fetchMapLibreStyle(
   }
 }
 
-export async function loadMapLibreStyle(
+export function loadMapLibreStyle(
   styleUrl: string,
   options: LoadMapLibreOverlayStyleOptions,
-): Promise<maplibregl.StyleSpecification> {
-  const { style, baseUrl } = await fetchMapLibreStyle(styleUrl, options);
-  return normalizeMapLibreStyleUrls(style, baseUrl);
+  delegateProtocol?: (request: maplibregl.RequestParameters) => string,
+): Promise<maplibregl.StyleSpecification | string> {
+  return fetchMapLibreStyle<maplibregl.StyleSpecification | string>(
+    styleUrl,
+    options,
+    normalizeMapLibreStyleUrls,
+    delegateProtocol,
+  );
 }
 
 export async function loadMapLibreOverlayStyle(
@@ -355,8 +367,9 @@ export async function loadMapLibreOverlayStyle(
   }
 
   try {
-    const { style, baseUrl } = await fetchMapLibreStyle(service.style, options);
-    return prepareMapLibreOverlayStyle(service.id, style, baseUrl);
+    return await fetchMapLibreStyle(service.style, options, (style, baseUrl) =>
+      prepareMapLibreOverlayStyle(service.id, style, baseUrl),
+    );
   } catch (error) {
     if (error instanceof Error && error.name !== 'AbortError') {
       error.message = error.message.replace('MapLibre style', 'MapLibre overlay style');
@@ -419,7 +432,7 @@ export function prepareMapLibreOverlayStyle(
   }
   const sourceIds = Object.keys(sources);
   const sprite = normalizeSprite(input.sprite, prefix, baseUrl, resourceUrls);
-  const glyphs = input.glyphs && resolveUrl(input.glyphs, baseUrl);
+  const glyphs = input.glyphs && resolveStyleUrl(input.glyphs, baseUrl);
   if (glyphs) resourceUrls.add(glyphs);
 
   const layerVisibility = new Map<string, LayerVisibility>();

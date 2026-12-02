@@ -50,6 +50,7 @@
     "MapshaperOps",
     "MeasurementContextResolver",
     "MeasurementOverlayState",
+    "MeasurementTextResolver",
     "MutableTopologySource",
     "OverlayOptions",
     "ProcessingOptions",

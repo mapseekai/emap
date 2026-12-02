@@ -17,7 +17,7 @@ export interface SymbolLayout {
   /** Literal text or the existing safe expression subset; no token-template expansion. */
   'text-field'?: string | StyleExpression;
   'text-size'?: number;
-  /** One font family/face. MSDF keeps its own Noto/custom-font resolver. */
+  /** Server font stack in MapLibre priority order. */
   'text-font'?: readonly string[];
   /** em units, converted to the existing screen-pixel placement offset. */
   'text-offset'?: readonly [number, number];
@@ -71,9 +71,6 @@ export interface SymbolImage {
  */
 export interface SymbolLabeling {
   enabled?: boolean;
-  fontUrl?: string;
-  fontWeight?: LabelOptions['fontWeight'];
-  fontStyle?: LabelOptions['fontStyle'];
   placement?: LabelOptions['placement'];
   priority?: LabelOptions['priority'];
   maxLabels?: number;
@@ -144,9 +141,6 @@ const paintKeys = new Set([
 ]);
 const labelingKeys = new Set([
   'enabled',
-  'fontUrl',
-  'fontWeight',
-  'fontStyle',
   'placement',
   'priority',
   'maxLabels',
@@ -185,28 +179,6 @@ function pair(value: unknown, path: string): asserts value is readonly [number, 
     !value.every((n) => typeof n === 'number' && Number.isFinite(n))
   )
     throw new Error(`${path} requires two finite numbers.`);
-}
-function font(layout: SymbolLayout, labeling: SymbolLabeling): Partial<LabelOptions> {
-  const stack = layout['text-font'];
-  if (stack === undefined) return {};
-  if (
-    !Array.isArray(stack) ||
-    stack.length !== 1 ||
-    typeof stack[0] !== 'string' ||
-    !stack[0].trim() ||
-    stack[0].length > 256
-  )
-    throw new Error('symbol.layout.text-font currently requires exactly one font family/face.');
-  const name = stack[0].trim();
-  const builtin = /^(Noto Sans SC|Noto Serif SC|Noto Sans Mono)(?: (Regular|Bold))?$/i.exec(name);
-  if (builtin)
-    return {
-      fontFamily: builtin[1],
-      ...(labeling.fontWeight === undefined && builtin[2]
-        ? { fontWeight: builtin[2].toLowerCase() === 'bold' ? 'bold' : 'normal' }
-        : {}),
-    };
-  return { fontFamily: name };
 }
 function validate(style: SymbolStyle): void {
   record(style, 'symbol');
@@ -301,11 +273,8 @@ function nativeLabel(style: SymbolStyle): LabelOptions {
       : { text: field ?? '' };
   return cloneLabelOptions({
     ...source,
-    ...font(l, labeling),
+    fontStack: l['text-font'],
     fontSize: size,
-    ...(labeling.fontWeight !== undefined ? { fontWeight: labeling.fontWeight } : {}),
-    fontStyle: labeling.fontStyle,
-    fontUrl: labeling.fontUrl,
     color: p['text-color'],
     haloColor: p['text-halo-color'],
     haloWidth: p['text-halo-width'],

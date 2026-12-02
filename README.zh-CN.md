@@ -12,7 +12,7 @@
 
 - **矢量格式：** 内置 GeoJSON、TopoJSON、Shapefile ZIP、KML 与 MSX 快照；通过 `@mapseekai/emap/arrow` 支持 GeoArrow 与 GeoParquet；通过 `@mapseekai/emap/geopackage` 导入多图层共享拓扑 GeoPackage。
 - **图层与渲染：** 支持 `fill`、`line`、`circle` 图层及三套渲染后端，具备视域裁剪、随简化级别切换的显示弧段与属性驱动分桶填色。详见 [渲染器后端与 GPU 管线](docs/renderer-backends.md)。
-- **符号与注记：** 属性表达式、分级设色、虚线与箭头线、点标记、MSDF 文字注记与图片符号。详见 [符号、注记与图标](docs/symbols-and-labels.md)。
+- **符号与注记：** 属性表达式、分级设色、虚线与箭头线、点标记、MapLibre PBF 字形注记与图片符号。详见 [符号、注记与图标](docs/symbols-and-labels.md)。
 - **本地栅格：** 通过 `@mapseekai/emap/geotiff` 在 Worker 中按窗口读取 GeoTIFF/BigTIFF、金字塔与波段并渐进显示（原生 GPU 数值纹理路径见 [原生 GPU 栅格渲染](docs/raster-gpu.md)）。
 - **编辑与历史：** 支持选择、绘制、平移、旋转、缩放、拆分、合并、整形、多边形自动闭合及顶点/环/洞/多部件编辑；内置撤销、重做、事务、校验与选择恢复。
 - **数据集操作：** `map.ops` 提供裁剪、擦除、融合、缓冲区、过滤、简化、分级、关联、投影、修复与环/部件操作（完整清单见 API 参考中的 `MapshaperOps`）。支持 Web Worker 卸载与过期结果校验，详见 [Worker 运行时与资源预算](docs/worker-runtime.md)。
@@ -23,7 +23,7 @@
 | --- | --- |
 | 本地数据查看器 | 多格式导入、多数据源图层、自动适配范围、属性查看与格式导出 |
 | 交互地图编辑器 | 选择、吸附、绘制、顶点/环编辑、校验、撤销重做与事务 |
-| 专题地图 | 属性分级、表达式样式、MSDF 注记、图片符号与可见性过滤 |
+| 专题地图 | 属性分级、表达式样式、在线 SDF 注记、图片符号与可见性过滤 |
 | 浏览器 GIS 分析 | 类型化 `map.ops`、投影转换、属性关联与 DuckDB 空间工具箱 |
 | 矢量栅格工作区 | 可编辑矢量图层、GeoTIFF 窗口/波段与 MapLibre 底图 |
 | 可扩展业务应用 | Cordis 服务/插件、预设、控件、事件与类型化 AI 能力注册 |
@@ -332,7 +332,7 @@ src/
 ├── domain/          # GIS Source / Geometry / Edit / Validation 领域层
 ├── engine/          # 地图执行、交互、渲染、Worker 与内置 Provider
 ├── runtime/         # 原生 Cordis Context / Service / Plugin / Preset / AI Capability
-├── integrations/    # Mapshaper / MapLibre / Arrow / DuckDB / GeoPackage / GeoTIFF / luma & MSDF
+├── integrations/    # Mapshaper / MapLibre / Arrow / DuckDB / GeoPackage / GeoTIFF / luma / 字形 PBF
 ├── ui/              # 控件、图标、CSS 与主题
 ├── shared/          # Ambient 声明与跨层类型边界
 └── index.ts         # 显式根公共 API

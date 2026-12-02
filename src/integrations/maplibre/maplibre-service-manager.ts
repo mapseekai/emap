@@ -34,6 +34,8 @@ import {
   composeMapLibreStyle,
   loadMapLibreOverlayStyle,
   loadMapLibreStyle,
+  resolveStyleUrl,
+  usesMapLibreProtocol,
   type MapLibreStyleFetch,
   type PreparedMapLibreOverlayStyle,
 } from './maplibre-overlay-style';
@@ -45,6 +47,8 @@ export interface MapLibreServiceHost {
   reproject(crs: string): Promise<void>;
   getCenter(): [number, number];
   getZoom(): number;
+  /** Publish the committed style’s native label source. */
+  setGlyphs?(url: string | undefined): void;
   on(type: 'move' | 'resize' | 'crschange', listener: () => void): unknown;
   off(type: 'move' | 'resize' | 'crschange', listener: () => void): unknown;
 }
@@ -71,6 +75,7 @@ interface StyleRequest {
   basemapId: string | null;
   definitionRevision?: number;
   style: string | maplibregl.StyleSpecification;
+  nativeStyleRequest?: { url: string; parameters: maplibregl.RequestParameters };
   phase: 'initial' | 'switch' | 'recovery';
   promise: Promise<void>;
   resolve: () => void;
@@ -510,6 +515,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
 
     if (!next && !this._hasActiveOverlay()) {
+      this._host.setGlyphs?.(undefined);
       this._readyStyle = null;
       this._committedRequest = null;
       this._lastReadyBasemap = null;
@@ -697,6 +703,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       }
     }
     if (!request.forceEmptyStyleGeneration && !this._hasActiveService()) {
+      this._host.setGlyphs?.(undefined);
       this._resolveStyleRequest(request);
       return request.promise;
     }
@@ -712,7 +719,12 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         isStyleOverlayService(record.definition) &&
         (record.state.active || record.preparedStyle !== undefined),
     );
-    if (!hasActiveStyleOverlay) {
+    // Resolve relative glyphs against the final HTTP response, including redirects.
+    const resolveHostedGlyphs =
+      this._host.setGlyphs &&
+      typeof request.style === 'string' &&
+      !usesMapLibreProtocol(request.style);
+    if (!hasActiveStyleOverlay && !resolveHostedGlyphs) {
       if (
         this._map &&
         (!request.requiresProjection ||
@@ -747,13 +759,23 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
           const controller = new AbortController();
           request.styleController = controller;
           try {
-            request.style = await loadMapLibreStyle(request.style, {
-              signal: controller.signal,
-              transformRequest: this._options.mapOptions?.transformRequest ?? undefined,
-              validateStyle: this._options.mapOptions?.validateStyle,
-              fetch: this._fetchStyle,
-              timeoutMs: 30_000,
-            });
+            const url = request.style;
+            request.style = await loadMapLibreStyle(
+              url,
+              {
+                signal: controller.signal,
+                transformRequest: this._options.mapOptions?.transformRequest ?? undefined,
+                validateStyle: this._options.mapOptions?.validateStyle,
+                fetch: this._fetchStyle,
+                timeoutMs: 30_000,
+              },
+              hasActiveStyleOverlay
+                ? undefined
+                : (parameters) => {
+                    request.nativeStyleRequest = { url, parameters };
+                    return url;
+                  },
+            );
           } catch (error) {
             failedServiceId = request.basemapId ?? undefined;
             throw error;
@@ -764,18 +786,19 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         if (request.requiresProjection) await this._ensureWebMercator();
         if (this._desiredRequest !== request) return;
         const baseStyle = request.style;
-        if (typeof baseStyle === 'string') {
-          throw new Error('MapLibre composite style base was not prepared');
+        if (typeof baseStyle !== 'string') {
+          request.resourceOwners = indexPreparedOverlayResources(
+            request.preparedOverlays,
+            request.basemapId,
+            baseStyle,
+          );
+          if (request.preparedOverlays.length) {
+            request.composedStyle = composeMapLibreStyle(
+              baseStyle,
+              request.preparedOverlays.map(({ prepared, visible }) => ({ prepared, visible })),
+            );
+          }
         }
-        request.resourceOwners = indexPreparedOverlayResources(
-          request.preparedOverlays,
-          request.basemapId,
-          baseStyle,
-        );
-        request.composedStyle = composeMapLibreStyle(
-          baseStyle,
-          request.preparedOverlays.map(({ prepared, visible }) => ({ prepared, visible })),
-        );
         request.readyToApply = true;
         await this._ensureMap();
         if (this._desiredRequest !== request) return;
@@ -943,6 +966,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._parsedRequest = null;
     this._committedRequest = null;
     this._readyStyle = null;
+    this._host.setGlyphs?.(undefined);
     if (teardownError) throw teardownError;
   }
 
@@ -1754,6 +1778,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._readyStyle = { generation, requestRevision: request.revision };
     this._committedRequest = request;
     this._parsedRequest = null;
+    if (this._host.setGlyphs) {
+      const style = request.composedStyle ?? request.style;
+      const template = typeof style === 'string' ? this._map?.getGlyphs() : style.glyphs;
+      this._host.setGlyphs(template ? resolveStyleUrl(template, document.baseURI) : undefined);
+    }
     this._resolveStyleRequest(request);
     this._syncVisibility();
   }

@@ -2,7 +2,6 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { output } from '@mapseekai/tasklane/host';
 import { createEmapWorkerRuntime, taskValue } from '../../../src/integrations/tasklane/runtime';
 import { MapshaperWorkerPool } from '../../../src/engine/core/mapshaper-worker-pool';
-import { MsdfClient } from '../../../src/integrations/msdf/client';
 import { openGeoTIFF } from '../../../src/integrations/geotiff/source';
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from '../../../src/integrations/geotiff/worker-protocol';
 import {
@@ -64,29 +63,6 @@ it('shared runtime admits interactive work while Mapshaper runs', async () => {
     await scope.dispose();
     await Promise.allSettled([map, small]);
   }
-});
-it('MSDF recovers after abort followed by physical worker failure', async () => {
-  const r = runtime();
-  const client = new MsdfClient(new URL('https://example.test/msdf.js'), r);
-  const ctl = new AbortController();
-  const first = client.shape([], ctl.signal).catch((e) => e);
-  await flushTasks();
-  const worker = TasklaneTestWorker.instances[0];
-  ctl.abort();
-  await first;
-  worker.crash('failure after cooperative abort');
-  await flushTasks();
-  TasklaneTestWorker.handlers.msdf = () =>
-    output({
-      result: [],
-      stats: { fontBytes: 0, fonts: 0, glyphsGenerated: 0, shapedRuns: 0, heapBytes: 0 },
-    });
-  const next = await client.shape([], new AbortController().signal).then(
-    (value) => ({ ok: true, value }),
-    (error) => ({ ok: false, code: error.code, message: error.message }),
-  );
-  client.clear();
-  expect(next).toMatchObject({ ok: true });
 });
 const metadata = {
   filename: 'image.tif',
@@ -245,16 +221,16 @@ it('fifth GeoTIFF source opens with default two-worker policy', async () => {
 it('SessionOwner retries failed cleanup instead of retaining an unreachable scope', async () => {
   const { SessionOwner } = await import('../../../src/integrations/tasklane/runtime');
   let calls = 0;
-  TasklaneTestWorker.handlers.msdf = (_p: any, ctx: any) => {
+  TasklaneTestWorker.handlers.geometry = (_p: any, ctx: any) => {
     ctx.cache.setResource('resource', { value: 1 }, 16, () => {
       if (++calls === 1) throw new Error('transient cleanup failure');
     });
     return output(null);
   };
   const r = runtime();
-  const owner = new SessionOwner('msdf', 'ignored.js', r);
+  const owner = new SessionOwner('geometry', 'ignored.js', r);
   await taskValue(
-    owner.ensureSession().enqueue('msdf', {
+    owner.ensureSession().enqueue('geometry', {
       budget: { inputBytes: 8, outputBytes: 8, scratchBytes: 8 },
       prepare: () => ({ payload: null }),
     }),
@@ -303,7 +279,7 @@ it('admits three full interactive reservations alongside maximum-size Mapshaper 
   try {
     for (const [name, task] of [
       ['geometry', 'geometry'],
-      ['msdf', 'msdf'],
+      ['geometry', 'geometry'],
       ['geotiff', 'raster'],
     ]) {
       jobs.push(

@@ -135,8 +135,6 @@ async function prepare(page, example) {
   if (id === 'filter-features') await page.locator('#expr').fill('pop > 100');
   if (id === 'labels') {
     await page.waitForFunction(() => document.querySelector('#status')?.dataset.state === 'ready');
-    await page.locator('#label-font-url').fill(new URL('/mapseekai/emap/examples/msdf/fonts/noto-sans-sc-latin-400-normal.woff', values['base-url']).href);
-    await page.locator('#label-font-url').press('Tab');
   }
   if (['duckdb-buffer', 'duckdb/geometry/simplify', 'duckdb/geometry/simplify-preserve-topology'].includes(id)) {
     await page.locator('#allow-geographic').check();

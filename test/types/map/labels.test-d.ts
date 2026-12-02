@@ -3,7 +3,7 @@ declare const map: Emap;
 const label: LabelOptions = {
   field: 'name',
   fontSize: 16,
-  fontUrl: '/fonts/custom.woff',
+  fontStack: ['Noto Sans Regular', 'Noto Sans CJK Regular'],
   color: '#222222',
   haloWidth: 2,
   placement: 'auto',
