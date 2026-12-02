@@ -1,4 +1,4 @@
-# emap
+# Emap
 
 <p align="center">
   <img src="packages/examples/public/emap.svg" alt="Emap logo" width="144" />
@@ -355,13 +355,13 @@ DOM pointer input
 
 Zone responsibilities:
 
-- `src/domain/source/`: source contracts, layer rules, and display-arc lifecycle.
-- `src/domain/edit/commands/` & `src/domain/geo/`: edit planning, reversible patches, coordinate/projection/measurement math.
-- `src/engine/map/` & `src/engine/map/ops/`: binding mapshaper ops to `TopologySource`, projections, and edit commands.
-- `src/engine/core/handlers/` & `src/engine/rendering/`: browser interaction, render scheduling, and painter contracts.
-- `src/runtime/`: Cordis composition only (service contracts, providers, plugins, presets, AI capabilities).
-- `src/integrations/mapshaper/adapter.ts`: normal boundary to `mapshaper.internal.*`; external ecosystems stay isolated under `src/integrations/`.
-- Subpath exports (`/context`, `/services`, `/providers`, `/plugins`, `/presets`, `/ai`, `/maplibre`, `/arrow`, `/duckdb`, `/geopackage`, `/geotiff`) expose capabilities independently.
+- `src/domain/source/` defines source contracts, layer creation rules, and the display-arc lifecycle.
+- `src/domain/edit/commands/` owns edit planning and reversible patches. `src/domain/geo/` owns coordinate, projection, and measurement math.
+- `src/engine/map/` binds Mapshaper operations to the concrete `TopologySource`, projection, and native edit commands.
+- `src/engine/map/ops/` owns mapshaper-backed operation orchestration; `src/engine/core/handlers/` owns browser interaction; `src/engine/rendering/` owns rendering orchestration and painter contracts.
+- `src/runtime/` owns Cordis composition only: service contracts, providers, feature plugins, presets, and AI capability registration.
+- `src/integrations/mapshaper/adapter.ts` is the normal bridge to `mapshaper.internal.*`; MapLibre, Arrow, and DuckDB are explicit integration boundaries.
+- Subpath exports (`/context`, `/services`, `/providers`, `/plugins`, `/presets`, `/ai`, `/maplibre`, `/arrow`, `/duckdb`, `/geopackage`) expose capabilities individually.
 
 Unit tests are colocated (`foo.ts` + `foo.test.ts`, at most one per source file). Cross-module integration, browser, build, type-contract, docs, examples, and security suites live under `test/`. `test-layout:check` and `typecheck:contracts` enforce this layout.
 

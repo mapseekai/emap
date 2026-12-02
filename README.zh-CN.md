@@ -353,7 +353,15 @@ DOM 指针输入
   → layer renderer → CanvasPainter / LumaPainter
 ```
 
-职责边界：
+职责分工：
+
+- `src/domain/source/`：数据源契约、图层创建规则和 DisplayArcs 生命周期。
+- `src/domain/edit/commands/`：编辑规划和可逆补丁。`src/domain/geo/`：坐标、投影和测量数学。
+- `src/engine/map/`：将 Mapshaper 操作绑定到具体的 `TopologySource`、投影和原生编辑命令。
+- `src/engine/map/ops/`：Mapshaper 支持的数据操作编排；`src/engine/core/handlers/`：浏览器交互；`src/engine/rendering/`：渲染调度和 Painter 契约。
+- `src/runtime/`：只负责 Cordis 组合，包括 Service 契约、Provider、Feature Plugin、Preset 和 AI Capability 注册。
+- `src/integrations/mapshaper/adapter.ts`：访问 `mapshaper.internal.*` 的正常边界；MapLibre、Arrow、DuckDB 都有独立 integration 边界。
+- `/context`、`/services`、`/providers`、`/plugins`、`/presets`、`/ai`、`/maplibre`、`/arrow`、`/duckdb`、`/geopackage` 按能力组织为稳定的 package subpath。
 
 - `src/domain/source/`：数据源契约、图层规则与 DisplayArcs 生命周期。
 - `src/domain/edit/commands/` 与 `src/domain/geo/`：编辑规划、可逆补丁及坐标/投影/测量数学。
