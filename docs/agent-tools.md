@@ -1,30 +1,37 @@
 # Agent tools
 
-Use this reference only for code intelligence or skill maintenance. [AGENTS.md](../AGENTS.md) defines repository behavior and safety boundaries.
+Reference for code intelligence and skill maintenance in `emap`. Repository-wide rules and safety boundaries live in [AGENTS.md](../AGENTS.md).
 
 ## Code intelligence
 
-For structural navigation, use an available GitNexus or CodeGraph integration first. CodeGraph provides focused symbol reads and flows. GitNexus provides five main tools:
+Use GitNexus or CodeGraph before changing symbols or tracing unfamiliar flows. CodeGraph handles focused symbol reads and call flows; GitNexus provides five commands:
 
-- `query` finds unfamiliar execution flows.
-- `context` lists a symbol's callers, callees, and processes.
-- `impact({target: "symbolName", direction: "upstream"})` checks blast radius before you change a function, class, or method. Report material risk, warn before edits rated HIGH or CRITICAL, and choose verification for affected callers and processes.
-- `rename` performs symbol-aware renames. Review the resulting diff afterward.
-- `detect_changes()` identifies affected symbols and flows before you commit code. For a branch review, use compare scope against the target branch.
+- `query`: locate unfamiliar execution flows.
+- `context`: list callers, callees, and processes for a symbol.
+- `impact({target: "symbolName", direction: "upstream"})`: measure blast radius before edits. Warn on `HIGH` or `CRITICAL` impact and test affected callers.
+- `rename`: perform symbol-aware renames and review the diff.
+- `detect_changes()`: inspect affected symbols and flows before committing (compare against target branch for reviews).
 
-Check index freshness when graph results matter. If the local runner exists, run `rtk node .gitnexus/run.cjs status`, and refresh stale data with `rtk node .gitnexus/run.cjs analyze`. After analysis, review any generated instruction-file changes. Keep maintained rules in `AGENTS.md`, and avoid committing duplicate generated policies or index statistics.
+Check index freshness when graph accuracy matters:
 
-If the graph or runner is unavailable, or if a refresh fails, report the limitation. Use targeted `rg` searches and source reads to inspect callers, imports, and tests. Review the diff and run relevant checks before proceeding. Use a language server rename when available; otherwise, review every rename reference explicitly. Continue routine edits with the verified local fallback. For documentation-only edits, check prose and links instead of querying a graph. Treat current source code as authoritative and generated indexes as navigation aids.
+```bash
+rtk node .gitnexus/run.cjs status
+rtk node .gitnexus/run.cjs analyze
+```
+
+After refreshing, review any generated instruction files; keep maintained rules in `AGENTS.md` and do not commit duplicate generated policies or index stats.
+
+**Fallback:** If graph tools are unavailable or refresh fails, report the limitation, use `rg` and direct source reads to verify callers/imports/tests, and use LSP rename when available. Skip graph queries for prose-only documentation edits. Current source code always overrides generated indexes.
 
 ## Skills
 
-Select a skill based on its purpose, trigger, and relevance to the task. Read its entrypoint first, then load only the references the task requires. Keep the user's scope and existing authorization intact when following its workflow.
+Pick a skill by purpose, trigger, and scope. Read its entrypoint first, then load only needed references. Preserve the user's scope and existing authorization.
 
-When adding or editing a repository-owned skill:
+Rules for adding or editing repository-owned skills:
 
-- Limit its description to its purpose, exact trigger, and any required exclusions.
-- Keep the entrypoint focused on essential constraints and the next reference, and leave short skills self-contained. Move large conditional workflows, examples, and scripts into linked references or resources.
-- Check positive and negative trigger examples, reference paths, and any changed executable helpers. Use behavioral scenarios when changing behavioral guidance.
-- Keep security and irreversible-action boundaries explicit. Avoid blanket rules that require planning, delegating, reading every document, or stopping for confirmation.
+- State purpose, exact trigger, and explicit exclusions in the description.
+- Keep the entrypoint short and focused on constraints; move large conditional workflows, examples, and scripts into linked references.
+- Verify positive/negative triggers, reference paths, and changed helper scripts.
+- State security and irreversible-action boundaries explicitly; avoid blanket rules forcing plans, delegation, or extra confirmations.
 
-`skills-lock.json` records external skill provenance and hashes, while skill entrypoints hold the instructions. Personal skills and installed plugin caches keep their own locations and ownership. Maintain repository-owned skill sources in this repository, and update lock hashes together with their associated dependency.
+`skills-lock.json` tracks external skill provenance and hashes. Update lock hashes whenever updating an external skill dependency.

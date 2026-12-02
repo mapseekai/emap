@@ -1,108 +1,71 @@
 # Rules for AI agents working in `emap`
 
-`emap` is a browser-only TypeScript topology-oriented map rendering and editing
-engine built on `mapshaper` data structures and HTML5 Canvas.
+`emap` is a browser-only TypeScript topology-oriented map rendering and editing engine built on `mapshaper` data structures with Canvas2D, WebGL2, and WebGPU renderers.
 
-## Read only what the task needs
+## Load only task-relevant references
 
-`AGENTS.md` is the single source of repository-wide agent rules. Load its linked
-guidance only when the task matches the stated condition.
+`AGENTS.md` is the single source of repository-wide agent rules. Read linked docs only when the task matches:
 
-| Task | Guidance |
+| Task | Reference |
 | --- | --- |
-| Locate responsibilities or change architecture/runtime composition | [README architecture](README.md#architecture) and the [architecture guide](https://mapseekai.github.io/mapseekai/emap/concepts/architecture) |
-| Install dependencies or select development commands | [README development](README.md#development); `package.json` defines executable commands |
-| Change public APIs or package entry points | The explicit export list in `src/index.ts` and affected type contracts |
+| Locate responsibilities or change runtime composition | [README architecture](README.md#architecture) and [architecture guide](https://mapseekai.github.io/mapseekai/emap/concepts/architecture) |
+| Install dependencies or pick dev commands | [README development](README.md#development); executable scripts live in `package.json` |
+| Change public APIs or package entry points | Explicit exports in `src/index.ts` and type contract tests |
+| Change rendering backends, GPU pipelines, or symbols | [Renderer backends](docs/renderer-backends.md), [Symbols & labels](docs/symbols-and-labels.md), [GPU raster](docs/raster-gpu.md) |
+| Change Worker scheduling, pools, or Tasklane budgets | [Worker runtime](docs/worker-runtime.md) |
 | Change DuckDB SQL, tables, or data access | [DuckDB guide](https://mapseekai.github.io/mapseekai/emap/data/duckdb) |
-| Change expression execution or untrusted input handling; report a vulnerability | [SECURITY.md](SECURITY.md) |
-| Publish a package or prepare a release | [Release checklist](docs/release-checklist.md) and relevant `.github/workflows/` file |
+| Change expression execution or untrusted input; report vulnerabilities | [SECURITY.md](SECURITY.md) |
+| Publish a package or prepare a release | [Release checklist](docs/release-checklist.md) and `.github/workflows/` |
 | Navigate/refactor code with graph tools | [Code intelligence](docs/agent-tools.md#code-intelligence) |
-| Investigate WebGL2/WebGPU performance, GPU memory, or resource leaks | [luma.gl profiling guide](https://luma.gl/docs/developer-guide/profiling) and the installed `lumagl` skill |
-| Use or maintain a skill | [Skill selection and maintenance](docs/agent-tools.md#skills) |
+| Profile WebGL2/WebGPU performance, GPU memory, or leaks | [luma.gl profiling guide](https://luma.gl/docs/developer-guide/profiling) and installed `lumagl` skill |
+| Use or maintain a skill | [Skills](docs/agent-tools.md#skills) |
 
-Read only the relevant sections and follow deeper references as needed. This is a
-browser-only project with optional DuckDB-Wasm, not a server database application;
-do not invent a database migration or deployment workflow.
+This is a browser-only library with optional DuckDB-Wasm, not a server database application; do not invent server migrations or deployment workflows.
 
 ## Source and test layout
 
-- `src/` has exactly six responsibility zones: `domain`, `engine`, `runtime`, `integrations`, `ui`, and `shared`; do not add a new top-level source area without an ADR.
-- `domain` must stay independent of Cordis, DOM, UI and concrete providers. Runtime composition belongs in `runtime`; hot map/render/interaction paths belong in `engine`; third-party bridges belong in `integrations`.
-- Unit tests are colocated and named exactly `foo.test.ts` for `foo.ts`. One implementation file may have at most one colocated unit-test file.
-- Cross-module regression/integration tests belong in `test/integration`; browser/build/type/docs/examples/security suites stay in their dedicated `test/` directories. Never put `*.integration.test.ts`, audit suites, or `*.test-d.ts` back under `src/`.
-- Run `pnpm test-layout:check` after moving source/tests and `pnpm typecheck:contracts` after changing public types.
+- `src/` contains exactly six responsibility zones: `domain`, `engine`, `runtime`, `integrations`, `ui`, and `shared`. Do not add top-level zones without an ADR.
+- Keep `domain` free of Cordis, DOM, UI, and concrete providers. Put Cordis composition in `runtime`, hot map/render/interaction paths in `engine`, and third-party adapters in `integrations`.
+- Colocate unit tests as `foo.test.ts` next to `foo.ts` (at most one unit test file per implementation file).
+- Put cross-module integration/regression tests in `test/integration/` and browser/build/type/docs/examples/security suites in their dedicated `test/` directories. Never move `*.integration.test.ts`, audit suites, or `*.test-d.ts` under `src/`.
+- Run `pnpm run test-layout:check` after moving source/tests and `pnpm run typecheck:contracts` after editing public types.
 
-## Code search and commands
+## Code search and shell commands
 
-Use GitNexus or CodeGraph first for structural navigation and assess callers before
-changing symbols. Read [code intelligence](docs/agent-tools.md#code-intelligence)
-for commands, freshness checks, and the unavailable-tool fallback. Use `rg` for
-literal text and file discovery. Documentation-only edits do not require a graph.
+Use GitNexus or CodeGraph first for structural navigation and blast-radius checks (see [code intelligence](docs/agent-tools.md#code-intelligence)). Use `rg` for literal text and file discovery. Skip graph queries for documentation-only edits.
 
-When RTK is installed, prefix shell commands with `rtk`; use
-`rtk proxy <command>` when unfiltered output is needed. Without RTK, run commands
-directly. Tool setup must not block otherwise safe, verifiable work.
+When RTK is installed, prefix shell commands with `rtk` (or `rtk proxy <command>` when unfiltered output is required). Without RTK, run commands directly.
 
 ## Code conventions
 
-- Use `EventDispatcher` (`on` / `fire`) for internal signals, never raw DOM events at the engine layer.
-- All coordinate math goes through `AffineTransform`, never ad-hoc matrices.
-- Layer resolution goes through `LayerRegistry.resolve(...)`, never inline `layers.find(...)`.
-- Render-loop side effects must defer via `requestAnimationFrame` or tween callbacks, never inline in `render()`.
-- New ops MUST classify their effect (`shape-count` / `topology-only` / `attribute-only` / `crs-only`) in `src/engine/map/ops/_runner.ts`'s `COMMAND_EFFECTS` table; selection preservation depends on it. Update existing classifications when effects change.
-- Do not import `mapshaper` directly outside `src/integrations/mapshaper/adapter.ts`, worker entry, vendor modules, and type/shim boundaries.
+- Use `EventDispatcher` (`on` / `fire`) for internal signals; never dispatch raw DOM events at the engine layer.
+- Route all coordinate math through `AffineTransform`; never build ad-hoc matrices.
+- Resolve layers through `LayerRegistry.resolve(...)`; never inline `layers.find(...)`.
+- Defer render-loop side effects via `requestAnimationFrame` or tween callbacks; never execute them inline in `render()`.
+- Classify every new operation's effect (`shape-count` / `topology-only` / `attribute-only` / `crs-only`) in `COMMAND_EFFECTS` inside `src/engine/map/ops/_runner.ts`, and update existing entries when effects change. Selection preservation depends on this table.
+- Never import `mapshaper` directly outside `src/integrations/mapshaper/adapter.ts`, worker entries, vendor modules, and type/shim boundaries.
 
-## Work through completion
+## Execution and scope
 
-Understand the task, implement, run relevant checks, inspect results, fix problems
-introduced by the change, and rerun affected checks. Define an observable success
-criterion; use a short plan for multi-step work. Completion requires the intended
-behavior and applicable checks to pass, with no known unresolved in-scope issue.
-Report unavailable checks or external blockers explicitly; do not claim success
-for them. Continue independent work when one part is blocked.
+Execute local edits, tests, formatting, builds, and fixes through completion without pausing for step-by-step approval. Ask only when missing information affects scope, correctness, safety, or an irreversible action.
 
-Within the authorized task, proceed with local edits, tests, formatting, builds,
-debugging, and fixes without step-by-step approval. Make reasonable reversible
-choices and state material assumptions. Ask only when missing information changes
-scope, correctness, safety, or an irreversible outcome. Do not stop after a plan
-or a small step when the remaining work is authorized.
-
-Keep edits scoped and match existing style. Preserve unrelated worktree changes;
-remove code made unused by your change, but leave unrelated cleanup alone.
-Preserve native Cordis ownership and lifecycle, public API contracts, reversible
-edits, history, transactions, selection restoration, and stale-result protection.
-
-Prepare and verify work before asking for any necessary final approval.
-Production changes, publishing, destructive data operations, credential changes,
-and external writes require authorization covering that specific action. Do not
-repeat approval already given or treat a local build as permission to deploy.
-Respect host permissions; do not expose secrets or upload private data.
+- Keep edits scoped; preserve unrelated worktree changes and remove code made unused by your change.
+- Preserve native Cordis ownership/lifecycle, public API contracts, reversible edits, history, transactions, selection restoration, and stale-result checks.
+- Report unavailable checks or external blockers explicitly; never claim unrun checks passed.
+- Production changes, npm publishing, git tags, destructive operations, credential edits, and external writes require explicit authorization for that action. Never expose secrets or upload private data.
 
 ## Verification
 
-For behavior changes, use a failing reproduction or focused regression test,
-then verify the intended contract. Select checks for the affected area:
+For behavioral changes, reproduce or write a focused regression test before verifying the fix. Match checks to the changed surface:
 
-- Source/test moves and public types: the required checks under source/test layout
-  above; changed exports also require `pnpm run api:check-surface`.
-- Dependency boundaries/runtime composition: `pnpm run architecture:check` plus
-  affected lifecycle tests. AI capability changes: `pnpm run capabilities:check`.
-- Other code changes: affected tests, typecheck, and build when output is affected.
-- Agent instructions or prose only: inspect links, command names, and conflicting
-  rules. API/example changes use `pnpm run examples:verify`; website content is maintained and verified in the separate `emap-web` project.
-- Release preparation: the complete `pnpm run release:verify` gate remains required.
+- **Source/test moves & public types:** `pnpm run test-layout:check`, `pnpm run typecheck:contracts`, and `pnpm run api:check-surface` (when exports change).
+- **Dependency boundaries & runtime composition:** `pnpm run architecture:check` plus affected lifecycle tests.
+- **AI capabilities:** `pnpm run capabilities:check`.
+- **Other code changes:** affected tests, typecheck, and `pnpm run build` when dist artifacts change.
+- **Prose / agent docs only:** check relative links, command names, and rule consistency (do not add tests that mirror prose). API/example changes require `pnpm run examples:verify`; website content is verified in `emap-web`.
+- **Release preparation:** full `pnpm run release:verify` gate.
 
-Once applicable checks pass, repeat or broaden them only for new changes,
-failures, or unresolved concerns. Do not add tests that merely mirror prose edits.
-Summarize changes, verification evidence, and remaining blockers concisely.
-
-For GPU performance investigations, check the installed luma.gl version before
-using the profiling guide. Inspect probe.gl resource/memory counters and use
-asynchronous GPU timestamp queries when supported; report unavailable or disjoint
-samples. Separate CPU submission time, GPU duration, completion latency, and FPS.
-Compare the same data, view, DPR, and filtering settings, and destroy owned query
-resources after profiling. Typechecking or CPU timings alone do not verify GPU
-performance or rendering correctness.
+For GPU profiling: check the installed `luma.gl` version first, inspect `probe.gl` resource/memory counters, use async GPU timestamp queries when supported (reporting unavailable or disjoint samples), separate CPU submit time / GPU time / completion latency / FPS, match data/view/DPR/filter settings, and destroy owned query resources afterward. Typechecks or CPU timings alone do not verify GPU performance or pixels.
 
 ## Multica project binding
 
@@ -110,5 +73,4 @@ Project: `emap`.
 
 ## Security reporting
 
-For vulnerabilities, follow `SECURITY.md`'s private reporting route rather than a
-public issue; obtain authorization before sending a report externally.
+Route vulnerability reports privately per [SECURITY.md](SECURITY.md) rather than opening public issues; obtain authorization before sending external reports.

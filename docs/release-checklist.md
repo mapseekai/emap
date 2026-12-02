@@ -1,34 +1,36 @@
 # Engine release checklist
 
-Use this checklist before publishing the emap engine. It covers the package, API reference, examples, and release gates. The `emap-web` repository maintains and verifies website content, translations, themes, and deployment separately.
+Run this checklist before publishing `@mapseekai/emap`. It covers package outputs, API reference, runnable examples, and release gates. Website prose, translations, theme, and deployment live in `emap-web`.
 
-Routine local edits use [scoped verification](../AGENTS.md#verification). Publishing, tagging, and deployment each require explicit authorization.
+Routine local changes use [scoped verification](../AGENTS.md#verification). Version bumps, tagging, publishing, and deployment each require explicit authorization.
 
 ## Version and commit
 
-Review and commit the intended worktree changes before creating a release tag. The tag must match `package.json` and point at the verified release commit. Local publication uses `release:verify:local`, and automatic CI and GitHub publication use the same non-browser gate. Perform version updates, tag creation, and publication as separate authorized release steps.
+Commit verified worktree changes before tagging. The release tag must match `package.json` and point to that commit.
 
-CI runs the non-browser gate in `Core quality and build` and retains `Minimum Node compatibility`. Update any repository rules that previously required the retired per-area jobs before merging. The publication workflow independently runs the non-browser gate on its checked-out release tag. Browser automation runs only when explicitly requested through the `Browser tests` workflow or a local browser verification command.
+- `Core quality and build` CI and `.github/workflows/publish-npm.yml` both run `pnpm run release:verify:local` (non-browser gate).
+- `Minimum Node compatibility` runs separately on Linux.
+- `.github/workflows/browser-tests.yml` (`Browser tests`) triggers only via `workflow_dispatch` on macOS 15 with Metal.
 
 ## Build outputs
 
-- Engine bundles, declarations, and workers write to `dist/`.
-- Generated API reference and reflections write to `dist/api/` via `pnpm run api:build`.
-- Runnable examples write to `packages/examples/dist/` via `pnpm run examples:build`.
+- `dist/`: engine bundles, TypeScript declarations, and Workers (`pnpm run build`).
+- `dist/api/`: TypeDoc reflections and API reference (`pnpm run api:build`).
+- `packages/examples/dist/`: runnable examples (`pnpm run examples:build`).
 
-`emap-web` consumes the API and examples build artifacts and owns the combined website build. This repository keeps no website source or compatibility copy.
+`emap-web` consumes `dist/api/` and `packages/examples/dist/`. Keep no website source copies in this repository.
 
 ## Required gates
 
-`publishConfig.registry` pins publication to `https://registry.npmjs.org/`, even when dependency installation uses a mirror. Authenticate with `npm login --registry=https://registry.npmjs.org/` before publishing.
+`publishConfig.registry` pins publication to `https://registry.npmjs.org/`. Authenticate with `npm login --registry=https://registry.npmjs.org/` before manual publication.
 
-Local `npm publish` runs `release:verify:local` through `prepublishOnly`. It retains source, package, API, examples, distribution, and dependency-audit checks, but does not install or launch browsers. Automatic CI and GitHub publication use this same gate:
+`prepublishOnly` runs the non-browser gate automatically:
 
 ```bash
 pnpm run release:verify:local
 ```
 
-For complete verification including browsers, manually run `Browser tests` from the GitHub Actions page. That workflow has only a `workflow_dispatch` trigger; pushes, pull requests, and release publication do not start browser tests. Select the branch to verify, or run the complete gate locally:
+Run the full gate with real browsers locally or via the manual `Browser tests` workflow:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -36,15 +38,7 @@ pnpm run browser:install
 pnpm run release:verify
 ```
 
-`browser:install` installs Firefox and WebKit before checking system Chrome, whose installer can exit early when Chrome is already installed.
-
-Run GPU checks on a host where Chrome and Firefox can create actual WebGPU adapters. Confirm adapter creation on the actual runner. Record and resolve any adapter creation failures before accepting GPU results. On macOS, the Firefox project opens a window to obtain a WebGPU adapter on the tested machine.
-
-Firefox tests disable inactive-window frame throttling. On macOS, the Firefox project uses one worker because multiple headed browser instances stalled native RAF while ordinary timers continued. The original failing cases passed three repeats with one instance, and GPU rendering and functional assertions remain unchanged. This gate validates one headed Firefox instance on macOS, so validate multi-instance loads separately if your deployment requires them. Keep the display awake when running headed GPU checks.
-
-The manually triggered `Browser tests` workflow runs the complete gate on a hosted macOS 15 runner with Metal. Before the complete gate starts, `node scripts/check-browser-gpu.mjs` uses the Playwright project options to check WebGL2 pixels in all three browsers, plus WebGPU texture and canvas snapshot pixels in Chrome and Firefox. The manual browser workflow uses `caffeinate -di` to keep headed Firefox rendering active. The separate minimum Node compatibility job runs on Linux. Publishing a GitHub Release triggers `.github/workflows/publish-npm.yml`, which checks the release tag, runs the non-browser gate, and publishes through npm trusted publishing.
-
-`release:verify` runs `release:verify:local` followed by `browser:check`, stopping at the first failed gate and reusing one production build:
+`release:verify` runs `release:verify:local` followed by `browser:check`, stopping on the first failure and reusing one production build:
 
 | Stage | Gates |
 | --- | --- |
@@ -52,30 +46,21 @@ The manually triggered `Browser tests` workflow runs the complete gate on a host
 | Package | `build`, `bundle:smoke`, `test:run`, `test:duckdb` |
 | API and examples | `examples:build`, `examples:check-artifacts`, `api:build`, `examples:check` |
 | Distribution | `pnpm pack --dry-run`, `audit:prod` |
-| Real browsers (complete gate only) | `browser:check` runs Playwright and Canvas pixel checks in Chrome, Firefox, and WebKit |
+| Real browsers (`release:verify` only) | `browser:check` (Playwright + Canvas pixel checks across Chrome, Firefox, and WebKit) |
 
-For focused debugging, `test:browser` rebuilds examples before Playwright and `test:rendering` rebuilds the package before the pixel checks. The release gate uses `browser:check` instead, which requires the earlier build stages. Chrome and Firefox exercise all three rendering backends, while WebKit exercises Canvas2D and WebGL2. The release owner deferred Safari WebGPU acceptance on 2026-10-03 because the available WebKit build has no WebGPU adapter. WebGPU cases are explicitly named and excluded only from the WebKit project, while renderer-switch tests retain its Canvas2D and WebGL2 transitions. Safari WebGPU acceptance requires a separate run on a Safari environment with a WebGPU adapter; enable those cases after completing that acceptance.
+Gate notes:
 
-For API or example changes, `pnpm run examples:verify` chains typechecking, public API checks, example builds, API generation, and catalog validation. The complete release gate already includes these stages. For edits that touch only agent instructions, check links, command names, and rule consistency.
+- **Focused debugging**: `test:browser` rebuilds examples before Playwright; `test:rendering` rebuilds the package before pixel checks. `examples:verify` chains typechecking, API surface checks, example builds, TypeDoc generation, and catalog checks.
+- **Browser GPU matrix**: `browser:install` installs Firefox and WebKit before checking system Chrome. Chrome and Firefox test Canvas2D, WebGL2, and WebGPU; WebKit tests Canvas2D and WebGL2 (Safari WebGPU remains excluded until tested on a WebKit build with a real WebGPU adapter). Confirm real WebGPU adapter creation via `node scripts/check-browser-gpu.mjs`.
+- **macOS Firefox headless constraint**: The Firefox Playwright project runs headed with one worker (avoiding native `requestAnimationFrame` stalls seen with multiple headed instances) and disables inactive-window throttling. Keep the display awake (`caffeinate -di` in CI) when running headed GPU checks; validate multi-instance Firefox loads separately if required.
+- **Dependency audit**: `pnpm run audit:prod` fails closed if the registry does not return a complete report. `security/audit-allowlist.json` currently permits zero exceptions; all high and critical advisories block release. Any future high-severity exception requires advisory IDs, exact dependency path prefixes, and an expiry date; critical findings are never exempted.
 
-`pnpm run audit:prod` fails closed when the registry cannot return a complete report. No dependency exceptions are currently authorized in `security/audit-allowlist.json`, and all high and critical findings block publication. Any future exception requires explicit advisory IDs, exact dependency path prefixes, and an expiry date. Critical findings cannot be exempted.
+## Manual checks
 
-## Examples and manual evidence
+Inspect examples locally with `pnpm run examples:dev`. Use `pnpm run examples:build:cdn` only for a published version that has already passed CDN availability and integrity checks.
 
-Use `pnpm run examples:dev` to inspect examples locally. Use `pnpm run examples:build:cdn` only for an exact published package version that has passed CDN availability and integrity checks.
-
-- Confirm changed examples load their expected routes, fixtures, workers, and runtime assets.
-- Check edited API signatures against generated TypeDoc output and public type contracts.
-- Record browser coverage for current Chromium, Firefox, and Safari, including unavailable platforms.
-- Run website-specific verification in `emap-web` when publishing the combined documentation site.
-
-## Source and test layout
-
-Before publishing, `src/` must contain only the six responsibility zones (`domain`, `engine`, `runtime`, `integrations`, `ui`, and `shared`) plus root entry files. Unit tests under `src/` must have exact same-name implementations, while all broad integration, regression, and public type-contract tests live under root `test/`. `pnpm run test-layout:check` enforces this layout.
-
-## Review criteria
-
-- Public API names are explicitly exported and present in the generated reference.
-- Example catalog entries point to existing routes, fixtures, and API reflections.
-- Package contents include the intended entry points and workers without generated website assets.
-- All applicable gates pass for the exact commit and version being published.
+- Verify modified examples load their routes, fixtures, Workers, and runtime assets.
+- Verify public API exports match generated TypeDoc output and type contracts.
+- Confirm `src/` contains only the six responsibility zones (`domain`, `engine`, `runtime`, `integrations`, `ui`, `shared`) plus root entry files, with colocated `foo.ts` / `foo.test.ts` unit tests and all integration/browser/contract tests under root `test/`.
+- Confirm the packed tarball (`pnpm pack --dry-run`) ships intended entry points and Workers without generated website assets.
+- Record browser coverage across Chrome, Firefox, and WebKit, noting any excluded platform capabilities.
