@@ -83,6 +83,20 @@ describe('type-aware lint gate', () => {
     ['const input: any = {};', 'no-explicit-any'],
     ['export const probe = -"1";', 'no-unsafe-unary-minus'],
     ['export function probe() { return Promise.reject("bad"); }', 'prefer-promise-reject-errors'],
+    [
+      'export const probe = (value?: { name: string }) => value?.name!;',
+      'no-non-null-asserted-optional-chain',
+    ],
+    [
+      `export function probe(mode: 'add' | 'delete'): number {
+        switch (mode) {
+          case 'add':
+            return 1;
+        }
+        return 0;
+      }`,
+      'switch-exhaustiveness-check',
+    ],
   ])('rejects %s', (source, rule) => {
     expect(codes(source)).toContain(`typescript(${rule})`);
   });

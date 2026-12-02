@@ -44,7 +44,9 @@
             "ts-nocheck": true,
             "ts-expect-error": true
           }
-        ]
+        ],
+        "typescript/no-non-null-asserted-optional-chain": "error",
+        "typescript/switch-exhaustiveness-check": "error"
       }
     },
     {

@@ -1,0 +1,24 @@
+diff --git a/dist/webgl/adapter/resources/webgl-transform-feedback.js b/dist/webgl/adapter/resources/webgl-transform-feedback.js
+index 211a9b23169e4890f13815a386bc1e4deaae798d..b894cbbb593a341c533370bec08240545e2e1f1f 100644
+--- a/dist/webgl/adapter/resources/webgl-transform-feedback.js
++++ b/dist/webgl/adapter/resources/webgl-transform-feedback.js
+@@ -3,7 +3,7 @@
+ // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+ import { log, TransformFeedback } from "../../../index.js";
+ import { GL } from "../../../webgl-constants/index.js";
+-import { WEBGLBuffer } from "../../index.js";
++import { WEBGLBuffer } from "./webgl-buffer.js";
+ import { getGLPrimitive } from "../helpers/webgl-topology-utils.js";
+ export class WEBGLTransformFeedback extends TransformFeedback {
+     device;
+diff --git a/src/webgl/adapter/resources/webgl-transform-feedback.ts b/src/webgl/adapter/resources/webgl-transform-feedback.ts
+index f385242f55489af5bd269872f5230fc3f7a0b4d4..ac67779770c143b1d508c74b4a217d9f218fc63d 100644
+--- a/src/webgl/adapter/resources/webgl-transform-feedback.ts
++++ b/src/webgl/adapter/resources/webgl-transform-feedback.ts
+@@ -6,5 +6,5 @@ import type {PrimitiveTopology, ShaderLayout, TransformFeedbackProps} from '../.
+ import {log, TransformFeedback, Buffer, BufferRange} from '../../../index';
+ import {GL} from '../../../webgl-constants/index';
+ import {WebGLDevice} from '../webgl-device';
+-import {WEBGLBuffer} from '../../index';
++import {WEBGLBuffer} from './webgl-buffer';
+ import {getGLPrimitive} from '../helpers/webgl-topology-utils';
