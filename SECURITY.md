@@ -1,13 +1,10 @@
 # Security
 
-emap provides explicit expression policies, validated operation inputs, upload budgets,
-and source-version checks. Applications configure these controls for the data and
-users they serve.
+`emap` enforces explicit expression policies, validated operation inputs, upload budgets, and source-version checks. Configure these controls to match your threat model and deployment limits.
 
 ## Expression evaluation policy
 
-Mapshaper-backed operations support JavaScript expression strings for reviewed,
-application-controlled workflows:
+The following mapshaper-backed operations accept JavaScript expression strings:
 
 - `applyExpression({ expression })`
 - `filterFeatures({ expression })`
@@ -15,56 +12,38 @@ application-controlled workflows:
 - `splitLayer({ expression })`
 - `joinTable({ where, calc })`
 - `mosaicLayer({ calc })`
-- Any other operation that forwards `where=` or `calc=` to mapshaper.
+- Any operation forwarding `where=` or `calc=` to mapshaper.
 
-These expressions execute with the JavaScript runtime's full privileges. Supply
-first-party, reviewed expressions and keep externally supplied text in data fields.
-An expression supplied by an attacker can execute code with those same privileges.
+These expressions execute with full JavaScript runtime privileges. Pass only reviewed, application-owned expressions, and keep untrusted user input in data fields.
 
-### Default policy: `'disabled'`
+### Default: `'disabled'`
 
-`Emap` starts with `expressionPolicy: 'disabled'`. This policy validates
-expression-bearing operations before execution. An operation containing a non-empty
-JavaScript expression returns an `OpResult` with `ok: false` and
-`error.kind: 'expression-disabled'`, and emits an `error` event containing
-`"<op>: expression evaluation is disabled"`. Inspect that result and surface the
-required configuration to the caller.
+`Emap` defaults to `expressionPolicy: 'disabled'`. Any operation with a non-empty JavaScript expression fails before execution with `OpResult { ok: false, error: { kind: 'expression-disabled' } }` and emits an `error` event containing `"<op>: expression evaluation is disabled"`.
 
-### Reviewed application expressions: `'trusted'`
+### Application-owned expressions: `'trusted'`
 
-Use `'trusted'` when the application owns and reviews every expression, including
-layer configuration, filters, and join calculations:
+Enable `'trusted'` only when the application owns and reviews every expression:
 
 ```ts
 const map = await Emap.create({ container: 'map', expressionPolicy: 'trusted' });
 
-// Applications can update the policy at runtime.
+// Policy can also be switched at runtime.
 map.setExpressionPolicy('trusted');
 ```
 
-Select `'disabled'` before processing externally supplied expression strings.
-For attribute-based styles, use the validated style expression operators described
-in the [styling guide](https://mapseekai.github.io/mapseekai/emap/guides/styling).
+Switch back to `'disabled'` before processing external configuration. For attribute-driven styling without JavaScript evaluation, use the validated style expression operators documented in the [styling guide](https://mapseekai.github.io/mapseekai/emap/guides/styling).
 
-### Upgrade configuration
+### Upgrading from older releases
 
-Earlier releases defaulted to `'trusted'`. When upgrading, choose a policy
-explicitly for each workflow:
+Earlier versions defaulted to `'trusted'`. When upgrading:
 
-1. Application-owned, reviewed expressions: set `expressionPolicy: 'trusted'`.
-2. Externally supplied configuration: keep `'disabled'` and pass user input through
-   the documented data and typed parameter interfaces.
+1. Set `expressionPolicy: 'trusted'` for reviewed, first-party workflows.
+2. Keep `'disabled'` for externally supplied configurations and pass user values through typed parameters and data fields.
 
-## Upload and asynchronous work
+## Uploads and asynchronous work
 
-Configure source-size and ZIP expansion budgets for public uploads. The
-[file upload guide](https://mapseekai.github.io/mapseekai/emap/recipes/file-upload) documents those
-parameters. Prepare archives with unique entry basenames. Worker results commit
-against the current source identity and geometry/attribute versions, preserving
-the active editing state when asynchronous jobs finish.
+Set explicit `resourceLimits` and `zipLimits` for untrusted uploads (see the [file upload guide](https://mapseekai.github.io/mapseekai/emap/recipes/file-upload)). Archive entries must have unique basenames. Worker results commit only when source identity and geometry/attribute versions still match the active editing state.
 
 ## Reporting a vulnerability
 
-Send security reports through this repository's GitHub **Report a vulnerability**
-flow. Keep details private while maintainers investigate and prepare a fix;
-coordinate disclosure after remediation.
+Use this repository's GitHub **Report a vulnerability** flow. Keep reports private while maintainers investigate and coordinate disclosure after a fix is ready.
