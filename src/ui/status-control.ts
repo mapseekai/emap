@@ -1,5 +1,5 @@
 import type { PointerMoveEvent } from '../engine/core/pointer-event-dispatcher';
-import { normalizeCrsString } from '../domain/geo/crs-resolver';
+import { normalizeCrsString } from '../engine/map/projection';
 import type { ControlContext } from '../runtime/services/controls';
 import type { Control } from './control';
 

@@ -3,7 +3,7 @@ import {
   assertCompressedZipSize,
   resolveZipLimits,
   type ZipExtractionLimits,
-} from './shapefile-archive';
+} from '../../domain/source/shapefile-archive';
 
 function filenameFromContentType(contentType: string, fallbackName: string): string {
   const ct = contentType.toLowerCase().split(';')[0].trim();

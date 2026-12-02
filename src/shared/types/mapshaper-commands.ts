@@ -58,10 +58,23 @@ export function getFieldRenamePlan(
 /** Files injected onto a `-i` command's `input` option. */
 export type RunnerInputFiles = Record<string, Uint8Array | string>;
 
+interface MapshaperCommandTarget {
+  dataset: MapshaperDataset;
+  layers: MapshaperLayer[];
+}
+
+interface MapshaperCatalogLayer {
+  dataset: MapshaperDataset;
+  layer: MapshaperLayer;
+}
+
 export interface MapshaperCommandJob {
+  readonly stopped?: boolean;
+  readonly control?: { readonly stack: ReadonlyArray<{ readonly active: boolean }> };
   catalog: {
     addDataset(dataset: MapshaperDataset | undefined): void;
-    getDefaultTargets(): Array<{ dataset: MapshaperDataset; layers: MapshaperLayer[] }>;
+    getDefaultTargets(): MapshaperCommandTarget[];
+    getLayers(): MapshaperCatalogLayer[];
   };
 }
 
@@ -74,6 +87,12 @@ export interface MapshaperCommandRuntime {
   ): void;
   Job: new () => MapshaperCommandJob;
   DataTable: new <Row extends DataTableRow>(records: Row[]) => DataTable<Row>;
+  findMatchingLayers(
+    layers: MapshaperCatalogLayer[],
+    pattern: unknown,
+    strict: boolean,
+  ): MapshaperCatalogLayer[];
+  groupLayersByDataset(layers: MapshaperCatalogLayer[]): MapshaperCommandTarget[];
   exportDatasetsToPack(
     datasets: MapshaperDataset[],
     opts: { compact?: boolean; [key: string]: unknown },

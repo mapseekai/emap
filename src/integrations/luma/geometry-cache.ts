@@ -1,8 +1,5 @@
 import type { WorkerRuntime } from '@mapseekai/tasklane';
-import {
-  planGeometryHandoff,
-  type GeometryHandoffGroup,
-} from '../../engine/rendering/luma/geometry-handoff';
+import { planGeometryHandoff } from '../../engine/rendering/luma/geometry-handoff';
 import {
   GEOMETRY_BATCH_JOBS,
   GEOMETRY_BATCH_BYTES,
@@ -26,83 +23,29 @@ import { compactStrokeCompatible } from '../../engine/rendering/luma/compact-str
 import { validateScreenPathRequest } from '../../engine/rendering/luma/screen-paths';
 import { AffineTransform } from '../../domain/geo/transform';
 import type { GeometryResult } from '../../engine/rendering/luma/geometry-packet';
-import type { GpuMesh, GpuRenderer } from './gpu-renderer';
+import type { GpuMesh } from './gpu-mesh';
+import type { GpuRenderer } from './gpu-renderer';
+import type {
+  GeometryEntry,
+  GeometryOwner,
+  GeometryPlan,
+  GeometryRequest,
+} from './geometry-cache-types';
 import { GeometryWorker } from './geometry-worker';
 import { hashJob, sameArray, sameJob } from './geometry-job-key';
 import { GeometryPayloadCache, resultByteLength } from './geometry-payload-cache';
 
-export interface GeometryOwner {
-  id: string;
-  sourceId: string;
-  revision: number;
-  content?: string;
-  sourceSelection?: boolean;
-}
+export type { GeometryEntry, GeometryOwner, GeometryRequest } from './geometry-cache-types';
+
 interface StableSelection {
   ready: boolean;
-  plan: Plan;
+  plan: GeometryPlan;
   owner: GeometryOwner;
   input: GeometryInput;
   promise: Promise<GeometryJob[]>;
   bytes: number;
   used: number;
   controller: AbortController;
-}
-interface Plan {
-  key: string;
-  sourceId: string;
-  controller: AbortController;
-  promise: Promise<GeometryPartition>;
-  count: number;
-  boundsBytes: number;
-  revision: number;
-  used: number;
-  ready: boolean;
-}
-export interface GeometryEntry {
-  id: string;
-  family: string;
-  partition: string;
-  owner: GeometryOwner;
-  job: GeometryJob;
-  state: 'queued' | 'building' | 'ready' | 'error';
-  meshes: GpuMesh[];
-  ranges: (PathRangeIndex | undefined)[];
-  screenSpace: boolean;
-  screenView?: readonly [number, number, number, number];
-  screenDetail?: {
-    interval: number;
-    resolution: readonly [number, number];
-    revision: number;
-  };
-  fillRanges: (FillRangeIndex | undefined)[];
-  memberRanges?: (Uint32Array | undefined)[];
-  fallback?: GeometryEntry;
-  bytes: number;
-  used: number;
-  screenStats?: GeometryResult['screenStats'];
-  preparationMs?: number;
-  retentionPriority?: number;
-  error?: Error;
-  requiredBytes?: number;
-  coverage?: { bounds: NonNullable<GeometryInput['storageBounds']>; interval: number };
-}
-export interface GeometryRequest {
-  slot?: number;
-  selectionKey?: string;
-  input: GeometryInput;
-  owner: GeometryOwner;
-  plan: Plan;
-  controller: AbortController;
-  key: string;
-  entries: GeometryEntry[] | null;
-  fallback?: GeometryEntry[];
-  fallbackChunks?: Map<number, GeometryEntry[]>;
-  fallbackGroups?: GeometryHandoffGroup[];
-  error?: Error;
-  requiredMetadataBytes?: number;
-  frame: number;
-  cursor: number;
 }
 type GeometryTransport = Pick<GeometryWorker, 'build' | 'dispose' | 'stats'> &
   Partial<Pick<GeometryWorker, 'triangulation' | 'retainSources' | 'buildBatch' | 'closed'>>;
@@ -131,7 +74,7 @@ function containsBounds(a: readonly number[], b: readonly number[]): boolean {
 }
 export class GeometryChunkCache {
   private requests = new Map<string, GeometryRequest>();
-  private readonly plans = new Map<string, Plan>();
+  private readonly plans = new Map<string, GeometryPlan>();
   private entries = new Map<string, GeometryEntry>();
   private readonly selections = new Map<string, StableSelection>();
   private readonly payloads: GeometryPayloadCache;
@@ -397,7 +340,7 @@ export class GeometryChunkCache {
     let plan = this.plans.get(planKey);
     if (!plan) {
       const signal = new AbortController();
-      const retained: Plan = {
+      const retained: GeometryPlan = {
         key: planKey,
         sourceId: owner.sourceId,
         controller: signal,
@@ -602,7 +545,7 @@ export class GeometryChunkCache {
   private selectionKey(
     input: GeometryInput,
     owner: GeometryOwner,
-    plan: Plan,
+    plan: GeometryPlan,
     slot: number,
   ): string | undefined {
     const visibility = input.arcs && arcVisibilityKey(input.arcs, input.filter);

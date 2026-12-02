@@ -1,5 +1,7 @@
-import { resolveProjectCrs } from '../../../domain/geo/crs-resolver';
-import { createWgs84CoordinateTransformer } from '../../../integrations/mapshaper/adapter';
+import {
+  createWgs84CoordinateTransformer,
+  resolveProjectCrs,
+} from '../../../integrations/mapshaper/adapter';
 import { RasterError } from '../../../domain/raster/policy';
 import type { RasterWindow } from '../../../domain/raster/types';
 

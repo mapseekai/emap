@@ -352,9 +352,12 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     };
     this._emitChange(record.definition, 'update', record.state);
     if (!record.state.active) return;
+    let preparingStyle = false;
     try {
       this._setStatus(record, operationRevision, 'loading');
+      preparingStyle = true;
       await this._prepareStyleOverlay(record, operationRevision);
+      preparingStyle = false;
       await this._requestCompositeStyle(record, false, {
         record,
         operationRevision,
@@ -364,18 +367,28 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         state: previousState,
       });
       this._setStatus(record, operationRevision, 'ready');
-    } catch (error) {
-      if (!this._isCurrentOperation(record, operationRevision)) {
-        throw abortError(`MapLibre service "${record.definition.id}" request was superseded`);
-      }
-      record.operationRevision++;
+    } catch (value) {
+      this._assertCurrentOperation(record, operationRevision);
+      const rollbackRevision = ++record.operationRevision;
       record.definition = previousDefinition;
       record.definitionRevision = previousDefinitionRevision;
       record.preparedStyle = previousPrepared;
       record.state = previousState;
+      const desiredRequest = this._desiredRequest;
+      const preparationError = preparingStyle ? toError(value) : undefined;
+      if (preparationError && preparationError.name !== 'AbortError') {
+        this._errorPhases.set(preparationError, 'style');
+        this._emitFatalError(record.definition.id, preparationError);
+      }
+      if (!this._isCurrentOperation(record, rollbackRevision)) throw value;
       this._emitChange(record.definition, 'update', record.state);
-      await this._requestCompositeStyle(record);
-      throw error;
+      if (
+        this._desiredRequest === desiredRequest &&
+        this._isCurrentOperation(record, rollbackRevision)
+      ) {
+        await this._requestCompositeStyle(record);
+      }
+      throw value;
     }
   }
 
@@ -592,6 +605,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     preparation.promise = loadMapLibreOverlayStyle(record.definition, {
       signal: controller.signal,
       transformRequest: this._options.mapOptions?.transformRequest ?? undefined,
+      validateStyle: this._options.mapOptions?.validateStyle,
       fetch: this._fetchStyle,
       timeoutMs: 30_000,
     })
@@ -725,6 +739,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       return;
     }
     void (async () => {
+      let failedServiceId: string | undefined;
       try {
         request.preparedOverlays = await this._prepareCompositeOverlays();
         if (this._desiredRequest !== request) return;
@@ -735,9 +750,13 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
             request.style = await loadMapLibreStyle(request.style, {
               signal: controller.signal,
               transformRequest: this._options.mapOptions?.transformRequest ?? undefined,
+              validateStyle: this._options.mapOptions?.validateStyle,
               fetch: this._fetchStyle,
               timeoutMs: 30_000,
             });
+          } catch (error) {
+            failedServiceId = request.basemapId ?? undefined;
+            throw error;
           } finally {
             if (request.styleController === controller) request.styleController = undefined;
           }
@@ -763,9 +782,9 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
         this._startDesiredStyleIfIdle();
       } catch (value) {
         const error = toError(value);
-        if (hasActiveStyleOverlay) this._errorPhases.set(error, 'style');
+        this._errorPhases.set(error, 'style');
         if (this._desiredRequest !== request || request.settled) return;
-        this._handleDesiredSetupFailure(request, error);
+        this._handleDesiredSetupFailure(request, error, failedServiceId);
       }
     })();
   }
@@ -1739,7 +1758,11 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     this._syncVisibility();
   }
 
-  private _handleDesiredSetupFailure(request: StyleRequest, error: Error): void {
+  private _handleDesiredSetupFailure(
+    request: StyleRequest,
+    error: Error,
+    failedServiceId?: string,
+  ): void {
     this._rejectStyleRequest(request, error);
     const trigger = request.triggerServiceId
       ? this._registry.get(request.triggerServiceId)
@@ -1760,7 +1783,7 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
             : null;
         this._desiredRequest = committed;
       }
-      this._emitFatalError(trigger.definition.id, error);
+      this._emitFatalError(failedServiceId ?? trigger.definition.id, error);
       this._emitChange(trigger.definition, 'status', trigger.state);
       this._syncVisibility();
       return;
@@ -1855,15 +1878,6 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
     }
     if (request.basemapId !== null) {
       if (!this._publishBasemapFailure(request, error)) return;
-      if (request.rollback) {
-        const record = this._registry.get(request.basemapId);
-        if (record?.definition.role === 'basemap') {
-          record.definition = cloneService(request.rollback.definition);
-          record.definitionRevision = request.rollback.definitionRevision;
-          this._emitChange(record.definition, 'update', record.state);
-          if (this._desiredRequest !== request) return;
-        }
-      }
     } else {
       this.fire('error', { phase: 'style', error, fatal: true });
       if (this._desiredRequest !== request) return;
@@ -1888,18 +1902,23 @@ export class MapLibreServiceManagerImpl extends EventDispatcher implements MapLi
       status: 'error',
       error,
     };
-    const operationRevision = record.operationRevision;
+    if (request.rollback) {
+      record.definition = cloneService(request.rollback.definition);
+      record.definitionRevision = request.rollback.definitionRevision;
+    }
+    const { definitionRevision, operationRevision } = record;
     const isCurrentFailure = (): boolean =>
       this._desiredRequest === request &&
-      this._registry.get(record.definition.id) === record &&
-      record.operationRevision === operationRevision &&
-      record.definitionRevision === request.definitionRevision;
+      this._isCurrentOperation(record, operationRevision) &&
+      record.definitionRevision === definitionRevision;
     this._emitFatalError(record.definition.id, error);
     if (!isCurrentFailure()) return false;
     this._emitChange(record.definition, 'status', record.state);
     if (!isCurrentFailure()) return false;
     this._emitChange(record.definition, 'basemap', record.state);
-    return isCurrentFailure();
+    if (!isCurrentFailure()) return false;
+    if (request.rollback) this._emitChange(record.definition, 'update', record.state);
+    return this._desiredRequest === request;
   }
 
   private _enqueueRecovery(failedRequest: StyleRequest): void {

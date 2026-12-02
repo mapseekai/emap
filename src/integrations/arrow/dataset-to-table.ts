@@ -16,13 +16,17 @@ import {
 } from 'apache-arrow';
 import {
   getDefaultMapshaperAdapter,
+  resolveDatasetCRSMetadata,
   type ExportedPath,
   type MapshaperAdapter,
 } from '../mapshaper/adapter';
-import { isWebMercatorCrs, resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import { isWebMercatorCrs } from '../../domain/geo/crs-resolver';
 import { webMercatorLatitude, webMercatorLongitude } from '../../domain/geo/web-mercator';
-import { resolveLayerInList } from '../../engine/map/layer-registry';
-import { getLayerId, normalizePointShape } from '../../domain/source/layer-utils';
+import {
+  getLayerId,
+  normalizePointShape,
+  resolveLayerInList,
+} from '../../domain/source/layer-utils';
 import {
   isPathLayer,
   readDataTableRows,
@@ -36,30 +40,15 @@ import {
   ARROW_EXTENSION_METADATA,
   ARROW_EXTENSION_NAME,
   buildGeoMetadata,
-  type CrsProjjsonLookup,
   crsStringToProjjson,
   extensionNameFromEncoding,
   type GeoEncoding,
 } from './geoparquet-metadata';
 import { WkbWriter } from './wkb';
 import { getCachedArrowTable, cacheArrowTable, getSeededArrowTable } from './table-cache';
+import type { ToArrowTableOptions } from './table-options';
 
-export interface ToArrowTableOptions {
-  /** Geometry encoding: GeoArrow native nested arrays or WKB binary. */
-  encoding?: 'native' | 'wkb';
-  /** Layer to export (index or name); defaults to layer 0. */
-  layer?: number | string;
-  /** Geometry column name; defaults to 'geometry'. */
-  geometryColumn?: string;
-  /** Optional GeoParquet 1.1 covering bbox struct column name. */
-  bboxColumn?: string | false;
-  /** Reproject Web Mercator coordinates to GeoParquet's default OGC:CRS84 lon/lat output. */
-  reprojectToWgs84?: boolean;
-  /** Optional authority lookup for writing full CRS PROJJSON objects. */
-  crsProjjsonLookup?: CrsProjjsonLookup;
-  /** Pre-resolved GeoParquet PROJJSON CRS override. */
-  projjsonCrs?: unknown;
-}
+export type { ToArrowTableOptions } from './table-options';
 
 /**
  * Convert one layer of a mapshaper dataset into an Arrow table — directly,

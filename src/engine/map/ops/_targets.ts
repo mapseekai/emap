@@ -1,4 +1,4 @@
-import { resolveLayerInList } from '../layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 

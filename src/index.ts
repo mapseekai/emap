@@ -173,14 +173,14 @@ export type {
 export { MapshaperWorkerPool } from './engine/core/mapshaper-worker-pool';
 export type { MapshaperWorkerPoolOptions } from './engine/core/mapshaper-worker-pool';
 
-export { TopologySource } from './domain/source/topology-source';
+export { TopologySource } from './engine/map/topology-source';
 export type {
   TopologySourceData,
   TopologySourceInput,
   TopologySourceOptions,
   TopologySourceFromBytesOptions,
   ZipExtractionLimits,
-} from './domain/source/topology-source';
+} from './engine/map/topology-source';
 export type { ImportResourceLimits } from './shared/import-resource-limits';
 export type {
   TopologySource as ITopologySource,
@@ -210,7 +210,7 @@ export type {
 export { Bounds } from './domain/geo/bounds';
 export { AffineTransform, AffineTransform as Transform } from './domain/geo/transform';
 export { Viewport } from './domain/geo/viewport';
-export { Projection } from './domain/geo/projection';
+export { Projection } from './engine/map/projection';
 export type {
   GetScaleMetricsOptions,
   ScaleCalculationMethod,
@@ -218,13 +218,12 @@ export type {
   ScaleViewMetrics,
 } from './domain/geo/scale-calculator';
 export type { MeasurementMode } from './domain/geo/measurement';
+export { DEFAULT_CRS, setDatasetCrsMetadata } from './domain/geo/crs-resolver';
 export {
-  DEFAULT_CRS,
   inferFromPrj,
   normalizeCrsString,
   resolveDatasetCRS,
-  setDatasetCrsMetadata,
-} from './domain/geo/crs-resolver';
+} from './integrations/mapshaper/adapter';
 
 export { CanvasPainter } from './engine/rendering/canvas-painter';
 export type { ArrowDotPathOptions } from './engine/rendering/painter';
@@ -301,11 +300,11 @@ export type {
 export { topologyValidator } from './engine/map/validation/builtin/topology';
 export type { TopologyValidatorOptions } from './engine/map/validation/builtin/topology';
 
-export { VertexMoveCommand } from './domain/edit/commands/vertex-move';
-export { VertexInsertCommand } from './domain/edit/commands/vertex-insert';
-export { VertexDeleteCommand } from './domain/edit/commands/vertex-delete';
+export { VertexMoveCommand } from './engine/map/edit-commands/vertex-move';
+export { VertexInsertCommand } from './engine/map/edit-commands/vertex-insert';
+export { VertexDeleteCommand } from './engine/map/edit-commands/vertex-delete';
 
-export { FeatureCreateCommand } from './domain/edit/commands/feature-create';
+export { FeatureCreateCommand } from './engine/map/edit-commands/feature-create';
 export { FeatureAppendCommand } from './domain/edit/commands/feature-append';
 export type { FeatureAppendCommandOptions } from './domain/edit/commands/feature-append';
 export {
@@ -334,19 +333,15 @@ export type {
   AffineMatrix,
 } from './domain/edit/commands/feature-affine';
 
-export {
-  SplitSharedArcsCommand,
-  planSharedArcSplit,
-} from './domain/edit/commands/split-shared-arcs';
+export { SplitSharedArcsCommand } from './engine/map/edit-commands/split-shared-arcs';
+export { planSharedArcSplit } from './domain/edit/commands/split-shared-arcs';
 export type {
   SplitSharedArcsCommandOptions,
   SplitSharedArcsRemap,
-  AppendedArc,
 } from './domain/edit/commands/split-shared-arcs';
-export {
-  SplitSharedNodeCommand,
-  planSharedNodeSplit,
-} from './domain/edit/commands/split-shared-node';
+export type { AppendedArc } from './shared/types/mapshaper-types';
+export { SplitSharedNodeCommand } from './engine/map/edit-commands/split-shared-node';
+export { planSharedNodeSplit } from './domain/edit/commands/split-shared-node';
 export type { SplitSharedNodePlan } from './domain/edit/commands/split-shared-node';
 
 export { CompositeCommand } from './domain/edit/commands/composite';

@@ -2,58 +2,17 @@ import type { EditCommand, EditCompensation } from '../edit-command';
 import {
   absArcId,
   isPathLayer,
+  type AppendedArc,
   type ArcCollection,
   type ArcVertexData,
   type MapshaperLayer,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
-import {
-  getDefaultMapshaperAdapter,
-  type MapshaperAdapter,
-} from '../../../integrations/mapshaper/adapter';
 import { BulkFeatureDeleteCommand } from './feature-delete';
 import { AtomicCompositeCommand } from './composite';
-import {
-  SplitSharedArcsCommand,
-  type AppendedArc,
-  type SplitSharedArcsRemap,
-} from './split-shared-arcs';
+import type { SplitSharedArcsCommandOptions, SplitSharedArcsRemap } from './split-shared-arcs';
 import { findArcIdForVertex, markSourceChanged } from './_shared';
-
-export interface VertexDeleteCommandOptions {
-  /** Global vertex index of the deleted vertex (recorded before deletion). */
-  vertexIndex: number;
-  /** Coordinate of the deleted vertex (recorded before deletion). */
-  coords: [number, number];
-  arcs: ArcCollection;
-  source: TopologySource;
-  /** Adapter override for tests; defaults to the process-wide singleton. */
-  adapter?: MapshaperAdapter;
-}
-
-/**
- * Reverse a vertex deletion by re-inserting at the same global index. Pair
- * with `VertexInsertCommand`'s symmetry: this command's `do()` performs the
- * deletion (called only on redo), `undo()` restores the vertex.
- */
-export class VertexDeleteCommand implements EditCommand {
-  readonly label = 'Delete vertex';
-
-  constructor(private readonly opts: VertexDeleteCommandOptions) {}
-
-  do(): void {
-    const adapter = this.opts.adapter ?? getDefaultMapshaperAdapter();
-    adapter.deleteVertex(this.opts.arcs, this.opts.vertexIndex);
-    markSourceChanged(this.opts.source);
-  }
-
-  undo(): void {
-    const adapter = this.opts.adapter ?? getDefaultMapshaperAdapter();
-    adapter.insertVertex(this.opts.arcs, this.opts.vertexIndex, this.opts.coords);
-    markSourceChanged(this.opts.source);
-  }
-}
 
 export interface TopologyNodeDeletion {
   command: EditCommand;
@@ -74,6 +33,7 @@ export function planTopologyNodeDeletion(
   source: TopologySource,
   vertexIds: readonly number[],
   allLayers: readonly MapshaperLayer[],
+  createBridgeCommand: (options: SplitSharedArcsCommandOptions) => EditCommand,
 ): TopologyNodeDeletion | null {
   const mutableSource = asMutableTopologySource(source);
   const arcs = mutableSource.getArcs();
@@ -108,7 +68,7 @@ export function planTopologyNodeDeletion(
   const bridges = planEndpointBridges(arcs.size(), allLayers, data, deletedIdSet);
   if (bridges.appendedArcs.length > 0) {
     children.push(
-      new SplitSharedArcsCommand({
+      createBridgeCommand({
         source,
         remaps: bridges.remaps,
         appendedArcs: bridges.appendedArcs,

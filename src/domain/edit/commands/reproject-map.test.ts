@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { Bounds } from '../../geo/bounds';
 import { EditHistory } from '../edit-history';
 import { asMutableTopologySource } from '../../source/source';
-import { TopologySource } from '../../source/topology-source';
+import { TopologySource } from '../../../engine/map/topology-source';
 import { ReprojectMapCommand } from './reproject-map';
 
 it('restores the applied datasets and view when undoing a reprojection fails', () => {

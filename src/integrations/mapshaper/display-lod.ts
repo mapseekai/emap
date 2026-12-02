@@ -1,5 +1,4 @@
-import type { ArcCollection } from '../../shared/types/mapshaper-types';
-import { restoreTransferredArcs } from './adapter';
+import type { ArcCollection, ArcVertexData } from '../../shared/types/mapshaper-types';
 
 /** Mapshaper's display-only threshold/radial filter, with bounded CPU slices.
  * Read raw storage rather than retaining mapshaper's shared iterator across a yield.
@@ -7,6 +6,7 @@ import { restoreTransferredArcs } from './adapter';
 export async function prepareDisplayLod(
   arcs: ArcCollection,
   signal: AbortSignal,
+  restoreArcs: (data: Pick<ArcVertexData, 'nn' | 'xx' | 'yy'>) => ArcCollection,
 ): Promise<{ arcs: ArcCollection; segmentLength: number }> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   signal.throwIfAborted();
@@ -95,7 +95,7 @@ export async function prepareDisplayLod(
     } else if (zz) segmentLength = sum / segments || 0;
     await yieldSlice();
   }
-  const filtered = restoreTransferredArcs({ nn: filteredCounts, xx: outX, yy: outY });
+  const filtered = restoreArcs({ nn: filteredCounts, xx: outX, yy: outY });
   if (outZ) filtered.setThresholds!(outZ);
   return { arcs: filtered, segmentLength };
 }

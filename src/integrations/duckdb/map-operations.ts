@@ -1,5 +1,5 @@
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
-import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import { resolveDatasetCRSMetadata } from '../mapshaper/adapter';
 import { Err, okValue, type OpResult } from '../../shared/op-result';
 import { DuckDbOperationError } from './errors';
 import type { DuckDbRuntime } from './runtime';

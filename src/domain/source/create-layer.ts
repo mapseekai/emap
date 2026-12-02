@@ -1,11 +1,13 @@
 import type {
+  AppendedArc,
+  ArcCollection,
+  DataTable,
   GeometryType,
   LayerFieldDefinition,
   MapshaperDataset,
   MapshaperLayer,
 } from '../../shared/types/mapshaper-types';
-import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
-import { normalizeProjectCrsMetadata, resolveProjectCrsDefinition } from '../geo/crs-resolver';
+import type { ResolvedProjectCrs } from '../geo/crs-resolver';
 
 /**
  * Options for creating one empty, editable data layer.
@@ -24,8 +26,20 @@ export interface CreateLayerOptions {
   fields?: readonly LayerFieldDefinition[];
 }
 
-/** @internal Construct through the adapter; never import a dummy feature. */
-export async function createLayerDataset(options: CreateLayerOptions): Promise<MapshaperDataset> {
+interface LayerDatasetOperations {
+  getAdapter(): {
+    createArcCollection(arcs: AppendedArc[]): ArcCollection;
+    createDataTable(records: Record<string, unknown>[]): DataTable;
+  };
+  normalizeProjectCrsMetadata(crs: string): string | undefined;
+  resolveProjectCrsDefinition(crs: string): Promise<ResolvedProjectCrs>;
+}
+
+/** @internal Construct through the supplied allocator without importing a dummy feature. */
+export async function createLayerDataset(
+  options: CreateLayerOptions,
+  operations: LayerDatasetOperations,
+): Promise<MapshaperDataset> {
   const name = options.name?.trim();
   if (!name) throw new Error('Layer name is required');
   if (!['point', 'polyline', 'polygon'].includes(options.geometryType)) {
@@ -48,8 +62,8 @@ export async function createLayerDataset(options: CreateLayerOptions): Promise<M
     }
   }
   if (!options.crs?.trim()) throw new Error('Layer CRS is required');
-  await resolveProjectCrsDefinition(options.crs);
-  const adapter = getDefaultMapshaperAdapter();
+  await operations.resolveProjectCrsDefinition(options.crs);
+  const adapter = operations.getAdapter();
   return {
     layers: [
       {
@@ -61,7 +75,7 @@ export async function createLayerDataset(options: CreateLayerOptions): Promise<M
       },
     ],
     ...(options.geometryType === 'point' ? {} : { arcs: adapter.createArcCollection([]) }),
-    info: { crs_string: normalizeProjectCrsMetadata(options.crs) ?? options.crs },
+    info: { crs_string: operations.normalizeProjectCrsMetadata(options.crs) ?? options.crs },
   };
 }
 

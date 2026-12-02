@@ -1,26 +1,6 @@
 import type { TopologySource } from '../../domain/source/source';
-import { getLayerId } from '../../domain/source/layer-utils';
+import { resolveLayerInList } from '../../domain/source/layer-utils';
 import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
-
-export function resolveLayerInList(
-  layers: ReadonlyArray<MapshaperLayer>,
-  layerId: string | number,
-): MapshaperLayer | null {
-  if (typeof layerId === 'number')
-    return Number.isInteger(layerId) && layerId >= 0 ? (layers[layerId] ?? null) : null;
-  for (let i = 0; i < layers.length; i++) {
-    const layer = layers[i];
-    if (!layer) continue;
-    if (getLayerId(layer, i) === layerId) return layer;
-  }
-  for (const layer of layers) {
-    if (layer?.name === layerId) return layer;
-  }
-  for (const layer of layers) {
-    if (layer?.id === layerId) return layer;
-  }
-  return null;
-}
 
 export class LayerRegistry {
   constructor(private readonly _sources: globalThis.Map<string, TopologySource>) {}

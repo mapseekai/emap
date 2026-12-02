@@ -5,7 +5,7 @@ import type {
   PathLayer,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
-import type { PathShapePatch } from '../../../domain/edit/commands/path-geometry-patch';
+import type { PathShapePatch } from '../../../domain/edit/commands/arc-topology-patch';
 import { snapshotLiveArc, type MiniDataset } from './_mini-dataset';
 import { unsignedArcId } from './geometry-2d';
 

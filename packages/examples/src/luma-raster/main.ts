@@ -9,7 +9,7 @@ import { loadExampleRuntime } from '../example-runtime';
 import { monitorExampleMap } from '../performance-render-source';
 import { openGeoTIFF } from '../../../../src/integrations/geotiff/source';
 import { rasterPlugin } from '../../../../src/runtime/plugins/raster/plugin';
-import { resolveProjectCrs } from '../../../../src/domain/geo/crs-resolver';
+import { resolveProjectCrs } from '../../../../src/integrations/mapshaper/adapter';
 import { Bounds } from '../../../../src/domain/geo/bounds';
 import type {
   RasterMetadata,

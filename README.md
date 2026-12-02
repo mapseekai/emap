@@ -375,8 +375,9 @@ DOM pointer input
 
 Responsibilities:
 
-- `src/domain/source/` owns imported topology, CRS metadata, format-bound source state, and display-arc lifecycle.
-- `src/domain/edit/commands/` owns reversible live data changes; `src/domain/geo/` owns coordinate/projection math.
+- `src/domain/source/` defines source contracts, layer creation rules, and the display-arc lifecycle.
+- `src/domain/edit/commands/` owns edit planning and reversible patches. `src/domain/geo/` owns coordinate, projection, and measurement math.
+- `src/engine/map/` binds Mapshaper operations to the concrete `TopologySource`, projection, and native edit commands.
 - `src/engine/map/ops/` owns mapshaper-backed operation orchestration; `src/engine/core/handlers/` owns browser interaction; `src/engine/rendering/` owns rendering orchestration and painter contracts.
 - `src/runtime/` owns Cordis composition only: service contracts, providers, feature plugins, presets, and AI capability registration.
 - `src/integrations/mapshaper/adapter.ts` is the normal bridge to `mapshaper.internal.*`; MapLibre, Arrow, and DuckDB are explicit integration boundaries.

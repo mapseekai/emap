@@ -6,7 +6,7 @@
 // [points]`). Pipe through `explodeLayer` for one feature per
 // intersection.
 
-import { resolveLayerInList } from '../layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, type OpResult } from '../../../shared/op-result';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { IntersectionPointsLayerOptions } from '../types';

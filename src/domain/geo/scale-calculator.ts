@@ -1,8 +1,9 @@
-import { createGeographicCoordinateTransformer } from '../../integrations/mapshaper/adapter';
-import type { GeographicCoordinateTransformer } from '../../integrations/mapshaper/adapter';
 import { Geodesic } from 'geographiclib-geodesic';
+import type {
+  CoordinateCalculatorOperations,
+  GeographicCoordinateTransformer,
+} from './coordinate-transformer';
 import { geodesicDistanceMeters, type GeodesicInstance } from './geodesic';
-import { resolveProjectCrsDefinition } from './crs-resolver';
 
 export type ScaleCalculationMethod = 'top' | 'center' | 'bottom' | 'average' | 'equator';
 
@@ -80,6 +81,8 @@ export function selectScaleDistance(
 export class ScaleCalculator {
   private _projection?: { signature: string; transformer: GeographicCoordinateTransformer };
 
+  constructor(private readonly operations: CoordinateCalculatorOperations) {}
+
   async getMetrics(
     view: ScaleView,
     options: GetScaleMetricsOptions = {},
@@ -94,7 +97,7 @@ export class ScaleCalculator {
     }
 
     try {
-      const { definition, signature } = await resolveProjectCrsDefinition(view.crs);
+      const { definition, signature } = await this.operations.resolveProjectCrsDefinition(view.crs);
       const transformer = this._getTransformer(signature, definition);
       if (!transformer.isEarthCompatible) return null;
       const requestedMethod = options.calculationMethod ?? 'center';
@@ -118,7 +121,7 @@ export class ScaleCalculator {
 
   private _getTransformer(signature: string, definition: string): GeographicCoordinateTransformer {
     if (this._projection?.signature === signature) return this._projection.transformer;
-    const transformer = createGeographicCoordinateTransformer(definition);
+    const transformer = this.operations.createTransformer(definition);
     this._projection = { signature, transformer };
     return transformer;
   }

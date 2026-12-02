@@ -153,9 +153,16 @@ describe('published plugin architecture subpaths', () => {
       consumerDiagnostics(
         consumerFile,
         `
-      import { Emap } from '@mapseekai/emap';
+      import type {
+        DataTableRow,
+        Emap,
+        EventDispatcher,
+        ITopologySource,
+        MapshaperDataset,
+        TopologySource,
+      } from '@mapseekai/emap';
       import type { Context } from '@mapseekai/emap/context';
-      import type { LayerContract } from '@mapseekai/emap/services';
+      import type { EditableTopologySource, SourceFactoryContract } from '@mapseekai/emap/services';
       import {
         createMapLibreServiceManager,
         type MapLibreServiceHost,
@@ -167,6 +174,41 @@ describe('published plugin architecture subpaths', () => {
       const manager: StandaloneMapLibreServiceManager = createMapLibreServiceManager(host);
       manager.setBasemap(null);
       manager.destroy();
+
+      declare const observe: (dispatcher: EventDispatcher) => void;
+      declare const topologySource: ITopologySource;
+      declare const map: Emap;
+      observe(topologySource);
+      const mapSource = map.getSource('built-in');
+      if (mapSource) observe(mapSource);
+
+      declare const builtin: SourceFactoryContract;
+      declare const detached: Omit<EditableTopologySource, 'on' | 'once' | 'off' | 'fire'>;
+      const editable: EditableTopologySource = {
+        ...detached,
+        on() { return this; },
+        once() { return this; },
+        off() { return this; },
+        fire() { return this; },
+      };
+      declare const incomplete: Omit<EditableTopologySource, 'setDatasetNormalizer'>;
+      const builtinProvider: Context['sourceFactory'] = builtin;
+      const source: TopologySource = builtin.fromDataset('built-in', { layers: [] });
+      void source.setData('/data.geojson');
+      const customProvider: Context['sourceFactory'] = {
+        ...builtin,
+        fromInput: async () => editable,
+        fromDataset: () => editable,
+      };
+      declare const context: Context;
+      declare const nullableDataset: MapshaperDataset<DataTableRow>;
+      const factorySource = context.sourceFactory.fromDataset('custom', { layers: [] });
+      await factorySource.replaceDataset(nullableDataset);
+      const incompleteProvider: Context['sourceFactory'] = {
+        ...builtin,
+        // @ts-expect-error the published contract must retain the workspace's editing hooks
+        fromDataset: () => incomplete,
+      };
     `,
       ),
     ).toEqual([]);

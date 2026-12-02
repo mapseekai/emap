@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { DrawFeatureHandler, projectPointOnSegment } from './draw-feature';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../../map/topology-source';
 
 function setPrivate(target: object, key: string, value: unknown): void {
   Reflect.set(target, key, value);

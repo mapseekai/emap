@@ -1,15 +1,12 @@
 import type { EditCommand, EditCompensation } from '../edit-command';
 import type {
+  AppendedArc,
+  ArcCollection,
   MapshaperDataset,
   MapshaperLayer,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
-import {
-  getDefaultMapshaperAdapter,
-  type AppendedArc,
-  type MapshaperAdapter,
-} from '../../../integrations/mapshaper/adapter';
 import { assertArcCount, markShapeCountChanged, markSourceChanged } from './_shared';
 
 export interface PathShapePatch {
@@ -24,7 +21,12 @@ export interface ArcTopologyPatchOptions {
   shapePatches: readonly PathShapePatch[];
   originalArcCount: number;
   appendedArcs: readonly AppendedArc[];
-  adapter?: MapshaperAdapter;
+  adapter?: ArcPatchOperations;
+}
+
+interface ArcPatchOperations {
+  appendArcs(arcs: ArcCollection, appended: AppendedArc[]): number;
+  truncateArcs(arcs: ArcCollection, targetArcCount: number): void;
 }
 
 interface FeatureTail {
@@ -74,6 +76,7 @@ export class ArcTopologyPatchCommand implements EditCommand {
     opts: ArcTopologyPatchOptions,
     private readonly name: string,
     readonly label: string,
+    private readonly getDefaultOps: () => ArcPatchOperations,
     features?: FeatureTail,
   ) {
     const { source, originalArcCount, adapter } = opts;
@@ -110,7 +113,7 @@ export class ArcTopologyPatchCommand implements EditCommand {
   }
 
   private apply(phase: 'do' | 'undo', onFailure?: EditCompensation): void {
-    const { originalArcCount, adapter = getDefaultMapshaperAdapter() } = this.opts;
+    const { originalArcCount, adapter = this.getDefaultOps() } = this.opts;
     const source = asMutableTopologySource(this.opts.source);
     const arcs = source.getArcs();
     if (!arcs) {

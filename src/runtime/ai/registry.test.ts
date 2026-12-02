@@ -6,7 +6,7 @@ import { CapabilityRegistry } from './registry';
 import { describeAgentTools, invokeAgentTool } from './agent-tools';
 import type { CapabilityDefinition } from '../services/capabilities';
 import { Emap } from '../../engine/map/map';
-import { TopologySource } from '../../domain/source/topology-source';
+import { TopologySource } from '../../engine/map/topology-source';
 const definition = (overrides: Partial<CapabilityDefinition> = {}): CapabilityDefinition => ({
   id: 'test.read',
   title: 'Read',

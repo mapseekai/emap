@@ -1,12 +1,12 @@
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import { SplitFeaturesCommand } from '../../../domain/edit/commands/split-features';
+import { SplitFeaturesCommand } from '../edit-commands/split-features';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import type { MutableTopologySource } from '../../../domain/source/source';
-import type { PathShapePatch } from '../../../domain/edit/commands/path-geometry-patch';
+import type { PathShapePatch } from '../../../domain/edit/commands/arc-topology-patch';
 import type { MapshaperDataset, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
 import { Err, type OpResult } from '../../../shared/op-result';
-import { resolveLayerInList } from '../layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import type { FeatureRef, SplitCutter, SplitSelectedOptions, SplitSelectedResult } from '../types';
 import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset, translateShapeFromMini } from './_mini-translate';

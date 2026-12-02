@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { Bounds } from '../../../src/domain/geo/bounds';
+import type {
+  EditableTopologySource,
+  TopologySource as TopologySourceContract,
+} from '../../../src/domain/source/source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { contextFibers } from '../../../src/runtime/context/inspection';
 import { Emap } from '../../../src/engine/map/map';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
+import { EventDispatcher } from '../../../src/shared/events';
 import type { MapshaperDataset } from '../../../src/shared/types/mapshaper-types';
 
 const adapter = getDefaultMapshaperAdapter();
@@ -44,6 +50,74 @@ describe('atomic snapshot restore', () => {
     await map.addSource(id, source);
     return source;
   }
+
+  it('imports and restores editable sources supplied by an independent factory', async () => {
+    const makeSource = (id: string, initial: MapshaperDataset) => {
+      let dataset = initial;
+      const events = new EventDispatcher();
+      const setDataset = (next: MapshaperDataset) => {
+        dataset = next;
+      };
+      return {
+        id,
+        type: 'topology',
+        on(type, listener) {
+          events.on(type, listener);
+          return this;
+        },
+        once(type, listener) {
+          events.once(type, listener);
+          return this;
+        },
+        off(type, listener) {
+          events.off(type, listener);
+          return this;
+        },
+        fire(type, data) {
+          events.fire(type, data);
+          return this;
+        },
+        getExtent: () => new Bounds(1, 2, 1, 2),
+        getArcs: () => dataset.arcs,
+        getLayers: () => dataset.layers,
+        getDataset: () => dataset,
+        export: async () => new Blob(),
+        replaceDataset: async (next: MapshaperDataset) => setDataset(next),
+        getDisplayArcs: () => null,
+        refreshDisplayArcs: vi.fn(),
+        setDataset,
+        setDatasetNormalizer: vi.fn(),
+        setManagedCRS: vi.fn(),
+        getSimplifyFloor: () => 0,
+        prepareReproject: async () => dataset,
+        prepareReprojectDataset: async (next: MapshaperDataset) => next,
+      } satisfies EditableTopologySource;
+    };
+    const imported = makeSource('imported', points());
+    const input = { filename: 'points.geojson', content: new Uint8Array() };
+    const { sourceFactory } = map.ctx;
+    vi.spyOn(sourceFactory, 'fromInput').mockResolvedValue(imported);
+    const restore = vi.spyOn(sourceFactory, 'fromDataset').mockImplementation(makeSource);
+
+    const result = await map.preflightSource({ id: 'imported', input });
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') throw new Error('Fixture must produce a ready import');
+    await map.confirmSource(result.plan);
+    expect(map.getSource('imported')).toBe(imported);
+    expect(imported.setDatasetNormalizer).toHaveBeenCalledWith(expect.any(Function));
+    const onData = vi.fn();
+    map.on('data', onData);
+    imported.fire('data', { reason: 'edit' });
+    expect(onData).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 'imported' }));
+
+    await expect(
+      map.loadSnapshot(await pack([points()], ['restored']), { replace: false }),
+    ).resolves.toEqual(['restored']);
+    const restored = map.getSource('restored');
+    expect(restored).toBe(restore.mock.results[0].value);
+    expect(restored?.getDataset()?.layers[0].name).toBe('points');
+    expect(restored).not.toBeInstanceOf(TopologySource);
+  });
 
   it.each([
     'remove',
@@ -241,7 +315,7 @@ describe('atomic snapshot restore', () => {
     const incumbent = await add('first');
     const bytes = await pack([points(), points()], ['first', 'second']);
     const fromDataset = map.ctx.sourceFactory.fromDataset;
-    const detached: TopologySource[] = [];
+    const detached: TopologySourceContract[] = [];
     vi.spyOn(map.ctx.sourceFactory, 'fromDataset').mockImplementation((id, dataset) => {
       const source = fromDataset(id, dataset);
       detached.push(source);

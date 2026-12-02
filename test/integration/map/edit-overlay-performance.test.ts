@@ -6,7 +6,7 @@ import { Emap } from '../../../src/engine/map/map';
 import { Bounds } from '../../../src/domain/geo/bounds';
 import type { NormalizedPointerEvent } from '../../../src/engine/core/handler';
 import type { RenderScheduler } from '../../../src/engine/rendering/render-scheduler';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 const contexts = new Map<HTMLCanvasElement, ReturnType<typeof makeContext>>();
 function makeContext() {

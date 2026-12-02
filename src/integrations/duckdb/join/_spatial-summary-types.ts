@@ -1,5 +1,5 @@
 import { DataType, type Table } from 'apache-arrow';
-import { resolveLayerInList } from '../../../engine/map/layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import type {
   DataTableRow,
   MapshaperDataset,

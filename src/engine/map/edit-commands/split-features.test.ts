@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SplitFeaturesCommand } from './split-features';
-import { Selection } from '../../../engine/map/selection';
-import type { AppendedArc, MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
-import type { TopologySource } from '../../source/source';
-import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
+import { Selection } from '../selection';
+import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { TopologySource } from '../../../domain/source/source';
+import type {
+  AppendedArc,
+  ArcCollection,
+  MapshaperLayer,
+} from '../../../shared/types/mapshaper-types';
 
 function makeArcs() {
   let nn: Int32Array<ArrayBufferLike> = new Int32Array([2]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { projectLayer } from '../../../src/engine/map/ops/project';
 import type { OpContext } from '../../../src/engine/map/ops/_context';
 

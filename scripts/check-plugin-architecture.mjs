@@ -12,23 +12,6 @@ const zones = {
 };
 
 const bridges = [
-  // Domain operations that call native topology or projection algorithms.
-  [[
-    'src/domain/edit/commands/arc-topology-patch.ts',
-    'src/domain/edit/commands/feature-create.ts',
-    'src/domain/edit/commands/vertex-delete.ts',
-    'src/domain/edit/commands/vertex-insert.ts',
-    'src/domain/edit/commands/vertex-move.ts',
-    'src/domain/geo/crs-resolver.ts',
-    'src/domain/geo/measurement.ts',
-    'src/domain/geo/projection.ts',
-    'src/domain/geo/scale-calculator.ts',
-    'src/domain/source/create-layer.ts',
-    'src/domain/source/display-arcs.ts',
-    'src/domain/source/topology-source.ts',
-  ], ['src/integrations/mapshaper/adapter.ts']],
-  [['src/domain/edit/commands/split-shared-arcs.ts'], ['src/integrations/mapshaper/adapter.ts'], 'type'],
-  [['src/domain/source/display-arcs.ts'], ['src/integrations/mapshaper/display-lod.ts']],
   [
     ['src/engine/'],
     [
@@ -59,10 +42,6 @@ const bridges = [
   [['src/integrations/msdf/'], ['src/engine/rendering/labels/']],
   [['src/integrations/msdf/'], ['src/engine/map/label.ts'], 'type'],
   [
-    ['src/integrations/arrow/', 'src/integrations/duckdb/'],
-    ['src/engine/map/layer-registry.ts'],
-  ],
-  [
     ['src/integrations/mapshaper/plugin.ts'],
     ['src/engine/map/mapshaper-ops.ts', 'src/engine/map/operation-scope.ts'],
   ],
@@ -85,10 +64,8 @@ const bridges = [
     ],
     ['src/runtime/context/cancellation.ts'],
   ],
-  [
-    ['src/integrations/geotiff/index.ts', 'src/integrations/geotiff/plugin.ts'],
-    ['src/runtime/plugins/raster/plugin.ts'],
-  ],
+  [['src/integrations/geotiff/index.ts'], ['src/runtime/plugins/raster/plugin.ts']],
+  [['src/integrations/geotiff/plugin.ts'], ['src/runtime/plugins/raster/plugin.ts'], 'type'],
   [
     ['src/engine/', 'src/integrations/'],
     [
@@ -129,20 +106,15 @@ function visitNodes(node, visitor) {
   ts.forEachChild(node, (child) => visitNodes(child, visitor));
 }
 
-function onlyTypeBindings(bindings) {
-  return bindings?.elements?.length > 0 && bindings.elements.every((item) => item.isTypeOnly);
-}
-
 function moduleReference(node) {
   let argument;
   let typeOnly = false;
   if (ts.isImportDeclaration(node)) {
     argument = node.moduleSpecifier;
-    const clause = node.importClause;
-    typeOnly = clause?.isTypeOnly || (!clause?.name && onlyTypeBindings(clause?.namedBindings));
+    typeOnly = node.importClause?.isTypeOnly === true;
   } else if (ts.isExportDeclaration(node)) {
     argument = node.moduleSpecifier;
-    typeOnly = node.isTypeOnly || onlyTypeBindings(node.exportClause);
+    typeOnly = node.isTypeOnly;
   } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
     argument = node.argument.literal;
     typeOnly = true;
@@ -157,6 +129,7 @@ function moduleReference(node) {
     (ts.isIdentifier(node.expression) && node.expression.text === 'require')
   )) {
     argument = node.arguments[0];
+    if (!argument || !ts.isStringLiteralLike(argument)) return { specifier: undefined };
   }
   if (argument && ts.isStringLiteralLike(argument)) {
     return { specifier: argument.text, typeOnly };
@@ -210,7 +183,7 @@ function isInlineDatasetLayerLookup(node, checker) {
 }
 
 function usesDom(node, checker) {
-  if (!ts.isIdentifier(node) || !/^(?:window|document|Window|Document|Element|Node|(?:HTML|SVG)\w*Element|CanvasRenderingContext2D)$/.test(node.text)) {
+  if (!ts.isIdentifier(node) || !/^(?:window|document|location|Window|Document|Location|Element|Node|(?:HTML|SVG)\w*Element|CanvasRenderingContext2D)$/.test(node.text)) {
     return false;
   }
   return checker.getSymbolAtLocation(node)?.declarations?.some((declaration) =>
@@ -249,6 +222,8 @@ for (const filename of sourceFiles) {
     const reference = moduleReference(node);
     if (reference) {
       const { specifier } = reference;
+      if (specifier === undefined)
+        return report(node, 'dynamic module loading requires a string literal');
       const typeOnly = source.isDeclarationFile || reference.typeOnly;
       const resolved = resolve(specifier);
       const target = resolved && repositoryPath(resolved.resolvedFileName);
@@ -288,7 +263,8 @@ for (const filename of sourceFiles) {
 
   if (source.isDeclarationFile) continue;
   const output = ts.transpileModule(source.text, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    fileName: filename,
+    compilerOptions: { ...config.options, noEmit: false },
   }).outputText;
   if (/\b(class (PluginRuntime|ServiceRegistry|EffectScope)|serviceKey\s*\(|ctx\.scope|ctx\.defer|ctx\.optional)\b/.test(output)) {
     violations.push(`${file}: custom plugin runtime was reintroduced`);
@@ -307,7 +283,7 @@ for (const filename of sourceFiles) {
   const emitted = ts.createSourceFile(filename, output, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   visitNodes(emitted, (node) => {
     const reference = moduleReference(node);
-    if (!reference || reference.typeOnly) return;
+    if (reference?.specifier === undefined || reference.typeOnly) return;
     const resolved = resolve(reference.specifier);
     if (resolved) {
       const target = repositoryPath(resolved.resolvedFileName);

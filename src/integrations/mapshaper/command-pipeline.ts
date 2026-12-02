@@ -1,7 +1,9 @@
 import {
-  packLayerFields,
-  restoreLayerFields,
-  runWithLayerFields,
+  applyLayerFieldEntries,
+  bindLayerFields,
+  getLayerFieldEntries,
+  hasLayerFieldSchema,
+  type LayerFieldEntry,
 } from '../../domain/source/layer-fields';
 import type {
   MapshaperCommandJob,
@@ -10,7 +12,11 @@ import type {
   ParsedCommand,
   RunnerInputFiles,
 } from '../../shared/types/mapshaper-commands';
-import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
+import type {
+  LayerFieldDefinition,
+  MapshaperDataset,
+  MapshaperLayer,
+} from '../../shared/types/mapshaper-types';
 
 export function attachInputFiles(commands: ParsedCommand[], inputFiles?: RunnerInputFiles): void {
   if (!inputFiles) return;
@@ -51,18 +57,67 @@ export function runDatasetCommands(
     attachInputFiles(steps, inputFiles);
     return runParsedCommands(runtime, steps, target);
   };
-  return runWithLayerFields(
-    dataset,
-    commands,
-    (steps) => execute(steps, job),
-    createTable,
-    () => job.catalog.getDefaultTargets().flatMap((target) => target.layers),
-    (working, steps) => {
-      const schemaJob = new runtime.Job();
-      schemaJob.catalog.addDataset(working);
-      return execute(steps, schemaJob);
-    },
-  );
+
+  async function runCommands(): Promise<MapshaperDataset> {
+    for (const layer of dataset.layers) bindLayerFields(layer);
+    if (
+      !dataset.layers.some(hasLayerFieldSchema) ||
+      !commands.some(
+        (command) => command.name === 'rename-fields' || command.name === 'filter-fields',
+      )
+    )
+      return execute(commands, job);
+
+    let result = dataset;
+    for (const command of commands) {
+      const updates: Array<{ layer: MapshaperLayer; entries: LayerFieldEntry[] }> = [];
+      if (
+        (command.name === 'rename-fields' || command.name === 'filter-fields') &&
+        job.stopped !== true &&
+        !job.control?.stack.some((block) => !block.active)
+      ) {
+        let targets;
+        try {
+          const target = command.options.target;
+          // Catalog target lookup assigns target_id before field validation.
+          targets = target
+            ? runtime.groupLayersByDataset(
+                runtime.findMatchingLayers(job.catalog.getLayers(), target, true),
+              )
+            : job.catalog.getDefaultTargets();
+        } catch (error) {
+          // Let Mapshaper report missing layers under the command's own name.
+          if (error instanceof Error && error.name === 'UserError') await execute([command], job);
+          throw error;
+        }
+        const layers = targets.length === 1 ? targets[0].layers : [];
+        for (const layer of layers) {
+          if (!hasLayerFieldSchema(layer)) continue;
+          bindLayerFields(layer);
+          const record = Object.fromEntries(getLayerFieldEntries(layer));
+          const { target: _target, ...options } = command.options;
+          const schemaDataset = {
+            layers: [{ name: layer.name, shapes: [null], data: createTable([record]) }],
+          };
+          const schemaCommands = [{ name: command.name, options }];
+          const schemaJob = new runtime.Job();
+          schemaJob.catalog.addDataset(schemaDataset);
+          const schema = await execute(schemaCommands, schemaJob);
+          // The schema commands rename or remove keys while retaining the values we inserted.
+          const fields = (schema.layers[0].data?.getRecords?.()[0] ?? {}) as Record<
+            string,
+            LayerFieldDefinition | null
+          >;
+          updates.push({ layer, entries: Object.entries(fields) });
+        }
+      }
+      result = await execute([command], job);
+      for (const { layer, entries } of updates) applyLayerFieldEntries(layer, entries);
+    }
+    return result;
+  }
+
+  return runCommands();
 }
 
 export async function exportDatasetSession(
@@ -71,7 +126,9 @@ export async function exportDatasetSession(
   options: { compact?: boolean } = {},
 ): Promise<PackedSession> {
   const packed = await runtime.exportDatasetsToPack(datasets, options);
-  packLayerFields(packed, datasets);
+  if (datasets.some((dataset) => dataset.layers.some((layer) => layer.fields))) {
+    packed.emapLayerFields = datasets.map((dataset) => dataset.layers.map((layer) => layer.fields));
+  }
   return packed;
 }
 
@@ -80,6 +137,17 @@ export async function restoreDatasetSession(
   packed: PackedSession,
 ) {
   const restored = await runtime.restoreSessionData(packed);
-  if (restored.datasets?.length) restoreLayerFields(packed, restored.datasets);
+  if (!restored.datasets?.length) return restored;
+  const { datasets } = restored;
+  const schemas = packed.emapLayerFields as (LayerFieldDefinition[] | undefined)[][] | undefined;
+  if (!Array.isArray(schemas)) return restored;
+  datasets.forEach((dataset, i) =>
+    dataset.layers.forEach((layer, j) => {
+      const fields = schemas[i]?.[j];
+      if (!Array.isArray(fields)) return;
+      layer.fields = fields.map((field) => ({ ...field }));
+      bindLayerFields(layer);
+    }),
+  );
   return restored;
 }

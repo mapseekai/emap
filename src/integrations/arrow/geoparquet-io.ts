@@ -1,6 +1,6 @@
 import { Field, RecordBatch, Schema, Table, tableFromIPC, tableToIPC } from 'apache-arrow';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
-import { resolveDatasetCRSMetadata } from '../../domain/geo/crs-resolver';
+import { resolveDatasetCRSMetadata } from '../mapshaper/adapter';
 import { fromArrowTable, type FromArrowTableOptions } from './table-to-dataset';
 import {
   toCachedArrowTable,

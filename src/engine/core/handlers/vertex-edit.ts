@@ -3,12 +3,13 @@ import { getHandlerManager } from '../handler-manager';
 import type { EmapEventMap } from '../event-map';
 import type { EditVertexShape, EditVertexArcs } from '../../map/types';
 import { Selection } from '../../map/selection';
-import { VertexMoveCommand } from '../../../domain/edit/commands/vertex-move';
-import { VertexInsertCommand } from '../../../domain/edit/commands/vertex-insert';
+import { SplitSharedArcsCommand } from '../../map/edit-commands/split-shared-arcs';
+import { VertexMoveCommand } from '../../map/edit-commands/vertex-move';
+import { VertexInsertCommand } from '../../map/edit-commands/vertex-insert';
 import {
   planTopologyNodeDeletion,
   type TopologyNodeDeletion,
-} from '../../../domain/edit/commands/vertex-delete';
+} from '../../../domain/edit/commands/topology-node-deletion';
 import { AtomicCompositeCommand, CompositeCommand } from '../../../domain/edit/commands/composite';
 import { WithSelectionCommand } from '../../../domain/edit/commands/_shared';
 import type { EditCommand } from '../../../domain/edit/edit-command';
@@ -434,7 +435,12 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       for (const [sourceId, vertexIds] of vertexIdsBySource) {
         const source = this._map.getSource(sourceId);
         if (!source) return;
-        const plan = planTopologyNodeDeletion(source, vertexIds, source.getLayers());
+        const plan = planTopologyNodeDeletion(
+          source,
+          vertexIds,
+          source.getLayers(),
+          (options) => new SplitSharedArcsCommand(options),
+        );
         if (!plan) {
           if (reportInvalid) {
             this._map.fire('error', {

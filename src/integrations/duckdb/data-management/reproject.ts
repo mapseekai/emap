@@ -1,5 +1,6 @@
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import { resolveDatasetCRSMetadata, setDatasetCrsMetadata } from '../../../domain/geo/crs-resolver';
+import { setDatasetCrsMetadata } from '../../../domain/geo/crs-resolver';
+import { resolveDatasetCRSMetadata } from '../../mapshaper/adapter';
 import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { processingValidation, runSingleInputTool, sqlString } from '../core/runners/processing';
 import type { ProcessingOptions } from '../core/types';

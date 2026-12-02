@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { Emap } from '../../../src/engine/map/map';
 import { enqueueMultiSourceOperation } from '../../../src/engine/map/ops/_runner';

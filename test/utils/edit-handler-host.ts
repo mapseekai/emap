@@ -3,7 +3,7 @@ import { EventDispatcher } from '../../src/engine/core/events';
 import { EditSessions } from '../../src/engine/map/edit-sessions';
 import { MapshaperOps } from '../../src/engine/map/mapshaper-ops';
 import { makeStubCtx } from './map-ops';
-import { TopologySource } from '../../src/domain/source/topology-source';
+import { TopologySource } from '../../src/engine/map/topology-source';
 import {
   asMutableTopologySource,
   type MutableTopologySource,

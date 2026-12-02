@@ -1,7 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CRS,
-  EpsgProjectionError,
   inferFromPrj,
   isGeographicCrs,
   isGeographicCrsString,
@@ -11,8 +9,9 @@ import {
   resolveDatasetCRS,
   resolveDatasetCRSMetadata,
   resolveProjectCrs,
-} from './crs-resolver';
+} from '../../integrations/mapshaper/adapter';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
+import { DEFAULT_CRS, EpsgProjectionError } from './crs-resolver';
 
 function ds(info: MapshaperDataset['info']): MapshaperDataset {
   return { layers: [], info };

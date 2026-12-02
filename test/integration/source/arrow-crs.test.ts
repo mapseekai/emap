@@ -1,7 +1,7 @@
 import { tableToIPC } from 'apache-arrow';
 import { describe, expect, it, vi } from 'vitest';
 import { FormatRegistry } from '../../../src/domain/source/format-registry';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { toArrowTable } from '../../../src/integrations/arrow/dataset-to-table';
 import { registerArrowFormats } from '../../../src/integrations/arrow/formats';
 import { detectGeometryColumn } from '../../../src/integrations/arrow/geometry-column';

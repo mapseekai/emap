@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bounds } from '../../../src/domain/geo/bounds';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { EventDispatcher } from '../../../src/engine/core/events';
 import { HandlerManager } from '../../../src/engine/core/handler-manager';
 import { DrawFeatureHandler } from '../../../src/engine/core/handlers/draw-feature';

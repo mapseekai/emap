@@ -7,7 +7,7 @@ import {
   type FitBoundsOptions,
   type FlyToOptions,
 } from '../../../domain/geo/camera';
-import { Projection } from '../../../domain/geo/projection';
+import { Projection } from '../../map/projection';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { Viewport } from '../../../domain/geo/viewport';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';

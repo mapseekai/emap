@@ -1,26 +1,29 @@
-import * as adapter from '../../integrations/mapshaper/adapter';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  createWgs84CoordinateTransformer,
+  resolveProjectCrsDefinition,
+} from '../../integrations/mapshaper/adapter';
 import { calculateSphericalArea, formatMeasurement, MeasurementCalculator } from './measurement';
+
+const operations = {
+  resolveProjectCrsDefinition,
+  createTransformer: createWgs84CoordinateTransformer,
+};
 
 describe('MeasurementCalculator', () => {
   it('retries construction for the same CRS after a transient adapter failure', async () => {
-    const calculator = new MeasurementCalculator();
-    const build = vi.spyOn(adapter, 'createWgs84CoordinateTransformer');
-    try {
-      build.mockImplementationOnce(() => {
-        throw new Error('projection temporarily unavailable');
-      });
-      const read = () => calculator.getContext('EPSG:4326');
-      expect(await read()).toBeNull();
-      expect(await read()).not.toBeNull();
-      expect(await read()).not.toBeNull();
-      expect(build).toHaveBeenCalledTimes(2);
-    } finally {
-      build.mockRestore();
-    }
+    const build = vi.fn(createWgs84CoordinateTransformer).mockImplementationOnce(() => {
+      throw new Error('projection temporarily unavailable');
+    });
+    const calculator = new MeasurementCalculator({ ...operations, createTransformer: build });
+    const read = () => calculator.getContext('EPSG:4326');
+    expect(await read()).toBeNull();
+    expect(await read()).not.toBeNull();
+    expect(await read()).not.toBeNull();
+    expect(build).toHaveBeenCalledTimes(2);
   });
   it('measures one degree at the equator using the WGS84 ellipsoid', async () => {
-    const context = await new MeasurementCalculator().getContext('EPSG:4326');
+    const context = await new MeasurementCalculator(operations).getContext('EPSG:4326');
 
     expect(context).not.toBeNull();
     expect(
@@ -31,7 +34,7 @@ describe('MeasurementCalculator', () => {
     ).toBeCloseTo(111_319.490793, 4);
   });
   it('uses the WGS84 ellipsoid after converting from an alternate Earth ellipsoid', async () => {
-    const context = await new MeasurementCalculator().getContext(
+    const context = await new MeasurementCalculator(operations).getContext(
       '+proj=longlat +ellps=airy +no_defs',
     );
 
@@ -44,7 +47,7 @@ describe('MeasurementCalculator', () => {
     ).toBeCloseTo(111_319.490793, 4);
   });
   it('transforms source datum coordinates to WGS84 before measuring', async () => {
-    const context = await new MeasurementCalculator().getContext(
+    const context = await new MeasurementCalculator(operations).getContext(
       '+proj=longlat +datum=OSGB36 +no_defs',
     );
 
@@ -66,7 +69,7 @@ describe('MeasurementCalculator', () => {
   });
 
   it('does not add distance for adjacent duplicate vertices', async () => {
-    const context = await new MeasurementCalculator().getContext('EPSG:4326');
+    const context = await new MeasurementCalculator(operations).getContext('EPSG:4326');
 
     expect(context).not.toBeNull();
     expect(
@@ -79,7 +82,7 @@ describe('MeasurementCalculator', () => {
   });
 
   it('returns no length for a single point or invalid geographic points', async () => {
-    const context = await new MeasurementCalculator().getContext('EPSG:4326');
+    const context = await new MeasurementCalculator(operations).getContext('EPSG:4326');
 
     expect(context?.length([[0, 0]])).toBeNull();
     expect(
@@ -132,7 +135,7 @@ describe('MeasurementCalculator', () => {
   });
 
   it('round-trips WGS84 through a projected CRS and rejects a non-Earth CRS', async () => {
-    const calculator = new MeasurementCalculator();
+    const calculator = new MeasurementCalculator(operations);
     const webMercator = await calculator.getContext('EPSG:3857');
 
     expect(webMercator).not.toBeNull();

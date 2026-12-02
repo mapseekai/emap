@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import { Bounds } from '../../../src/domain/geo/bounds';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import type { Handler, NormalizedPointerEvent } from '../../../src/engine/core/handler';
 import { settleContext } from '../../../src/runtime/context/settle';
 import { drawFeaturePlugin } from '../../../src/runtime/plugins/interactions/draw-feature-plugin';

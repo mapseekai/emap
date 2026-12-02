@@ -1,6 +1,6 @@
 import { getDefaultMapshaperAdapter, type AppendedArc } from '../../mapshaper/adapter';
 import { copyArcsAtFullDetail } from '../../mapshaper/export-snapshot';
-import { resolveLayerInList } from '../../../engine/map/layer-registry';
+import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import {
   absArcId,
   isPathLayer,

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TopologySource } from '../../source/source';
 import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
-import { isSharedNode, planSharedNodeSplit, SplitSharedNodeCommand } from './split-shared-node';
+import { isSharedNode, planSharedNodeSplit } from './split-shared-node';
+import { SplitSharedNodeCommand } from '../../../engine/map/edit-commands/split-shared-node';
 
 function buildFixture() {
   let storedNn = new Int32Array([2, 2, 2, 2]);

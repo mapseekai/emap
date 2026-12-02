@@ -1,4 +1,4 @@
-import { TopologySource } from '../../src/domain/source/topology-source';
+import { TopologySource } from '../../src/engine/map/topology-source';
 import { asMutableTopologySource } from '../../src/domain/source/source';
 import { EventDispatcher } from '../../src/engine/core/events';
 import { DrawFeatureHandler } from '../../src/engine/core/handlers/draw-feature';

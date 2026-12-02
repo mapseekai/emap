@@ -1,12 +1,12 @@
-import { getDefaultMapshaperAdapter } from '../../mapshaper/adapter';
 import {
+  getDefaultMapshaperAdapter,
   isGeographicCrs,
   normalizeProjectCrsMetadata,
   resolveDatasetCRS,
   resolveDatasetCRSMetadata,
   resolveProjectCrs,
-  setDatasetCrsMetadata,
-} from '../../../domain/geo/crs-resolver';
+} from '../../mapshaper/adapter';
+import { setDatasetCrsMetadata } from '../../../domain/geo/crs-resolver';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../errors';
 

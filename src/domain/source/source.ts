@@ -1,5 +1,5 @@
 import type { FormatRegistryContract } from './format-registry';
-import type { EventDispatcher } from '../../shared/events';
+import type { EventListener } from '../../shared/events';
 import type {
   ArcCollection,
   DataTableRow,
@@ -9,13 +9,16 @@ import type {
   ReadonlyMapshaperDataset,
   ReadonlyMapshaperLayer,
 } from '../../shared/types/mapshaper-types';
-import type { DisplayArcs } from './display-arcs';
 import type { Bounds } from '../geo/bounds';
 
-export interface Source extends EventDispatcher {
+export interface Source {
   id: string;
   type: 'topology' | 'geojson';
   getExtent(): Bounds;
+  on<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this;
+  once<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this;
+  off<T = Record<string, unknown>>(type: string, listener: EventListener<T>): this;
+  fire<T = Record<string, unknown>>(type: string, data?: T): this;
 }
 
 /**
@@ -118,41 +121,33 @@ export interface ReplaceableTopologySource<Row extends DataTableRow = Record<str
   replaceDataset(dataset: MapshaperDataset<Row>): Promise<void>;
 }
 
-/** @internal Normalized dataset plus the last-moment assertion run before it commits. */
+/** A normalized dataset with a guard to call immediately before committing it. */
 export interface NormalizedDatasetCommit {
   dataset: MapshaperDataset;
   assertCommittable(): void;
 }
 
-/** @internal Pre-commit dataset normalization hook installed by the owning map. */
+/** Pre-commit dataset normalization hook installed by the owning workspace. */
 export type DatasetNormalizer = (
   dataset: MapshaperDataset,
 ) => Promise<MapshaperDataset | NormalizedDatasetCommit>;
 
-/**
- * Trusted engine-only view of a source. Public package exports expose the
- * read-only TopologySource contract; internal edit paths narrow once at their
- * ownership boundary instead of scattering assertions across callers.
- */
-export interface MutableTopologySource extends ReplaceableTopologySource {
-  /** @internal Optional owned format binding for custom topology providers. */
+/** Capabilities a custom source supplies when a workspace adopts it for editing. */
+export interface EditableTopologySource extends ReplaceableTopologySource {
+  /** Bind the workspace's formats and return a callback that releases them. */
   bindFormatRegistry?(formats: FormatRegistryContract): () => void;
-  getArcs(): ArcCollection | undefined;
-  getLayers(): MapshaperLayer[];
-  getDataset(): MapshaperDataset | undefined;
-  /** @internal */
-  getDisplayArcs(): DisplayArcs | null;
-  /** @internal */
+  /** Return `null` to render directly from the source arcs. */
+  getDisplayArcs(): {
+    getScaledArcs(unitsPerPixel: number, pixelTolerance?: number): ArcCollection;
+  } | null;
   refreshDisplayArcs(): void;
-  /** @internal */
   markDisplayArcsDirty?(): void;
-  /** @internal */
+  replaceDataset(dataset: MapshaperDataset<DataTableRow>): Promise<void>;
   setDataset(dataset: MapshaperDataset, notify?: boolean): void;
-  /** @internal Normalize imported datasets before they become observable. */
+  /** Normalize a proposed dataset before exposing it to readers. */
   setDatasetNormalizer(normalizer: DatasetNormalizer | null): void;
-  /** @internal Prevent per-source CRS changes while registered with a map. */
+  /** Use the workspace's authoritative CRS while attached. */
   setManagedCRS(getCrs: (() => string) | null): void;
-  /** @internal */
   getSimplifyFloor(): number;
   prepareReproject(targetCrs: string, targetCrsMetadata?: string): Promise<MapshaperDataset>;
   prepareReprojectDataset(
@@ -160,6 +155,12 @@ export interface MutableTopologySource extends ReplaceableTopologySource {
     targetCrs: string,
     targetCrsMetadata?: string,
   ): Promise<MapshaperDataset>;
+}
+
+export interface MutableTopologySource extends EditableTopologySource {
+  getArcs(): ArcCollection | undefined;
+  getLayers(): MapshaperLayer[];
+  getDataset(): MapshaperDataset | undefined;
 }
 
 export function isMutableTopologySource(source: TopologySource): source is MutableTopologySource {

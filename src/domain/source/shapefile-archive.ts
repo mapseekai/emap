@@ -1,5 +1,4 @@
 import { unzip, unzipSync, strFromU8, type Unzipped } from 'fflate';
-import { resolveShapefilePrj } from '../geo/crs-resolver';
 
 /**
  * Resource ceilings applied by a topology source when extracting a ZIP
@@ -74,6 +73,7 @@ function assertZipOutputSize(
 
 export async function extractShapefileArchive(
   data: Uint8Array,
+  resolveShapefilePrj: (wkt: string) => { prj: string; signature: string },
   zipLimits?: ZipExtractionLimits,
 ): Promise<Record<string, Uint8Array | string>> {
   const limits = resolveZipLimits(zipLimits);

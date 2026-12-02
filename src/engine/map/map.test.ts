@@ -16,7 +16,7 @@ import type { FeatureRef } from '../../domain/edit/selection-types';
 import type { LayerSpecification } from './layer';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import { Selection } from './selection';
-import { Projection } from '../../domain/geo/projection';
+import { Projection } from './projection';
 import { Viewport } from '../../domain/geo/viewport';
 import { StyleResolver } from './style-resolver';
 import { Bounds } from '../../domain/geo/bounds';
@@ -25,7 +25,7 @@ import { EditHistory } from '../../domain/edit/edit-history';
 import { CompositeCommand } from '../../domain/edit/commands/composite';
 import { ValidatorRegistry } from './validation/registry';
 import { FeatureAccessor } from './feature-accessor';
-import { TopologySource } from '../../domain/source/topology-source';
+import { TopologySource } from './topology-source';
 import { FeatureQuery } from './feature-query';
 import { QueryServiceImpl } from '../providers/workspace/query';
 import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
@@ -5394,7 +5394,7 @@ describe('Emap joinTable round-trip (real mapshaper)', () => {
         },
       ],
     });
-    const { TopologySource } = await import('../../domain/source/topology-source');
+    const { TopologySource } = await import('./topology-source');
     const source = await new Promise<any>((resolve, reject) => {
       const s = new TopologySource('rt');
       s.on('data', () => resolve(s));
@@ -5542,7 +5542,7 @@ describe('Emap checkGeometry (mocked mapshaper)', () => {
 describe('Emap checkGeometry round-trip (real mapshaper)', () => {
   function buildSource(id: string, geojson: string): Promise<any> {
     return new Promise((resolve, reject) => {
-      void import('../../domain/source/topology-source')
+      void import('./topology-source')
         .then(({ TopologySource }) => {
           const source = new TopologySource(id);
           source.on('data', () => resolve(source));
@@ -5784,7 +5784,7 @@ describe('Emap rebuildTopology (mocked mapshaper)', () => {
 describe('Emap rebuildTopology round-trip (real mapshaper)', () => {
   function buildSource(id: string, geojson: string): Promise<any> {
     return new Promise((resolve, reject) => {
-      void import('../../domain/source/topology-source')
+      void import('./topology-source')
         .then(({ TopologySource }) => {
           const source = new TopologySource(id);
           source.on('data', () => resolve(source));
@@ -6065,7 +6065,7 @@ describe('Emap.exportSnapshot / loadSnapshot (mocked mapshaper)', () => {
 describe('Emap.exportSnapshot / loadSnapshot round-trip (real mapshaper)', () => {
   function buildSourceFromGeoJSON(id: string, geojson: string): Promise<any> {
     return new Promise((resolve, reject) => {
-      void import('../../domain/source/topology-source')
+      void import('./topology-source')
         .then(({ TopologySource }) => {
           const source = new TopologySource(id);
           source.on('data', () => resolve(source));
@@ -7628,7 +7628,7 @@ describe('Emap.intersectionPointsLayer round-trip (real mapshaper)', () => {
         },
       ],
     });
-    const { TopologySource } = await import('../../domain/source/topology-source');
+    const { TopologySource } = await import('./topology-source');
     const source = await new Promise<any>((resolve, reject) => {
       const s = new TopologySource('rt');
       s.on('data', () => resolve(s));

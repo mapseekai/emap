@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { asMutableTopologySource } from '../../../src/domain/source/source';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { FilterResolver } from '../../../src/engine/map/filter-resolver';
 import { StyleResolver } from '../../../src/engine/map/style-resolver';
 import { toArrowTableFromSource } from '../../../src/integrations/arrow';

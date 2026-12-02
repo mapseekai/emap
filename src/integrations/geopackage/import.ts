@@ -1,8 +1,9 @@
-import { getDefaultMapshaperAdapter, createWgs84CoordinateTransformer } from '../mapshaper/adapter';
 import {
+  getDefaultMapshaperAdapter,
+  createWgs84CoordinateTransformer,
   resolveProjectCrsDefinition,
   normalizeProjectCrsMetadata,
-} from '../../domain/geo/crs-resolver';
+} from '../mapshaper/adapter';
 import { bindLayerFields } from '../../domain/source/layer-fields';
 import type {
   Coord2,

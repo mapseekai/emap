@@ -384,9 +384,14 @@ const objectBasemap = {
     sources: {
       base: { type: 'vector', url: 'https://example.test/base.json' },
     },
-    layers: [{ id: 'base-fill', type: 'fill', source: 'base' }],
+    layers: [{ id: 'base-fill', type: 'fill', source: 'base', 'source-layer': 'base' }],
   },
 } as const satisfies MapLibreService;
+
+const invalidPaintStyle = {
+  ...objectBasemap.style,
+  layers: [{ ...objectBasemap.style.layers[0], paint: { 'fill-opacity': true } }],
+};
 
 function fakeModule(): typeof import('maplibre-gl') {
   return { Map: FakeMap } as unknown as typeof import('maplibre-gl');
@@ -458,21 +463,24 @@ function createManager(
   return { host, loadMapLibre, manager };
 }
 
-async function waitForFakeMap(index = 0): Promise<FakeMap> {
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const map = FakeMap.instances[index];
-    if (map) return map;
-    await Promise.resolve();
-  }
-  throw new Error('FakeMap was not constructed');
+function waitForFakeMap(index = 0): Promise<FakeMap> {
+  return vi.waitFor(
+    () => {
+      const map = FakeMap.instances[index];
+      if (!map) throw new Error('FakeMap was not constructed');
+      return map;
+    },
+    { interval: 1 },
+  );
 }
 
-async function waitForCondition(check: () => boolean, message: string): Promise<void> {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    if (check()) return;
-    await Promise.resolve();
-  }
-  throw new Error(message);
+function waitForCondition(check: () => boolean, message: string): Promise<void> {
+  return vi.waitFor(
+    () => {
+      if (!check()) throw new Error(message);
+    },
+    { interval: 1 },
+  );
 }
 
 async function activateOverlay(
@@ -904,6 +912,80 @@ describe('MapLibreServiceManager basemap style coordinator', () => {
     expect(errors).toEqual([{ phase: kind, serviceId: 'openfreemap-bright' }]);
     expect(statuses).not.toContain('ready');
     expect(manager.getServiceState('openfreemap-bright')).toMatchObject({ status: 'error' });
+  });
+
+  it.each([
+    ['paint', () => Response.json(invalidPaintStyle), 'fill-opacity'],
+    ['HTTP', () => new Response(null, { status: 503 }), 'HTTP 503'],
+    ['version', () => Response.json({ ...EMPTY_STYLE, version: 7 }), 'version 8'],
+  ])('attributes a refetched basemap %s failure to the basemap and retains its rendered style', async (_kind, response, diagnostic) => {
+    const { manager } = createManager([{ ...objectBasemap, id: 'initial' }, base], {
+      fetchStyle: async () => response(),
+    });
+    FakeMap.urlStyles.set(base.style, objectBasemap.style);
+    const initial = manager.setBasemap('initial');
+    const map = await waitForFakeMap();
+    map.emit('style.load');
+    await initial;
+
+    const selection = manager.setBasemap(base.id);
+    await waitForCondition(() => map.setStyleCalls.length === 1, 'URL basemap did not apply');
+    map.emit('style.load');
+    await selection;
+    expect(map.getLayer('base-fill')).toBeDefined();
+
+    const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
+    manager.on('error', ({ serviceId, phase, fatal }) => errors.push({ serviceId, phase, fatal }));
+    await expect(
+      manager.addService({
+        id: 'bright',
+        name: 'Bright',
+        role: 'overlay',
+        visible: true,
+        style: brightStyle,
+      }),
+    ).rejects.toThrow(diagnostic);
+
+    expect(errors).toEqual([{ serviceId: base.id, phase: 'style', fatal: true }]);
+    expect(manager.getServiceState(base.id)).toMatchObject({ active: true, status: 'ready' });
+    expect(manager.getServiceState('bright')).toMatchObject({ active: false, status: 'error' });
+    expect(map.getLayer('base-fill')).toBeDefined();
+    expect(map.setStyleCalls).toHaveLength(1);
+  });
+
+  it('honors disabled validation for both URL styles in a composite', async () => {
+    const layer = {
+      ...objectBasemap.style.layers[0],
+      paint: { 'fill-opacity': 1.01 },
+    };
+    const { manager } = createManager(
+      [
+        base,
+        {
+          id: 'bright',
+          name: 'Bright',
+          role: 'overlay',
+          visible: true,
+          style: 'https://example.test/bright.json',
+        },
+      ],
+      {
+        fetchStyle: async () => Response.json({ ...objectBasemap.style, layers: [layer] }),
+        mapOptions: { validateStyle: false },
+      },
+    );
+    try {
+      const activation = manager.setBasemap(base.id);
+      const map = await Promise.race([waitForFakeMap(), activation.then(() => waitForFakeMap())]);
+      map.emit('style.load');
+      await activation;
+
+      const rendered = { specification: { paint: layer.paint } };
+      expect(map.getLayer('base-fill')).toMatchObject(rendered);
+      expect(map.getLayer('emap-overlay:bright:base-fill')).toMatchObject(rendered);
+    } finally {
+      manager.destroy();
+    }
   });
 
   it('commits one selected basemap and publishes old then new snapshots', async () => {
@@ -1902,6 +1984,100 @@ describe('MapLibreServiceManager style failures and transactional mutations', ()
       status: 'ready',
     });
     expect(map.setStyleCalls.slice(-3)).toEqual([replacement.style, null, base.style]);
+  });
+
+  it('restores the active URL basemap after its replacement fails before applying', async () => {
+    const { manager } = createManager(
+      [base, { id: 'bright', name: 'Bright', role: 'overlay', visible: true, style: brightStyle }],
+      {
+        fetchStyle: async (url) =>
+          Response.json(url === base.style ? objectBasemap.style : invalidPaintStyle),
+      },
+    );
+    try {
+      const activation = manager.setBasemap(base.id);
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await activation;
+
+      await expect(
+        manager.updateService(base.id, { ...base, style: 'https://example.test/invalid.json' }),
+      ).rejects.toThrow('fill-opacity: number expected');
+      expect(manager.getServices().find(({ id }) => id === base.id)).toEqual(base);
+
+      await waitForCondition(() => map.setStyleCalls.length === 1, 'recovery style did not start');
+      map.emit('style.load');
+      await waitForCondition(
+        () => manager.getServiceState(base.id)?.status === 'ready',
+        'retained basemap did not become ready',
+      );
+      expect(manager.getServiceState(base.id)).toMatchObject({ active: true, status: 'ready' });
+      expect(map.getLayer('base-fill')).toBeDefined();
+      expect(map.getLayer('emap-overlay:bright:land')).toBeDefined();
+    } finally {
+      manager.destroy();
+    }
+  });
+
+  it('restores the active URL definition before a fatal listener selects another basemap', async () => {
+    const alternate = {
+      ...dark,
+      style: { ...EMPTY_STYLE, layers: [{ id: 'dark-background', type: 'background' }] },
+    } satisfies MapLibreService;
+    const { manager } = createManager(
+      [
+        base,
+        alternate,
+        { id: 'bright', name: 'Bright', role: 'overlay', visible: true, style: brightStyle },
+      ],
+      {
+        fetchStyle: async (url) =>
+          url === base.style
+            ? Response.json(objectBasemap.style)
+            : new Response(null, { status: 503 }),
+      },
+    );
+    try {
+      const activation = manager.setBasemap(base.id);
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await activation;
+
+      let selection: Promise<unknown> | undefined;
+      const errors = vi.fn();
+      manager.on('error', errors);
+      manager.once('error', () => {
+        selection = manager.setBasemap(alternate.id).catch((error: unknown) => error);
+      });
+      const failure = await manager
+        .updateService(base.id, { ...base, style: 'https://example.test/invalid.json' })
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({ message: 'MapLibre style request failed: HTTP 503' });
+      await waitForCondition(
+        () => map.setStyleCalls.length === 1,
+        'listener basemap did not apply',
+      );
+      map.emit('style.load');
+      await expect(selection).resolves.toBeUndefined();
+
+      expect(manager.getServices().find(({ id }) => id === base.id)).toEqual(base);
+      expect(manager.getServiceState(alternate.id)).toMatchObject({
+        active: true,
+        status: 'ready',
+      });
+      expect(map.getLayer('dark-background')).toBeDefined();
+      expect(map.getLayer('emap-overlay:bright:land')).toBeDefined();
+      expect(map.setStyleCalls).toHaveLength(1);
+      expect(errors).toHaveBeenCalledExactlyOnceWith({
+        type: 'error',
+        serviceId: base.id,
+        phase: 'style',
+        fatal: true,
+        error: failure,
+      });
+    } finally {
+      manager.destroy();
+    }
   });
 
   it.each([
@@ -4423,6 +4599,141 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(fetchStyle).toHaveBeenCalledWith('https://example.test/new.json', expect.any(Object));
   });
 
+  it('restores the ready overlay when the fallback started by its fatal listener also fails', async () => {
+    const overlay = {
+      id: 'bright',
+      name: 'Bright',
+      role: 'overlay',
+      style: brightStyle,
+      visible: true,
+    } satisfies MapLibreOverlayService;
+    const primary = { ...overlay, style: 'https://example.test/unavailable.json' };
+    const fallback = { ...overlay, style: 'https://example.test/fallback.json' };
+    const fetchStyle = vi.fn(
+      async (url) => new Response(null, { status: url === primary.style ? 503 : 502 }),
+    );
+    const { manager } = createManager([objectBasemap, overlay], {
+      defaultBasemap: objectBasemap.id,
+      fetchStyle,
+    });
+    try {
+      const activation = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await waitForCondition(
+        () => map.setStyleCalls.length === 1,
+        'initial overlay did not reconcile',
+      );
+      map.emit('style.load');
+      await activation;
+      const ready = manager.getServiceState(overlay.id);
+      expect(ready).toMatchObject({ active: true, status: 'ready' });
+
+      let fallbackUpdate: Promise<unknown> | undefined;
+      let fallbackSettled = false;
+      const errors = vi.fn();
+      manager.on('error', errors);
+      manager.once('error', () => {
+        fallbackUpdate = manager
+          .updateService(overlay.id, fallback)
+          .catch((error: unknown) => error)
+          .finally(() => {
+            fallbackSettled = true;
+          });
+      });
+      const failure = await manager
+        .updateService(overlay.id, primary)
+        .catch((error: unknown) => error);
+      await waitForCondition(
+        () => fallbackSettled || map.setStyleCalls.length === 2,
+        'overlay fallback neither rolled back nor settled',
+      );
+      if (map.styleLoading) map.emit('style.load');
+      const fallbackFailure = await fallbackUpdate;
+
+      expect(fallbackFailure).toMatchObject({
+        message: 'MapLibre overlay style request failed: HTTP 502',
+      });
+      expect(failure).toMatchObject({ message: 'MapLibre overlay style request failed: HTTP 503' });
+      expect(fetchStyle.mock.calls.map(([url]) => url)).toEqual([primary.style, fallback.style]);
+      expect(errors.mock.calls.flat()).toEqual([
+        { type: 'error', serviceId: overlay.id, phase: 'style', fatal: true, error: failure },
+        {
+          type: 'error',
+          serviceId: overlay.id,
+          phase: 'style',
+          fatal: true,
+          error: fallbackFailure,
+        },
+      ]);
+      expect(manager.getServices().find(({ id }) => id === overlay.id)).toEqual(overlay);
+      expect(manager.getServiceState(overlay.id)).toEqual(ready);
+      expect(map.getLayer('emap-overlay:bright:land')).toBeDefined();
+    } finally {
+      manager.destroy();
+    }
+  });
+
+  it('keeps the basemap selected by a fatal listener during an overlay update', async () => {
+    const overlay = {
+      id: 'bright',
+      name: 'Bright',
+      role: 'overlay',
+      style: brightStyle,
+      visible: true,
+    } satisfies MapLibreOverlayService;
+    const alternate = {
+      ...dark,
+      style: { ...EMPTY_STYLE, layers: [{ id: 'dark-background', type: 'background' }] },
+    } satisfies MapLibreService;
+    const fetchStyle = vi.fn(async () => new Response(null, { status: 503 }));
+    const { manager } = createManager([objectBasemap, alternate, overlay], {
+      defaultBasemap: objectBasemap.id,
+      fetchStyle,
+    });
+    try {
+      const activation = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await waitForCondition(
+        () => map.setStyleCalls.length === 1,
+        'initial overlay did not reconcile',
+      );
+      map.emit('style.load');
+      await activation;
+
+      let selection: Promise<unknown> | undefined;
+      manager.once('error', () => {
+        selection = manager.setBasemap(alternate.id).catch((error: unknown) => error);
+      });
+      const replacement = { ...overlay, style: 'https://example.test/unavailable.json' };
+      const update = manager
+        .updateService(overlay.id, replacement)
+        .catch((error: unknown) => error);
+      await waitForCondition(
+        () => map.setStyleCalls.length === 2,
+        'listener basemap did not apply',
+      );
+      map.emit('style.load');
+      await expect(selection).resolves.toBeUndefined();
+      await expect(update).resolves.toMatchObject({
+        message: 'MapLibre overlay style request failed: HTTP 503',
+      });
+
+      expect(fetchStyle).toHaveBeenCalledTimes(1);
+      expect(manager.getServiceState(alternate.id)).toMatchObject({
+        active: true,
+        status: 'ready',
+      });
+      expect(manager.getServiceState(overlay.id)).toMatchObject({ active: true, status: 'ready' });
+      expect(map.getLayer('dark-background')).toBeDefined();
+      expect(map.getLayer('emap-overlay:bright:land')).toBeDefined();
+      expect(map.setStyleCalls).toHaveLength(2);
+    } finally {
+      manager.destroy();
+    }
+  });
+
   it('style overlay update restores the old definition and resources after an applied style error', async () => {
     const oldStyle = brightStyle;
     const replacementStyle = {
@@ -4962,17 +5273,28 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
   });
 
-  it('style overlay update restores the previous prepared style and ready resources after a failure', async () => {
-    const oldStyle = brightStyle;
-    const replacementStyle = {
-      ...brightStyle,
-      glyphs: 'https://other-fonts.test/{fontstack}/{range}.pbf',
-    } satisfies maplibregl.StyleSpecification;
+  it.each([
+    {
+      stage: 'preparation',
+      style: 'https://example.test/invalid.json',
+      diagnostic: 'fill-opacity: number expected',
+    },
+    {
+      stage: 'composition',
+      style: { ...brightStyle, glyphs: 'https://other-fonts.test/{fontstack}/{range}.pbf' },
+      diagnostic: 'glyphs URL conflicts',
+    },
+  ])('reports one style-overlay error and restores its style when $stage fails', async ({
+    style,
+    diagnostic,
+  }) => {
     const glyphBasemap = {
       ...objectBasemap,
-      style: { ...objectBasemap.style, glyphs: oldStyle.glyphs },
+      style: { ...objectBasemap.style, glyphs: brightStyle.glyphs },
     } as const;
-    const { manager } = createManager([glyphBasemap]);
+    const { manager } = createManager([glyphBasemap], {
+      fetchStyle: async () => Response.json(invalidPaintStyle),
+    });
     const basemap = manager.setBasemap('light');
     const map = await waitForFakeMap();
     map.emit('style.load');
@@ -4982,25 +5304,37 @@ describe('MapLibreServiceManager overlay rendering', () => {
       name: 'Bright',
       role: 'overlay',
       visible: true,
-      style: oldStyle,
+      style: brightStyle,
     });
     await waitForCondition(() => map.setStyleCalls.length === 1, 'initial style was not composed');
     map.emit('style.load');
     await addition;
 
-    const failedUpdate = manager.updateService('bright', {
-      id: 'bright',
-      name: 'Replacement',
-      role: 'overlay',
-      visible: true,
-      style: replacementStyle,
-    });
+    const errors = vi.fn();
+    manager.on('error', errors);
+    const failedUpdate = manager
+      .updateService('bright', {
+        id: 'bright',
+        name: 'Replacement',
+        role: 'overlay',
+        visible: true,
+        style,
+      })
+      .catch((error: unknown) => error);
     await waitForCondition(() => map.setStyleCalls.length === 2, 'rollback style was not composed');
     map.emit('style.load');
-    await expect(failedUpdate).rejects.toThrow('glyphs URL conflicts');
+    const failure = await failedUpdate;
+    expect(failure).toMatchObject({ message: expect.stringContaining(diagnostic) });
+    expect(errors).toHaveBeenCalledExactlyOnceWith({
+      type: 'error',
+      serviceId: 'bright',
+      phase: 'style',
+      error: failure,
+      fatal: true,
+    });
     expect(manager.getServices().find((service) => service.id === 'bright')).toMatchObject({
       name: 'Bright',
-      style: oldStyle,
+      style: brightStyle,
     });
     expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
     expect(map.layers.has('emap-overlay:bright:land')).toBe(true);
@@ -5564,10 +5898,14 @@ describe('MapLibreServiceManager overlay rendering', () => {
     map.emit('style.load');
     await initial;
 
-    const first = manager.updateService('bright', {
-      ...original,
-      style: 'https://example.test/old.json',
-    });
+    const errors = vi.fn();
+    manager.on('error', errors);
+    const first = manager
+      .updateService('bright', {
+        ...original,
+        style: 'https://example.test/old.json',
+      })
+      .catch((error: unknown) => error);
     await waitForCondition(() => oldSignal !== undefined, 'old style fetch did not start');
     const replacement = manager.updateService('bright', {
       ...original,
@@ -5581,8 +5919,9 @@ describe('MapLibreServiceManager overlay rendering', () => {
 
     expect(oldSignal?.aborted).toBe(true);
     map.emit('style.load');
-    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(first).resolves.toMatchObject({ name: 'AbortError' });
     await replacement;
+    expect(errors).not.toHaveBeenCalled();
     expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
     expect(manager.getServices().find((service) => service.id === 'bright')).toMatchObject({
       name: 'Replacement',

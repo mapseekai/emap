@@ -2,7 +2,7 @@ import {
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
-import { PathGeometryPatchCommand } from '../../../domain/edit/commands/path-geometry-patch';
+import { PathGeometryPatchCommand } from '../edit-commands/path-geometry-patch';
 import { FeatureDeleteWithSelectionCommand } from '../../../domain/edit/commands/feature-delete';
 import {
   isPathLayer,
@@ -11,7 +11,6 @@ import {
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { Err, OK, type OpResult } from '../../../shared/op-result';
-import { resolveLayerInList } from '../layer-registry';
 import type { AddPartOptions, DeletePartOptions, FeatureRef } from '../types';
 import type { OpContext } from './_context';
 import { runFirstPreparedEditCommand } from './_runner';
@@ -29,7 +28,7 @@ import {
   validatePolygonArcReferences,
 } from './geometry-2d';
 import { collectPolygonExteriors } from './reshape-selected-polygon';
-import { getLayerId } from '../../../domain/source/layer-utils';
+import { getLayerId, resolveLayerInList } from '../../../domain/source/layer-utils';
 import { SplitGeometryValidationError } from './split-selected-error';
 
 type Part = Coordinate[];

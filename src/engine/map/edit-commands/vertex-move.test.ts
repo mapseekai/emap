@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mapshaper from 'mapshaper';
 import { VertexMoveCommand } from './vertex-move';
-import type { TopologySource } from '../../source/source';
+import type { TopologySource } from '../../../domain/source/source';
 
 describe('VertexMoveCommand', () => {
   const original = Reflect.get(mapshaper.internal as object, 'snapVerticesToPoint');

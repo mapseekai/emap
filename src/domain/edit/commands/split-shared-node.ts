@@ -1,24 +1,21 @@
 import {
   absArcId,
   isPathLayer,
+  type AppendedArc,
   type ArcCollection,
   type ArcVertexData,
   type MapshaperLayer,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
-import {
-  SplitSharedArcsCommand,
-  type AppendedArc,
-  type SplitSharedArcsCommandOptions,
-} from './split-shared-arcs';
+import type { SplitSharedArcsCommandOptions } from './split-shared-arcs';
 import { findArcIdForVertex } from './_shared';
 
 /**
  * Precomputed topology changes required to detach one shared path node.
  *
  * In addition to the duplicated arcs and shape remaps consumed by
- * {@link SplitSharedArcsCommand}, the plan records every vertex id that must
+ * `SplitSharedArcsCommand`, the plan records every vertex id that must
  * move together after the split.
  */
 export interface SplitSharedNodePlan extends SplitSharedArcsCommandOptions {
@@ -27,25 +24,11 @@ export interface SplitSharedNodePlan extends SplitSharedArcsCommandOptions {
 }
 
 /**
- * Undoable command that applies a {@link SplitSharedNodePlan}.
- *
- * Executing the command duplicates topology shared with other features;
- * undo restores the original arc collection and feature shapes.
- */
-export class SplitSharedNodeCommand extends SplitSharedArcsCommand {
-  override readonly label = 'Split shared node';
-
-  constructor(readonly plan: SplitSharedNodePlan) {
-    super(plan);
-  }
-}
-
-/**
  * Builds the topology rewrite needed to detach a vertex from features that
  * share the same arcs or node coordinate.
  *
  * Returns `null` when the target is not a valid path vertex or is not shared.
- * The returned plan can be passed to {@link SplitSharedNodeCommand}; use its
+ * Pass the plan to `SplitSharedNodeCommand` and use its
  * `detachedVertexIds` when moving the newly independent node.
  *
  * @param source Required topology source that owns the target layer and arcs.

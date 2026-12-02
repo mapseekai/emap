@@ -10,6 +10,7 @@ import {
   encodeWorkerPacket,
   type WorkerDataPacket,
 } from '../../integrations/mapshaper/binary';
+import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
 
 interface Request {
   cmd?: string;
@@ -97,4 +98,88 @@ it.each([
     fields: [{ name: 'selected', type: 'boolean' }],
     shapes: [[[1, 2]]],
   });
+});
+
+const explicitTargetFixture = () => {
+  const adapter = getDefaultMapshaperAdapter();
+  const layer = (name: string, x: boolean): MapshaperLayer => ({
+    name,
+    geometry_type: 'point',
+    shapes: [[[1, 2]]],
+    data: adapter.createDataTable([{ x, keep: !x }]),
+    fields: [
+      { name: 'x', type: 'boolean' },
+      { name: 'keep', type: 'boolean' },
+    ],
+  });
+  return { layers: [layer('first', true), layer('second', false)] };
+};
+
+const fieldState = (layers: MapshaperLayer[]) =>
+  layers.map((layer) => ({
+    name: layer.name,
+    fields: layer.fields?.map((field) => field.name),
+    records: layer.data?.getRecords?.(),
+  }));
+
+it.each([
+  ['rename-fields moved=x', { fields: ['moved', 'keep'], records: [{ moved: false, keep: true }] }],
+  ['filter-fields keep', { fields: ['keep'], records: [{ keep: true }] }],
+] as const)('applies %s to the explicit target in the adapter and worker', async (command, second) => {
+  await import('./mapshaper-worker');
+  const adapter = getDefaultMapshaperAdapter();
+  const dataset = explicitTargetFixture();
+  const packed = await adapter.exportDatasetsToPack([dataset], { compact: false });
+  const cmd = `-target first -${command} target=second`;
+  const out = await handlers.run!({ cmd, bytes: encodeWorkerPacket(packed) });
+  const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(out.value));
+  const local = await adapter.runOnDataset(cmd, dataset);
+  const expected = [
+    { name: 'first', fields: ['x', 'keep'], records: [{ x: true, keep: false }] },
+    { name: 'second', ...second },
+  ];
+  expect(fieldState(local.layers)).toEqual(expected);
+  expect(fieldState(datasets[0].layers)).toEqual(expected);
+});
+
+it.each([
+  '-if false -rename-fields moved=x target=missing -endif',
+  '-if false -rename-fields moved=x target=second -endif',
+  '-stop -rename-fields moved=x target=second',
+])('leaves field metadata alone when Mapshaper skips %s', async (commands) => {
+  const adapter = getDefaultMapshaperAdapter();
+  const result = await adapter.runOnDataset(`-target first ${commands}`, explicitTargetFixture());
+  expect(fieldState(result.layers)).toEqual(fieldState(explicitTargetFixture().layers));
+});
+
+it.each([
+  ['-rename-fields moved=x target=missing', '[rename-fields] Missing layer: missing'],
+  [
+    '-i third.geojson -filter-fields absent target=*',
+    '[filter-fields] This command does not support targetting layers from different datasets',
+  ],
+] as const)('reports the native target error for %s', async (commands, error) => {
+  const adapter = getDefaultMapshaperAdapter();
+  const dataset = explicitTargetFixture();
+  const inputFiles = {
+    'third.geojson': JSON.stringify({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [3, 4] },
+      properties: { x: true },
+    }),
+  };
+  await expect(adapter.runOnDataset(commands, dataset, inputFiles)).rejects.toThrow(error);
+  expect(fieldState(dataset.layers)).toEqual(fieldState(explicitTargetFixture().layers));
+});
+
+it('leaves the input layers unchanged when field validation fails on an explicit target', async () => {
+  const adapter = getDefaultMapshaperAdapter();
+  const dataset = explicitTargetFixture();
+  const layerKeys = dataset.layers.map((layer) => Object.keys(layer));
+  const originalFields = fieldState(explicitTargetFixture().layers);
+  await expect(
+    adapter.runOnDataset('-filter-fields absent target=second', dataset),
+  ).rejects.toThrow('[filter-fields] Table is missing one or more fields');
+  expect(fieldState(dataset.layers)).toEqual(originalFields);
+  expect(dataset.layers.map((layer) => Object.keys(layer))).toEqual(layerKeys);
 });

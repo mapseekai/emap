@@ -10,7 +10,6 @@ import {
   pageEligible,
   pagePayloadBytes,
   PAGE_SLACK_RESERVE,
-  type GeometrySlice,
 } from './buffer-pages';
 import type { PointIcon } from '../../engine/rendering/icons/images';
 import { MsdfTextRenderer } from './msdf-text-renderer';
@@ -43,28 +42,11 @@ import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
 import { shaderSource, shaderLayouts, type PipelineKind } from './portable-shaders';
 import type { GeometryBuffer, MeshPaint, Rect, PathDrawRange, FillDrawRange } from './types';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
+import { EMPTY_MESH_DRAW_COUNTS, type GpuMesh, type MeshDrawCounts } from './gpu-mesh';
 import { waitForWebglFence } from './webgl-fence';
 
-export interface GpuMesh {
-  kind: GeometryBuffer['kind'];
-  buffer: Buffer;
-  indices?: Buffer;
-  indexBytes?: 2 | 4;
-  compactStroke?: boolean;
-  compactStrokeXY?: boolean;
-  solidPath?: GeometryBuffer['solidPath'];
-  pageSlice?: GeometrySlice;
-  firstInstance?: number;
-  firstIndex?: number;
-  logicalCount?: number;
-  count: number;
-  bytes: number;
-  vertexArray?: VertexArray;
-  circleVertexArray?: VertexArray;
-  iconVertexArray?: VertexArray;
-  pathMsaaVertexArray?: VertexArray;
-  rangeVertexArrays?: Map<string, VertexArray>;
-}
+export type { GpuMesh, MeshDrawCounts } from './gpu-mesh';
+
 interface GpuStyle {
   buffer: Buffer;
   values: Float32Array;
@@ -72,16 +54,6 @@ interface GpuStyle {
   bindings: Bindings;
   images: Map<Texture, Bindings>;
 }
-const EMPTY_MESH_DRAW_COUNTS = {
-  drawCalls: 0,
-  pathMsaaDraws: 0,
-  pathFrameCandidates: 0,
-  pathFrameSubmitted: 0,
-  fillFrameCandidates: 0,
-  fillFrameSubmitted: 0,
-  fillFramePaddingTriangles: 0,
-};
-export type MeshDrawCounts = typeof EMPTY_MESH_DRAW_COUNTS;
 const MESH_DRAW_COUNTERS = Object.keys(EMPTY_MESH_DRAW_COUNTS) as (keyof MeshDrawCounts)[];
 type MeshSubmission = {
   counts: MeshDrawCounts;

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { LayerServiceImpl } from './layers';
 import { EventDispatcher } from '../../core/events';
 import { asMutableTopologySource } from '../../../domain/source/source';
-import { TopologySource } from '../../../domain/source/topology-source';
+import { TopologySource } from '../../map/topology-source';
 import { LayerRegistry } from '../../map/layer-registry';
 import type { LayerSpecification } from '../../map/layer';
 

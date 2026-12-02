@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { unzipSync } from 'fflate';
 import mproj from 'mproj';
 import { describe, expect, it } from 'vitest';
-import { TopologySource } from '../../../src/domain/source/topology-source';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { FormatRegistry } from '../../../src/domain/source/format-registry';
 import { DefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import type { MapshaperDataset } from '../../../src/shared/types/mapshaper-types';

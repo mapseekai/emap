@@ -1,9 +1,11 @@
-import { Bounds } from './bounds';
-import type { MutableTopologySource } from '../source/source';
+import { Bounds } from '../../domain/geo/bounds';
+import { isWebMercatorCrs } from '../../domain/geo/crs-resolver';
+import { webMercatorLatitude, webMercatorLongitude } from '../../domain/geo/web-mercator';
+import type { MutableTopologySource } from '../../domain/source/source';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
-import { isWebMercatorCrs } from './crs-resolver';
-import { webMercatorLatitude, webMercatorLongitude } from './web-mercator';
+
+export { normalizeCrsString } from '../../integrations/mapshaper/adapter';
 
 const EARTH_CIRCUMFERENCE_WEB_MERCATOR = 40075016.6855;
 

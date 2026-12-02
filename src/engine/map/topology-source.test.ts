@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import { asMutableTopologySource } from './source';
+import { asMutableTopologySource } from '../../domain/source/source';
 import { createTestAdapter } from '../../../test/utils/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mapshaper from 'mapshaper';
@@ -11,7 +11,7 @@ import {
   type MapshaperAdapter,
 } from '../../integrations/mapshaper/adapter';
 import type { MapshaperDataset, ReadonlyArcCollection } from '../../shared/types/mapshaper-types';
-import { FormatRegistry, registerFormat } from './format-registry';
+import { FormatRegistry, registerFormat } from '../../domain/source/format-registry';
 
 vi.mock('fflate', async (importOriginal) => {
   const original = await importOriginal<typeof fflate>();

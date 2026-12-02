@@ -8,7 +8,7 @@ import type {
   MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource } from '../../source/source';
-import { TopologySource } from '../../source/topology-source';
+import { TopologySource } from '../../../engine/map/topology-source';
 import {
   BulkFeatureDeleteCommand,
   FeatureDeleteCommand,

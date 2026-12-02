@@ -3,8 +3,8 @@ import { createBrowserTestMap } from '../../utils/plugin-test-map';
 // @vitest-environment jsdom
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { Bounds } from '../../../src/domain/geo/bounds';
-import { TopologySource } from '../../../src/domain/source/topology-source';
-import { VertexMoveCommand } from '../../../src/domain/edit/commands/vertex-move';
+import { TopologySource } from '../../../src/engine/map/topology-source';
+import { VertexMoveCommand } from '../../../src/engine/map/edit-commands/vertex-move';
 const clearRect = vi.fn<(canvas: HTMLCanvasElement) => void>();
 beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {

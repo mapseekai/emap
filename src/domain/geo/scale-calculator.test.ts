@@ -1,6 +1,14 @@
-import * as adapter from '../../integrations/mapshaper/adapter';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  createGeographicCoordinateTransformer,
+  resolveProjectCrsDefinition,
+} from '../../integrations/mapshaper/adapter';
 import { formatScaleDistance, ScaleCalculator, selectScaleDistance } from './scale-calculator';
+
+const operations = {
+  resolveProjectCrsDefinition,
+  createTransformer: createGeographicCoordinateTransformer,
+};
 
 function geographicView(latitude: number) {
   return {
@@ -28,23 +36,18 @@ function projectedView(crs: string, origin: [number, number]) {
 
 describe('ScaleCalculator', () => {
   it('retries construction for the same CRS after a transient adapter failure', async () => {
-    const calculator = new ScaleCalculator();
-    const build = vi.spyOn(adapter, 'createGeographicCoordinateTransformer');
-    try {
-      build.mockImplementationOnce(() => {
-        throw new Error('projection temporarily unavailable');
-      });
-      const read = () => calculator.getMetrics(geographicView(0));
-      expect(await read()).toBeNull();
-      expect(await read()).not.toBeNull();
-      expect(await read()).not.toBeNull();
-      expect(build).toHaveBeenCalledTimes(2);
-    } finally {
-      build.mockRestore();
-    }
+    const build = vi.fn(createGeographicCoordinateTransformer).mockImplementationOnce(() => {
+      throw new Error('projection temporarily unavailable');
+    });
+    const calculator = new ScaleCalculator({ ...operations, createTransformer: build });
+    const read = () => calculator.getMetrics(geographicView(0));
+    expect(await read()).toBeNull();
+    expect(await read()).not.toBeNull();
+    expect(await read()).not.toBeNull();
+    expect(build).toHaveBeenCalledTimes(2);
   });
   it('reports fewer metres per pixel at 60° latitude than at the equator', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const equator = await calculator.getMetrics(geographicView(0));
     const highLatitude = await calculator.getMetrics(geographicView(60));
 
@@ -54,7 +57,7 @@ describe('ScaleCalculator', () => {
   });
 
   it('uses center samples for projected CRS views', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const webMercatorView = projectedView('EPSG:3857', [0, 0]);
     const utmView = projectedView('EPSG:32633', [500000, 0]);
 
@@ -65,7 +68,7 @@ describe('ScaleCalculator', () => {
   });
 
   it('uses the requested top, center, bottom, and average samples', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const view = {
       crs: 'EPSG:4326',
       width: 200,
@@ -90,7 +93,7 @@ describe('ScaleCalculator', () => {
   });
 
   it('measures geographic equator scale independently of the sampled latitude', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const local = await calculator.getMetrics(geographicView(60), { calculationMethod: 'center' });
     const equator = await calculator.getMetrics(geographicView(60), {
       calculationMethod: 'equator',
@@ -105,7 +108,7 @@ describe('ScaleCalculator', () => {
   });
 
   it('rejects incompatible ellipsoids without rejecting terrestrial ones', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const mars = {
       ...geographicView(0),
       crs: '+proj=longlat +a=3396190 +b=3376200 +no_defs',
@@ -145,13 +148,13 @@ describe('ScaleCalculator', () => {
     ['negative eccentricity', '+proj=longlat +a=6378137 +es=-0.1 +no_defs'],
     ['unit eccentricity', '+proj=longlat +a=6378137 +es=1 +no_defs'],
   ])('returns null for %s ellipsoid evidence', async (_case, crs) => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
 
     await expect(calculator.getMetrics({ ...geographicView(0), crs })).resolves.toBeNull();
   });
 
   it('returns null for invalid CRS views', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const invalidView = { ...geographicView(0), crs: 'EPSG:999999999' };
 
     expect(await calculator.getMetrics(invalidView)).toBeNull();
@@ -166,14 +169,14 @@ describe('ScaleCalculator', () => {
     ],
     ['non-finite', () => [Number.NaN, 0] as [number, number]],
   ])('returns null when a valid CRS has no %s sample', async (_case, unproject) => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const view = { ...geographicView(0), unproject };
 
     await expect(calculator.getMetrics(view)).resolves.toBeNull();
   });
 
   it('falls back from equator to center for projected views', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const projected = projectedView('EPSG:3857', [0, 0]);
 
     expect(
@@ -182,7 +185,7 @@ describe('ScaleCalculator', () => {
   });
 
   it('uses the requested DPI without snapping the denominator', async () => {
-    const calculator = new ScaleCalculator();
+    const calculator = new ScaleCalculator(operations);
     const at96Dpi = await calculator.getMetrics(geographicView(45), { dpi: 96 });
     const at192Dpi = await calculator.getMetrics(geographicView(45), { dpi: 192 });
 

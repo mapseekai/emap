@@ -22,14 +22,10 @@ import {
   invertMatrix,
   IDENTITY_MATRIX,
 } from '../../domain/edit/commands/feature-affine';
-import {
-  SplitSharedArcsCommand,
-  planSharedArcSplit,
-} from '../../domain/edit/commands/split-shared-arcs';
-import {
-  SplitSharedNodeCommand,
-  planSharedNodeSplit,
-} from '../../domain/edit/commands/split-shared-node';
+import { planSharedArcSplit } from '../../domain/edit/commands/split-shared-arcs';
+import { planSharedNodeSplit } from '../../domain/edit/commands/split-shared-node';
+import { SplitSharedArcsCommand } from './edit-commands/split-shared-arcs';
+import { SplitSharedNodeCommand } from './edit-commands/split-shared-node';
 import type { EditCommand } from '../../domain/edit/edit-command';
 import type { MutableTopologySource } from '../../domain/source/source';
 import { absArcId, isPathLayer, type PathLayer } from '../../shared/types/mapshaper-types';

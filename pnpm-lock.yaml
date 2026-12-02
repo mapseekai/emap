@@ -30,6 +30,9 @@ importers:
       '@luma.gl/core':
         specifier: 10.0.0
         version: 10.0.0(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))
+      '@maplibre/maplibre-gl-style-spec':
+        specifier: 26.4.1
+        version: 26.4.1
       '@mapseekai/tasklane':
         specifier: 0.2.0-beta.2
         version: 0.2.0-beta.2
