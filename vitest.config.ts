@@ -64,6 +64,12 @@ export default defineConfig({
   },
   test: {
     maxWorkers: 2,
-    exclude: [...defaultExclude, '.worktrees/**', '.delta/worktrees/**', 'test/browser/**'],
+    exclude: [
+      ...defaultExclude,
+      '.pnpm-store/**',
+      '.worktrees/**',
+      '.delta/worktrees/**',
+      'test/browser/**',
+    ],
   },
 });
