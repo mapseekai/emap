@@ -16,11 +16,10 @@ export const MIB = 1024 ** 2;
 export const IMPORT_BYTES = 2 * 1024 ** 3;
 export const RESOURCE_BYTES = {
   geometry: 64 * MIB,
-  msdf: 256 * MIB,
   geotiff: 256 * MIB,
   geopackage: IMPORT_BYTES,
 };
-export type EmapWorkerPool = 'mapshaper' | 'geometry' | 'msdf' | 'geotiff' | 'geopackage';
+export type EmapWorkerPool = 'mapshaper' | 'geometry' | 'geotiff' | 'geopackage';
 export interface EmapWorkerRuntimeOptions {
   /** Assets must come from the same emap build as the main bundle. */
   urls?: Partial<Record<EmapWorkerPool, string | URL>>;
@@ -36,14 +35,12 @@ export function createEmapWorkerRuntime(options: EmapWorkerRuntimeOptions = {}):
   const assets: Record<EmapWorkerPool, string> = {
     mapshaper: 'emap-worker.js',
     geometry: 'emap-geometry-worker.js',
-    msdf: 'emap-msdf-worker.js',
     geotiff: 'emap-geotiff-worker.js',
     geopackage: 'emap-geopackage-worker.js',
   };
   const sizes = {
     mapshaper: options.sizes?.mapshaper ?? 1,
     geometry: options.sizes?.geometry ?? 4,
-    msdf: options.sizes?.msdf ?? 4,
     geotiff: options.sizes?.geotiff ?? 8,
     geopackage: options.sizes?.geopackage ?? 2,
   };
@@ -85,7 +82,7 @@ export function createEmapWorkerRuntime(options: EmapWorkerRuntimeOptions = {}):
 }
 
 const runtimeLimits: Omit<RuntimeOptions, 'pools'> = {
-  maxWorkers: 19,
+  maxWorkers: 15,
   maxActiveTasks: 4,
   maxPreparingTasks: 1,
   maxQueuedTasks: 64,

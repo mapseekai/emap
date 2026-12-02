@@ -60,7 +60,6 @@ describe('examples browser build boundaries', () => {
       const workers = [
         'emap-worker.js',
         'emap-geometry-worker.js',
-        'emap-msdf-worker.js',
         'emap-geotiff-worker.js',
         'emap-geopackage-worker.js',
       ];

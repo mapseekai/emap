@@ -12,8 +12,7 @@ import {
   PAGE_SLACK_RESERVE,
 } from './buffer-pages';
 import type { PointIcon } from '../../engine/rendering/icons/images';
-import { MsdfTextRenderer } from './msdf-text-renderer';
-import { GpuTextRenderer } from './text-renderer';
+import { EMPTY_TEXT_STATS, GpuTextRenderer } from './text-renderer';
 import type { LabelFrame } from '../../engine/rendering/labels/manager';
 import {
   cameraUniforms,
@@ -81,81 +80,22 @@ export class GpuRenderer {
   private pipelines = new Map<PipelineKind, { pipeline: RenderPipeline; shaders: Shader[] }>();
   private styles = new Map<string, GpuStyle>();
   private textRenderer: GpuTextRenderer | null = null;
-  private msdfTextRenderer: MsdfTextRenderer | null = null;
-  private labelRunsKey?: string;
-  private labelRuns: { start: number; end: number; msdf: boolean }[] = [];
   get textStats() {
-    if (this.msdfTextRenderer && this.textRenderer) {
-      const stats = { ...this.msdfTextRenderer.stats };
-      for (const name of [
-        'drawCalls',
-        'bufferUploads',
-        'bufferAllocations',
-        'reusedBatches',
-        'stagingBytes',
-        'textureUploads',
-        'liveTextureBytes',
-        'liveBufferBytes',
-      ] as const)
-        stats[name] += this.textRenderer.stats[name];
-      return stats;
-    }
-    return (
-      this.msdfTextRenderer?.stats ??
-      this.textRenderer?.stats ?? {
-        drawCalls: 0,
-        bufferUploads: 0,
-        textureUploads: 0,
-        liveTextureBytes: 0,
-        liveBufferBytes: 0,
-      }
-    );
+    return this.textRenderer?.stats ?? EMPTY_TEXT_STATS;
   }
   drawLabels(frame: LabelFrame): void {
-    if (!this.pass) return;
-    if (!frame.labels.length) return;
+    if (!this.pass || !frame.labels.length) return;
     this.flushCircles();
     this.pointGroup = null;
     this.pass.setParameters({ scissorRect: [0, 0, this.canvas.width, this.canvas.height] });
     this.fullScissor = true;
-    if (this.labelRunsKey !== frame.key) {
-      this.labelRuns = [];
-      for (let i = 0; i < frame.labels.length; i++) {
-        const msdf = 'mode' in frame.labels[i].raster,
-          last = this.labelRuns.at(-1);
-        if (last?.msdf === msdf) last.end = i + 1;
-        else this.labelRuns.push({ start: i, end: i + 1, msdf });
-      }
-      this.labelRunsKey = frame.key;
-    }
-    for (const { start, end, msdf } of this.labelRuns) {
-      if (msdf) {
-        this.msdfTextRenderer ??= new MsdfTextRenderer(this.device, this.backend);
-        const calls = this.msdfTextRenderer.stats.drawCalls;
-        this.msdfTextRenderer.draw(
-          this.pass,
-          frame,
-          this.width,
-          this.height,
-          this.pixelRatio,
-          this.canvas,
-          start,
-          end,
-        );
-        this.stats.drawCalls += this.msdfTextRenderer.stats.drawCalls - calls;
-      } else {
-        this.textRenderer ??= new GpuTextRenderer(this.device, this.backend);
-        const calls = this.textRenderer.stats.drawCalls;
-        this.textRenderer.draw(this.pass, frame, this.width, this.height, start, end);
-        this.stats.drawCalls += this.textRenderer.stats.drawCalls - calls;
-      }
-    }
+    this.textRenderer ??= new GpuTextRenderer(this.device, this.backend);
+    const calls = this.textRenderer.stats.drawCalls;
+    this.textRenderer.draw(this.pass, frame, this.width, this.height, this.pixelRatio, this.canvas);
+    this.stats.drawCalls += this.textRenderer.stats.drawCalls - calls;
   }
   clearLabels(): void {
-    this.labelRunsKey = undefined;
-    this.labelRuns = [];
     this.textRenderer?.clear();
-    this.msdfTextRenderer?.clear();
   }
   private frameData = new Float32Array(60);
   private imageVertexArray: VertexArray | null = null;
@@ -228,9 +168,9 @@ export class GpuRenderer {
           (n, b) => n + (b?.byteLength ?? 0),
           0,
         );
-    const text = [this.textRenderer, this.msdfTextRenderer].map((r) => r?.memoryStats);
-    const textBufferBytes = text.reduce((n, s) => n + (s?.bufferBytes ?? 0), 0);
-    const textTextureBytes = text.reduce((n, s) => n + (s?.textureBytes ?? 0), 0);
+    const text = this.textRenderer?.memoryStats;
+    const textBufferBytes = text?.bufferBytes ?? 0;
+    const textTextureBytes = text?.textureBytes ?? 0;
     const attachmentNominalBytes = [this.msaaTexture, this.pointDepthTexture].reduce(
       (n, t) => n + (t ? t.width * t.height * t.samples * 4 : 0),
       0,
@@ -1640,7 +1580,6 @@ export class GpuRenderer {
         () => this.commandCache?.clear(),
         () => pass?.end(),
         () => this.textRenderer?.dispose(),
-        () => this.msdfTextRenderer?.dispose(),
         ...[...this.meshes].map((mesh) => () => this.destroyMesh(mesh)),
         () => this.pages?.dispose(),
         () => this.clearImages(),
@@ -1666,7 +1605,7 @@ export class GpuRenderer {
         ].map((resource) => () => resource?.destroy()),
       ]);
     } finally {
-      this.msdfTextRenderer = this.textRenderer = null;
+      this.textRenderer = null;
       this.pages = undefined;
       this.commandCache = undefined;
       this.timingEpoch++;

@@ -79,9 +79,17 @@ describe('attached symbol style mapping', () => {
     expect(() => updateSymbolProperty(style, 'layout', 'text-max-angle', null)).toThrow(
       'Unsupported',
     );
-    expect(() => compileSymbolStyle({ layout: { 'text-font': ['A', 'B'] } }, 'circle')).toThrow(
-      'one',
+    expect(() => compileSymbolStyle({ layout: { 'text-font': [] } }, 'circle')).toThrow();
+    expect(() => updateSymbolProperty(style, 'paint', 'text-halo-width', 4)).toThrow();
+  });
+  it('preserves the service font stack in order and isolates it from later caller edits', () => {
+    const stack = ['Noto Sans Bold', 'Noto Sans CJK Regular'];
+    const result = compileSymbolStyle(
+      { layout: { 'text-field': '上海', 'text-font': stack } },
+      'line',
     );
+    stack.reverse();
+    expect(result.label?.fontStack).toEqual(['Noto Sans Bold', 'Noto Sans CJK Regular']);
   });
   it('deep clones resource metadata and expression trees and hides only symbols', () => {
     const copied = cloneSymbolStyle(style);

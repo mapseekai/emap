@@ -1,11 +1,13 @@
 import { CanvasPointIcons } from './icons/canvas';
 import type { PointIcon } from './icons/images';
-import { drawCanvasLabels, type LabelFrame } from './labels/manager';
+import { CanvasSdfText } from './canvas-sdf';
+import type { LabelFrame } from './labels/manager';
 import {
   type EditPainter,
   type DrawOverlayState,
   type ArrowDotPathOptions,
   type MeasurementOverlayState,
+  type MeasurementTextResolver,
   type PolygonFillOptions,
 } from './painter';
 import { AffineTransform } from '../../domain/geo/transform';
@@ -271,6 +273,7 @@ export class CanvasPainter implements EditPainter {
   private _cooperative = false;
   private _executing = false;
   private _disposed = false;
+  private _text: CanvasSdfText | undefined;
   private _continuation = 0;
   private _frameEpoch = 0;
   private _jobs: {
@@ -295,6 +298,15 @@ export class CanvasPainter implements EditPainter {
   }
   get framePresented(): boolean {
     return this._complete && this._hasImage;
+  }
+
+  get textStats() {
+    return { canvasShadedBytes: this._text?.bytes ?? 0 };
+  }
+
+  clearLabels(): void {
+    this._text?.clear();
+    this._text = undefined;
   }
 
   setCooperativeRendering(enabled: boolean): void {
@@ -603,6 +615,7 @@ export class CanvasPainter implements EditPainter {
     this._isCurrent = undefined;
     this.clearGeometryCache();
     this.clearIcons();
+    this.clearLabels();
     this._arrowDotCache.clear();
     this._arrowDotCacheBytes = 0;
     this._pathArcCache = new WeakMap();
@@ -1663,8 +1676,11 @@ export class CanvasPainter implements EditPainter {
     }
   }
 
-  drawMeasurementOverlay(state: MeasurementOverlayState): void {
-    if (this._defer(() => this.drawMeasurementOverlay(state))) return;
+  drawMeasurementOverlay(
+    state: MeasurementOverlayState,
+    resolveText?: MeasurementTextResolver,
+  ): void {
+    if (this._defer(() => this.drawMeasurementOverlay(state, resolveText))) return;
     const ctx = this._ctx;
     const pr = this._pixelRatio;
     const mx = this._transform.mx * pr;
@@ -1735,15 +1751,19 @@ export class CanvasPainter implements EditPainter {
       fontSize: number,
       background: string,
     ): void => {
+      const raster = resolveText?.(text, fontSize, color);
+      if (!raster) return;
       const point = project(coord);
       const padding = 4 * pr;
       const height = (fontSize + 4) * pr;
-      ctx.font = `${fontSize * pr}px system-ui, sans-serif`;
-      const width = ctx.measureText(text).width;
+      const width = raster.width * pr;
+      const textPainter = (this._text ??= new CanvasSdfText(this._canvas.ownerDocument));
       ctx.fillStyle = background;
       ctx.fillRect(point[0], point[1] - height, width + padding * 2, height);
-      ctx.fillStyle = color;
-      ctx.fillText(text, point[0] + padding, point[1] - padding);
+      textPainter.drawDeviceText(ctx, raster, pr, [
+        point[0] + padding + width / 2,
+        point[1] - height / 2,
+      ]);
     };
 
     for (const segment of state.segmentLabels) {
@@ -1806,7 +1826,9 @@ export class CanvasPainter implements EditPainter {
   /** @internal Renderer-owned label frame; configure labels through LayerSpecification. */
   drawLabels(frame: LabelFrame): void {
     if (this._defer(() => this.drawLabels(frame))) return;
-    drawCanvasLabels(this._ctx, frame, this._pixelRatio);
+    if (!frame.labels.length) return;
+    this._text ??= new CanvasSdfText(this._canvas.ownerDocument);
+    this._text.drawLabels(this._ctx, frame, this._pixelRatio);
   }
 
   private _clearRegion(rect: readonly [number, number, number, number]): void {

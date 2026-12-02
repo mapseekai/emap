@@ -14,6 +14,8 @@ function copyControlsCss() {
   return {
     name: 'copy-controls-css',
     writeBundle() {
+      copyFileSync('node_modules/bidi-js/LICENSE.txt', 'dist/bidi-LICENSE.txt');
+      copyFileSync('node_modules/pbf/LICENSE', 'dist/pbf-LICENSE.txt');
       copyFileSync('src/ui/controls.css', 'dist/emap.css');
       copyFileSync('src/shared/types/style.css.d.ts', 'dist/style.css.d.ts');
     },

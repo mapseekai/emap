@@ -1,13 +1,13 @@
-import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '../example-map-style';
+import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY, EXAMPLE_GLYPHS } from '../example-map-style';
 import { replaceLayerSymbol, changeSymbolProperty } from '../../../../src/engine/map/symbol-layer';
 import { withSymbolIcon, withSymbolLabel } from '../../../../src/engine/map/symbol-compat';
 import type { SymbolStyle, SymbolLayout, SymbolPaint } from '../../../../src/engine/map/symbol';
 import { PointIconImages, type PointIcon } from '../../../../src/engine/rendering/icons/images';
 import { cloneIconOptions, type IconOptions } from '../../../../src/engine/map/icon';
-import { MsdfLabelAtlas } from '../../../../src/integrations/msdf/atlas';
+import { SdfLabelAtlas } from '../../../../src/engine/rendering/labels/atlas';
+import { GlyphStore } from '../../../../src/integrations/glyphs/glyph-store';
 import {
   BoundLabelManager,
-  drawCanvasLabels,
   type LabelFrame,
 } from '../../../../src/engine/rendering/labels/manager';
 import { cloneLabelOptions, type LabelOptions } from '../../../../src/engine/map/label';
@@ -173,6 +173,10 @@ export class BenchmarkRenderers {
 
   private labelManager: BoundLabelManager | null = null;
   private labelError: string | null = null;
+  private readonly glyphStore = new GlyphStore({ url: EXAMPLE_GLYPHS.glyphs }, (error) => {
+    this.labelError = error.message;
+    this.invalidate();
+  });
   private layerSpecs: LayerSpecification[] = [];
   getLayers(): readonly LayerSpecification[] {
     return this.layerSpecs.map(cloneLayerSpecification);
@@ -273,8 +277,7 @@ export class BenchmarkRenderers {
         this.labelError = error.message;
         this.invalidate();
       },
-      globalThis.document,
-      new MsdfLabelAtlas(new URL(`${import.meta.env.BASE_URL}emap-msdf-worker.js`, location.href)),
+      new SdfLabelAtlas(this.glyphStore, EXAMPLE_GLYPHS.defaultFontStack, document),
     );
     this.labelManager.pause(this.interacting);
     return this.labelManager.request(
@@ -990,8 +993,7 @@ export class BenchmarkRenderers {
         else if (arcs)
           this.cpu.drawArcs(arcs, { color: LINE_COLOR, width: this.paint(chunk).width });
       }
-      if (labelFrame.labels.length)
-        drawCanvasLabels(this.canvas.getContext('2d')!, labelFrame, this.dimensions[2]);
+      if (labelFrame.labels.length) this.cpu.drawLabels(labelFrame);
     } else {
       const gpu = this.gpu;
       if (!gpu) throw new Error(this.unavailableReason ?? 'GPU unavailable');
@@ -1258,6 +1260,8 @@ export class BenchmarkRenderers {
     this.stopMonitoring();
     this.clear();
     this.disposed = true;
+    this.glyphStore.dispose();
+    this.cpu.dispose?.();
     this.navigation.dispose();
     this.gpu?.dispose();
     this.canvas.width = this.canvas.height = this.glCanvas.width = this.glCanvas.height = 0;

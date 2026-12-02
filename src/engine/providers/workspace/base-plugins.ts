@@ -46,7 +46,6 @@ export function optionsPlugin(options: EmapOptions): Plugin.Object {
             urls: {
               mapshaper: options.workerUrl ?? 'emap-worker.js',
               geometry: options.geometryWorkerUrl,
-              msdf: options.msdfWorkerUrl,
             },
             sizes: { mapshaper: options.workerPoolSize ?? 1 },
           });

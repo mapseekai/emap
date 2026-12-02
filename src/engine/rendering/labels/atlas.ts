@@ -1,187 +1,525 @@
+import type { Glyph, GlyphStore } from '../../../integrations/glyphs/glyph-store';
+import { createAbortScope } from '../../../shared/abort-scope';
+import { sampleCanvasColor } from '../../../shared/canvas-color';
 import type { LabelOptions } from '../../map/label';
+import {
+  type GlyphMetrics,
+  GLYPH_ATLAS_PADDING,
+  GLYPH_BORDER,
+  labelCodePointLines,
+  layoutGlyphs,
+  SDF_RANGE,
+} from './sdf-layout';
+import type {
+  LabelAtlasProvider,
+  LabelTextRequest,
+  SdfAtlasPage,
+  SdfTextRaster,
+} from './text-types';
 
-export interface LabelAtlasPage {
-  readonly canvas: HTMLCanvasElement;
-  version: number;
-  used: number;
+type Rect = readonly [number, number, number, number];
+type Color = ReturnType<typeof sampleCanvasColor>;
+type GlyphSource = Pick<GlyphStore, 'generation' | 'get' | 'load' | 'waitForCapacity'>;
+
+interface Shelf {
   x: number;
   y: number;
   rowHeight: number;
+}
+interface Page extends SdfAtlasPage {
+  updates: { version: number; rect: Rect }[];
+  shelf: Shelf;
+  used: number;
   keys: Set<string>;
 }
-export interface LabelRaster {
-  readonly page: LabelAtlasPage;
-  readonly rect: readonly [number, number, number, number];
-  readonly width: number;
-  readonly height: number;
+interface PackedGlyph extends GlyphMetrics {
+  page: Page;
+  rect: Rect;
 }
-const SIZE = 1024,
-  MAX_PAGES = 4;
+interface Reservation {
+  page: Page | null;
+  shelf: Shelf;
+  glyphs: { key: string; glyph: Glyph; rect: Rect }[];
+}
+interface RangeRequest {
+  stack: readonly string[];
+  codePoint: number;
+  attempt: RangeAttempt;
+  onReady?: () => void;
+}
+interface RangeAttempt {
+  count: number;
+  task?: Promise<void>;
+}
+interface RangeRequests {
+  signal: AbortSignal;
+  generation: number;
+  attempted: Map<string, RangeAttempt>;
+  deferred: Map<string, RangeRequest>;
+  pending: number;
+  scope?: ReturnType<typeof createAbortScope>;
+  retry?: Promise<void>;
+}
 
-export class LabelAtlas {
-  private entries = new Map<string, LabelRaster>();
-  private pages: LabelAtlasPage[] = [];
-  private pinned = new Set<LabelAtlasPage>();
+const SIZE = 1024;
+const MAX_PAGES = 4;
+const MAX_ANALYSES = 4096;
+const MAX_RASTERS = 4096;
+const MAX_GLYPH_QUADS = 65536;
+const MAX_ATTEMPTED_RANGES = 8192;
+const MAX_RANGE_ATTEMPTS = 2;
+const FILL_COLOR = '#243447';
+const HALO_COLOR = '#ffffff';
+
+function newShelf(): Shelf {
+  return { x: 1, y: 1, rowHeight: 0 };
+}
+
+function reserve(shelf: Shelf, width: number, height: number): Rect | null {
+  const wraps = shelf.x + width + 1 > SIZE;
+  const x = wraps ? 1 : shelf.x;
+  const y = wraps ? shelf.y + shelf.rowHeight + 1 : shelf.y;
+  if (x + width + 1 > SIZE || y + height + 1 > SIZE) return null;
+  shelf.x = x + width + 1;
+  shelf.y = y;
+  shelf.rowHeight = wraps ? height : Math.max(shelf.rowHeight, height);
+  return [x, y, width, height];
+}
+
+function glyphKey(stackKey: string, id: number): string {
+  return stackKey + ':' + id;
+}
+
+function rasterKey(text: string, stackKey: string, options: LabelOptions): string {
+  return JSON.stringify([
+    text,
+    stackKey,
+    options.fontSize ?? 14,
+    options.haloWidth ?? 1.5,
+    options.color ?? FILL_COLOR,
+    options.haloColor ?? HALO_COLOR,
+  ]);
+}
+
+export class SdfLabelAtlas implements LabelAtlasProvider {
+  private readonly defaultFontStack: readonly string[];
+  private generationSeen: number;
+  private pageGeneration = 0;
+  private lifetime = new AbortController();
+  private loads = new WeakMap<AbortSignal, RangeRequests>();
+  private readonly analyses = new Map<string, ReturnType<typeof labelCodePointLines>>();
+  private readonly packed = new Map<string, PackedGlyph>();
+  private readonly rasters = new Map<string, SdfTextRaster>();
+  private readonly pages: Page[] = [];
+  private readonly pinned = new Set<Page>();
+  private readonly colors = new Map<string, Color>();
+  private sample?: CanvasRenderingContext2D;
   private clock = 0;
-  private scratch: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  constructor(private readonly document: Document) {
-    this.scratch = document.createElement('canvas');
-    this.scratch.width = this.scratch.height = 1;
-    const ctx = this.scratch.getContext('2d');
-    if (!ctx) throw new Error('Text atlas needs a browser font rasterizer.');
-    this.ctx = ctx;
+  private rasterGlyphs = 0;
+  private frameGlyphs = 0;
+  private missingLabels = 0;
+  private unsupportedLabels = 0;
+  private pendingLabels = 0;
+  private disposed = false;
+
+  constructor(
+    private readonly store: GlyphSource,
+    defaultFontStack: readonly string[],
+    private readonly document: Document,
+  ) {
+    this.generationSeen = store.generation;
+    this.defaultFontStack = [...defaultFontStack];
   }
+
+  get generation(): number {
+    return this.store.generation;
+  }
+
   get bytes(): number {
-    return this.pages.length * SIZE * SIZE * 4;
+    return this.pages.length * SIZE * SIZE;
   }
+
   get pageCount(): number {
     return this.pages.length;
   }
-  begin(): void {
-    this.pinned.clear();
-  }
-  get(text: string, options: LabelOptions, pixelRatio: number): LabelRaster | null {
-    const key = JSON.stringify([
-      text,
-      options.fontStyle ?? 'normal',
-      options.fontWeight ?? 'normal',
-      options.fontSize ?? 14,
-      options.fontFamily ?? 'sans-serif',
-      options.haloWidth ?? 1.5,
-      options.color ?? '#243447',
-      options.haloColor ?? '#ffffff',
-      Math.min(3, Math.max(1, pixelRatio)),
-    ]);
-    const cached = this.entries.get(key);
-    if (cached) {
-      cached.page.used = ++this.clock;
-      this.pinned.add(cached.page);
-      return cached;
-    }
-    const measured = this.measure(text, options, pixelRatio);
-    if (!measured) return null;
-    const {
-      ratio,
-      font,
-      halo,
-      lines,
-      left,
-      ascent,
-      lineHeight,
-      padding,
-      pixelWidth: w,
-      pixelHeight: h,
-    } = measured;
-    let page = this.pages.find((p) => this.fits(p, w, h));
-    if (!page && this.pages.length < MAX_PAGES) {
-      const canvas = this.document.createElement('canvas');
-      canvas.width = canvas.height = SIZE;
-      page = { canvas, version: 0, used: 0, x: 1, y: 1, rowHeight: 0, keys: new Set() };
-      this.pages.push(page);
-    }
-    if (!page) {
-      page = this.pages.filter((p) => !this.pinned.has(p)).sort((a, b) => a.used - b.used)[0];
-      if (!page) return null;
-      for (const k of page.keys) this.entries.delete(k);
-      const canvas = this.document.createElement('canvas');
-      canvas.width = canvas.height = SIZE;
-      const replacement = {
-        canvas,
-        version: 0,
-        used: 0,
-        x: 1,
-        y: 1,
-        rowHeight: 0,
-        keys: new Set<string>(),
-      };
-      this.pages[this.pages.indexOf(page)] = replacement;
-      page = replacement;
-    }
-    if (page.x + w + 1 > SIZE) {
-      page.x = 1;
-      page.y += page.rowHeight + 1;
-      page.rowHeight = 0;
-    }
-    const x = page.x,
-      y = page.y,
-      target = page.canvas.getContext('2d')!;
-    target.save();
-    target.translate(x, y);
-    target.scale(ratio, ratio);
-    target.font = font;
-    target.textAlign = 'left';
-    target.textBaseline = 'alphabetic';
-    target.lineJoin = 'round';
-    target.fillStyle = options.color ?? '#243447';
-    target.strokeStyle = options.haloColor ?? '#ffffff';
-    target.lineWidth = halo * 2;
-    for (let i = 0; i < lines.length; i++) {
-      const baseline = padding + ascent + lineHeight * i;
-      if (halo > 0) target.strokeText(lines[i], padding + left, baseline);
-      target.fillText(lines[i], padding + left, baseline);
-    }
-    target.restore();
-    page.x += w + 1;
-    page.rowHeight = Math.max(page.rowHeight, h);
-    page.version++;
-    page.used = ++this.clock;
-    page.keys.add(key);
-    this.pinned.add(page);
-    const result: LabelRaster = { page, rect: [x, y, w, h], width: w / ratio, height: h / ratio };
-    this.entries.set(key, result);
-    return result;
-  }
-  measure(text: string, options: LabelOptions, pixelRatio: number) {
-    const size = options.fontSize ?? 14,
-      halo = options.haloWidth ?? 1.5;
-    const ratio = Math.min(3, Math.max(1, pixelRatio));
-    const font = `${options.fontStyle ?? 'normal'} ${options.fontWeight ?? 'normal'} ${size}px ${options.fontFamily ?? 'sans-serif'}`;
-    const lines = text.split('\n');
-    if (lines.length > 4) return null;
-    const ctx = this.ctx;
-    ctx.font = font;
-    const metrics = lines.map((line) => ctx.measureText(line));
-    const left = Math.max(0, ...metrics.map((m) => m.actualBoundingBoxLeft || 0));
-    const contentWidth =
-      Math.max(1, ...metrics.map((m) => Math.max(m.width, m.actualBoundingBoxRight || 0))) + left;
-    const ascent = Math.max(size * 0.8, ...metrics.map((m) => m.actualBoundingBoxAscent || 0));
-    const descent = Math.max(size * 0.2, ...metrics.map((m) => m.actualBoundingBoxDescent || 0));
-    const lineHeight = size * 1.25,
-      padding = halo + 2;
-    const pixelWidth = Math.ceil((contentWidth + padding * 2) * ratio);
-    const pixelHeight = Math.ceil(
-      (ascent + descent + lineHeight * (lines.length - 1) + padding * 2) * ratio,
-    );
-    if (pixelWidth > SIZE - 2 || pixelHeight > SIZE - 2) return null;
+
+  get diagnostics() {
     return {
-      font,
-      ratio,
-      halo,
-      lines,
-      left,
-      ascent,
-      lineHeight,
-      padding,
-      pixelWidth,
-      pixelHeight,
-      width: pixelWidth / ratio,
-      height: pixelHeight / ratio,
+      glyphCount: this.packed.size,
+      frameGlyphs: this.frameGlyphs,
+      missingLabels: this.missingLabels,
+      unsupportedLabels: this.unsupportedLabels,
+      pendingLabels: this.pendingLabels,
     };
   }
-  private fits(p: LabelAtlasPage, w: number, h: number): boolean {
-    return p.x + w + 1 <= SIZE
-      ? p.y + Math.max(p.rowHeight, h) + 1 <= SIZE
-      : p.y + p.rowHeight + h + 2 <= SIZE;
-  }
-  clear(): void {
-    this.entries.clear();
+
+  begin(): void {
+    this.refreshSource();
     this.pinned.clear();
-    for (const p of this.pages) p.canvas.width = p.canvas.height = 0;
-    this.pages = [];
+    this.frameGlyphs = this.missingLabels = this.unsupportedLabels = this.pendingLabels = 0;
   }
+
+  private refreshSource(): void {
+    if (this.generationSeen !== this.generation) {
+      this.clear();
+      this.generationSeen = this.generation;
+    }
+  }
+
+  private lines(text: string): ReturnType<typeof labelCodePointLines> {
+    if (text.length > 1024) return null;
+    let lines = this.analyses.get(text);
+    if (lines !== undefined) return lines;
+    lines = labelCodePointLines(text);
+    if (this.analyses.size === MAX_ANALYSES)
+      this.analyses.delete(this.analyses.keys().next().value!);
+    this.analyses.set(text, lines);
+    return lines;
+  }
+
+  async prepare(
+    requests: readonly LabelTextRequest[],
+    signal: AbortSignal,
+    onRangeReady?: () => void,
+  ): Promise<void> {
+    signal.throwIfAborted();
+    if (this.disposed) return;
+    this.refreshSource();
+    let session = this.loads.get(signal);
+    if (!session) {
+      session = {
+        signal,
+        generation: this.generation,
+        attempted: new Map(),
+        deferred: new Map(),
+        pending: 0,
+      };
+      this.loads.set(signal, session);
+    }
+    const batch = new Set<Promise<void>>();
+    for (const { text, options } of requests) {
+      const stack = options.fontStack ?? this.defaultFontStack;
+      const stackKey = JSON.stringify(stack);
+      if (this.rasters.has(rasterKey(text, stackKey, options))) continue;
+      const lines = this.lines(text);
+      if (!lines) continue;
+      for (const line of lines) {
+        for (const codePoint of line) {
+          const range = glyphKey(stackKey, Math.floor(codePoint / 256));
+          const attempt = session.attempted.get(range);
+          let task = attempt?.task;
+          if (
+            !task &&
+            !session.deferred.has(range) &&
+            (attempt
+              ? attempt.count < MAX_RANGE_ATTEMPTS
+              : session.attempted.size < MAX_ATTEMPTED_RANGES) &&
+            !this.packed.has(glyphKey(stackKey, codePoint)) &&
+            this.store.get(stack, codePoint) === undefined
+          ) {
+            const nextAttempt = attempt ?? { count: 0 };
+            session.attempted.set(range, nextAttempt);
+            const request = { stack, codePoint, attempt: nextAttempt, onReady: onRangeReady };
+            task = this.loadRange(session, request);
+            if (!task) session.deferred.set(range, request);
+          }
+          if (task) batch.add(task);
+        }
+      }
+    }
+    if (session.deferred.size) {
+      session.retry ??= this.retryDeferred(session);
+      batch.add(session.retry);
+    }
+    await Promise.all(batch);
+  }
+
+  private loadRange(session: RangeRequests, request: RangeRequest) {
+    const scope = (session.scope ??= createAbortScope([session.signal, this.lifetime.signal]));
+    const loaded = this.store.load(request.stack, request.codePoint, scope.signal);
+    if (!loaded) return undefined;
+
+    const { attempt } = request;
+    // A range evicted before layout gets one re-read without churning an over-budget view.
+    attempt.count++;
+    session.pending++;
+    const task = loaded
+      .then(() => {
+        if (!scope.signal.aborted && this.generation === session.generation) request.onReady?.();
+      })
+      .finally(() => {
+        attempt.task = undefined;
+        session.pending--;
+        this.releaseRangeScope(session);
+      });
+    attempt.task = task;
+    return task;
+  }
+
+  private async retryDeferred(session: RangeRequests): Promise<void> {
+    const scope = (session.scope ??= createAbortScope([session.signal, this.lifetime.signal]));
+    const admitted: Promise<void>[] = [];
+    try {
+      while (session.deferred.size) {
+        await this.store.waitForCapacity(scope.signal);
+        scope.signal.throwIfAborted();
+        if (session.generation !== this.generation) return;
+        for (const [key, request] of session.deferred) {
+          const task = this.loadRange(session, request);
+          if (!task) break;
+          session.deferred.delete(key);
+          // Observe cancellation while the remaining ranges wait for their slots.
+          void task.catch(() => {});
+          admitted.push(task);
+        }
+      }
+    } finally {
+      session.deferred.clear();
+      session.retry = undefined;
+      this.releaseRangeScope(session);
+    }
+    await Promise.all(admitted);
+  }
+
+  private releaseRangeScope(session: RangeRequests): void {
+    if (session.pending || session.retry) return;
+    session.scope?.dispose();
+    session.scope = undefined;
+  }
+
+  private readLayout(
+    text: string,
+    options: LabelOptions,
+    stack: readonly string[],
+    stackKey: string,
+  ) {
+    const lines = this.lines(text);
+    if (!lines) {
+      this.unsupportedLabels++;
+      return null;
+    }
+    const layout = layoutGlyphs<PackedGlyph | Glyph>(
+      lines,
+      (id) => this.packed.get(glyphKey(stackKey, id)) ?? this.store.get(stack, id),
+      options.fontSize ?? 14,
+      options.haloWidth ?? 1.5,
+    );
+    if (layout.status === 'ready') return layout;
+    if (layout.status === 'missing') this.missingLabels++;
+    if (layout.status === 'pending') this.pendingLabels++;
+    return null;
+  }
+
+  measure(text: string, options: LabelOptions, _dpr: number) {
+    if (this.disposed) return null;
+    this.refreshSource();
+    const stack = options.fontStack ?? this.defaultFontStack;
+    const stackKey = JSON.stringify(stack);
+    const layout =
+      this.rasters.get(rasterKey(text, stackKey, options)) ??
+      this.readLayout(text, options, stack, stackKey);
+    return layout && { width: layout.width, height: layout.height };
+  }
+
+  get(text: string, options: LabelOptions, _dpr: number): SdfTextRaster | null {
+    if (this.disposed) return null;
+    this.refreshSource();
+    const stack = options.fontStack ?? this.defaultFontStack;
+    const stackKey = JSON.stringify(stack);
+    const key = rasterKey(text, stackKey, options);
+    const cached = this.rasters.get(key);
+    if (cached) {
+      if (this.frameGlyphs + cached.glyphs.length > MAX_GLYPH_QUADS) return null;
+      this.rasters.delete(key);
+      this.rasters.set(key, cached);
+      this.pin(cached);
+      return cached;
+    }
+    const layout = this.readLayout(text, options, stack, stackKey);
+    if (!layout || this.frameGlyphs + layout.glyphs.length > MAX_GLYPH_QUADS) return null;
+    const existing = new Set<Page>();
+    const missing = new Map<string, Glyph>();
+    for (const { glyph } of layout.glyphs) {
+      if ('page' in glyph) existing.add(glyph.page);
+      else missing.set(glyphKey(stackKey, glyph.id), glyph);
+    }
+    const color = this.color(options.color ?? FILL_COLOR, FILL_COLOR);
+    const haloColor = this.color(options.haloColor ?? HALO_COLOR, HALO_COLOR);
+    if (missing.size && !this.install(missing, existing)) return null;
+    const haloWidth = options.haloWidth ?? 1.5;
+    const rangeCss = (SDF_RANGE / 24) * (options.fontSize ?? 14);
+    const raster: SdfTextRaster = {
+      mode: 'sdf',
+      width: layout.width,
+      height: layout.height,
+      glyphs: layout.glyphs.map(({ glyph, plane }) => {
+        const entry = this.packed.get(glyphKey(stackKey, glyph.id))!;
+        return {
+          page: entry.page,
+          generation: entry.page.generation,
+          rect: entry.rect,
+          plane,
+          rangeCss,
+        };
+      }),
+      color,
+      haloColor,
+      haloWidth,
+    };
+    this.rasters.set(key, raster);
+    this.rasterGlyphs += raster.glyphs.length;
+    while (this.rasters.size > MAX_RASTERS || this.rasterGlyphs > MAX_GLYPH_QUADS) {
+      const [key, old] = this.rasters.entries().next().value!;
+      this.rasters.delete(key);
+      this.rasterGlyphs -= old.glyphs.length;
+    }
+    this.pin(raster);
+    return raster;
+  }
+
+  private pin(raster: SdfTextRaster): void {
+    this.frameGlyphs += raster.glyphs.length;
+    for (const { page } of raster.glyphs) {
+      const atlasPage = page as Page;
+      this.pinned.add(atlasPage);
+      atlasPage.used = ++this.clock;
+    }
+  }
+
+  private color(value: string, fallback: string): Color {
+    const key = JSON.stringify([value, fallback]);
+    const cached = this.colors.get(key);
+    if (cached) return cached;
+    if (!this.sample) {
+      const canvas = this.document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('SDF text needs a CSS color parser.');
+      this.sample = ctx;
+    }
+    const result = sampleCanvasColor(this.sample, value, fallback);
+    if (this.colors.size === 256) this.colors.clear();
+    this.colors.set(key, result);
+    return result;
+  }
+
+  private createPage(): Page {
+    return {
+      data: new Uint8Array(SIZE * SIZE),
+      width: SIZE,
+      height: SIZE,
+      generation: ++this.pageGeneration,
+      version: 0,
+      updates: [],
+      shelf: newShelf(),
+      used: 0,
+      keys: new Set(),
+    };
+  }
+
+  private install(missing: Map<string, Glyph>, existing: Set<Page>): boolean {
+    const reservations: Reservation[] = this.pages.map((page) => ({
+      page,
+      shelf: { ...page.shelf },
+      glyphs: [],
+    }));
+    for (const [key, glyph] of missing) {
+      const width = glyph.width + 2 * (GLYPH_BORDER + GLYPH_ATLAS_PADDING);
+      const height = glyph.height + 2 * (GLYPH_BORDER + GLYPH_ATLAS_PADDING);
+      let rect: Rect | null = null;
+      let slot: Reservation | undefined;
+      for (const candidate of reservations) {
+        rect = reserve(candidate.shelf, width, height);
+        if (rect) {
+          slot = candidate;
+          break;
+        }
+      }
+      if (!slot) {
+        let index = reservations.length;
+        if (index === MAX_PAGES) {
+          let oldest = Infinity;
+          for (let i = 0; i < reservations.length; i++) {
+            const { page, glyphs } = reservations[i];
+            if (!page || glyphs.length || this.pinned.has(page) || existing.has(page)) continue;
+            if (page.used < oldest) {
+              index = i;
+              oldest = page.used;
+            }
+          }
+          if (index === MAX_PAGES) return false;
+        }
+        slot = { page: null, shelf: newShelf(), glyphs: [] };
+        reservations[index] = slot;
+        rect = reserve(slot.shelf, width, height);
+      }
+      if (!rect) return false;
+      slot.glyphs.push({ key, glyph, rect });
+    }
+    for (let i = 0; i < reservations.length; i++) {
+      const slot = reservations[i];
+      if (!slot.glyphs.length) continue;
+      const page = slot.page ?? this.createPage();
+      const previous = this.pages[i];
+      if (previous && previous !== page) this.removePage(previous);
+      this.pages[i] = page;
+      page.shelf = slot.shelf;
+      for (const { key, glyph, rect } of slot.glyphs) {
+        const [x, y, width, height] = rect;
+        const bitmapWidth = width - 2 * GLYPH_ATLAS_PADDING;
+        const bitmapHeight = height - 2 * GLYPH_ATLAS_PADDING;
+        for (let row = 0; row < bitmapHeight; row++)
+          page.data.set(
+            glyph.bitmap.subarray(row * bitmapWidth, (row + 1) * bitmapWidth),
+            (y + row + GLYPH_ATLAS_PADDING) * SIZE + x + GLYPH_ATLAS_PADDING,
+          );
+        const { bitmap, ...metrics } = glyph;
+        this.packed.set(key, { ...metrics, page, rect });
+        page.keys.add(key);
+        page.updates.push({ version: ++page.version, rect });
+        if (page.updates.length > 128) page.updates.shift();
+      }
+    }
+    return true;
+  }
+
+  private removePage(page: Page): void {
+    // Old frames may still be used by FastNAV. Never overwrite a retired page's bytes.
+    for (const key of page.keys) this.packed.delete(key);
+    for (const [key, raster] of this.rasters) {
+      if (raster.glyphs.some((glyph) => glyph.page === page)) {
+        this.rasters.delete(key);
+        this.rasterGlyphs -= raster.glyphs.length;
+      }
+    }
+  }
+
+  clear(): void {
+    this.lifetime.abort();
+    this.lifetime = new AbortController();
+    this.loads = new WeakMap();
+    this.analyses.clear();
+    this.rasters.clear();
+    this.packed.clear();
+    this.pinned.clear();
+    this.pages.length = 0;
+    this.generationSeen = this.generation;
+    this.rasterGlyphs =
+      this.frameGlyphs =
+      this.missingLabels =
+      this.unsupportedLabels =
+      this.pendingLabels =
+        0;
+  }
+
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.clear();
-    this.scratch.width = this.scratch.height = 0;
+    this.colors.clear();
+    if (this.sample) {
+      this.sample.canvas.width = this.sample.canvas.height = 0;
+      this.sample = undefined;
+    }
   }
 }

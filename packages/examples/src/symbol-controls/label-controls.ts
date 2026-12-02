@@ -19,11 +19,10 @@ export function installLabelControls(
     <label>基准字号 · text-size（px）<input id="label-size" type="number" min="6" max="96" value="14"></label>
     <label>X 偏移 · text-offset（em）<input id="label-offset-x" type="number" step="0.1" value="0"></label>
     <label>Y 偏移 · text-offset（em）<input id="label-offset-y" type="number" step="0.1" value="0"></label>
-    <label>字体 · text-font <select id="label-font"><option value="sans-serif">Noto Sans SC（MSDF）</option><option value="serif">Noto Serif SC</option><option value="monospace">Noto Sans Mono</option></select></label>
-    <label>自定义字体 URL（TTF / OTF / WOFF1）<input id="label-font-url" type="text" placeholder="留空使用内置 Noto"></label>
+    <label>服务端字体 · text-font <select id="label-font"><option>Noto Sans Regular</option><option>Noto Sans Bold</option><option>Noto Sans Italic</option></select></label>
     <label>文字颜色 · text-color <input id="label-color" type="color" value="#243447"></label>
     <label>描边颜色 <input id="label-halo-color" type="color" value="#ffffff"></label>
-    <label>描边宽度 · text-halo-width <input id="label-halo" type="number" min="0" max="12" step="0.5" value="1.5"></label>
+    <label>描边宽度 · text-halo-width <input id="label-halo" type="number" min="0" max="3.5" step="0.25" value="1.5"></label>
     <label>沿线定位 <select id="label-placement"><option value="auto">自动：点正上方 / 沿线 / 面内部</option><option value="horizontal">线注记保持水平</option><option value="parallel">线注记平行于线段</option></select></label>
     <label><input id="label-collision" type="checkbox" checked>启用注记避让</label>
     <button id="label-show-symbol" type="button" aria-expanded="false">查看 symbol 样式</button><pre id="label-symbol-json" hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
@@ -54,10 +53,10 @@ export function installLabelControls(
     $<HTMLInputElement>('label-offset-x').value = String(offset[0]);
     $<HTMLInputElement>('label-offset-y').value = String(offset[1]);
     const font = $<HTMLSelectElement>('label-font'),
-      family = options?.fontFamily ?? 'sans-serif';
+      family = options?.fontStack?.join(',') ?? 'Noto Sans Regular';
     if (![...font.options].some((o) => o.value === family)) font.add(new Option(family, family));
     font.value = family;
-    $<HTMLInputElement>('label-font-url').value = options?.fontUrl ?? '';
+    $<HTMLInputElement>('label-halo').max = String((options?.fontSize ?? 14) / 4);
     $<HTMLInputElement>('label-color').value = options?.color ?? '#243447';
     $<HTMLInputElement>('label-halo-color').value = options?.haloColor ?? '#ffffff';
     $<HTMLInputElement>('label-halo').value = String(options?.haloWidth ?? 1.5);
@@ -105,17 +104,11 @@ export function installLabelControls(
         : '加载矢量数据后选择字段。注记不会新增图层。';
       return;
     }
-    const msdf = s as typeof s & {
-      mode?: string;
-      glyphCount?: number;
-      missingGlyphs?: number;
-      bitmapFallbackLabels?: number;
-    };
     $('label-message').textContent = s.error
-      ? `MSDF 字体/注记准备失败：${s.error}。底图继续显示；请修改字体设置后重试。`
+      ? `字形加载失败：${s.error}。底图继续显示；请修改字体设置后重试。`
       : !specs.length
         ? '加载矢量数据后选择字段。注记不会新增图层。'
-        : `MSDF · ${s.pending ? '正在准备字形/注记…' : '注记就绪'} · 显示 ${s.placed ?? 0} · 避让/位置不合适 ${s.collisionSkipped ?? 0} · 预算/尺寸跳过 ${s.capacitySkipped ?? 0} · 字体图集 ${((s.atlasBytes ?? 0) / 1048576).toFixed(1)} MiB · 共享字形 ${msdf.glyphCount ?? 0}${msdf.missingGlyphs ? ' · 轮廓缺字 ' + msdf.missingGlyphs : ''}${msdf.bitmapFallbackLabels ? ' · 浏览器字体回退 ' + msdf.bitmapFallbackLabels + ' 条' : ''}`;
+        : `在线 SDF · ${s.pending ? '正在准备字形/注记…' : '注记就绪'} · 显示 ${s.placed ?? 0} · 避让/位置不合适 ${s.collisionSkipped ?? 0} · 预算/尺寸跳过 ${s.capacitySkipped ?? 0} · 字体图集 ${((s.atlasBytes ?? 0) / 1048576).toFixed(1)} MiB · 共享字形 ${s.glyphCount ?? 0}${s.missingGlyphs ? ' · 缺字 ' + s.missingGlyphs : ''}`;
   }
   $('label-show-symbol').addEventListener(
     'click',
@@ -145,22 +138,18 @@ export function installLabelControls(
             $<HTMLInputElement>('label-parent-visible').checked ? 'visible' : 'none',
           );
         else {
-          if (e.target === $('label-font')) $<HTMLInputElement>('label-font-url').value = '';
           const options: LabelOptions = {
             ...renderer.getLayers().find((l) => l.id === owner.value)?.label,
             enabled: $<HTMLInputElement>('label-enabled').checked,
             ...(field.value ? { field: field.value } : {}),
             fontSize: Number($<HTMLInputElement>('label-size').value),
-            fontFamily: $<HTMLSelectElement>('label-font').value,
+            fontStack: $<HTMLSelectElement>('label-font').value.split(','),
             color: $<HTMLInputElement>('label-color').value,
             haloColor: $<HTMLInputElement>('label-halo-color').value,
             haloWidth: Number($<HTMLInputElement>('label-halo').value),
             allowOverlap: !$<HTMLInputElement>('label-collision').checked,
             placement: $<HTMLSelectElement>('label-placement').value as LabelOptions['placement'],
           };
-          const url = $<HTMLInputElement>('label-font-url').value.trim();
-          if (url) options.fontUrl = url;
-          else delete options.fontUrl;
           if (field.value) delete options.text;
           const layer = renderer.getLayers().find((l) => l.id === owner.value)!;
           const next = withSymbolLabel(

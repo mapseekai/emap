@@ -1,9 +1,11 @@
 import {test,expect} from '@playwright/test';
 import {join} from 'node:path';
+import { installGlyphFixtures } from './fixtures/glyphs.mjs';
 const points={type:'FeatureCollection',features:[[-2,2],[2,2],[-2,-2],[2,-2]].map((coordinates,i)=>({type:'Feature',properties:{name:`POI ${i+1}`,rank:i+1},geometry:{type:'Point',coordinates}}))};
 const nameFor=route=>route==='luma-25d'?'luma25d':'lumaBenchmark';
 async function load(page,route,backend){
  const name=nameFor(route);
+ await installGlyphFixtures(page);
  await page.goto(`/mapseekai/emap/examples/${route}/?parameters=open&gpu=${backend}`);await page.waitForFunction(name=>window[name],name);
  await page.waitForFunction(name=>['ready','idle'].includes(window[name].state),name);
  await page.locator('#file-input').setInputFiles({name:'icon-points.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(points))});

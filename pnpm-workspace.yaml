@@ -34,4 +34,3 @@ patchedDependencies:
   '@luma.gl/core@10.0.0': patches/@luma.gl__core@10.0.0.patch
   apache-arrow@17.0.0: patches/apache-arrow@17.0.0.patch
   mapshaper@0.6.121: patches/mapshaper@0.6.121.patch
-  msdfgen-wasm@1.0.0: patches/msdfgen-wasm@1.0.0.patch

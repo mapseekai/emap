@@ -44,7 +44,7 @@ map.removeLayerSymbol('poi'); // 等价于 setLayerSymbol('poi', null)
 - **原子替换**：`setLayerSymbol(id, style)` 整体替换配置，不做隐式深合并。校验、克隆与单位转换在提交前完成，出错时保持原状态不变。
 - **单属性更新**：`setSymbolLayoutProperty` 与 `setSymbolPaintProperty` 仅更新对应通道，传 `null` 或 `undefined` 删除属性。父几何样式仍由 `setPaintProperty` 管理。
 - **兼容规则**：同时提供 `symbol` 与旧版 `label` / `icon` 时以 `symbol` 为准，`getLayer()` 中的 `label` 和 `icon` 返回映射后的兼容视图（深拷贝）。在旧图层上调用单属性新接口会先无损映射现有配置。
-- **严格校验**：仅 `text-field` 与 `labeling.priority` 支持 emap 安全表达式子集（拒绝 `eval` 和回调）；其余属性均为图层级常量。未知键、错误分组、多字体 stack 及未实现属性（如 `text-anchor`、`symbol-sort-key`、`icon-text-fit`、`text-opacity`）会直接抛错。
+- **严格校验**：仅 `text-field` 与 `labeling.priority` 支持 emap 安全表达式子集（拒绝 `eval` 和回调）；其余属性均为图层级常量。未知键、错误分组 及未实现属性（如 `text-anchor`、`symbol-sort-key`、`icon-text-fit`、`text-opacity`）会直接抛错。
 
 ## Symbol 属性映射
 
@@ -54,11 +54,11 @@ map.removeLayerSymbol('poi'); // 等价于 setLayerSymbol('poi', null)
 | --- | --- |
 | `text-field` | `['get', field]` 映射为 `label.field`；其余安全表达式或固定字符串映射为 `label.text`（`0` 与 `false` 可显示，空值/空串/对象忽略） |
 | `text-size` | 基准 CSS px，范围 `6`–`96`，默认 `14`；拉远最低缩至 `12px`（若配置更小则保持配置值） |
-| `text-font` | 单个字体家族或字面名称，如 `['sans-serif']`、`['Noto Sans SC']`、`['Noto Sans SC Bold']`（数值字重以 `600` 分界） |
+| `text-font` | 有序的服务端字体名数组，如 `['Noto Sans Bold', 'Noto Sans CJK Regular']`。完整字体栈由字形服务解析 |
 | `text-offset` | 单位 `em`，乘以基准 `text-size` 换算为屏幕像素偏移，默认 `[0, 0]` |
 | `text-allow-overlap` | 是否允许覆盖已有注记，默认 `false` |
 | `text-padding` | 碰撞边距（CSS px） |
-| `text-color` / `text-halo-color` / `text-halo-width` | 文字颜色、描边颜色与描边宽度（`0`–`12` CSS px） |
+| `text-color` / `text-halo-color` / `text-halo-width` | 文字颜色、描边颜色与描边宽度（CSS px，最高为文字字号的四分之一） |
 | `icon-image` | 引用 `symbol.images` 中的键名；引用未声明键名时抛错 |
 | `icon-size` | 基准尺寸倍率；`0` 关闭图标并回退普通点 |
 | `icon-anchor` | 九种命名锚点映射为归一化 `[x, y]`（定位针通常为 `bottom` / `[0.5, 1]`） |
@@ -67,9 +67,9 @@ map.removeLayerSymbol('poi'); // 等价于 setLayerSymbol('poi', null)
 | `icon-opacity` / `icon-color` | 透明度（`0`–`1`）与 alpha 蒙版单色着色（省略则保留原图颜色） |
 | `symbol.layout.visibility` | 仅开关附属文字和图标，不隐藏父几何 |
 
-高级 GIS 注记选项置于 `symbol.labeling`：`placement`（`auto` / `horizontal` / `parallel`）、`priority`（高值优先）、`maxLabels`（`1`–`10,000`）、`minScale` / `maxScale`（CSS 像素与源坐标单位比值）、`fontUrl`、`fontWeight`、`fontStyle`、`enabled`。兼容旧接口自定义归一化锚点时可使用 `symbol.icon: { anchor, enabled }`，但显式 `icon-anchor` 始终优先。
+高级 GIS 注记选项置于 `symbol.labeling`：`placement`（`auto` / `horizontal` / `parallel`）、`priority`（高值优先）、`maxLabels`（`1`–`10,000`）、`minScale` / `maxScale`（CSS 像素与源坐标单位比值）、`enabled`。兼容旧接口自定义归一化锚点时可使用 `symbol.icon: { anchor, enabled }`，但显式 `icon-anchor` 始终优先。
 
-## 文字定位与 MSDF 渲染
+## 文字定位与 SDF 渲染
 
 ### 定位与避让
 
@@ -78,13 +78,21 @@ map.removeLayerSymbol('poi'); // 等价于 setLayerSymbol('poi', null)
 - **面注记**：基于原始环按偶奇规则扫描内部跨度，排除孔洞并支持凹面与多部件，锚点保证位于有效面内部；定位不依赖显示简化顶点。
 - **避让**：所有图层共享屏幕包围盒碰撞网格，高优先级优先，同优先级上层图层优先。
 
-### MSDF 管线与字体资源
+### 在线字形与字体选择
 
-GPU 路径采用 HarfBuzz（bidi / 脚本 / 连字排版）+ FreeType / `msdfgen-wasm` 在独立 Worker（`emap-msdf-worker.js`）中按 glyph ID 懒生成 RGB 多通道有符号距离场，以线性 `rgba8unorm` 纹理上传。描边与填充分两个 pass 绘制，同一字形在不同 DPR 和 `12`–`96` px 字号间复用。默认以 48 px/em、32 px 距离范围生成，超宽描边自动切换 64 / 128 / 256 距离档位。Canvas2D 路径继续使用浏览器位图文字。
+给原生地图传入 MapLibre 样式的 `glyphs` URL 模板，以及服务发布的默认字体栈。例如：
 
-- **内置字体**：自托管 Fontsource OFL 字体包（Noto Sans SC、Noto Serif SC、Noto Sans Mono），按 Unicode 子集懒加载，部署时需保留 `emap-msdf-worker.js` 同级的 `msdf/` 目录（总产物体积约 18 MiB）。
-- **自定义字体**：通过 `labeling.fontUrl` 加载 TTF、OTF 或 WOFF1（拒绝 WOFF2），需满足同源或 CORS，支持宿主授权的 `blob:` URL，不扫描系统字体。内容更新后需更换版本化 URL。
-- **缺字回退**：MSDF 缺字或彩色 emoji 自动以整段文字回退到浏览器位图图集并经 GPU 合成。`missingGlyphs` 与 `bitmapFallbackLabels` 分别统计缺字数与回退条数。字体加载失败报告错误但不阻塞底图渲染。
+```ts
+const map = await Emap.create({
+  container: 'map',
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  defaultFontStack: ['Noto Sans Regular'],
+});
+```
+
+成功加载的 MapLibre 底图或样式叠加层可以提供自己的 `glyphs`。移除样式后恢复地图配置。图层可以通过 `symbol.layout['text-font']` 或 `label.fontStack` 选择字体，测量读数使用 `defaultFontStack`。省略默认字体时使用 `['Open Sans Regular', 'Arial Unicode MS Regular']`，服务必须提供所选字体栈。没有端点时，地图仍能绘制几何，首次需要文字时触发 `error`。[MapLibre 字形规范](https://maplibre.org/maplibre-style-spec/glyphs/)
+
+每个分片覆盖 256 个 Unicode 码点。“上海 A1”使用同一字体栈的 `0-255`、`19968-20223` 和 `27904-28159` 三个分片。各图层与测量读数共享请求和缓存。WebGL2、WebGPU 与 Canvas2D 都使用 PBF 的字形、字宽和基线，空格保留推进量。慢分片到达时重新避让，缺字或需要一期无法提供的上下文塑形时跳过该条标注。单码点 emoji 可以按字库内容单色显示。
 
 ## 图片符号与共享图集
 
@@ -100,8 +108,8 @@ GPU 路径采用 HarfBuzz（bidi / 脚本 / 连字排版）+ FreeType / `msdfgen
 | --- | --- |
 | 注记候选 / 显示数量 | 单视图最多处理 **20,000** 候选、显示 **2,000** 条；单图层默认 **1,000** 条（`maxLabels` 上限 **10,000**，受视图上限约束） |
 | 文本长度与行数 | 最长 **256** Unicode 码点，最多 **4** 行 |
-| MSDF / 位图回退图集 | 各最多 **4** 张 `1024×1024` RGBA 纹理（CPU 与 GPU 载荷各约 **32 MiB**）；每视图最多 **65,536** 字形实例、**4,096** 条排版缓存 |
-| 字体 Worker 缓存 | 原始字体缓存上限 **32 MiB**（WASM 堆另计） |
+| SDF 图集 | 每个图集最多 **4** 张 `1024×1024` 单通道页，共 **4 MiB** 像素载荷；每视图最多 **65,536** 个字形实例 |
+| 在线分片与 Canvas2D 着色 | 每地图 **4** 个并发请求，单响应解压后最多 **4 MiB**，分片缓存最多 **16 MiB**，每个 Canvas 着色缓存最多 **8 MiB** |
 | 图片符号尺寸与文件 | 编码文件 ≤ **8 MiB**，原图 ≤ **4096×4096**，映射后 CSS 尺寸 **1**–**512** px |
 | 图片符号并发与缓存 | 最多 **4** 并发请求；最多 **32** 张活动图片，解码总像素 ≤ **32 MiB**（Canvas2D 着色缓存另设 **8 MiB** 上限） |
 
@@ -116,7 +124,7 @@ pnpm exec vitest run \
   src/engine/map/icon.test.ts \
   src/engine/rendering/labels \
   src/engine/rendering/icons \
-  src/integrations/msdf
+  src/integrations/glyphs
 pnpm build && pnpm examples:build
 pnpm exec playwright test --config playwright.luma.config.mjs \
   luma-symbols.spec.mjs luma-labels.spec.mjs luma-icons.spec.mjs

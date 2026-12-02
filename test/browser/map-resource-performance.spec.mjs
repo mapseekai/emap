@@ -1,18 +1,20 @@
 import {test,expect} from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 for(const renderer of ['webgl2','webgpu'])test(`${renderer}: bounded styles and allocation-free steady label navigation`,async({page,browser},info)=>{
  test.setTimeout(120000);const errors=[],warnings=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text());else if(m.type()==='warning')warnings.push(m.text());});
+ const requests=await installGlyphFixtures(page);
  await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
  await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
- await page.evaluate(async(renderer)=>{
+ await page.evaluate(async({renderer,glyphOptions})=>{
   lumaBenchmark.dispose();document.body.replaceChildren();const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;width:800px;height:600px;background:white';document.body.append(host);
-  window.auditErrors=[];window.auditMap=await emap.Emap.create({container:host,renderer,preset:'viewer'});auditMap.on('error',e=>auditErrors.push(String(e.error)));
+  window.auditErrors=[];window.auditMap=await emap.Emap.create({container:host,renderer,preset:'viewer',...glyphOptions});auditMap.on('error',e=>auditErrors.push(String(e.error)));
   const features=Array.from({length:120},(_,i)=>({type:'Feature',properties:{name:'P'+i},geometry:{type:'Point',coordinates:[i%15,Math.floor(i/15)]}}));
   const source=new emap.TopologySource('audit');await source.setData({filename:'audit.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});await auditMap.addSource('audit',source);
   auditMap.addLayer({id:'points',source:'audit',type:'circle',paint:{'circle-color':'#165fc4','circle-radius':5}});auditMap.setExtent(new emap.Bounds(-1,-1,16,10));auditMap.render();
   window.auditSnapshot=()=>{const p=auditMap.ctx.render._painter,g=p.gpu;return {styleEntries:g.styles.size,styleUniformBytes:[...g.styles.values()].reduce((n,s)=>n+s.buffer.byteLength,0),imageBindingEntries:[...g.styles.values()].reduce((n,s)=>n+s.images.size,0),dashEntries:g.dashes.size,reportedLiveBufferBytes:g.stats.liveBufferBytes,reportedLiveTextureBytes:g.stats.liveTextureBytes,pipelines:g.pipelines.size,text:{...g.textStats},device:g.deviceInfo,canvas:[g.canvas.width,g.canvas.height],msaa:g.msaaTexture?{width:g.msaaTexture.width,height:g.msaaTexture.height,samples:g.msaaTexture.props.samples}:null};};
- },renderer);
+ },{renderer,glyphOptions:glyphFixtureOptions(page)});
  await expect.poll(()=>page.evaluate(()=>auditMap.ctx.render._painter.frameComplete)).toBe(true);
  await page.evaluate(()=>auditMap.ctx.render._painter.gpu.waitForIdle());
  const before=await page.evaluate(()=>auditSnapshot());
@@ -37,6 +39,7 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: bounded styles and 
  });
  expect(pan.bufferCreations).toBe(0);expect(pan.vaoCreations).toBe(0);
  expect(pan.after.textureUploads).toBe(pan.before.textureUploads);
+ expect(requests.map(({range}) => range)).toEqual(['0-255']);
  expect(pan.after.reusedBatches-pan.before.reusedBatches).toBeGreaterThanOrEqual(20);
  await page.screenshot({path:info.outputPath(renderer+'-audit-render.png'),clip:{x:0,y:0,width:800,height:600}});
  await page.evaluate(()=>auditMap.ctx.render.endNavigation());

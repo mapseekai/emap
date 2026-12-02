@@ -1,9 +1,11 @@
 import {test,expect} from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 async function boot(page,renderer){
+ const requests=await installGlyphFixtures(page);
  await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
- await page.evaluate(async renderer=>{
+ await page.evaluate(async ({renderer,glyphOptions})=>{
   lumaBenchmark.dispose();document.body.replaceChildren();const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;width:800px;height:600px';document.body.append(host);
-  window.commandMap=await emap.Emap.create({container:host,renderer,preset:'viewer'});window.commandErrors=[];commandMap.on('error',e=>commandErrors.push(String(e.error)));
+  window.commandMap=await emap.Emap.create({container:host,renderer,preset:'viewer',...glyphOptions});window.commandErrors=[];commandMap.on('error',e=>commandErrors.push(String(e.error)));
   const p=commandMap.ctx.render._painter;
   p.gpu.meshPagesEnabled=false;
   const features=[];
@@ -19,7 +21,8 @@ async function boot(page,renderer){
     paint:area?{'fill-color':'#de2255','fill-opacity':.55,'line-width':0}:{'line-color':'#164cc3','line-width':2}});
   }
   commandMap.setExtent(new emap.Bounds(-4,-4,4,4));commandMap.render();
- },renderer);
+ },{renderer,glyphOptions:glyphFixtureOptions(page)});
+ return requests;
 }
 async function settled(page){await expect.poll(()=>page.evaluate(()=>commandErrors)).toEqual([]);await expect.poll(()=>page.evaluate(()=>{const r=commandMap.ctx.render,p=r._painter;return p.frameComplete&&p.stats.geometryChunks.pending===0&&!r._labels?.stats.pending;}),{timeout:60000}).toBe(true);}
 async function commandStats(page){return page.evaluate(()=>{const s=commandMap.ctx.render._painter.stats;return {frames:s.frames,drawCalls:s.drawCalls,liveBufferBytes:s.liveBufferBytes,...s.renderCommands};});}
@@ -86,10 +89,10 @@ for(const renderer of ['webgl2','webgpu'])test(`${renderer}: cached mesh plans a
  await expect.poll(()=>page.workers().length).toBe(0);
 });
 
-test('webgpu: native MSAA replay interoperates with image commands, MSDF labels and resizing at DPR 2',async({browser})=>{
+test('webgpu: native MSAA replay interoperates with image commands, online SDF labels and resizing at DPR 2',async({browser})=>{
  test.setTimeout(120000);const context=await browser.newContext({viewport:{width:1000,height:800},deviceScaleFactor:2});
  try{
-  const page=await context.newPage();await boot(page,'webgpu');await settled(page);
+  const page=await context.newPage();const requests=await boot(page,'webgpu');await settled(page);
   await page.evaluate(()=>{
    const p=commandMap.ctx.render._painter,g=p.gpu,finish=p.finishFrame.bind(p);
    const image=document.createElement('canvas');image.width=image.height=16;const c=image.getContext('2d');c.fillStyle='#22dd44';c.fillRect(0,0,16,16);
@@ -113,6 +116,7 @@ test('webgpu: native MSAA replay interoperates with image commands, MSDF labels 
   await compare();
   await page.evaluate(()=>{document.body.firstElementChild.style.width='750px';document.body.firstElementChild.style.height='550px';commandMap.resize();commandMap.render();});await settled(page);await compare();
   expect(await page.evaluate(()=>commandMap.ctx.render._painter.stats.renderCommands.replays)).toBeGreaterThan(0);
+  expect(requests.map(({range}) => range)).toEqual(['0-255']);
   const released=await page.evaluate(async()=>{const p=commandMap.ctx.render._painter;await commandMap.dispose();return p.stats;});
   expect(released.renderCommands.entries).toBe(0);expect(released.liveBufferBytes).toBe(0);expect(released.liveTextureBytes).toBe(0);expect(released.text.liveBufferBytes).toBe(0);expect(released.text.liveTextureBytes).toBe(0);
   await expect.poll(()=>page.workers().length).toBe(0);expect(await page.evaluate(()=>commandErrors)).toEqual([]);

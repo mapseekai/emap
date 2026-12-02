@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LumaPainter } from './painter';
 import { GpuRenderer } from './gpu-renderer';
 import type { PointIcon } from '../../engine/rendering/icons/images';
+import type { LabelFrame } from '../../engine/rendering/labels/manager';
 import { buildGeometryPacket } from '../../engine/rendering/luma/geometry-packet';
 import type { GeometryEntry, GeometryRequest } from './geometry-cache';
 import { Viewport } from '../../domain/geo/viewport';
@@ -937,6 +938,61 @@ it('publishes changed unversioned labels instead of retaining their previous tex
   expect(f.gpu.begin).toHaveBeenCalledOnce();
   expect(f.gpu.drawLabels).toHaveBeenCalledWith(after);
   f.painter.dispose();
+});
+
+it('replaces a frame with invalidated glyphs before pending geometry is ready', async () => {
+  const f = await fixture();
+  const page = { data: Uint8Array.of(255), width: 1, height: 1, version: 1, generation: 1 };
+  const labels: LabelFrame = {
+    key: 'previous glyph source',
+    labels: [
+      {
+        ownerId: 'line',
+        featureId: 0,
+        text: 'A',
+        x: 8,
+        y: 8,
+        angle: 0,
+        bounds: [7, 7, 9, 9],
+        raster: {
+          mode: 'sdf',
+          width: 2,
+          height: 2,
+          color: [0, 0, 0, 1],
+          haloColor: [0, 0, 0, 0],
+          haloWidth: 0,
+          glyphs: [{ page, generation: 1, rect: [0, 0, 1, 1], plane: [0, 0, 1, 1], rangeCss: 4 }],
+        },
+      },
+    ],
+  };
+  const draw = (frame: LabelFrame, pending = false) => {
+    f.painter.setTransform(f.view.transform);
+    f.painter.clear();
+    f.painter.setLayerContext({ id: 'line', sourceId: 's', revision: 0, content: 'same geometry' });
+    f.painter.drawArcs(f.arcs, { width: 1 });
+    f.painter.drawLabels(frame);
+    if (pending) Reflect.get(f.painter, 'requests').push({ entries: null });
+    f.painter.finishFrame();
+  };
+  try {
+    draw(labels);
+    expect(f.painter.frameComplete).toBe(true);
+    expect(f.gpu.drawLabels).toHaveBeenCalledWith(labels);
+
+    f.gpu.begin.mockClear();
+    f.gpu.drawLabels.mockClear();
+    f.painter.clearLabels();
+    const replacement = { key: 'new glyph source is pending', labels: [] };
+    draw(replacement, true);
+
+    expect(f.painter.frameRetained).toBe(false);
+    expect(f.painter.frameComplete).toBe(false);
+    expect(f.gpu.begin).toHaveBeenCalledOnce();
+    expect(f.gpu.drawLabels).toHaveBeenCalledExactlyOnceWith(replacement);
+  } finally {
+    f.painter.dispose();
+  }
 });
 
 it.each([

@@ -26,13 +26,14 @@
     </div>
   </details>
   <script type="module">
+import { EXAMPLE_GLYPHS } from '/src/example-map-style.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { fixtureUrl, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
+import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 import { mountSymbolStyleExample } from '/src/symbol-controls/main.ts';
 const emap = await loadExampleRuntime();
 const map = await emap.Emap.create({
   container: 'map', renderer: getExampleRenderer(), preset: 'viewer',
-  msdfGlyphPackUrl: fixtureUrl('glyphs/noto-sans-sc/manifest.json'),
+  ...EXAMPLE_GLYPHS,
 });
 await map.addControl(new emap.NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);

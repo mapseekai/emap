@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 const svg = 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path d="M32 62 5 20 Q32 -10 59 20Z" fill="#3366dd"/><circle cx="32" cy="22" r="8" fill="white"/></svg>');
 const data={type:'FeatureCollection',features:[
- {type:'Feature',properties:{name:'北京 Alpha',rank:4},geometry:{type:'Point',coordinates:[-2,2]}},
+ {type:'Feature',properties:{name:'京 Alpha',rank:4},geometry:{type:'Point',coordinates:[-2,2]}},
  {type:'Feature',properties:{name:'上海 Beta',rank:3},geometry:{type:'Point',coordinates:[2,2]}},
- {type:'Feature',properties:{name:'道路 Road',rank:2},geometry:{type:'LineString',coordinates:[[-3,0],[0,.5],[3,0]]}},
- {type:'Feature',properties:{name:'地块 A',rank:1},geometry:{type:'Polygon',coordinates:[[[-2.5,-2.5],[2.5,-2.5],[2.5,-1],[-2.5,-1],[-2.5,-2.5]]]}}
+ {type:'Feature',properties:{name:'上海 Road',rank:2},geometry:{type:'LineString',coordinates:[[-3,0],[0,.5],[3,0]]}},
+ {type:'Feature',properties:{name:'上 A',rank:1},geometry:{type:'Polygon',coordinates:[[[-2.5,-2.5],[2.5,-2.5],[2.5,-1],[-2.5,-1],[-2.5,-2.5]]]}}
 ]};
 async function settle(page,name){
  await page.evaluate(async name=>{const a=window[name];for(let i=0;i<3;i++){a.draw('luma');await a.settleIcons();a.draw('luma');await a.settleLabels();a.draw('luma');}},name);
@@ -19,6 +20,7 @@ async function hash(page,name){return page.evaluate(async name=>{
 for(const gpu of ['webgl','webgpu'])for(const route of ['luma-benchmark','luma-25d'])test(`${gpu} ${route}: mapped symbols equal native pixels and retain existing GPU caches`,async({page},info)=>{
  test.setTimeout(120000);const name=route==='luma-25d'?'luma25d':'lumaBenchmark', errors=[];
  page.on('pageerror',e=>errors.push(e.message));
+ await installGlyphFixtures(page);
  await page.goto(`/mapseekai/emap/examples/${route}/?parameters=open&gpu=${gpu}&nav=off`);
  await page.waitForFunction(name=>window[name]&&['ready','idle'].includes(window[name].state),name);
  await page.locator('#file-input').setInputFiles({name:'mapped-symbols.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(data))});
@@ -70,18 +72,19 @@ for(const gpu of ['webgl','webgpu'])for(const route of ['luma-benchmark','luma-2
 });
 
 test('public Emap addLayer symbol maps settings with no new layer, keeps parent filter and rolls back invalid edits',async({page})=>{
+ await installGlyphFixtures(page);
  await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
- const result=await page.evaluate(async({svg,data})=>{
+ const result=await page.evaluate(async({svg,data,glyphOptions})=>{
   lumaBenchmark.dispose();const host=document.createElement('div');Object.assign(host.style,{position:'fixed',inset:'0',width:'800px',height:'600px'});document.body.append(host);
-  const map=await emap.Emap.create({container:host,preset:'viewer'}),source=new emap.TopologySource('poi');
+  const map=await emap.Emap.create({container:host,preset:'viewer',...glyphOptions}),source=new emap.TopologySource('poi');
   await source.setData({filename:'points.geojson',content:new TextEncoder().encode(JSON.stringify({...data,features:data.features.slice(0,2)}))});await map.addSource('poi',source);
   map.addLayer({id:'poi',source:'poi',type:'circle',paint:{'circle-radius':4,'circle-color':'#2563eb'},symbol:{images:{marker:{url:svg,size:[24,32]}},layout:{'icon-image':'marker','icon-size':1,'icon-anchor':'bottom','text-field':['get','name'],'text-size':14,'text-offset':[0,1.2]},paint:{'icon-opacity':1,'text-color':'#243447','text-halo-color':'#fff','text-halo-width':1.5}}});
-  map.setSymbolLayoutProperty('poi','text-size',20);map.setSymbolPaintProperty('poi','icon-opacity',.5);map.setFilter('poi',['==',['get','name'],'北京 Alpha']);
+  map.setSymbolLayoutProperty('poi','text-size',20);map.setSymbolPaintProperty('poi','icon-opacity',.5);map.setFilter('poi',['==',['get','name'],'京 Alpha']);
   const current=map.getLayer('poi');let rejected=false;try{map.setSymbolLayoutProperty('poi','icon-image','missing');}catch{rejected=true;}
   const unchanged=JSON.stringify(current)===JSON.stringify(map.getLayer('poi'));
   map.setLayerVisibility('poi','none');const hidden=map.getLayer('poi');map.removeLayerSymbol('poi');const cleared=map.getLayer('poi');const ids=map.getLayers().map(l=>[l.id,l.type]);
   await map.dispose();host.remove();return {current,rejected,unchanged,hidden,cleared,ids};
- },{svg,data});
+ },{svg,data,glyphOptions:glyphFixtureOptions(page)});
  expect(result.current.label.offset).toEqual([0,24]);expect(result.current.icon.opacity).toBe(.5);
  expect(result.rejected&&result.unchanged).toBe(true);expect(result.hidden.layout.visibility).toBe('none');
  expect(result.cleared.symbol).toBeUndefined();expect(result.cleared.label).toBeUndefined();expect(result.cleared.icon).toBeUndefined();expect(result.ids).toEqual([['poi','circle']]);

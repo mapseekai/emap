@@ -41,7 +41,7 @@
 </details>
 <script type="module">
 import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '/src/example-map-style.ts';
+import { EXAMPLE_GLYPHS, EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '/src/example-map-style.ts';
 
 import { installFlatGeobufFormat } from '/src/flatgeobuf-format.ts';
 import { listGeoTIFFs, openRasterPair } from '/src/local-raster-directory.ts';
@@ -52,7 +52,7 @@ const emap = await loadExampleRuntime();
 const emapArrow = await loadExampleArrow();
 const base = '/mapseekai/emap/examples/';
 await emapArrow.initParquetWasm();
-const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer(), msdfWorkerUrl: base + 'emap-msdf-worker.js' }).catch(error => { document.getElementById('status').textContent = String(error); throw error; });
+const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer(), ...EXAMPLE_GLYPHS }).catch(error => { document.getElementById('status').textContent = String(error); throw error; });
 await map.ctx.plugin(emapArrow.arrowFormatsPlugin);
 await map.ctx.plugin(geoPackagePlugin({ workerUrl: base + 'emap-geopackage-worker.js', wasmUrl: base + 'sql-wasm.wasm' }));
 const releaseFlatGeobuf = installFlatGeobufFormat(emap, map.formats);

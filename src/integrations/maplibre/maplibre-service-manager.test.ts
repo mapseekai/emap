@@ -180,6 +180,10 @@ class FakeMap {
     return structuredClone(this._currentStyle);
   }
 
+  getGlyphs(): string | undefined {
+    return this.getStyle().glyphs;
+  }
+
   delayedStyleLoad(): () => void {
     const revision = this.styleRevision;
     return () => {
@@ -439,6 +443,7 @@ function createManager(
     defaultBasemap?: string;
     mapOptions?: Partial<maplibregl.MapOptions>;
     fetchStyle?: typeof fetch;
+    setGlyphs?: (url: string | undefined) => void;
   } = {},
 ) {
   FakeMap.urlStyles.clear();
@@ -446,7 +451,7 @@ function createManager(
   FakeMap.instances.length = 0;
   FakeMap.rebuildOnSetStyle = true;
   FakeMap.constructorError = null;
-  const host = createHost(options.crs);
+  const host = { ...createHost(options.crs), setGlyphs: options.setGlyphs };
   const loadMapLibre = vi.fn(
     async () => ({ Map: FakeMap }) as unknown as typeof import('maplibre-gl'),
   );
@@ -526,6 +531,62 @@ describe('MapLibreServiceManager registry', () => {
     expect(() => createManager([service as MapLibreService])).toThrow(
       /exactly one of style or sources\/layers/,
     );
+  });
+
+  it('publishes a redirected glyph template only after style commit and restores standalone glyphs on removal', async () => {
+    const setGlyphs = vi.fn();
+    const relativeStyle = { ...EMPTY_STYLE, glyphs: '../fonts/{fontstack}/{range}.pbf' };
+    const fetchStyle = vi.fn(async () => {
+      const response = Response.json(relativeStyle);
+      Object.defineProperty(response, 'url', {
+        value: 'https://cdn.example.test/release/styles/map.json',
+      });
+      return response;
+    });
+    const { manager } = createManager([base, dark], { setGlyphs, fetchStyle });
+    const loading = manager.setBasemap(base.id);
+    const map = await waitForFakeMap();
+    expect(setGlyphs).not.toHaveBeenCalled();
+    map.emit('style.load');
+    await loading;
+    expect(fetchStyle).toHaveBeenCalledTimes(1);
+    expect(setGlyphs).toHaveBeenLastCalledWith(
+      'https://cdn.example.test/release/fonts/{fontstack}/{range}.pbf',
+    );
+    fetchStyle.mockRejectedValueOnce(new Error('style fetch failed'));
+    await expect(manager.setBasemap(dark.id)).rejects.toThrow('style fetch failed');
+    expect(setGlyphs).toHaveBeenCalledTimes(1);
+    await manager.setBasemap(null);
+    expect(setGlyphs).toHaveBeenLastCalledWith(undefined);
+    manager.destroy();
+  });
+
+  it('delegates a transformed basemap protocol to MapLibre and adopts its committed glyphs', async () => {
+    const setGlyphs = vi.fn();
+    const parameters = { url: 'local-style://atlas', headers: { 'X-Style': 'atlas' } };
+    const transformRequest = vi.fn(async () => parameters);
+    const fetchStyle = vi.fn(async () => {
+      throw new Error('A native protocol cannot use fetch');
+    });
+    const { manager } = createManager([base], {
+      setGlyphs,
+      fetchStyle,
+      mapOptions: { transformRequest },
+    });
+    const loading = manager.setBasemap(base.id);
+    const map = await waitForFakeMap();
+    expect(map.options.style).toBe(base.style);
+    expect(
+      await map.options.transformRequest?.(base.style, 'Style' as maplibregl.ResourceType),
+    ).toEqual(parameters);
+    const glyphs = 'https://fonts.example.test/{fontstack}/{range}.pbf';
+    vi.spyOn(map, 'getGlyphs').mockReturnValue(glyphs);
+    map.emit('style.load');
+    await loading;
+    expect(transformRequest).toHaveBeenCalledTimes(1);
+    expect(fetchStyle).not.toHaveBeenCalled();
+    expect(setGlyphs).toHaveBeenLastCalledWith(glyphs);
+    manager.destroy();
   });
 
   it('adds cloned inactive services and emits one add snapshot', async () => {
