@@ -28,7 +28,11 @@ import {
   validatePolygonArcReferences,
 } from './geometry-2d';
 import { collectPolygonExteriors } from './reshape-selected-polygon';
-import { getLayerId, resolveLayerInList } from '../../../domain/source/layer-utils';
+import {
+  findLayerInList,
+  getLayerId,
+  resolveLayerInList,
+} from '../../../domain/source/layer-utils';
 import { SplitGeometryValidationError } from './split-selected-error';
 
 type Part = Coordinate[];
@@ -371,7 +375,7 @@ export async function deletePart(
           }
           const layerKeys = [...new Set([getLayerId(layer, layerIndex), layer.name, layer.id])]
             .filter((key) => key !== undefined)
-            .filter((key) => resolveLayerInList(planned.layers, key) === layer);
+            .filter((key) => findLayerInList(planned.layers, key) === layer);
           return {
             value: { sourceId, layerKeys },
             affectedSourceIds: [sourceId],

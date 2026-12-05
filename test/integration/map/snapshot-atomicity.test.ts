@@ -159,6 +159,7 @@ describe('atomic snapshot restore', () => {
     const incumbent = await add('first');
     const ds = incumbent.getDataset()!;
     const layer = ds.layers[0];
+    const identity = { ...ref, layer: layer.id! };
     const incoming = replace ? 'first' : 'new';
     const invalid = points('');
     invalid.layers[0].shapes = [[[500000, 5000000]]];
@@ -195,9 +196,9 @@ describe('atomic snapshot restore', () => {
     expect(map.layers.resolve('first', 'points')).toBe(layer);
     expect(map.getSource('second')).toBeUndefined();
     expect(map.getSource('new')).toBeUndefined();
-    expect(map.getLayer('styled')).toEqual(style);
-    expect(map.ctx.document._highlightManager.getByLayer('first', 'points')).toEqual([0]);
-    expect(map.getSelection()).toEqual([ref]);
+    expect(map.getLayer('styled')).toEqual({ ...style, 'source-layer': identity.layer });
+    expect(map.ctx.document._highlightManager.getByLayer('first', identity.layer)).toEqual([0]);
+    expect(map.getSelection()).toEqual([identity]);
     expect(map.getCRS()).toBe('EPSG:4326');
     expect(map.canUndo()).toBe(true);
     expect(map.canRedo()).toBe(true);
@@ -242,7 +243,7 @@ describe('atomic snapshot restore', () => {
         second: true,
         previousStyle: undefined,
         selected: [],
-        removed: [ref],
+        removed: [{ ...ref, layer: original.getLayers()[0].id }],
         history: false,
       },
     ]);
@@ -256,8 +257,12 @@ describe('atomic snapshot restore', () => {
     expect(shape[0]).toBeCloseTo(0.00000898315, 10);
     expect(shape[1]).toBeCloseTo(0.0000179663, 10);
     expect(map.getSource('kept')).toBe(untouched);
-    expect(map.ctx.document._highlightManager.getByLayer('first', 'points')).toEqual([]);
-    expect(map.ctx.document._highlightManager.getByLayer('kept', 'points')).toEqual([0]);
+    expect(
+      map.ctx.document._highlightManager.getByLayer('first', original.getLayers()[0].id!),
+    ).toEqual([]);
+    expect(
+      map.ctx.document._highlightManager.getByLayer('kept', untouched.getLayers()[0].id!),
+    ).toEqual([0]);
     data.mockClear();
     original.fire('data', { reason: 'edit' });
     map.getSource('first')!.fire('data', { reason: 'edit' });
@@ -281,7 +286,9 @@ describe('atomic snapshot restore', () => {
     await expect(map.loadSnapshot(bytes)).resolves.toEqual(['first', 'second', 'third']);
     expect(observed).toEqual(['first', 'third']);
     expect(map.getSource('second')).toBeUndefined();
-    expect(map.getSelection()).toEqual([ref]);
+    expect(map.getSelection()).toEqual([
+      { ...ref, layer: map.getSource('first')?.getLayers()[0].id },
+    ]);
     expect(map.undo()).toBe(true);
     expect(map.layers.resolve('first', 'points')!.data!.getRecords!()[0].value).toBe('original');
   });

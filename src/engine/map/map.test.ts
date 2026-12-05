@@ -175,7 +175,7 @@ describe('split sketch source lifecycle', () => {
       { filename: 'lines.geojson' },
     );
     await map.addSource('sketch', source);
-    const refs = [{ source: 'sketch', layer: 'lines', id: 0 }];
+    const refs = [{ source: 'sketch', layer: source.getLayers()[0].id!, id: 0 }];
     map.select(refs);
     const split = vi
       .spyOn(map.ops, 'splitSelected')
@@ -1084,18 +1084,19 @@ describe('Emap layer management', () => {
           false,
         );
         await map.addSource(name, source);
+        return `${name}:${source.getLayers()[0].id}`;
       };
-      await addPoints('A');
-      map.setPaintProperty('A:points', 'circle-radius', 4);
-      map.setFilter('A:points', null);
-      map.removeLayerSymbol('A:points');
-      map.setLayerLabel('A:points', null);
-      map.setLayerIcon('A:points', null);
-      map.setSymbolPaintProperty('A:points', 'text-color', null);
-      map.setSymbolLayoutProperty('A:points', 'text-size', null);
+      const first = await addPoints('A');
+      map.setPaintProperty(first, 'circle-radius', 4);
+      map.setFilter(first, null);
+      map.removeLayerSymbol(first);
+      map.setLayerLabel(first, null);
+      map.setLayerIcon(first, null);
+      map.setSymbolPaintProperty(first, 'text-color', null);
+      map.setSymbolLayoutProperty(first, 'text-size', null);
       expect(map.getLayers()).toEqual([]);
-      await addPoints('B');
-      expect(map.getRenderedLayers().map((layer) => layer.id)).toEqual(['A:points', 'B:points']);
+      const second = await addPoints('B');
+      expect(map.getRenderedLayers().map((layer) => layer.id)).toEqual([first, second]);
     });
     it('styles a generated layer on its first write and preserves the other defaults', () => {
       registerMockSource(
@@ -4624,90 +4625,58 @@ describe('Emap projectLayer', () => {
 });
 describe('Emap renameLayer', () => {
   let map: Emap;
-  let runParsedCommandsSpy: ReturnType<typeof vi.fn>;
-  const originalCopyDataset = Reflect.get(mapshaper.internal as object, 'copyDataset');
-  const originalRunParsedCommands = Reflect.get(mapshaper.internal as object, 'runParsedCommands');
-  const originalParseCommands = Reflect.get(mapshaper.internal as object, 'parseCommands');
+  let source: TopologySource;
   beforeEach(async () => {
-    map = await createBareMap();
-    setPrivate(map, '_history', new EditHistory());
-    const beforeDs = {
-      layers: [
-        { name: 'old', shapes: [], geometry_type: 'polygon' },
-        { name: 'other', shapes: [], geometry_type: 'polyline' },
-      ],
-    };
-    const afterDs = { layers: [{ name: 'new', shapes: [] }] };
-    const source = {
-      id: 'src1',
-      type: 'topology',
-      getDataset: () => beforeDs,
-      getLayers: () => beforeDs.layers,
-      setDataset: vi.fn(),
-      refreshDisplayArcs: vi.fn(),
-    } as any;
-    (map as any)._sources.set('src1', source);
-    runParsedCommandsSpy = vi.fn((_c: any, _j: any, cb: any) => {
-      cb(null, { catalog: { getDefaultTargets: () => [{ dataset: afterDs }] } });
-    }) as ReturnType<typeof vi.fn>;
-    Reflect.set(
-      mapshaper.internal as object,
-      'copyDataset',
-      vi.fn(() => beforeDs),
-    );
-    Reflect.set(mapshaper.internal as object, 'runParsedCommands', runParsedCommandsSpy);
-  });
-  afterEach(() => {
-    Reflect.set(mapshaper.internal as object, 'copyDataset', originalCopyDataset);
-    Reflect.set(mapshaper.internal as object, 'parseCommands', originalParseCommands);
-    Reflect.set(mapshaper.internal as object, 'runParsedCommands', originalRunParsedCommands);
-  });
-  it('builds the minimal command shape', async () => {
-    const ok = await map.ops.renameLayer({ source: 'src1', target: 'old', name: 'new' });
-    expect(ok.ok).toBe(true);
-    expectCli('-target "old" -rename-layers "new"', runParsedCommandsSpy.mock.calls[0][0]);
-  });
-  it('quotes names with spaces', async () => {
-    await map.ops.renameLayer({ source: 'src1', target: 'old', name: 'My Layer' });
-    expectCli('-target "old" -rename-layers "My Layer"', runParsedCommandsSpy.mock.calls[0][0]);
-  });
-  it('returns false when source is missing', async () => {
-    expect((await map.ops.renameLayer({ source: 'nope', target: 'old', name: 'new' })).ok).toBe(
+    map = await Emap.create({ preset: 'headless' });
+    source = new TopologySource('src1');
+    source.setDataset(
+      {
+        info: { crs_string: 'EPSG:4326' },
+        layers: [
+          { name: 'old', geometry_type: 'point', shapes: [[[1, 2]]] },
+          { name: 'other', geometry_type: 'point', shapes: [[[3, 4]]] },
+        ],
+      },
       false,
     );
-    expect(runParsedCommandsSpy).not.toHaveBeenCalled();
+    await map.addSource('src1', source);
   });
-  it('returns false when target is unresolved', async () => {
-    expect((await map.ops.renameLayer({ source: 'src1', target: 'missing', name: 'new' })).ok).toBe(
-      false,
-    );
-    expect(runParsedCommandsSpy).not.toHaveBeenCalled();
+  afterEach(async () => {
+    await map.dispose();
   });
-  it('returns false on empty / whitespace name', async () => {
-    expect((await map.ops.renameLayer({ source: 'src1', target: 'old', name: '' })).ok).toBe(false);
-    expect((await map.ops.renameLayer({ source: 'src1', target: 'old', name: '   ' })).ok).toBe(
-      false,
-    );
-    expect(runParsedCommandsSpy).not.toHaveBeenCalled();
-  });
-  it('returns false on collision with another layer', async () => {
-    expect((await map.ops.renameLayer({ source: 'src1', target: 'old', name: 'other' })).ok).toBe(
-      false,
-    );
-    expect(runParsedCommandsSpy).not.toHaveBeenCalled();
-  });
-  it('allows renaming to the same name (no collision against itself)', async () => {
-    const ok = await map.ops.renameLayer({ source: 'src1', target: 'old', name: 'old' });
-    expect(ok.ok).toBe(true);
-    expectCli('-target "old" -rename-layers "old"', runParsedCommandsSpy.mock.calls[0][0]);
-  });
-  it('history entry is labelled "Rename <from> → <to>"', async () => {
+  it('renames one layer and records a reversible change', async () => {
     const listener = vi.fn();
     map.on('historychange', listener);
-    await map.ops.renameLayer({ source: 'src1', target: 'old', name: 'new' });
-    expect(listener.mock.calls[0][0].label).toBe('Rename old → new');
+    const before = source.getLayers()[0];
+    expect(
+      await map.ops.renameLayer({ source: 'src1', target: 'old', name: 'My Layer' }),
+    ).toMatchObject({ ok: true });
+    expect(source.getLayers()[0]).toMatchObject({ name: 'My Layer', id: before.id });
+    expect(source.getLayers()[1].name).toBe('other');
+    expect(listener.mock.calls[0][0].label).toBe('Rename old → My Layer');
+    expect(map.undo()).toBe(true);
+    expect(source.getLayers()[0]).toBe(before);
+    expect(map.redo()).toBe(true);
+    expect(source.getLayers()[0]).toMatchObject({ name: 'My Layer', id: before.id });
+  });
+  it('reports a missing source or layer before changing history', async () => {
+    expect(await map.ops.renameLayer({ source: 'nope', target: 'old', name: 'new' })).toMatchObject(
+      { ok: false, error: { kind: 'not-found', what: 'source' } },
+    );
+    expect(
+      await map.ops.renameLayer({ source: 'src1', target: 'missing', name: 'new' }),
+    ).toMatchObject({ ok: false, error: { kind: 'not-found', what: 'layer' } });
+    expect(map.canUndo()).toBe(false);
+  });
+  it('rejects an empty display name', async () => {
+    expect(await map.ops.renameLayer({ source: 'src1', target: 'old', name: '   ' })).toMatchObject(
+      { ok: false, error: { kind: 'validation', field: 'name' } },
+    );
+    expect(source.getLayers()[0].name).toBe('old');
+    expect(map.canUndo()).toBe(false);
   });
 });
+
 describe('Emap mergeLayers', () => {
   let map: Emap;
   let runParsedCommandsSpy: ReturnType<typeof vi.fn>;

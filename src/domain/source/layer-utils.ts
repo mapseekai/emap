@@ -1,29 +1,96 @@
 import type { Coord2, MapshaperLayer } from '../../shared/types/mapshaper-types';
 
+const LAYER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+
+declare const layerUuid: unique symbol;
+type LayerUuid = string & { readonly [layerUuid]: true };
+
+export function isLayerUuid(id: unknown): id is LayerUuid {
+  return typeof id === 'string' && LAYER_ID_PATTERN.test(id);
+}
+
+function createLayerId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function ensureLayerIds(layers: readonly MapshaperLayer[]): void {
+  const used = new Set<string>();
+  const missing: MapshaperLayer[] = [];
+  for (const layer of layers) {
+    if (isLayerUuid(layer.id)) {
+      const id = layer.id.toLowerCase();
+      if (!used.has(id)) {
+        if (layer.id !== id) layer.id = id;
+        used.add(id);
+        continue;
+      }
+    }
+    missing.push(layer);
+  }
+  for (const layer of missing) {
+    let id = createLayerId();
+    while (used.has(id)) id = createLayerId();
+    layer.id = id;
+    used.add(id);
+  }
+}
+
 export function getLayerId(layer: MapshaperLayer, index: number): string {
+  if (isLayerUuid(layer?.id)) return layer.id;
   if (layer?.name) return String(layer.name);
   if (layer?.id) return String(layer.id);
   return `layer-${index}`;
 }
 
-export function resolveLayerInList(
-  layers: ReadonlyArray<MapshaperLayer>,
+export class AmbiguousLayerNameError extends Error {
+  constructor(name: string) {
+    super(`Layer name "${name}" is ambiguous. Use its layer ID.`);
+    this.name = 'AmbiguousLayerNameError';
+  }
+}
+
+export function findLayerInList<Layer extends { name?: string; id?: string }>(
+  layers: readonly Layer[],
   layerId: string | number,
-): MapshaperLayer | null {
+): Layer | 'ambiguous' | null {
   if (typeof layerId === 'number')
     return Number.isInteger(layerId) && layerId >= 0 ? (layers[layerId] ?? null) : null;
-  for (let i = 0; i < layers.length; i++) {
-    const layer = layers[i];
+
+  if (isLayerUuid(layerId)) {
+    const id = layerId.toLowerCase();
+    for (const layer of layers) {
+      if (layer && (layer.id === id || layer.id === layerId)) return layer;
+    }
+    // A missing UUID must not identify a later layer with that display name.
+    return null;
+  }
+
+  let named: Layer | null = null;
+  let fallback: Layer | null = null;
+  for (const [index, layer] of layers.entries()) {
     if (!layer) continue;
-    if (getLayerId(layer, i) === layerId) return layer;
+    if (layer.name === layerId) {
+      if (named) return 'ambiguous';
+      named = layer;
+    }
+    if (layer.id === layerId || (!layer.name && !layer.id && `layer-${index}` === layerId)) {
+      fallback ??= layer;
+    }
   }
-  for (const layer of layers) {
-    if (layer?.name === layerId) return layer;
-  }
-  for (const layer of layers) {
-    if (layer?.id === layerId) return layer;
-  }
-  return null;
+  return named ?? fallback;
+}
+
+export function resolveLayerInList<Layer extends { name?: string; id?: string }>(
+  layers: readonly Layer[],
+  layerId: string | number,
+): Layer | null {
+  const layer = findLayerInList(layers, layerId);
+  if (layer === 'ambiguous') throw new AmbiguousLayerNameError(String(layerId));
+  return layer;
 }
 
 export function normalizePointShape(shape: unknown): Coord2[] {

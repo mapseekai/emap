@@ -1,8 +1,7 @@
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err } from '../../../shared/op-result';
 import type { ClipEraseOptions } from '../types';
 import { defineLayerOp } from './_define';
-import { validateBbox } from './_targets';
+import { resolveOperationLayer, validateBbox } from './_targets';
 
 const defineClipEraseLayer = (op: 'clip' | 'erase') =>
   defineLayerOp<ClipEraseOptions>({
@@ -19,7 +18,8 @@ const defineClipEraseLayer = (op: 'clip' | 'erase') =>
         );
       }
       if (hasMask) {
-        if (!resolveLayerInList(dataset.layers, o.mask!)) return Err.notFound('mask', o.mask!);
+        const mask = resolveOperationLayer(dataset, o.mask!, 'mask');
+        if (!mask.ok) return mask;
       } else {
         const validation = validateBbox(o.bbox);
         if (!validation.ok) return validation;

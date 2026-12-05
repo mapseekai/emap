@@ -6,6 +6,8 @@ import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { MergeSelectedOptions } from '../types';
 import type { OpContext } from './_context';
+import { mapshaperLayerTarget, resolveOperationLayer } from './_targets';
+import { isLayerUuid } from '../../../domain/source/layer-utils';
 
 const TEMPORARY_LAYER_BASENAME = '__emap_merge_selected';
 
@@ -27,21 +29,19 @@ export async function mergeSelected(
   }
 
   const attributeSource = options.attributeSource ?? refs[0];
-  if (
-    !refs.some(
-      (ref) =>
-        ref.source === attributeSource.source &&
-        ref.layer === attributeSource.layer &&
-        ref.id === attributeSource.id,
-    )
-  ) {
-    return Err.validation('attributeSource', 'attribute source must belong to the selection');
-  }
-
   const source = ctx.host._sources.get(sourceId);
   if (!source) return Err.notFound('source', sourceId);
   const layer = ctx.host.layers.resolve(sourceId, layerId);
   if (!layer) return Err.notFound('layer', layerId);
+  if (
+    attributeSource.source !== sourceId ||
+    !refs.some((ref) => ref.id === attributeSource.id) ||
+    (attributeSource.layer !== layerId &&
+      ctx.host.layers.resolve(sourceId, attributeSource.layer) !== layer)
+  ) {
+    return Err.validation('attributeSource', 'attribute source must belong to the selection');
+  }
+
   if (
     layer.geometry_type !== 'polygon' &&
     layer.geometry_type !== 'polyline' &&
@@ -73,8 +73,6 @@ export async function mergeSelected(
   }
 
   const sourceLayers = source.getLayers();
-  const layerIndex = sourceLayers.indexOf(layer);
-  if (layerIndex === -1) return Err.notFound('layer', layerId);
   const fields = layer.data?.getFields?.() ?? Object.keys(records[attributeSource.id]);
   const existingNames = new Set(
     sourceLayers.flatMap((candidate) => [candidate.name, candidate.id]).filter(Boolean),
@@ -84,14 +82,15 @@ export async function mergeSelected(
   while (existingNames.has(temporaryName)) {
     temporaryName = `${TEMPORARY_LAYER_BASENAME}_${suffix++}`;
   }
-  const targetName = layer.name ?? layer.id ?? layerId;
+  const targetName = layer.name || 'layer';
   const dissolveOptions: Record<string, unknown> = {};
   if (fields.length > 0) dissolveOptions.copy_fields = fields;
   const dissolveCommand = layer.geometry_type === 'polygon' ? 'dissolve2' : 'dissolve';
+  const mergeTarget: ParsedCommand = { name: 'target', options: {} };
   const commands: ParsedCommand[] = [
     { name: 'target', options: { target: temporaryName } },
     { name: dissolveCommand, options: dissolveOptions },
-    { name: 'target', options: { target: `${targetName},${temporaryName}` } },
+    mergeTarget,
     { name: 'merge-layers', options: { force: true, name: targetName } },
   ];
   const adapter = getDefaultMapshaperAdapter();
@@ -101,8 +100,11 @@ export async function mergeSelected(
     commands,
     `Merge ${refs.length} features`,
     (working) => {
-      const workingLayer = working.layers[layerIndex];
-      if (!workingLayer?.shapes) throw new Error(`Layer "${layerId}" changed before merge`);
+      const result = resolveOperationLayer(working, layerId);
+      if (!result.ok) return result;
+      const workingLayer = result.value;
+      if (!workingLayer.shapes) throw new Error(`Layer "${layerId}" changed before merge`);
+      mergeTarget.options.target = `${mapshaperLayerTarget(working, workingLayer, layerId)},${temporaryName}`;
       const workingRecords = workingLayer.data?.getRecords?.();
       const chosenRecord = workingRecords?.[attributeSource.id];
       if (!workingRecords || !chosenRecord) {
@@ -131,6 +133,7 @@ export async function mergeSelected(
         shapes: selectedShapes,
         data: adapter.createDataTable(selectedShapes.map(() => ({ ...chosenRecord }))),
       });
+      if (isLayerUuid(workingLayer.id)) return { preserveLayerId: workingLayer.id };
     },
   );
 }

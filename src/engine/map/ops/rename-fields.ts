@@ -1,10 +1,10 @@
 import { trimMapshaperQuotes } from '../../../integrations/mapshaper/adapter';
 import type { ParsedCommand } from '../../../shared/types/mapshaper-commands';
 import { readDataTableRows } from '../../../shared/types/mapshaper-types';
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { RenameFieldsOptions } from '../types';
 import type { OpContext } from './_context';
+import { resolveOperationLayer } from './_targets';
 
 interface MappingEntry {
   key: string;
@@ -93,8 +93,9 @@ export async function renameFields(ctx: OpContext, opts: RenameFieldsOptions): P
     [targetCommand, renameCommand],
     `Rename fields ${target}`,
     (_working, original) => {
-      const layer = resolveLayerInList(original.layers, target);
-      if (!layer) return Err.notFound('layer', target);
+      const result = resolveOperationLayer(original, target);
+      if (!result.ok) return result;
+      const layer = result.value;
       const fields = new Set(layer.fields?.map((field) => field.name));
       for (const name of layer.data?.getFields?.() ?? []) fields.add(name);
       if (layer.data) {

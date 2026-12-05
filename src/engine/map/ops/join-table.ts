@@ -1,15 +1,16 @@
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { JoinTableOptions } from '../types';
 import type { OpContext } from './_context';
 import { validateFieldList } from './_fields';
+import { resolveOperationLayer } from './_targets';
 
 export async function joinTable(ctx: OpContext, opts: JoinTableOptions): Promise<OpResult> {
   const source = ctx.host._sources.get(opts.source);
   if (!source) return Err.notFound('source', opts.source);
   const dataset = source.getDataset();
   if (!dataset) return Err.notFound('source', opts.source);
-  if (!resolveLayerInList(dataset.layers, opts.target)) return Err.notFound('layer', opts.target);
+  const target = resolveOperationLayer(dataset, opts.target);
+  if (!target.ok) return target;
   if (!Array.isArray(opts.keys) || opts.keys.length !== 2) {
     return Err.validation('keys', 'must be a 2-element [targetKey, sourceKey] array');
   }

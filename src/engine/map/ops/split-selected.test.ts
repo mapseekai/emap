@@ -1616,9 +1616,8 @@ describe('MapshaperOps.splitSelected integration', () => {
     dataset.layers[0]!.name = 'split-selected';
     const originalShapes = structuredClone(dataset.layers[0]!.shapes);
     if (!originalShapes) throw new Error('Missing original shapes');
-    const originalGeometry = snapshotLiveGeometry(dataset);
-
     const state = harness(dataset, [0]);
+    const originalGeometry = snapshotLiveGeometry(dataset);
     const originalSelection = state.selection.getAll();
     const originalTarget = originalShapes[0] as PathShape;
     const originalNeighbor = originalShapes[1] as PathShape;
@@ -1678,9 +1677,8 @@ describe('MapshaperOps.splitSelected integration', () => {
     ]);
     dataset.layers[0]!.name = 'split-selected';
     const originalArcCount = dataset.arcs!.size();
-    const originalGeometry = snapshotLiveGeometry(dataset);
-
     const state = harness(dataset, [0]);
+    const originalGeometry = snapshotLiveGeometry(dataset);
     const originalSelection = state.selection.getAll();
     const cleanSpy = vi.spyOn(getDefaultMapshaperAdapter(), 'cleanArcReferences');
 
@@ -1751,9 +1749,8 @@ describe('MapshaperOps.splitSelected integration', () => {
       ]),
     ]);
     dataset.layers[0]!.name = 'split-selected';
-    const originalGeometry = snapshotLiveGeometry(dataset);
-
     const state = harness(dataset, [0]);
+    const originalGeometry = snapshotLiveGeometry(dataset);
     const originalSelection = state.selection.getAll();
     const adapter = getDefaultMapshaperAdapter();
     const buildMosaic = adapter.buildPolygonMosaic.bind(adapter);

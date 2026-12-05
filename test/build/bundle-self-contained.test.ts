@@ -258,6 +258,36 @@ d('shipped bundles are self-contained', () => {
     await expect(waitForLoad(src, { filename: 't.geojson', content })).resolves.toBeUndefined();
   }, 30_000);
 
+  it.each([
+    'EPSG:4326',
+    'EPSG:3857',
+  ])('migrates an older %s workspace snapshot in the browser bundle', async (crs) => {
+    const { Emap, getDefaultMapshaperAdapter } = await loadEmap();
+    const adapter = getDefaultMapshaperAdapter();
+    const legacy = await adapter.exportDatasetsToPack(
+      [
+        {
+          info: { crs_string: crs },
+          layers: [{ name: 'points', geometry_type: 'point', shapes: [[[1, 2]]] }],
+        },
+      ],
+      { compact: false },
+    );
+    legacy.emap = { version: 1, sources: [{ id: 'legacy' }] };
+
+    const map = await Emap.create({ preset: 'headless' });
+    try {
+      await expect(map.loadSnapshot(adapter.pack(legacy))).resolves.toEqual(['legacy']);
+      const id = map.getSource('legacy')?.getLayers()[0]?.id;
+      expect(id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+      await map.loadSnapshot(await map.exportSnapshot({ compact: false }));
+      expect(map.getCRS()).toBe(crs);
+      expect(map.getSource('legacy')?.getLayers()[0]?.id).toBe(id);
+    } finally {
+      await map.dispose();
+    }
+  });
+
   it('loads KML through the shipped browser ESM bundle', async () => {
     const { TopologySource } = await loadEmap();
     const kml =

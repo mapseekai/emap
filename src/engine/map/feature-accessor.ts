@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types/mapshaper-types';
 import type { EmapHostInternal } from './emap-host';
 import type { FeatureRef } from './types';
+import { isLayerUuid } from '../../domain/source/layer-utils';
 
 export type FeatureReadContext = Pick<
   EmapHostInternal,
@@ -53,8 +54,7 @@ export class FeatureAccessor {
 
   /**
    * Look up one feature by reference. Returns `null` if the source,
-   * layer, or id can't be resolved (instead of throwing) so call sites
-   * can write `if (!f) skip` ergonomically.
+   * layer, or id is missing. Throws for an ambiguous layer name.
    */
   get(ref: FeatureRef): Feature | null {
     const layer = this._host.layers.resolve(ref.source, ref.layer);
@@ -65,7 +65,9 @@ export class FeatureAccessor {
     const geometry = shapes[ref.id] as Feature['geometry'];
     const data = layer.data;
     const properties = readFeatureProperties(data, data?.getRecords?.(), ref.id);
-    return { ref, geometry, properties };
+    const canonicalRef =
+      isLayerUuid(layer.id) && layer.id !== ref.layer ? { ...ref, layer: layer.id } : ref;
+    return { ref: canonicalRef, geometry, properties };
   }
 
   /**
@@ -76,6 +78,7 @@ export class FeatureAccessor {
   *iter(sourceId: string, layerId: string): IterableIterator<Feature> {
     const layer = this._host.layers.resolve(sourceId, layerId);
     if (!layer || !layer.shapes) return;
+    if (isLayerUuid(layer.id)) layerId = layer.id;
     const shapes = layer.shapes;
     const data = layer.data;
     const records = data?.getRecords?.();

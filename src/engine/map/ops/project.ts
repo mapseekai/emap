@@ -1,7 +1,7 @@
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import type { ProjectLayerExport, ProjectOptions } from '../types';
 import type { OpContext } from './_context';
+import { resolveOperationLayer } from './_targets';
 import {
   getDefaultMapshaperAdapter,
   normalizeProjectCrsMetadata,
@@ -38,8 +38,9 @@ export async function projectLayer(
       'is required; projectLayer only exports a detached layer, use map.reproject() for the map',
     );
   }
-  const targetLayer = resolveLayerInList(dataset.layers, target);
-  if (!targetLayer) return Err.notFound('layer', target);
+  const selected = resolveOperationLayer(dataset, target);
+  if (!selected.ok) return selected;
+  const targetLayer = selected.value;
   const rawCrs = opts.crs ?? '';
   if (rawCrs.trim().length === 0) return Err.validation('crs', 'must be a non-empty CRS string');
   const format = opts.output?.format ?? 'geojson';
@@ -47,7 +48,9 @@ export async function projectLayer(
   if (requestedFilename !== undefined && !requestedFilename.trim()) {
     return Err.validation('output.filename', 'must be a non-empty filename');
   }
-  const filename = requestedFilename ?? `${target}.${PROJECT_EXPORT_EXTENSIONS[format] ?? format}`;
+  const filename =
+    requestedFilename ??
+    `${targetLayer.name || 'layer'}.${PROJECT_EXPORT_EXTENSIONS[format] ?? format}`;
 
   let crs: string;
   let init: string | undefined;

@@ -291,7 +291,7 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
       map.removeLayer(layer.id);
     if (map.getSource(id)) map.removeSource(id);
   }
-  function getLayerId(
+  function getLayerName(
     layer:
       | {
           name?: string;
@@ -300,7 +300,7 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
       | undefined,
     index: number,
   ) {
-    return String(layer?.name || layer?.id || `layer-${index}`);
+    return layer?.name || `layer-${index}`;
   }
   function displayLayerIds(
     prefix: string,
@@ -330,7 +330,7 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
     },
   ) {
     source.getLayers().forEach((layer, index) => {
-      const sourceLayer = getLayerId(layer, index);
+      const sourceLayer = layer.id;
       const baseId = `${prefix}-${index}`;
       if (layer.geometry_type === 'polygon') {
         if (!map.getLayer(`${baseId}-fill`))
@@ -395,7 +395,7 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
         layerIndex: number,
       ) => {
         const value = `${sourceId}:${layerIndex}`;
-        const option = new Option(`${labelPrefix}${getLayerId(layer, layerIndex)}`, value);
+        const option = new Option(`${labelPrefix}${getLayerName(layer, layerIndex)}`, value);
         targetSelect.add(option);
         layerPickerEntries.push({
           value,
@@ -709,7 +709,7 @@ export async function mountDuckDbSpatialExample(config: DuckDbSpatialExampleConf
         const runtime = await ensureRuntime();
         const options = {
           layer: selected.layerIndex,
-          outputLayer: `${getLayerId(dataset.layers[selected.layerIndex], selected.layerIndex)}_${operation.operation}`,
+          outputLayer: `${getLayerName(dataset.layers[selected.layerIndex], selected.layerIndex)}_${operation.operation}`,
         };
         let result;
         const consumedSources = new Map<string, unknown>([

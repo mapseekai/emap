@@ -11,12 +11,13 @@ export type RunDatasetCommandParsed = (
   commands: ParsedCommand[],
   label: string,
   inputFiles?: Record<string, Uint8Array | string>,
+  targetLayers?: readonly string[],
 ) => Promise<OpResult>;
 
 export type PrepareDatasetCommand = (
   working: MapshaperDataset,
   original: MapshaperDataset,
-) => OpResult | void;
+) => OpResult | { preserveLayerId: string } | void;
 
 export type DatasetEditScope = 'dataset' | 'layer-table';
 

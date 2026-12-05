@@ -10,6 +10,7 @@ import {
   encodeWorkerPacket,
   type WorkerDataPacket,
 } from '../../integrations/mapshaper/binary';
+import { attachWorkerLayerIds } from '../../integrations/mapshaper/command-pipeline';
 import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
 
 interface Request {
@@ -114,6 +115,26 @@ const explicitTargetFixture = () => {
   });
   return { layers: [layer('first', true), layer('second', false)] };
 };
+
+it('keeps the surviving layer ID through worker transport after dropping and renaming layers', async () => {
+  await import('./mapshaper-worker');
+  const adapter = getDefaultMapshaperAdapter();
+  const dataset = explicitTargetFixture();
+  const [first, second] = dataset.layers;
+  first.id = 'bfe5fa08-e44c-4665-9d24-d138051c52f8';
+  second.id = 'c050ae77-a9bd-4141-8483-d51514ef554b';
+  const packed = await adapter.exportDatasetsToPack([dataset], { compact: false });
+  attachWorkerLayerIds(packed, dataset.layers);
+
+  const output = await handlers.run!({
+    cmd: '-drop target=first -rename-layers renamed target=second',
+    bytes: encodeWorkerPacket(packed),
+  });
+  const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(output.value));
+  expect(datasets[0].layers.map(({ id, name }) => ({ id, name }))).toEqual([
+    { id: second.id, name: 'renamed' },
+  ]);
+});
 
 const fieldState = (layers: MapshaperLayer[]) =>
   layers.map((layer) => ({

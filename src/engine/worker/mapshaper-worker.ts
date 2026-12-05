@@ -8,6 +8,7 @@ import {
 } from '../../integrations/mapshaper/binary';
 import {
   attachInputFiles,
+  attachWorkerLayerIds,
   exportDatasetSession,
   restoreDatasetSession,
   runDatasetCommands,
@@ -92,7 +93,9 @@ async function handleRun(request: unknown) {
   if (!datasets?.length) throw new Error('worker: packed payload contained no datasets');
 
   const result = await runDatasetCommands(runtime, datasets[0], commands);
-  return encodeResult(await exportDatasetSession(runtime, [result], { compact: false }));
+  const packedResult = await exportDatasetSession(runtime, [result], { compact: false });
+  attachWorkerLayerIds(packedResult, result.layers);
+  return encodeResult(packedResult);
 }
 
 function encodeResult(packed: PackedSession, preserveSparseValues = false) {

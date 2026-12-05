@@ -108,8 +108,7 @@ export class MapshaperOps {
   constructor(private readonly _emap: EmapHostInternal) {
     this._ctx = {
       host: _emap,
-      runDatasetCommandParsed: (sourceId, commands, label, inputFiles) =>
-        _runDatasetCommandParsedShared(_emap, sourceId, commands, label, inputFiles),
+      runDatasetCommandParsed: (...args) => _runDatasetCommandParsedShared(_emap, ...args),
       runPreparedDatasetCommandParsed: (sourceId, commands, label, prepare, inputFiles, scope) =>
         _runPreparedDatasetCommandParsedShared(
           _emap,

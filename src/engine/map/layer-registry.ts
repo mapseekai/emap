@@ -9,14 +9,8 @@ export class LayerRegistry {
    * Resolve `(sourceId, layerId)` to the underlying MapshaperLayer. When
    * `layerId` is omitted, resolve the source's first layer.
    *
-   * `layerId` is matched in this priority order:
-   *   1. The canonical id from `getLayerId(layer, idx)` — i.e. layer.name,
-   *      then layer.id, then the positional `'layer-N'` fallback.
-   *   2. `layer.name` (exact match).
-   *   3. `layer.id` (exact match).
-   *
-   * Returns the FIRST hit; in a well-formed dataset every layer's
-   * `getLayerId` is unique so the priority list is theoretical.
+   * Accepts a native layer UUID, a zero-based index, or a unique display name.
+   * Throws if the display name matches more than one layer.
    */
   resolve(sourceId: string, layerId?: string | number): MapshaperLayer | null {
     const source = this._sources.get(sourceId);

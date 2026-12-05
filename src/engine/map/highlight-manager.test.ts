@@ -151,7 +151,7 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([layer])],
     ]);
     h.setHighlightedFeatures([
-      { source: 'src1', layer: 'parks', id: 1, geometryType: 'polygon', properties: {} },
+      { source: 'src1', layer: layer.id!, id: 1, geometryType: 'polygon', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1);
@@ -175,7 +175,7 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([layer])],
     ]);
     h.setHighlightedFeatures(
-      [{ source: 'src1', layer: 'parks', id: 1, geometryType: 'polygon', properties: {} }],
+      [{ source: 'src1', layer: layer.id!, id: 1, geometryType: 'polygon', properties: {} }],
       { color: '#1e88e5', fillOpacity: 0.3 },
     );
     const painter = makePainterStub();
@@ -201,7 +201,7 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([layer])],
     ]);
     h.setHighlightedFeatures([
-      { source: 'src1', layer: 'cities', id: 0, geometryType: 'point', properties: {} },
+      { source: 'src1', layer: layer.id!, id: 0, geometryType: 'point', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1);
@@ -223,7 +223,7 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([layer])],
     ]);
     h.setHighlightedFeatures([
-      { source: 'src1', layer: 'parks', id: 0, geometryType: 'polygon', properties: {} },
+      { source: 'src1', layer: layer.id!, id: 0, geometryType: 'polygon', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(
@@ -239,7 +239,7 @@ describe('HighlightManager.renderHighlights', () => {
       sources,
       new AffineTransform(),
       1,
-      new Map([['src1', new Set(['parks'])]]),
+      new Map([['src1', new Set([layer.id!])]]),
     );
     expect(painter.drawPaths).toHaveBeenCalledTimes(1);
   });
@@ -255,8 +255,8 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([layer])],
     ]);
     h.setHighlightedFeatures([
-      { source: 'src1', layer: 'parks', id: 0, geometryType: 'polygon', properties: {} },
-      { source: 'src1', layer: 'parks', id: 1, geometryType: 'polygon', properties: {} },
+      { source: 'src1', layer: layer.id!, id: 0, geometryType: 'polygon', properties: {} },
+      { source: 'src1', layer: layer.id!, id: 1, geometryType: 'polygon', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1, undefined, () =>
@@ -285,7 +285,7 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([parks, roads])],
     ]);
     h.setHighlightedFeatures([
-      { source: 'src1', layer: 'roads', id: 0, geometryType: 'polyline', properties: {} },
+      { source: 'src1', layer: roads.id!, id: 0, geometryType: 'polyline', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1);
@@ -303,7 +303,7 @@ describe('HighlightManager.renderHighlights', () => {
       ['src1', makeSource([layer])],
     ]);
     h.setHighlightedFeatures([
-      { source: 'src1', layer: 'parks', id: 99, geometryType: 'polygon', properties: {} },
+      { source: 'src1', layer: layer.id!, id: 99, geometryType: 'polygon', properties: {} },
     ]);
     const painter = makePainterStub();
     h.renderHighlights(painter, sources, new AffineTransform(), 1);

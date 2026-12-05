@@ -7,6 +7,8 @@ import { FieldRenameCommand } from '../../domain/edit/commands/field-rename';
 import type { FeatureRef } from './types';
 import type { EmapHostInternal } from './emap-host';
 import { Err, OK, type OpResult } from '../../shared/op-result';
+import { AmbiguousLayerNameError } from '../../domain/source/layer-utils';
+import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
 
 /**
  * Attribute-editing manager. Owned by Emap and exposed as `emap.attributes`.
@@ -35,8 +37,8 @@ export class AttributeOps {
    * value (no-op call); no command is pushed and no events fire.
    */
   setFeatureProperties(ref: FeatureRef, props: Record<string, unknown>): OpResult {
-    const layer = this._emap.layers.resolve(ref.source, ref.layer);
-    if (!layer) return Err.notFound('layer', ref.layer);
+    const layer = this._resolveLayer(ref.source, ref.layer);
+    if ('ok' in layer) return layer;
     const records = layer.data?.getRecords?.();
     const record = records?.[ref.id];
     if (!record) return Err.notFound('field', `record#${ref.id}`);
@@ -84,8 +86,8 @@ export class AttributeOps {
     field: string;
     defaultValue?: unknown;
   }): OpResult {
-    const layer = this._emap.layers.resolve(opts.source, opts.target);
-    if (!layer) return Err.notFound('layer', opts.target);
+    const layer = this._resolveLayer(opts.source, opts.target);
+    if ('ok' in layer) return layer;
     if (!layer.data) return Err.validation('target', 'layer has no data table');
     if (
       layer.fields &&
@@ -112,8 +114,8 @@ export class AttributeOps {
    * snapshotted for undo so removing the field is fully reversible.
    */
   removeField(opts: { source: string; target: string; field: string }): OpResult {
-    const layer = this._emap.layers.resolve(opts.source, opts.target);
-    if (!layer) return Err.notFound('layer', opts.target);
+    const layer = this._resolveLayer(opts.source, opts.target);
+    if ('ok' in layer) return layer;
     if (!layer.data) return Err.validation('target', 'layer has no data table');
     const dataset = this._emap._sources.get(opts.source)?.getDataset();
     if (!dataset) return Err.notFound('source', opts.source);
@@ -128,8 +130,8 @@ export class AttributeOps {
    * intent.
    */
   renameField(opts: { source: string; target: string; from: string; to: string }): OpResult {
-    const layer = this._emap.layers.resolve(opts.source, opts.target);
-    if (!layer) return Err.notFound('layer', opts.target);
+    const layer = this._resolveLayer(opts.source, opts.target);
+    if ('ok' in layer) return layer;
     if (!layer.data) return Err.validation('target', 'layer has no data table');
     const records = layer.data.getRecords?.();
     if (!records) return Err.validation('target', 'data table has no records');
@@ -146,6 +148,15 @@ export class AttributeOps {
     if (!dataset) return Err.notFound('source', opts.source);
     const cmd = new FieldRenameCommand({ layer, from: opts.from, to: opts.to, dataset });
     return this._commit(cmd);
+  }
+
+  private _resolveLayer(source: string, selector: string): MapshaperLayer | OpResult<never> {
+    try {
+      return this._emap.layers.resolve(source, selector) ?? Err.notFound('layer', selector);
+    } catch (error) {
+      if (error instanceof AmbiguousLayerNameError) return Err.validation('layer', error.message);
+      throw error;
+    }
   }
 
   private _commit(cmd: EditCommand): OpResult {

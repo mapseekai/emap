@@ -46,13 +46,18 @@ export interface UnpackedSnapshot {
   resolvedIds: string[];
 }
 
+interface SnapshotSourceMetadata {
+  id: string;
+  layerIds?: (string | null)[];
+}
+
 export async function exportSnapshotFromSources(
   sources: ReadonlyMap<string, MutableTopologySource>,
   opts: ExportSnapshotOptions = {},
 ): Promise<Blob> {
   const compact = opts.compact !== false;
   const adapter = getDefaultMapshaperAdapter();
-  const ids: string[] = [];
+  const sourceMetadata: SnapshotSourceMetadata[] = [];
   const datasets: MapshaperDataset[] = [];
   const resume = suspendSourcePreviews(sources.values());
   try {
@@ -63,7 +68,10 @@ export async function exportSnapshotFromSources(
       const snapshot = snapshotDatasetForExport(dataset, adapter, false, 'msx');
       const interval = dataset.arcs?.getRetainedInterval?.();
       if (interval !== undefined) snapshot.arcs?.setRetainedInterval?.(interval);
-      ids.push(id);
+      const layerIds = snapshot.layers.map((layer) =>
+        typeof layer.id === 'string' ? layer.id : null,
+      );
+      sourceMetadata.push(layerIds.some((id) => id !== null) ? { id, layerIds } : { id });
       datasets.push(snapshot);
     }
   } finally {
@@ -73,7 +81,7 @@ export async function exportSnapshotFromSources(
   const obj = await adapter.exportDatasetsToPack(datasets, { compact });
   obj.emap = {
     version: 1,
-    sources: ids.map((id) => ({ id })),
+    sources: sourceMetadata,
   };
   const bytes = adapter.pack(obj);
   return new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
@@ -93,14 +101,30 @@ export async function unpackSnapshot(
 
   const obj = await getDefaultMapshaperAdapter().unpackSessionData(bytes);
   const datasets = (obj.datasets ?? []) as MapshaperDataset[];
-  const meta = obj.emap as { version?: number; sources?: Array<{ id?: string }> } | undefined;
-  if (
-    meta?.version === 1 &&
-    (!Array.isArray(meta.sources) ||
-      meta.sources.length !== datasets.length ||
-      meta.sources.some((source) => typeof source?.id !== 'string'))
-  ) {
-    throw new Error('loadSnapshot: version 1 metadata must declare one source ID per dataset');
+  const meta = obj.emap as
+    | { version?: number; sources?: Array<{ id?: string; layerIds?: unknown }> }
+    | undefined;
+  if (meta?.version === 1) {
+    const sources = meta.sources;
+    if (
+      !Array.isArray(sources) ||
+      sources.length !== datasets.length ||
+      datasets.some((_, i) => typeof sources[i]?.id !== 'string')
+    ) {
+      throw new Error('loadSnapshot: version 1 metadata must declare one source ID per dataset');
+    }
+    const layerIds = datasets.map(({ layers }, i) => {
+      const ids = sources[i].layerIds;
+      if (ids !== undefined && !isSnapshotLayerIds(ids, layers.length)) {
+        throw new Error('loadSnapshot: layer IDs must declare one string or null per layer');
+      }
+      return ids;
+    });
+    datasets.forEach(({ layers }, i) => {
+      layerIds[i]?.forEach((id, j) => {
+        if (id !== null) layers[j].id = id;
+      });
+    });
   }
   const prefix = opts.idPrefix ?? '';
   const defaults = opts.defaultIds ?? [];
@@ -111,6 +135,14 @@ export async function unpackSnapshot(
   });
 
   return { datasets, resolvedIds };
+}
+
+function isSnapshotLayerIds(value: unknown, layerCount: number): value is (string | null)[] {
+  if (!Array.isArray(value) || value.length !== layerCount) return false;
+  for (const id of value) {
+    if (id !== null && typeof id !== 'string') return false;
+  }
+  return true;
 }
 
 async function toSnapshotBytes(input: Blob | Uint8Array | ArrayBuffer): Promise<Uint8Array> {

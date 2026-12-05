@@ -1,10 +1,10 @@
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { bumpAttributeVersion } from '../../../shared/types/mapshaper-types';
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { ClassificationResult, ClassifyFeaturesOptions } from '../types';
 import type { OpContext } from './_context';
+import { resolveOperationLayer } from './_targets';
 import {
   equalIntervalBreaks,
   niceBreaks,
@@ -21,8 +21,9 @@ export async function classifyFeatures(
   const source = ctx.host._sources.get(opts.source);
   const dataset = source?.getDataset?.();
   if (!source || !dataset) return Err.notFound('source', opts.source);
-  const layer = resolveLayerInList(dataset.layers, opts.target);
-  if (!layer) return Err.notFound('layer', opts.target);
+  const selected = resolveOperationLayer(dataset, opts.target);
+  if (!selected.ok) return selected;
+  const layer = selected.value;
   const table = layer.data;
   const records = table?.getRecords?.();
   const count = records?.length ?? table?.size?.() ?? layer.shapes?.length ?? 0;

@@ -48,7 +48,9 @@ test('worker field renames preserve sparse attributes and sibling layers through
           }] : [name, value])),
       })));
       capture();
-      const renamed = await map.ops.renameFields({ source: 'data', target: 'first', mapping: { A: 'B' } });
+      const renamed = await map.ops.renameFields({
+        source: 'data', target: source.getLayers()[0].id, mapping: { A: 'B' },
+      });
       capture();
       const undone = map.undo();
       capture();
@@ -61,9 +63,14 @@ test('worker field renames preserve sparse attributes and sibling layers through
     }
   });
   const metadata = ['metadata', { undefinedProperty: true, hole: true, undefinedSlot: true, epochDate: true, negativeZero: true }];
-  const before = { id: 'first', entries: [[['A', 1]], [['A', 2], ['later', 3], metadata]] };
-  const after = { id: 'first', entries: [[['B', 1]], [['B', 2], ['later', 3], metadata]] };
-  const sibling = { id: 'other', entries: [[['B', 4]], [['extra', 5]]] };
+  const [first, other] = result.states[0].map((layer) => layer.id);
+  const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+  expect(first).toMatch(uuid);
+  expect(other).toMatch(uuid);
+  expect(first).not.toBe(other);
+  const before = { id: first, entries: [[['A', 1]], [['A', 2], ['later', 3], metadata]] };
+  const after = { id: first, entries: [[['B', 1]], [['B', 2], ['later', 3], metadata]] };
+  const sibling = { id: other, entries: [[['B', 4]], [['extra', 5]]] };
   expect(result).toEqual({
     states: [[before, sibling], [after, sibling], [before, sibling], [after, sibling]],
     renamed: true, undone: true, redone: true, completed: [true],

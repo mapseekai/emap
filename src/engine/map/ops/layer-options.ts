@@ -2,9 +2,9 @@
 export interface RenameLayerOptions {
   /** Source ID containing the target layer. */
   source: string;
-  /** Layer name (or id) to rename. */
+  /** Native layer ID or unique display name. */
   target: string;
-  /** New layer name. Trimmed; must be non-empty and not collide with another existing layer. */
+  /** New display name. Trimmed and non-empty. */
   name: string;
 }
 

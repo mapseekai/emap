@@ -39,5 +39,7 @@ export async function mergeLayers(ctx: OpContext, opts: MergeLayersOptions): Pro
       { name: 'merge-layers', options: mergeOpts },
     ],
     `Merge ${targetList}`,
+    undefined,
+    opts.targets,
   );
 }

@@ -102,10 +102,10 @@ describe('built-in capability metadata', () => {
     const map = await Emap.create({ preset: 'headless' });
     try {
       const source = await addPointSource(map);
-      const selection = [{ source: 's', layer: 'points', id: 0 }];
+      const selection = [{ source: 's', layer: source.getLayers()[0].id!, id: 0 }];
       map.select(selection);
       expect(map.capabilities.get('mapshaper.renameLayer')).toMatchObject({
-        effects: ['document', 'selection'],
+        effects: ['document'],
         undoable: true,
       });
       await map.capabilities.execute('mapshaper.renameLayer', {
@@ -114,7 +114,7 @@ describe('built-in capability metadata', () => {
         name: 'renamed',
       });
       expect(source.getLayers()[0].name).toBe('renamed');
-      expect(map.getSelection()).toEqual([]);
+      expect(map.getSelection()).toEqual(selection);
       expect(map.undo()).toBe(true);
       expect(source.getLayers()[0].name).toBe('points');
       expect(map.getSelection()).toEqual(selection);
@@ -160,8 +160,8 @@ describe('built-in capability metadata', () => {
   it('reports a selected feature as committed when a listener cancels the call', async () => {
     const map = await Emap.create({ preset: 'headless' });
     try {
-      await addPointSource(map);
-      const feature = { source: 's', layer: 'points', id: 0 };
+      const source = await addPointSource(map);
+      const feature = { source: 's', layer: source.getLayers()[0].id!, id: 0 };
       const input = { features: [feature] };
       const aborted = new AbortController();
       aborted.abort();

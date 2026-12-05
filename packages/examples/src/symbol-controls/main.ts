@@ -87,7 +87,7 @@ export async function mountSymbolStyleExample(
         layers.push({
           id: layerId,
           source: id,
-          'source-layer': layer.name,
+          'source-layer': layer.id,
           type: geometry === 'point' ? 'circle' : geometry === 'polygon' ? 'fill' : 'line',
           paint:
             geometry === 'point'

@@ -1,8 +1,8 @@
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, type OpResult } from '../../../shared/op-result';
 import type { OpContext } from './_context';
+import { resolveOperationLayer } from './_targets';
 
 type LayerCommandOptions = ParsedCommand['options'] & { ok?: never };
 
@@ -50,8 +50,10 @@ export function defineLayerOp<O extends { source: string; target?: string }>(
 
     let layer: MapshaperLayer | undefined;
     if (def.target !== 'optional' || opts.target !== undefined) {
-      layer = resolveLayerInList(dataset.layers, opts.target!) ?? undefined;
-      if (!layer) return Err.notFound('layer', opts.target!);
+      if (opts.target === undefined) return Err.validation('target', 'is required');
+      const result = resolveOperationLayer(dataset, opts.target);
+      if (!result.ok) return result;
+      layer = result.value;
     }
     if (layer && def.geometry && layer.geometry_type !== def.geometry) {
       return Err.validation(
