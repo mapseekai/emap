@@ -186,7 +186,7 @@ export async function mountGeometryLodExample(
         map.addLayer({
           id: `${id}-${index}`,
           source: id,
-          'source-layer': layer.name,
+          'source-layer': layer.id,
           type: layer.geometry_type === 'polygon' ? 'fill' : 'line',
           paint:
             layer.geometry_type === 'polygon'

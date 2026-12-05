@@ -1,19 +1,25 @@
-import { Err } from '../../../shared/op-result';
+import { DatasetSwapCommand } from '../../../domain/edit/commands/dataset-replace';
+import { Err, type OpResult } from '../../../shared/op-result';
 import type { RenameLayerOptions } from '../types';
-import { defineLayerOp } from './_define';
+import type { OpContext } from './_context';
+import { resolveOperationLayer } from './_targets';
 
-export const renameLayer = defineLayerOp<RenameLayerOptions>({
-  name: 'renameLayer',
-  command: 'rename-layers',
-  label: (o) => `Rename ${o.target} → ${(o.name ?? '').trim()}`,
-  validate: (o, _layer, dataset) => {
-    const newName = (o.name ?? '').trim();
-    if (newName.length === 0) return Err.validation('name', 'must be a non-empty string');
-    if (newName.includes(',')) return Err.validation('name', 'must not contain `,`');
-    if (newName !== o.target) {
-      const collision = dataset.layers.some((l) => (l?.name ?? '') === newName);
-      if (collision) return Err.validation('name', `another layer already named '${newName}'`);
-    }
-  },
-  options: (o) => ({ names: [(o.name ?? '').trim()] }),
-});
+export async function renameLayer(ctx: OpContext, opts: RenameLayerOptions): Promise<OpResult> {
+  const name = (opts.name ?? '').trim();
+  if (!name) return Err.validation('name', 'must be a non-empty string');
+  if (name.includes(',')) return Err.validation('name', 'must not contain `,`');
+
+  const label = `Rename ${opts.target} → ${name}`;
+  return ctx.runPreparedEditCommand(opts.source, label, (before, source) => {
+    const target = resolveOperationLayer(before, opts.target);
+    if (!target.ok) return target;
+    const layers = before.layers.map((layer) =>
+      layer === target.value ? { ...layer, name } : layer,
+    );
+    return {
+      command: new DatasetSwapCommand({ source, before, after: { ...before, layers }, label }),
+      affectedSourceIds: [opts.source],
+      value: undefined,
+    };
+  });
+}

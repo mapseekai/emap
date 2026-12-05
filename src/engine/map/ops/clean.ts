@@ -6,7 +6,7 @@ import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adap
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
 import { validatePolygon, validatePolygonArcReferences } from './geometry-2d';
 import { SplitGeometryValidationError } from './split-selected-error';
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
+import { mapshaperLayerTarget, resolveOperationLayer } from './_targets';
 
 const runCleanLayer = defineLayerOp<CleanOptions>({
   name: 'cleanLayer',
@@ -63,12 +63,13 @@ export function cleanLayer(ctx: OpContext, opts: CleanOptions): Promise<OpResult
     return runCleanLayer(ctx, opts);
 
   return ctx.runPreparedDatasetMutation(opts.source, `Clean ${opts.target}`, async (working) => {
-    const layer = resolveLayerInList(working.layers, opts.target);
-    if (!layer) return Err.notFound('layer', opts.target);
+    const result = resolveOperationLayer(working, opts.target);
+    if (!result.ok) return result;
+    const layer = result.value;
     const adapter = getDefaultMapshaperAdapter();
     await adapter.runOnDatasetParsed(
       [
-        { name: 'target', options: { target: opts.target } },
+        { name: 'target', options: { target: mapshaperLayerTarget(working, layer, opts.target) } },
         {
           name: 'clean',
           options: {

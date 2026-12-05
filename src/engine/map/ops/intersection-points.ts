@@ -6,12 +6,12 @@
 // [points]`). Pipe through `explodeLayer` for one feature per
 // intersection.
 
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err, type OpResult } from '../../../shared/op-result';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { IntersectionPointsLayerOptions } from '../types';
 import type { OpContext } from './_context';
 import { _runDatasetTransform } from './_runner';
+import { resolveOperationLayer } from './_targets';
 
 export function intersectionPointsLayer(
   ctx: OpContext,
@@ -23,8 +23,9 @@ export function intersectionPointsLayer(
     `Intersection points ${opts.target}`,
     'shape-count',
     (working) => {
-      const targetLayer = resolveLayerInList(working.layers, opts.target);
-      if (!targetLayer) return Err.notFound('layer', opts.target);
+      const selected = resolveOperationLayer(working, opts.target);
+      if (!selected.ok) return selected;
+      const targetLayer = selected.value;
       if (targetLayer.geometry_type !== 'polygon' && targetLayer.geometry_type !== 'polyline') {
         return Err.validation(
           'target',
@@ -33,7 +34,7 @@ export function intersectionPointsLayer(
       }
       if (!working.arcs) return Err.validation('source', 'source has no arcs');
 
-      const newName = (opts.name && opts.name.trim()) || `${opts.target}-intersections`;
+      const newName = opts.name?.trim() || `${targetLayer.name || 'layer'}-intersections`;
       if (working.layers.some((layer) => layer.name === newName)) {
         return Err.validation('name', `another layer already named '${newName}'`);
       }

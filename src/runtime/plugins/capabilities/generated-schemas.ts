@@ -1383,12 +1383,11 @@ export const operationSchemas = {
           },
           target: {
             type: 'string',
-            description: 'Layer name (or id) to rename.',
+            description: 'Native layer ID or unique display name.',
           },
           name: {
             type: 'string',
-            description:
-              'New layer name. Trimmed; must be non-empty and not collide with another existing layer.',
+            description: 'New display name. Trimmed and non-empty.',
           },
         },
         required: ['source', 'target', 'name'],
@@ -1975,6 +1974,8 @@ export const operationSchemas = {
               },
               layer: {
                 type: 'string',
+                description:
+                  'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
               },
             },
             required: ['id', 'source', 'layer'],
@@ -2254,6 +2255,8 @@ export const operationSchemas = {
               },
               layer: {
                 type: 'string',
+                description:
+                  'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
               },
             },
             required: ['id', 'source', 'layer'],
@@ -2285,6 +2288,8 @@ export const operationSchemas = {
               },
               layer: {
                 type: 'string',
+                description:
+                  'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
               },
             },
             required: ['id', 'source', 'layer'],
@@ -2383,6 +2388,8 @@ export const operationSchemas = {
               },
               layer: {
                 type: 'string',
+                description:
+                  'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
               },
             },
             required: ['id', 'source', 'layer'],
@@ -6314,6 +6321,8 @@ export const operationSchemas = {
                     },
                     layer: {
                       type: 'string',
+                      description:
+                        'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
                     },
                   },
                   required: ['id', 'source', 'layer'],
@@ -6437,6 +6446,8 @@ export const operationSchemas = {
                 },
                 layer: {
                   type: 'string',
+                  description:
+                    'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
                 },
               },
               required: ['id', 'source', 'layer'],
@@ -6489,6 +6500,8 @@ export const operationSchemas = {
                 },
                 layer: {
                   type: 'string',
+                  description:
+                    'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
                 },
               },
               required: ['id', 'source', 'layer'],
@@ -6537,6 +6550,8 @@ export const operationSchemas = {
               },
               layer: {
                 type: 'string',
+                description:
+                  'Native layer UUID. Lookup inputs also accept an unambiguous display name.',
               },
             },
             required: ['id', 'source', 'layer'],

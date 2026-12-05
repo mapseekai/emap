@@ -3,7 +3,11 @@ import Flatbush from 'flatbush';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 import { AffineTransform } from '../../domain/geo/transform';
 import type { MutableTopologySource } from '../../domain/source/source';
-import { getLayerId, normalizePointShape } from '../../domain/source/layer-utils';
+import {
+  getLayerId,
+  normalizePointShape,
+  resolveLayerInList,
+} from '../../domain/source/layer-utils';
 import type { QueryFeaturesOptions, QueriedFeature } from './types';
 import type {
   ArcCollection,
@@ -307,15 +311,6 @@ export class FeatureQuery {
     return this._queryFeaturesInBBox(bbox, opts, visibleLayers);
   }
 
-  private _layerMatchesFilter(layer: MapshaperLayer, index: number, layers?: string[]): boolean {
-    if (!layers || layers.length === 0) return true;
-    const layerId = getLayerId(layer, index);
-    if (layers.includes(layerId)) return true;
-    if (layer?.name && layers.includes(layer.name)) return true;
-    if (layer?.id && layers.includes(layer.id)) return true;
-    return false;
-  }
-
   private _unproject(px: number, py: number): [number, number] {
     return this._getTransform().unproject(px, py);
   }
@@ -569,6 +564,9 @@ export class FeatureQuery {
   ): void {
     for (const [sourceId, source] of this._sources) {
       const layers = source.getLayers();
+      const matches = options.layers?.length
+        ? new Set(options.layers.map((id) => resolveLayerInList(layers, id)))
+        : null;
       const displayArcs = source.getDisplayArcs();
       const tolerance = this.getGeometryLodTolerance();
       const arcs = displayArcs ? displayArcs.getScaledArcs(pixelSize, tolerance) : source.getArcs();
@@ -579,7 +577,7 @@ export class FeatureQuery {
       for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
         const layer = layers[layerIndex] as MapshaperLayer;
         if (!layer?.shapes) continue;
-        if (!this._layerMatchesFilter(layer, layerIndex, options.layers)) continue;
+        if (matches && !matches.has(layer)) continue;
 
         const layerId = getLayerId(layer, layerIndex);
         if (visibleLayers && !hasLayerKey(visibleLayers, sourceId, layerId)) continue;

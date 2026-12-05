@@ -21,8 +21,8 @@ it('admits edits until commit and drains only operations accepted before close',
   try {
     await addPoints(map, 'queued');
     await addPoints(map, 'edited');
-    const ref = { source: 'edited', layer: 'points', id: 0 };
     const layer = map.layers.resolve('edited', 'points')!;
+    const ref = { source: 'edited', layer: layer.id!, id: 0 };
     const record = layer.data!.getRecords!()[0];
     map.select([ref]);
     const tx = map.beginTransaction();
@@ -163,7 +163,7 @@ it('keeps the geometry reversible and releases history even if preview cleanup f
   const map = await Emap.create({ preset: 'headless' });
   try {
     await addPoints(map, 's');
-    const ref = { source: 's', layer: 'points', id: 0 };
+    const ref = { source: 's', layer: map.layers.resolve('s', 'points')!.id!, id: 0 };
     map.select([ref]);
     const drag = map.editSession.beginAffineSession()!;
     expect(() => drag.applyDelta({ a: 0, b: 0, c: 0, d: 1, tx: 0, ty: 0 })).toThrow();
@@ -206,7 +206,7 @@ it('reports captured undo failures after rollback restores map state', async () 
   const map = await Emap.create({ preset: 'headless' });
   try {
     await addPoints(map, 's');
-    const ref = { source: 's', layer: 'points', id: 0 };
+    const ref = { source: 's', layer: map.layers.resolve('s', 'points')!.id!, id: 0 };
     const record = map.layers.resolve('s', 'points')!.data!.getRecords!()[0];
     map.select([ref]);
     map.pushCommand({ label: 'Earlier edit', do() {}, undo() {} });
@@ -297,7 +297,7 @@ it('publishes the net selection change after rolling back multiple edits', async
   const map = await Emap.create({ preset: 'headless' });
   try {
     await addPoints(map, 's');
-    const ref = { source: 's', layer: 'points', id: 0 };
+    const ref = { source: 's', layer: map.layers.resolve('s', 'points')!.id!, id: 0 };
     map.select([ref]);
     const transaction = map.beginTransaction();
     expect((await map.ops.renameLayer({ source: 's', target: 'points', name: 'renamed' })).ok).toBe(
@@ -306,6 +306,7 @@ it('publishes the net selection change after rolling back multiple edits', async
     expect((await map.ops.renameLayer({ source: 's', target: 'renamed', name: 'final' })).ok).toBe(
       true,
     );
+    expect(map.deleteSelected()).toBe(true);
     const changes: Array<{ added: unknown; removed: unknown; selected: unknown }> = [];
     map.on('selectionchange', ({ added, removed }) => {
       changes.push({ added, removed, selected: map.getSelection() });

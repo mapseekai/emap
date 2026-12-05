@@ -121,7 +121,11 @@ describe('controls mounted through the workspace', () => {
     expect(roads?.getDataset()?.layers[0]?.shapes).toEqual([[[0]], [[1]]]);
     expect(places.getDataset()?.layers[0]?.shapes).toEqual([]);
     expect(created).toHaveBeenLastCalledWith(
-      expect.objectContaining({ source: 'roads', layer: 'roads', geometryType: 'polyline' }),
+      expect.objectContaining({
+        source: 'roads',
+        layer: roads?.getLayers()[0]?.id,
+        geometryType: 'polyline',
+      }),
     );
 
     await map.removeControl(point);
@@ -193,7 +197,11 @@ describe('controls mounted through the workspace', () => {
     expect(places.getDataset()?.layers[0]?.shapes).toHaveLength(1);
     expect(map.getSource('roads')?.getDataset()?.layers[0]?.shapes).toHaveLength(1);
     expect(created).toHaveBeenLastCalledWith(
-      expect.objectContaining({ source: 'places', layer: 'places', geometryType: 'point' }),
+      expect.objectContaining({
+        source: 'places',
+        layer: places.getLayers()[0]?.id,
+        geometryType: 'point',
+      }),
     );
 
     await map.removeControl(point);

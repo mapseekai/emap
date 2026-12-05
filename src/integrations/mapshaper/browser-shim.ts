@@ -24,7 +24,7 @@ if (typeof window === 'undefined') {
 const modules = (g.window!.modules = g.window!.modules || {});
 modules['iconv-lite'] ??= iconv;
 modules['buffer'] = buffer;
-modules['mproj'] = mproj;
+modules['mproj'] ??= mproj;
 modules['flatbush'] = Flatbush;
 modules['kdbush'] = KDBush;
 modules['geographiclib-geodesic'] = geographiclib;

@@ -137,7 +137,7 @@ describe('live editing previews', () => {
       });
     try {
       await map.addSource('s', sourceWithPoint('s', 1));
-      const editing = map.ops.renameLayer({ source: 's', target: 'points', name: 'renamed' });
+      const editing = map.ops.affineLayer({ source: 's', target: 'points', shift: [1, 0] });
       await Promise.race([
         started.promise,
         editing.then(() => {
@@ -149,7 +149,7 @@ describe('live editing previews', () => {
 
       gate.resolve();
       await expect(editing).resolves.toMatchObject({ ok: true });
-      map.select([{ ...ref, layer: 'renamed' }]);
+      map.select([ref]);
       const later = map.editSession.beginTranslateSession();
       expect(later).not.toBeNull();
       later?.cancel();

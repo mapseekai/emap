@@ -29,5 +29,7 @@ export async function unionLayers(ctx: OpContext, opts: UnionOptions): Promise<O
       { name: 'union', options: unionOpts },
     ],
     `Union ${targetList}`,
+    undefined,
+    opts.targets,
   );
 }

@@ -132,6 +132,24 @@ export async function exportDatasetSession(
   return packed;
 }
 
+/** Carries layer IDs that Mapshaper omits when packing a Worker dataset. */
+export function attachWorkerLayerIds(
+  packed: PackedSession,
+  layers: readonly MapshaperLayer[],
+): void {
+  const packedDataset = packed.datasets?.[0];
+  if (!packedDataset || typeof packedDataset !== 'object' || !('layers' in packedDataset)) return;
+  const packedLayers = packedDataset.layers;
+  if (!Array.isArray(packedLayers) || packedLayers.length !== layers.length) return;
+
+  for (const [i, { id }] of layers.entries()) {
+    const layer: unknown = packedLayers[i];
+    if (typeof id === 'string' && layer && typeof layer === 'object') {
+      Object.assign(layer, { id });
+    }
+  }
+}
+
 export async function restoreDatasetSession(
   runtime: MapshaperCommandRuntime,
   packed: PackedSession,

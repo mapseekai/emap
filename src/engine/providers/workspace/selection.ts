@@ -3,9 +3,10 @@ import type { SelectionDiff, SelectMode } from '../../map/selection';
 import { type FeatureRef, type HighlightStyle, type QueriedFeature } from '../../map/types';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 import type { RenderSignalsContract as RenderSignals } from '../../../runtime/services/contracts/signals';
+import { isLayerUuid } from '../../../domain/source/layer-utils';
 
 interface Dependencies {
-  document: Pick<WorkspaceDocument, '_highlightManager' | '_selection'>;
+  document: Pick<WorkspaceDocument, '_highlightManager' | '_selection' | 'layers'>;
   events: EventDispatcher;
   signals: RenderSignals;
 }
@@ -15,7 +16,10 @@ export class SelectionServiceImpl {
     features: Array<QueriedFeature | FeatureRef>,
     style?: HighlightStyle,
   ): void {
-    this.deps.document._highlightManager.setHighlightedFeatures(features, style);
+    this.deps.document._highlightManager.setHighlightedFeatures(
+      features.map((feature) => this._canonicalRef(feature)),
+      style,
+    );
     this.deps.signals.requestOverlay();
   }
 
@@ -33,12 +37,17 @@ export class SelectionServiceImpl {
 
   public select(features: ReadonlyArray<FeatureRef>, options?: { mode?: SelectMode }): void {
     const mode = options?.mode ?? 'replace';
-    const diff = this.deps.document._selection.apply(features, mode);
+    const diff = this.deps.document._selection.apply(
+      features.map((feature) => this._canonicalRef(feature)),
+      mode,
+    );
     this._fireSelectionChange(diff);
   }
 
   public deselect(features: ReadonlyArray<FeatureRef>): void {
-    const diff = this.deps.document._selection.remove(features);
+    const diff = this.deps.document._selection.remove(
+      features.map((feature) => this._canonicalRef(feature)),
+    );
     this._fireSelectionChange(diff);
   }
 
@@ -52,7 +61,14 @@ export class SelectionServiceImpl {
   }
 
   public isSelected(feature: FeatureRef): boolean {
-    return this.deps.document._selection.has(feature);
+    return this.deps.document._selection.has(this._canonicalRef(feature));
+  }
+
+  private _canonicalRef<T extends FeatureRef>(feature: T): T {
+    const id = isLayerUuid(feature.layer)
+      ? feature.layer.toLowerCase()
+      : this.deps.document.layers.resolve(feature.source, feature.layer)?.id;
+    return isLayerUuid(id) && id !== feature.layer ? { ...feature, layer: id } : feature;
   }
 
   _fireSelectionChange(diff: SelectionDiff): void {

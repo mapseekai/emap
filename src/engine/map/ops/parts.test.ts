@@ -100,7 +100,11 @@ function integrationHarness(
   selection.apply(selectionRefs, 'replace');
   const highlights = new HighlightManager();
   const selectionService = new SelectionServiceImpl({
-    document: { _selection: selection, _highlightManager: highlights },
+    document: {
+      _selection: selection,
+      _highlightManager: highlights,
+      layers: new LayerRegistry(sources),
+    },
     events: new EventDispatcher(),
     signals: { requestRender: vi.fn(), requestOverlay: vi.fn() },
   });
@@ -590,20 +594,20 @@ describe('deletePart', () => {
   });
 
   it.each([
-    { name: 'parts', id: 'parts-alias', key: 'parts-alias' },
-    { name: undefined, id: undefined, key: 'layer-0' },
-  ])('removes the selection and highlights for a layer addressed as $key', async (entry) => {
+    { name: 'parts', label: 'named' },
+    { name: undefined, label: 'unnamed' },
+  ])('removes the selection and highlights for a $label native layer', async (entry) => {
     const dataset = await importDataset({ type: 'Polygon', coordinates: [square] });
     const layer = dataset.layers[0]!;
     layer.name = entry.name;
-    layer.id = entry.id;
-    const refs = [{ source: 'source', layer: entry.key, id: 0 }];
-    const fixture = integrationHarness(dataset, refs);
+    const fixture = integrationHarness(dataset, []);
+    const refs = [{ source: 'source', layer: layer.id!, id: 0 }];
+    fixture.selection.apply(refs, 'replace');
     fixture.highlights.setHighlightedFeatures(refs);
 
     await expect(fixture.ops.deletePart({ point: [5, 5] })).resolves.toMatchObject({ ok: true });
     expect(fixture.selection.getAll()).toEqual([]);
-    expect(fixture.highlights.getByLayer('source', entry.key)).toEqual([]);
+    expect(fixture.highlights.getByLayer('source', layer.id!)).toEqual([]);
   });
 
   it('preserves a canonical peer when the edited layer has a colliding alias', async () => {

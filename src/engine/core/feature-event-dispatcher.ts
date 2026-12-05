@@ -2,6 +2,7 @@ import type { NormalizedPointerEvent } from './handler';
 import type { FeatureRef } from '../map/types';
 import type { Feature } from '../map/feature-accessor';
 import { sameFeatureIdentity } from '../map/structured-keys';
+import { isLayerUuid } from '../../domain/source/layer-utils';
 
 /** Restrict which features a `feature:*` listener hears. Omitted = all visible. */
 export interface FeatureEventFilter {
@@ -34,6 +35,7 @@ export interface FeatureEventMapHost {
   ): Array<{ source: string; layer: string; id: number }>;
   unproject(x: number, y: number): [number, number];
   features: { get(ref: FeatureRef): Feature | null };
+  resolveLayerId?(source: string, selector: string): string | undefined;
 }
 
 const TYPES = ['feature:click', 'feature:hover', 'feature:enter', 'feature:leave'] as const;
@@ -42,13 +44,6 @@ export type FeatureEventName = (typeof TYPES)[number];
 function isFeatureType(t: string): t is FeatureEventName {
   return (TYPES as readonly string[]).includes(t);
 }
-function matches(filter: FeatureEventFilter | undefined, ref: FeatureRef): boolean {
-  if (!filter) return true;
-  if (filter.source && filter.source !== ref.source) return false;
-  if (filter.layers && !filter.layers.includes(ref.layer)) return false;
-  return true;
-}
-
 export class FeatureEventDispatcher {
   private _reg: Record<FeatureEventName, Entry[]> = {
     'feature:click': [],
@@ -63,6 +58,18 @@ export class FeatureEventDispatcher {
 
   setOnChange(fn: () => void): void {
     this._onChange = fn;
+  }
+
+  private _matches(filter: FeatureEventFilter | undefined, ref: FeatureRef): boolean {
+    if (!filter) return true;
+    if (filter.source && filter.source !== ref.source) return false;
+    return (
+      !filter.layers ||
+      filter.layers.some(
+        (selector) =>
+          selector === ref.layer || this._host.resolveLayerId?.(ref.source, selector) === ref.layer,
+      )
+    );
   }
 
   hasListeners(): boolean {
@@ -97,16 +104,27 @@ export class FeatureEventDispatcher {
     if (entries.length === 0) return null;
     let layers: string[] | undefined = [];
     for (const entry of entries) {
-      if (!entry.filter?.layers) {
+      const selectors = entry.filter?.layers;
+      const source = entry.filter?.source;
+      if (!selectors) {
         layers = undefined;
         break;
       }
-      layers.push(...entry.filter.layers);
+      if (source && this._host.resolveLayerId) {
+        const ids = selectors.map((selector) => this._host.resolveLayerId?.(source, selector));
+        if (!ids.every(isLayerUuid)) {
+          layers = undefined;
+          break;
+        }
+        layers.push(...ids);
+      } else {
+        layers.push(...selectors);
+      }
     }
     const hits = this._host.queryFeatures([x, y], layers && layers.length ? { layers } : undefined);
     for (const hit of hits) {
       const ref = { source: hit.source, layer: hit.layer, id: hit.id };
-      if (entries.some((entry) => matches(entry.filter, ref))) return ref;
+      if (entries.some((entry) => this._matches(entry.filter, ref))) return ref;
     }
     return null;
   }
@@ -116,7 +134,7 @@ export class FeatureEventDispatcher {
     if (entries.length === 0) return;
     let built: FeatureEvent | null = null;
     for (const e of entries) {
-      if (!matches(e.filter, ref)) continue;
+      if (!this._matches(e.filter, ref)) continue;
       if (!built) {
         const feature = this._host.features.get(ref);
         if (!feature) return;

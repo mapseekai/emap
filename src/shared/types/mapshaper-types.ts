@@ -227,6 +227,7 @@ export interface MapshaperLayer<Row extends DataTableRow = Record<string, unknow
   /** Optional creation schema, retained even when there are no records. */
   fields?: readonly LayerFieldDefinition[];
   name?: string;
+  /** Stable UUID assigned when a native topology source installs this layer. */
   id?: string;
   geometry_type?: GeometryType;
   shapes: (FeatureShape | null)[] | null;
@@ -237,6 +238,7 @@ export interface MapshaperLayer<Row extends DataTableRow = Record<string, unknow
 export interface ReadonlyMapshaperLayer<Row extends DataTableRow = Record<string, unknown>> {
   readonly fields?: readonly LayerFieldDefinition[];
   readonly name?: string;
+  /** Stable UUID on layers created or loaded by a native topology source. */
   readonly id?: string;
   readonly geometry_type?: GeometryType;
   readonly shapes: readonly (ReadonlyFeatureShape | null)[] | null;

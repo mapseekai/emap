@@ -66,6 +66,6 @@ it('resolves explicit ordinals for mixed-geometry layers sharing a filename', ()
   const b = makeLayer({ name: 'shared', geometry_type: 'polyline' });
   expect(resolveLayerInList([a, b], 0)).toBe(a);
   expect(resolveLayerInList([a, b], 1)).toBe(b);
-  expect(resolveLayerInList([a, b], 'shared')).toBe(a);
+  expect(() => resolveLayerInList([a, b], 'shared')).toThrow(/ambiguous/i);
   for (const id of [-1, 0.5, NaN, 2]) expect(resolveLayerInList([a, b], id)).toBeNull();
 });

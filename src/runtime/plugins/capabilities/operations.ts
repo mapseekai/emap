@@ -87,6 +87,7 @@ export const mapshaperCapabilityPlugins = operationPlugins(
     applyExpression: undoableDocumentMutation,
     filterFields: undoableDocumentMutation,
     renameFields: undoableDocumentMutation,
+    renameLayer: undoableDocumentMutation,
     classifyFeatures: undoableDocumentMutation,
     joinTable: undoableDocumentMutation,
     dataFill: undoableDocumentMutation,

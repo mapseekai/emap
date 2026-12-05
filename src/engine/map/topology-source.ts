@@ -2,6 +2,7 @@ import type { FormatRegistryContract } from '../../domain/source/format-registry
 import { EventDispatcher } from '../../shared/events';
 import { createLayerDataset, type CreateLayerOptions } from '../../domain/source/create-layer';
 import { bindLayerFields } from '../../domain/source/layer-fields';
+import { ensureLayerIds } from '../../domain/source/layer-utils';
 import type { TopologySource as ITopologySource } from '../../domain/source/source';
 import { Bounds } from '../../domain/geo/bounds';
 import { suspendSourcePreviews } from '../../domain/edit/edit-previews';
@@ -743,6 +744,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
     const resume = suspendSourcePreviews([this]);
     try {
       if (dataset === this._dataset) bumpEditVersion(dataset);
+      ensureLayerIds(dataset.layers);
       for (const layer of dataset.layers) bindLayerFields(layer);
       const keepDisplay =
         !notify &&
@@ -857,8 +859,7 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
 
   /**
    * The dataset's layers, or `[]` before the first successful import.
-   * Each entry is a {@link MapshaperLayer} (`name`, optional `geometry_type`
-   * — `'polygon' | 'polyline' | 'point'`, absent for data-only layers).
+   * Each layer has a stable UUID in `id` and an optional display `name`.
    */
   getLayers(): readonly ReadonlyMapshaperLayer[] {
     return this._dataset?.layers || [];

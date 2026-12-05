@@ -229,7 +229,8 @@ describe('map.ops.renameFields', () => {
 
   it('rolls a batch rename back with its transaction and retains the selection', async () => {
     const read = await addLayers(map, points([{ A: 1, B: 2 }]));
-    const selected = [{ source: target.source, layer: target.target, id: 0 }];
+    const layer = map.layers.resolve(target.source, target.target);
+    const selected = [{ source: target.source, layer: layer!.id!, id: 0 }];
     map.select(selected);
     const transaction = map.beginTransaction();
 
@@ -244,7 +245,7 @@ describe('map.ops.renameFields', () => {
     expect(map.canUndo()).toBe(false);
   });
 
-  it.each(['places,roads', 'selected-layer'])('targets the exact layer %s', async (selector) => {
+  it.each(['name', 'UUID'])('targets the exact layer by %s', async (selector) => {
     const read = await addLayers(
       map,
       points([{ A: 1 }], { name: 'places' }),
@@ -252,8 +253,13 @@ describe('map.ops.renameFields', () => {
       points([{ A: 3 }], { name: 'places,roads', id: 'selected-layer' }),
     );
 
+    const layer = map.layers.resolve(target.source, 2);
     expect(
-      await map.ops.renameFields({ ...target, target: selector, mapping: { B: 'A' } }),
+      await map.ops.renameFields({
+        ...target,
+        target: selector === 'name' ? layer!.name! : layer!.id!,
+        mapping: { B: 'A' },
+      }),
     ).toMatchObject({ ok: true });
     expect(read(0)).toEqual([{ A: 1 }]);
     expect(read(1)).toEqual([{ A: 2 }]);

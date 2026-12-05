@@ -2,6 +2,7 @@
 export interface FeatureRef {
   id: number;
   source: string;
+  /** Native layer UUID. Lookup inputs also accept an unambiguous display name. */
   layer: string;
 }
 

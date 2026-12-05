@@ -23,7 +23,7 @@ import {
   type StyleExpression,
 } from '../../map/style-expression';
 import { StyleResolver } from '../../map/style-resolver';
-import { getLayerId } from '../../../domain/source/layer-utils';
+import { getLayerId, isLayerUuid } from '../../../domain/source/layer-utils';
 import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 import type { RenderSignalsContract as RenderSignals } from '../../../runtime/services/contracts/signals';
@@ -123,6 +123,10 @@ export class LayerServiceImpl {
     if (layer.label !== undefined) validateLabelOptions(layer.label);
     assertValidPaint(layer.id, layer.paint);
     assertValidFilter(layer.id, layer.filter);
+    if (layer['source-layer'] !== undefined) {
+      const target = this.deps.document.layers.resolve(layer.source, layer['source-layer']);
+      if (isLayerUuid(target?.id)) layer = { ...layer, 'source-layer': target.id };
+    }
     if (before) {
       const idx = this._layers.findIndex((l) => l.id === before);
       if (idx === -1) {

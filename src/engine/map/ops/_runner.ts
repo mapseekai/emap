@@ -26,6 +26,7 @@ import type { TransactionInternal } from '../../../domain/edit/transaction';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
 import { Err, okValue, type OpResult } from '../../../shared/op-result';
 import {
+  attachWorkerLayerIds,
   createTableFromRows,
   getDefaultMapshaperAdapter,
   resolveMapshaperCrsSignature,
@@ -44,6 +45,8 @@ import type {
   PreparedDirectEdit,
 } from './_context';
 import type { FeatureRef } from '../types';
+import { mapshaperLayerTarget, resolveOperationLayer } from './_targets';
+import { isLayerUuid } from '../../../domain/source/layer-utils';
 
 export type OpEffect =
   | 'shape-count'
@@ -277,14 +280,65 @@ export function _runDatasetCommandParsed(
   commands: ParsedCommand[],
   label: string,
   inputFiles?: Record<string, Uint8Array | string>,
+  targetLayers?: readonly string[],
 ): Promise<OpResult> {
   const heads = commands.map((command) => command.name);
+  const steps = [...commands];
+  const targetCommand = steps[0];
+  const selector = targetCommand?.options.target;
+  const selectors = targetLayers ? [...targetLayers] : undefined;
+  const preserveIdentity = !selectors && steps[1]?.name !== 'split' && steps[1]?.name !== 'drop';
+  const prepare: PrepareDatasetCommand | undefined =
+    targetCommand?.name === 'target' && typeof selector === 'string'
+      ? (_working, dataset) => {
+          const targets: string[] = [];
+          let preserveLayerId: string | undefined;
+          for (const target of selectors ?? [selector]) {
+            const layer = resolveOperationLayer(dataset, target);
+            if (!layer.ok) return layer;
+            targets.push(mapshaperLayerTarget(dataset, layer.value, target));
+            if (preserveIdentity && isLayerUuid(layer.value.id)) preserveLayerId = layer.value.id;
+          }
+          steps[0] = {
+            ...targetCommand,
+            options: { ...targetCommand.options, target: targets.join(',') },
+          };
+          const command = steps[1];
+          const source = command?.options.source;
+          if (typeof source === 'string' && !(inputFiles && Object.hasOwn(inputFiles, source))) {
+            const layer = resolveOperationLayer(
+              dataset,
+              source,
+              command.name === 'divide' ? 'divider' : command.name === 'join' ? 'layer' : 'mask',
+            );
+            const unmatchedJoinName =
+              !layer.ok &&
+              command.name === 'join' &&
+              layer.error.kind === 'not-found' &&
+              !isLayerUuid(source);
+            if (!layer.ok && !unmatchedJoinName) {
+              return layer;
+            }
+            if (layer.ok) {
+              steps[1] = {
+                ...command,
+                options: {
+                  ...command.options,
+                  source: mapshaperLayerTarget(dataset, layer.value, source),
+                },
+              };
+            }
+          }
+          if (preserveLayerId) return { preserveLayerId };
+        }
+      : undefined;
   return runDatasetCommand(
     host,
     sourceId,
-    { commands, heads, cmd: heads.map((head) => `-${head}`).join(' ') },
+    { commands: steps, heads, cmd: heads.map((head) => `-${head}`).join(' ') },
     label,
     inputFiles,
+    prepare,
   );
 }
 
@@ -450,8 +504,8 @@ function runDatasetCommand(
     label,
     () => inferEffectForHeads(request.heads),
     async (working, original) => {
-      const invalid = prepare?.(working, original);
-      if (invalid) return invalid;
+      const prepared = prepare?.(working, original);
+      if (prepared && 'ok' in prepared) return prepared;
       const adapter = getDefaultMapshaperAdapter();
       const vertexCount = working.arcs?.getPointCount?.() ?? 0;
       const recordCount = working.layers.reduce(
@@ -479,18 +533,39 @@ function runDatasetCommand(
             })
           : defaultDecision);
 
-      if (useWorker) {
-        return _runViaWorker(host, working, request, label, inputFiles, rollbackSignal);
-      }
       const rename = getFieldRenamePlan(request.commands);
-      if (rename) {
+      let after: MapshaperDataset;
+      if (useWorker) {
+        after = await _runViaWorker(host, working, request, label, inputFiles, rollbackSignal);
+      } else if (rename) {
         const rows = renameFieldsInRows(readFieldRenameRows(working, rename), rename);
-        return installFieldRename(working, rename, createTableFromRows(adapter, rows));
+        after = installFieldRename(working, rename, createTableFromRows(adapter, rows));
+      } else {
+        after = await adapter.runOnDatasetParsed(request.commands, working, inputFiles);
       }
-      return adapter.runOnDatasetParsed(request.commands, working, inputFiles);
+      if (prepared) preserveEditedLayerId(original, after, prepared.preserveLayerId);
+      return after;
     },
     scope,
   );
+}
+
+/** Mapshaper replaces one layer at the same index when an operation returns one layer. */
+function preserveEditedLayerId(
+  before: MapshaperDataset,
+  after: MapshaperDataset,
+  id: string,
+): void {
+  if (before.layers.length !== after.layers.length) return;
+  const target = before.layers.findIndex((layer) => layer.id === id);
+  const replacement = after.layers[target];
+  if (!replacement || replacement.id) return;
+  if (
+    before.layers.some((layer, index) => index !== target && layer.id !== after.layers[index]?.id)
+  ) {
+    return;
+  }
+  replacement.id = id;
 }
 
 function runDatasetMutation(
@@ -653,6 +728,7 @@ async function _runViaWorker(
         info: { ...dataset.info, crs: undefined },
         arcs: dataset.arcs?.getVertexData?.(),
         layers: dataset.layers.map((layer) => ({
+          id: layer.id,
           name: layer.name,
           geometry_type: layer.geometry_type,
           shapes: layer.shapes,
@@ -669,6 +745,7 @@ async function _runViaWorker(
         if (renameInput) return renameInput;
         const packed = await adapter.exportDatasetsToPack([dataset], { compact: false });
         cancellation.signal.throwIfAborted();
+        attachWorkerLayerIds(packed, dataset.layers);
         crsLabel = await sanitizePackedSessionCrs(packed);
         cancellation.signal.throwIfAborted();
         return packed;

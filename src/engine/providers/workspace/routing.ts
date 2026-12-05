@@ -9,9 +9,11 @@ import { PointerEventDispatcher, type PointerMoveEvent } from '../../core/pointe
 import type { InteractionContract as InteractionServiceImpl } from '../../../runtime/services/contracts/interaction';
 import type { QueryContract as QueryServiceImpl } from '../../../runtime/services/contracts/query';
 import type { ViewContract as ViewServiceImpl } from '../../../runtime/services/contracts/view';
+import type { DocumentContract } from '../../../runtime/services/contracts/document';
 
 interface Dependencies {
   events: EventDispatcher;
+  document: Pick<DocumentContract, 'layers'>;
   interaction: Pick<InteractionServiceImpl, '_handlers'>;
   query: Pick<QueryServiceImpl, 'features' | 'queryFeatures'>;
   view: Pick<ViewServiceImpl, 'unproject'>;
@@ -122,6 +124,7 @@ export class EventRoutingService {
   constructor(private readonly deps: Dependencies) {
     this._featureEvents = new FeatureEventDispatcher({
       queryFeatures: (geometry, options) => this.deps.query.queryFeatures(geometry, options),
+      resolveLayerId: (source, selector) => this.deps.document.layers.resolve(source, selector)?.id,
       unproject: (x, y) => this.deps.view.unproject(x, y),
       get features() {
         return deps.query.features;

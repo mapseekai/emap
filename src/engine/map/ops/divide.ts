@@ -1,8 +1,8 @@
-import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { Err } from '../../../shared/op-result';
 import type { DivideOptions } from '../types';
 import { defineLayerOp } from './_define';
 import { validateFieldList } from './_fields';
+import { resolveOperationLayer } from './_targets';
 
 export const divideLayer = defineLayerOp<DivideOptions>({
   name: 'divideLayer',
@@ -10,8 +10,9 @@ export const divideLayer = defineLayerOp<DivideOptions>({
   geometry: 'polyline',
   label: (o) => `Divide ${o.target}`,
   options: (o, _layer, dataset) => {
-    const dividerLayer = resolveLayerInList(dataset.layers, o.divider);
-    if (!dividerLayer) return Err.notFound('divider', o.divider);
+    const divider = resolveOperationLayer(dataset, o.divider, 'divider');
+    if (!divider.ok) return divider;
+    const dividerLayer = divider.value;
     if (dividerLayer.geometry_type !== 'polygon') {
       return Err.validation(
         'divider',
