@@ -6,6 +6,7 @@ import type { RenderPass, RenderFrame } from '../../../runtime/services/contract
 import { EventDispatcher } from '../../core/events';
 import { relativeAffineDelta, type AffineTransform } from '../../../domain/geo/transform';
 import type { PointLodPick } from '../../map/feature-query';
+import { resolveStyleLayer } from '../../map/layer-registry';
 import { renderLayers } from '../../map/layer-renderer';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
 import { planCanvasDirtyRegion, type CanvasDirtyRegion } from '../../rendering/canvas-dirty-region';
@@ -589,7 +590,7 @@ export class CanvasRenderService {
         styleResolver: this.deps.layers._styleResolver,
         filterResolver: this.deps.layers._filterResolver,
         resolveSourceLayer: (sourceId, sourceLayerName) =>
-          this.deps.document.layers.resolve(sourceId, sourceLayerName),
+          resolveStyleLayer(this.deps.document.layers, sourceId, sourceLayerName),
         getLayerArcIds: (sourceId, ml, arcs) => this.deps.cache._getLayerArcIds(sourceId, ml, arcs),
         getRenderCandidates: (sourceId, ml, bounds) =>
           this.deps.cache._featureQuery?.getRenderCandidates(sourceId, ml, queryBounds ?? bounds) ??
@@ -616,7 +617,7 @@ export class CanvasRenderService {
         continue;
       const source = this.deps.document._sources.get(spec.source);
       const dataset = source?.getDataset();
-      const layer = this.deps.document.layers.resolve(spec.source, spec['source-layer']);
+      const layer = resolveStyleLayer(this.deps.document.layers, spec.source, spec['source-layer']);
       if (!dataset || !layer) continue;
       const mask = spec.filter
         ? this.deps.layers._filterResolver.mask({
@@ -869,7 +870,7 @@ export class CanvasRenderService {
         spec.type !== 'circle' ||
         spec.source !== sourceId ||
         spec.layout?.visibility === 'none' ||
-        this.deps.document.layers.resolve(sourceId, spec['source-layer']) !== ml
+        resolveStyleLayer(this.deps.document.layers, sourceId, spec['source-layer']) !== ml
       )
         continue;
       const mask =

@@ -34,6 +34,25 @@ describe('LayerRegistry.resolve', () => {
     expect(reg.resolve('src1', 'roads')).toBeNull();
   });
 
+  it('can explicitly resolve a UUID-shaped name without falling back from a stale UUID', () => {
+    const uuid = 'a8dc204f-c984-4a5c-86b2-c6b8a6722e07';
+    const byId = makeLayer({ id: uuid, name: 'roads' });
+    const byName = makeLayer({ name: uuid });
+    const source = makeSource([byId, byName]);
+    const sources = new globalThis.Map([['src1', source]]);
+    const reg = new LayerRegistry(sources);
+
+    expect(reg.resolve('src1', uuid)).toBe(byId);
+    expect(reg.resolve('src1', { name: uuid })).toBe(byName);
+
+    sources.set('src1', makeSource([byName]));
+    expect(reg.resolve('src1', uuid)).toBeNull();
+    expect(reg.resolve('src1', { name: uuid })).toBe(byName);
+
+    sources.set('src1', makeSource([byName, makeLayer({ name: uuid })]));
+    expect(() => reg.resolve('src1', { name: uuid })).toThrow(/ambiguous/i);
+  });
+
   it('reads sources lazily — additions show up without rebuilding the registry', () => {
     const sources = new globalThis.Map<string, TopologySource>();
     const reg = new LayerRegistry(sources);

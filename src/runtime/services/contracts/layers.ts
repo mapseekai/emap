@@ -52,6 +52,8 @@ export interface LayerContract {
   /** @internal */
   _getEffectiveLayers(): LayerSpecification[];
   /** @internal */
+  _rebindNamedLayers?(sourceId: string, dataReplaced: boolean): void;
+  /** @internal */
   _getVisibleLayerKeys(): MutableLayerKeyIndex;
   /** @internal */
   _featureMaskForPick: (sourceId: string, dataLayerId: string) => Uint8Array | null;

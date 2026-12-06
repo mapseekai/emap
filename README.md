@@ -168,7 +168,7 @@ export async function cleanAndSimplify(map: Emap, source: string, target: string
 
 - Operations return `OpResult`; check `ok` for domain failures and wrap calls in `try/catch` for thrown exceptions.
 - `source` is the registered source ID; `target` is the data layer name or ID within that source.
-- Native layers have a UUID in `getLayers()[i].id`. Picks return that UUID in `FeatureRef.layer`. Use `name` for display and use a UUID or unique name for lookup. UUIDs survive renames, reordering, and workspace snapshots.
+- Native layers have a UUID in `getLayers()[i].id`. Picks return that UUID in `FeatureRef.layer`. Use `name` for display. Look up a unique display name explicitly with `map.layers.resolve(sourceId, { name })`, including when the name looks like a UUID. UUIDs survive renames, reordering, and workspace snapshots.
 - Commit or roll back an open transaction before undo/redo, clearing history, or replacing external input. External dataset replacement resets history, selection, and highlight state for that source.
 - The default `expressionPolicy: 'disabled'` blocks JavaScript expression evaluation. Set `expressionPolicy: 'trusted'` only for reviewed, application-controlled expressions.
 

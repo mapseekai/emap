@@ -7,7 +7,7 @@ import { Err, type OpResult } from '../../../shared/op-result';
 import type { MergeSelectedOptions } from '../types';
 import type { OpContext } from './_context';
 import { mapshaperLayerTarget, resolveOperationLayer } from './_targets';
-import { isLayerUuid } from '../../../domain/source/layer-utils';
+import { AmbiguousLayerNameError, isLayerUuid } from '../../../domain/source/layer-utils';
 
 const TEMPORARY_LAYER_BASENAME = '__emap_merge_selected';
 
@@ -33,13 +33,20 @@ export async function mergeSelected(
   if (!source) return Err.notFound('source', sourceId);
   const layer = ctx.host.layers.resolve(sourceId, layerId);
   if (!layer) return Err.notFound('layer', layerId);
-  if (
-    attributeSource.source !== sourceId ||
-    !refs.some((ref) => ref.id === attributeSource.id) ||
-    (attributeSource.layer !== layerId &&
-      ctx.host.layers.resolve(sourceId, attributeSource.layer) !== layer)
-  ) {
-    return Err.validation('attributeSource', 'attribute source must belong to the selection');
+  try {
+    if (
+      attributeSource.source !== sourceId ||
+      !refs.some((ref) => ref.id === attributeSource.id) ||
+      (attributeSource.layer !== layerId &&
+        ctx.host.layers.resolve(sourceId, attributeSource.layer) !== layer)
+    ) {
+      return Err.validation('attributeSource', 'attribute source must belong to the selection');
+    }
+  } catch (error: unknown) {
+    if (error instanceof AmbiguousLayerNameError) {
+      return Err.validation('attributeSource', error.message);
+    }
+    throw error;
   }
 
   if (

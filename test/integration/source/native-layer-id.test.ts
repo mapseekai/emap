@@ -55,6 +55,95 @@ describe('native layer identity', () => {
     expect(layerId(first.getLayers()[0])).not.toBe(layerId(second.getLayers()[0]));
   });
 
+  it('rebinds a named style after source refresh while an explicit UUID stays pinned', async () => {
+    const filename = 'roads.geojson';
+    function feature(coordinate: [number, number]) {
+      return {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates: coordinate },
+      };
+    }
+    function bytes(data: object) {
+      return new TextEncoder().encode(JSON.stringify(data));
+    }
+
+    const source = await TopologySource.fromBytes('raw', bytes(feature([1, 1])), {
+      filename,
+    });
+    await map.addSource('raw', source, { sourceCrs: 'EPSG:4326' });
+    const originalId = layerId(source.getLayers()[0]);
+    const originalRef = { source: 'raw', layer: originalId, id: 0 };
+    map.addLayer({ id: 'by-name', type: 'circle', source: 'raw', 'source-layer': 'roads' });
+    map.addLayer({ id: 'by-id', type: 'circle', source: 'raw', 'source-layer': originalId });
+    map.setLayerIcon('by-name', null);
+    expect([...map.features.iterFiltered('by-name')].map(({ ref }) => ref)).toEqual([originalRef]);
+    expect([...map.features.iterFiltered('by-id')].map(({ ref }) => ref)).toEqual([originalRef]);
+
+    await source.setData({ filename, content: bytes(feature([2, 2])) });
+    const refreshedId = layerId(source.getLayers()[0]);
+    expect(refreshedId).not.toBe(originalId);
+    expect([...map.features.iterFiltered('by-name')]).toMatchObject([
+      { ref: { source: 'raw', layer: refreshedId, id: 0 }, geometry: [[2, 2]] },
+    ]);
+    expect([...map.features.iterFiltered('by-id')]).toEqual([]);
+    expect(map.features.get(originalRef)).toBeNull();
+
+    await source.setData({
+      filename,
+      content: bytes({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'GeometryCollection',
+          geometries: [
+            feature([3, 3]).geometry,
+            {
+              type: 'LineString',
+              coordinates: [
+                [0, 0],
+                [1, 0],
+              ],
+            },
+          ],
+        },
+      }),
+    });
+    expect(source.getLayers().map(({ name }) => name)).toEqual(['roads', 'roads']);
+    expect([...map.features.iterFiltered('by-name')]).toEqual([]);
+
+    await source.setData({ filename, content: bytes(feature([4, 4])) });
+    expect([...map.features.iterFiltered('by-name')]).toMatchObject([{ geometry: [[4, 4]] }]);
+    expect([...map.features.iterFiltered('by-id')]).toEqual([]);
+  });
+
+  it('binds a style when its name first becomes unique and keeps that UUID through rename', async () => {
+    const source = await addPoints('raw', ['unrelated']);
+    map.addLayer({ id: 'dots', type: 'circle', source: 'raw', 'source-layer': 'roads' });
+    const pointLayer = (coordinate: number) => ({
+      name: 'roads',
+      geometry_type: 'point' as const,
+      shapes: [[[coordinate, coordinate]]],
+    });
+    const info = { crs_string: 'EPSG:4326' };
+
+    await source.replaceDataset({ info, layers: [pointLayer(1), pointLayer(2)] });
+    expect(() => map.layers.resolve('raw', 'roads')).toThrow(/ambiguous/i);
+    expect([...map.features.iterFiltered('dots')]).toEqual([]);
+    expect(map.queryFeatures()).toEqual([]);
+
+    await source.replaceDataset({ info, layers: [pointLayer(3)] });
+    const resolvedId = layerId(source.getLayers()[0]);
+    const ref = { source: 'raw', layer: resolvedId, id: 0 };
+    expect([...map.features.iterFiltered('dots')]).toMatchObject([{ ref, geometry: [[3, 3]] }]);
+
+    await source.replaceDataset({
+      info,
+      layers: [{ ...pointLayer(3), id: resolvedId, name: 'renamed' }, pointLayer(6)],
+    });
+    expect([...map.features.iterFiltered('dots')]).toMatchObject([{ ref, geometry: [[3, 3]] }]);
+  });
+
   it('picks, selects and edits same-name layers independently', async () => {
     const data = {
       type: 'FeatureCollection',
