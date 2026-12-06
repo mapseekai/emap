@@ -53,31 +53,39 @@ export class AmbiguousLayerNameError extends Error {
   }
 }
 
+/** A UUID or legacy selector, an index, or an explicit display name. */
+export type LayerSelector = string | number | { readonly name: string };
+
 export function findLayerInList<Layer extends { name?: string; id?: string }>(
   layers: readonly Layer[],
-  layerId: string | number,
+  selector: LayerSelector,
 ): Layer | 'ambiguous' | null {
-  if (typeof layerId === 'number')
-    return Number.isInteger(layerId) && layerId >= 0 ? (layers[layerId] ?? null) : null;
+  if (typeof selector === 'number')
+    return Number.isInteger(selector) && selector >= 0 ? (layers[selector] ?? null) : null;
 
-  if (isLayerUuid(layerId)) {
-    const id = layerId.toLowerCase();
+  if (isLayerUuid(selector)) {
+    const id = selector.toLowerCase();
     for (const layer of layers) {
-      if (layer && (layer.id === id || layer.id === layerId)) return layer;
+      if (layer && (layer.id === id || layer.id === selector)) return layer;
     }
-    // A missing UUID must not identify a later layer with that display name.
     return null;
   }
 
+  const explicitName = typeof selector !== 'string';
+  const name = explicitName ? selector?.name : selector;
+  if (typeof name !== 'string') return null;
   let named: Layer | null = null;
   let fallback: Layer | null = null;
   for (const [index, layer] of layers.entries()) {
     if (!layer) continue;
-    if (layer.name === layerId) {
+    if (layer.name === name) {
       if (named) return 'ambiguous';
       named = layer;
     }
-    if (layer.id === layerId || (!layer.name && !layer.id && `layer-${index}` === layerId)) {
+    if (
+      !explicitName &&
+      (layer.id === name || (!layer.name && !layer.id && `layer-${index}` === name))
+    ) {
       fallback ??= layer;
     }
   }
@@ -86,10 +94,14 @@ export function findLayerInList<Layer extends { name?: string; id?: string }>(
 
 export function resolveLayerInList<Layer extends { name?: string; id?: string }>(
   layers: readonly Layer[],
-  layerId: string | number,
+  selector: LayerSelector,
 ): Layer | null {
-  const layer = findLayerInList(layers, layerId);
-  if (layer === 'ambiguous') throw new AmbiguousLayerNameError(String(layerId));
+  const layer = findLayerInList(layers, selector);
+  if (layer === 'ambiguous') {
+    throw new AmbiguousLayerNameError(
+      typeof selector === 'object' ? selector.name : String(selector),
+    );
+  }
   return layer;
 }
 

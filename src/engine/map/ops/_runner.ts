@@ -16,7 +16,7 @@ import {
   DatasetSwapCommand,
 } from '../../../domain/edit/commands/dataset-replace';
 import { DatasetReplaceSelectionCommand } from '../../../domain/edit/commands/dataset-replace-selection';
-import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
+import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { EmapHostInternal } from '../emap-host';
 import { operationSignals } from '../operation-scope';
 import { sourceRegistration } from '../source-loading';
@@ -550,22 +550,25 @@ function runDatasetCommand(
   );
 }
 
-/** Mapshaper replaces one layer at the same index when an operation returns one layer. */
 function preserveEditedLayerId(
   before: MapshaperDataset,
   after: MapshaperDataset,
   id: string,
 ): void {
   if (before.layers.length !== after.layers.length) return;
-  const target = before.layers.findIndex((layer) => layer.id === id);
-  const replacement = after.layers[target];
-  if (!replacement || replacement.id) return;
-  if (
-    before.layers.some((layer, index) => index !== target && layer.id !== after.layers[index]?.id)
-  ) {
-    return;
+  const siblingIds = new Set(before.layers.map((layer) => layer.id));
+  if (!siblingIds.delete(id)) return;
+
+  let replacement: MapshaperLayer | undefined;
+  for (const layer of after.layers) {
+    if (layer.id) {
+      if (!siblingIds.delete(layer.id)) return;
+    } else {
+      if (replacement) return;
+      replacement = layer;
+    }
   }
-  replacement.id = id;
+  if (replacement && siblingIds.size === 0) replacement.id = id;
 }
 
 function runDatasetMutation(

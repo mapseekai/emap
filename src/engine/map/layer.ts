@@ -62,6 +62,7 @@ interface LayerSpecificationBase {
   label?: LabelOptions;
   id: string;
   source: string;
+  /** Native UUID or unique display name. Named styles can rebind when source data is replaced. */
   'source-layer'?: string;
   layout?: LayerLayout;
   /** 显示过滤器：MapLibre 子集表达式，必须逐要素求值为 boolean。数据不动，只影响渲染/拾取/属性过滤视图。 */

@@ -114,7 +114,12 @@ interface Dependencies {
   history: Pick<HistoryServiceImpl, '_clearHistory' | '_fireHistoryChange'>;
   layers: Pick<
     LayerServiceImpl,
-    '_defaultLayersDirty' | '_filterResolver' | '_fireLayerChange' | '_layers' | 'getRenderedLayers'
+    | '_defaultLayersDirty'
+    | '_filterResolver'
+    | '_fireLayerChange'
+    | '_layers'
+    | '_rebindNamedLayers'
+    | 'getRenderedLayers'
   >;
   selection: Pick<SelectionServiceImpl, '_fireSelectionChange'>;
   signal: AbortSignal;
@@ -826,6 +831,8 @@ export class SourceServiceImpl {
   ): void {
     if (this.deps.document._sources.get(id) !== source) return;
     this.deps.layers._defaultLayersDirty = true;
+    const dataReplaced = event.reason === 'load' || event.origin === 'external';
+    this.deps.layers._rebindNamedLayers?.(id, dataReplaced);
     this.reportFailure(() => this.deps.cache._invalidateShapeCachesForSources([id]));
     if (event.reason !== 'edit')
       this.reportFailure(() => this.deps.cache._featureQuery?.prebuildForRendering(id));
@@ -833,7 +840,7 @@ export class SourceServiceImpl {
     if (!renderedLayersEqual(renderedLayersBefore, renderedLayersAfter)) {
       this.deps.layers._fireLayerChange('effective', undefined, renderedLayersAfter);
     }
-    if (event.reason === 'load' || event.origin === 'external') {
+    if (dataReplaced) {
       this.deps.history._clearHistory();
       const selected = this.deps.document._selection.getAll().filter((ref) => ref.source === id);
       if (selected.length > 0)

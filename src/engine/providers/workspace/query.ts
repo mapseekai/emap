@@ -1,5 +1,6 @@
 import { FeatureAccessor } from '../../map/feature-accessor';
 import type { PointLodPick } from '../../map/feature-query';
+import { resolveStyleLayer } from '../../map/layer-registry';
 import {
   getLayerValue,
   setLayerValue,
@@ -70,7 +71,11 @@ export class QueryServiceImpl {
       const source = this.deps.document._sources.get(styleLayer.source);
       if (!source) continue;
       const sourceLayer = styleLayer['source-layer']
-        ? this.deps.document.layers.resolve(styleLayer.source, styleLayer['source-layer'])
+        ? resolveStyleLayer(
+            this.deps.document.layers,
+            styleLayer.source,
+            styleLayer['source-layer'],
+          )
         : source.getLayers()[0];
       if (!sourceLayer) continue;
       const sourceLayerIndex = source.getLayers().indexOf(sourceLayer);

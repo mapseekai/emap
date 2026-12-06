@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { isLayerUuid } from '../../../domain/source/layer-utils';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import type { ParsedCommand } from '../../../integrations/mapshaper/adapter';
 import type { EmapHostInternal } from '../emap-host';
 import { OK } from '../../../shared/op-result';
+import { Emap } from '../map';
+import { TopologySource } from '../topology-source';
 import type { FeatureRef } from '../types';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { OpContext, PrepareDatasetCommand } from './_context';
@@ -112,11 +115,21 @@ describe('mergeSelected contract', () => {
     }
   });
 
-  it('rejects an attribute source outside the selection', async () => {
+  it.each([
+    { label: 'outside the selection', attributeSource: selected(2) },
+    { label: 'with a missing layer', attributeSource: { ...selected(0), layer: 'missing' } },
+  ])('validates an attribute source $label', async ({ attributeSource }) => {
     const fixture = createFixture([selected(0), selected(1)]);
-    const result = await mergeSelected(fixture.ctx, { attributeSource: selected(2) });
+    const result = await mergeSelected(fixture.ctx, { attributeSource });
 
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: 'validation',
+        field: 'attributeSource',
+        reason: 'attribute source must belong to the selection',
+      },
+    });
     expect(fixture.getPreparedCall()).toBeNull();
   });
 
@@ -176,6 +189,101 @@ describe('mergeSelected contract', () => {
       'target',
       'merge-layers',
     ]);
+  });
+});
+
+describe('mergeSelected native layer references', () => {
+  it.each([
+    { scenario: 'reports ambiguity before editing and accepts a UUID', includePoint: true },
+    { scenario: 'accepts a unique name', includePoint: false },
+  ])('$scenario', async ({ includePoint }) => {
+    const line = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [1, 0],
+      ],
+    };
+    const input = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: 'first' },
+          geometry: includePoint
+            ? {
+                type: 'GeometryCollection',
+                geometries: [line, { type: 'Point', coordinates: [0, 1] }],
+              }
+            : line,
+        },
+        {
+          type: 'Feature',
+          properties: { name: 'chosen' },
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [1, 0],
+              [2, 0],
+            ],
+          },
+        },
+      ],
+    };
+    const source = await TopologySource.fromBytes(
+      'raw',
+      new TextEncoder().encode(JSON.stringify(input)),
+      { filename: 'roads.geojson' },
+    );
+    const map = await Emap.create({ preset: 'headless', useWorker: false });
+    try {
+      await map.addSource('raw', source, { sourceCrs: 'EPSG:4326' });
+      const [lineLayer] = source.getLayers();
+      const layerId = lineLayer.id;
+      if (!isLayerUuid(layerId)) throw new Error('Expected a native layer UUID');
+      const selection = [0, 1].map((id) => ({ source: 'raw', layer: layerId, id }));
+      map.select(selection);
+      const byName = { attributeSource: { source: 'raw', layer: 'roads', id: 1 } };
+      const readLayerIds = () =>
+        source.getLayers().map((layer) => ({ geometryType: layer.geometry_type, id: layer.id }));
+      const originalIds = readLayerIds();
+
+      if (includePoint) {
+        const readLayers = () =>
+          source.getLayers().map((layer) => ({
+            shapes: layer.shapes,
+            records: layer.data?.getRecords?.(),
+          }));
+        const originalLayers = structuredClone(readLayers());
+        const historyListener = vi.fn();
+        map.on('historychange', historyListener);
+
+        await expect(map.ops.mergeSelected(byName)).resolves.toEqual({
+          ok: false,
+          error: {
+            kind: 'validation',
+            field: 'attributeSource',
+            reason: 'Layer name "roads" is ambiguous. Use its layer ID.',
+          },
+        });
+        expect(map.getSelection()).toEqual(selection);
+        expect(historyListener).not.toHaveBeenCalled();
+        expect(map.canUndo()).toBe(false);
+        expect(readLayers()).toEqual(originalLayers);
+      }
+
+      const options = includePoint ? { attributeSource: selection[1] } : byName;
+      await expect(map.ops.mergeSelected(options)).resolves.toEqual(OK);
+      const lineLayers = source.getLayers().filter((layer) => layer.geometry_type === 'polyline');
+      expect(lineLayers).toHaveLength(1);
+      expect(lineLayers[0].shapes).toHaveLength(1);
+      expect(lineLayers[0].data?.getRecords?.()).toEqual([{ name: 'chosen' }]);
+      const mergedIds = readLayerIds();
+      expect(mergedIds).toHaveLength(originalIds.length);
+      expect(mergedIds).toEqual(expect.arrayContaining(originalIds));
+    } finally {
+      await map.dispose();
+    }
   });
 });
 

@@ -16,6 +16,7 @@ import {
   type LayerPaint,
   type LayerSpecification,
 } from '../../map/layer';
+import { resolveStyleLayer } from '../../map/layer-registry';
 import { addLayerKey, type MutableLayerKeyIndex } from '../../map/structured-keys';
 import {
   compileStyleExpression,
@@ -93,6 +94,8 @@ interface Dependencies {
 export class LayerServiceImpl {
   _layers: LayerSpecification[] = [];
 
+  private readonly sourceLayerNames = new WeakMap<LayerSpecification, string>();
+
   _styleResolver = new StyleResolver({
     onWarn: (w) => this.deps.events.fire('warning', w),
   });
@@ -123,18 +126,23 @@ export class LayerServiceImpl {
     if (layer.label !== undefined) validateLabelOptions(layer.label);
     assertValidPaint(layer.id, layer.paint);
     assertValidFilter(layer.id, layer.filter);
-    if (layer['source-layer'] !== undefined) {
-      const target = this.deps.document.layers.resolve(layer.source, layer['source-layer']);
-      if (isLayerUuid(target?.id)) layer = { ...layer, 'source-layer': target.id };
+    const style = cloneLayerSpecification(layer);
+    const selector = style['source-layer'];
+    if (selector !== undefined) {
+      const target = this.deps.document.layers.resolve(style.source, selector);
+      if (!isLayerUuid(selector) && (!target || target.name === selector)) {
+        this.sourceLayerNames.set(style, selector);
+      }
+      if (isLayerUuid(target?.id)) style['source-layer'] = target.id;
     }
     if (before) {
       const idx = this._layers.findIndex((l) => l.id === before);
       if (idx === -1) {
         throw new Error(`Layer "${before}" not found`);
       }
-      this._layers.splice(idx, 0, cloneLayerSpecification(layer));
+      this._layers.splice(idx, 0, style);
     } else {
-      this._layers.push(cloneLayerSpecification(layer));
+      this._layers.push(style);
     }
     this._defaultLayersDirty = true;
     this.deps.signals.requestRender();
@@ -164,6 +172,20 @@ export class LayerServiceImpl {
 
   public getRenderedLayers(): readonly LayerSpecification[] {
     return this._getEffectiveLayers().map(cloneLayerSpecification);
+  }
+
+  _rebindNamedLayers(sourceId: string, dataReplaced: boolean): void {
+    const registry = this.deps.document.layers;
+    for (const style of this._layers) {
+      if (style.source !== sourceId) continue;
+      const name = this.sourceLayerNames.get(style);
+      if (name === undefined) continue;
+      const selector = style['source-layer'];
+      if (isLayerUuid(selector) && (!dataReplaced || registry.resolve(sourceId, selector)))
+        continue;
+      const target = resolveStyleLayer(registry, sourceId, { name });
+      if (isLayerUuid(target?.id)) style['source-layer'] = target.id;
+    }
   }
 
   private writableLayers(): LayerSpecification[] {
@@ -248,6 +270,8 @@ export class LayerServiceImpl {
     if (index < 0) throw new Error(`Layer "${id}" not found`);
     const next = update(effective[index]);
     if (next === effective[index]) return;
+    const name = this.sourceLayerNames.get(effective[index]);
+    if (name !== undefined) this.sourceLayerNames.set(next, name);
     this.writableLayers()[index] = next;
     this.deps.signals.requestRender();
     this._fireLayerChange('effective', id);
@@ -387,7 +411,7 @@ export class LayerServiceImpl {
       if (layer.layout?.visibility === 'none') continue;
       const source = this.deps.document._sources.get(layer.source);
       if (!source) continue;
-      const ml = this.deps.document.layers.resolve(layer.source, layer['source-layer']);
+      const ml = resolveStyleLayer(this.deps.document.layers, layer.source, layer['source-layer']);
       if (ml) {
         const mapshaperLayers = source.getLayers() as MapshaperLayer[];
         const idx = mapshaperLayers.indexOf(ml);
@@ -405,7 +429,7 @@ export class LayerServiceImpl {
     for (const layer of this._getEffectiveLayers()) {
       if (layer.source !== sourceId) continue;
       if (layer.layout?.visibility === 'none') continue;
-      const ml = this.deps.document.layers.resolve(layer.source, layer['source-layer']);
+      const ml = resolveStyleLayer(this.deps.document.layers, layer.source, layer['source-layer']);
       if (!ml?.shapes) continue;
       const mapshaperLayers = source.getLayers() as MapshaperLayer[];
       const idx = mapshaperLayers.indexOf(ml);
@@ -433,7 +457,7 @@ export class LayerServiceImpl {
     const spec = this._getEffectiveLayers().find((l) => l.id === renderLayerId);
     if (!spec) return null;
     const source = this.deps.document._sources.get(spec.source);
-    const ml = this.deps.document.layers.resolve(spec.source, spec['source-layer']);
+    const ml = resolveStyleLayer(this.deps.document.layers, spec.source, spec['source-layer']);
     if (!source || !ml) return null;
     const mapshaperLayers = source.getLayers() as MapshaperLayer[];
     const idx = mapshaperLayers.indexOf(ml);
@@ -444,7 +468,7 @@ export class LayerServiceImpl {
     const spec = this._getEffectiveLayers().find((l) => l.id === renderLayerId);
     if (!spec?.filter) return null;
     const source = this.deps.document._sources.get(spec.source);
-    const ml = this.deps.document.layers.resolve(spec.source, spec['source-layer']);
+    const ml = resolveStyleLayer(this.deps.document.layers, spec.source, spec['source-layer']);
     const dataset = source?.getDataset?.();
     if (!source || !ml?.shapes || !dataset) return null;
     return this._filterResolver.mask({
