@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-08
+
+### Fixed
+
+- Initialize EPSG:4326 before the first export in a browser session. GeoJSON can
+  export immediately, and WGS84 Shapefile exports include their `.prj` file.
+
 ## [0.16.0] - 2026-12-08
 
 ### Changed
@@ -1750,7 +1757,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/mapseekai/emap/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/mapseekai/emap/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/mapseekai/emap/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/mapseekai/emap/compare/v0.14.2...v0.14.3
