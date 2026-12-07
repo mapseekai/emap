@@ -1,17 +1,19 @@
 import { test, expect } from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 
 for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
   test(`${renderer}: 199 labeled points retain slow navigation snapshots with 20 hidden layers`, async ({ page }, info) => {
     test.setTimeout(120000);
+    await installGlyphFixtures(page);
     await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
     await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
-    await page.evaluate(async (renderer) => {
+    await page.evaluate(async ({ renderer, glyphOptions }) => {
       lumaBenchmark.dispose();
       document.body.replaceChildren();
       const host = document.createElement('div');
       host.style.cssText = 'position:fixed;inset:0;width:800px;height:600px;background:white';
       document.body.append(host);
-      const map = window.recoveryMap = await emap.Emap.create({ container: host, renderer });
+      const map = window.recoveryMap = await emap.Emap.create({ container: host, renderer, ...glyphOptions });
       window.recoveryErrors = [];
       map.on('error', (event) => recoveryErrors.push(String(event.error)));
       const add = async (id, count) => {
@@ -36,17 +38,20 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
       await map.ctx.render._labels.settled();
       map.render();
       await map.ctx.render._painter.gpu?.waitForIdle();
-    }, renderer);
+    }, { renderer, glyphOptions: glyphFixtureOptions(page) });
     await page.waitForFunction(() => recoveryMap.ctx.render._labels.stats.placed > 0);
     await page.waitForFunction(() => recoveryMap.ctx.render._pendingRender === 0);
     const result = await page.evaluate(async () => {
       const map = recoveryMap, r = map.ctx.render, p = r._painter, v = map.ctx.view._viewport;
       const startView = v.transform.clone();
       const glyphSizes = r._labels.preview(v.transform, v.width, v.height).labels.map((l) => [l.raster.width, l.raster.height]);
-      r._scheduler.recordFrame(p.renderNavigation ? 100 : 5, r._captureRenderSnapshot());
+      r.beginNavigation();
+      const frameMs = p.renderNavigation ? 100 : 5;
+      r._scheduler.recordFrame(frameMs, r._captureRenderSnapshot());
+      // The point-only GPU scene needs two slow observations before using a snapshot.
+      if (p.renderNavigation) p.prefersFastNavigation(frameMs);
       const before = { ...p.stats?.presentation };
       let frames = 0, css = 0;
-      r.beginNavigation();
       r.render({ action: 'nav', navDelta: r._computeNavDelta() });
       const initialSnapshot = !!r._canvas.style.transform;
       for (let i = 0; i < 90; i++) {

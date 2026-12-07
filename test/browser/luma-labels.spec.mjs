@@ -9,6 +9,19 @@ const collection = { type: 'FeatureCollection', features: [
   { type: 'Feature', properties: { name: '海 B', rank: 2 }, geometry: { type: 'Polygon', coordinates: [[[.8,-2.6],[3,-2.6],[3,-1],[.8,-1],[.8,-2.6]],[[1.4,-2.2],[1.4,-1.5],[2.4,-1.5],[2.4,-2.2],[1.4,-2.2]]] } },
 ] };
 const apiName = route => route === 'luma-25d' ? 'luma25d' : 'lumaBenchmark';
+async function prepareLabelPixels(page) {
+  await page.addInitScript(() => {
+    // Thin SDF glyphs change absolute channel values when blended with neutral halos.
+    window.isLabelInk = (pixels, index, minimumBlueRatio = 0) => {
+      const green = pixels[index + 1];
+      const redChroma = pixels[index] - green;
+      const blueChroma = pixels[index + 2] - green;
+      return pixels[index + 3] >= 32 && redChroma >= 20 &&
+        blueChroma >= Math.max(10, minimumBlueRatio * redChroma);
+    };
+  });
+  return installGlyphFixtures(page);
+}
 async function ready(page, name) {
   await page.waitForFunction(name => {const a=window[name];return a && ['ready','error'].includes(a.state);}, name);
   expect(await page.evaluate(name=>window[name].state,name), await page.locator('#status').textContent()).toBe('ready');
@@ -24,12 +37,12 @@ async function paintedText(page, name) {
     const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
     const c=canvas.getContext('2d');c.drawImage(image,0,0);image.close();
     const data=c.getImageData(0,0,canvas.width,canvas.height).data;let count=0;
-    for(let i=0;i<data.length;i+=4)if(data[i]>160&&data[i+1]<85&&data[i+2]>70&&data[i+3]>100)count++;
+    for(let i=0;i<data.length;i+=4)if(window.isLabelInk(data,i))count++;
     return count;
   },name);
 }
-async function eachLabelPainted(page,name,minimumPixels=30) {
-  const snapshot=await page.evaluate(async({name,minimumPixels})=>{
+async function eachLabelPainted(page, name, minimumPixels = 30, minimumBlueRatio = 0) {
+  const snapshot=await page.evaluate(async({name,minimumPixels,minimumBlueRatio})=>{
     const app=window[name],placementsBefore=app.labelPlacements;app.draw('luma');const source=document.querySelector('#webgl');
     const image=await createImageBitmap(source),canvas=document.createElement('canvas');
     canvas.width=image.width;canvas.height=image.height;const ctx=canvas.getContext('2d');
@@ -41,7 +54,7 @@ async function eachLabelPainted(page,name,minimumPixels=30) {
       for(let y=Math.max(0,Math.floor(b[1]*ry));y<Math.min(canvas.height,Math.ceil(b[3]*ry));y++)
         for(let x=Math.max(0,Math.floor(b[0]*rx));x<Math.min(canvas.width,Math.ceil(b[2]*rx));x++) {
           const i=(y*canvas.width+x)*4;
-          if(pixels[i]>160&&pixels[i+1]<85&&pixels[i+2]>70&&pixels[i+3]>100)colored++;
+          if(window.isLabelInk(pixels,i,minimumBlueRatio))colored++;
         }
       return {text:label.text,owner:label.ownerId,colored};
     });
@@ -54,9 +67,9 @@ async function eachLabelPainted(page,name,minimumPixels=30) {
       } catch(error) {evidence={diagnosticError:String(error)};}
     }
     return {rows,evidence};
-  },{name,minimumPixels});
+  },{name,minimumPixels,minimumBlueRatio});
   const result=snapshot.rows;
-  if(snapshot.evidence)console.log('LABEL_FAILURE_EVIDENCE',JSON.stringify({name,minimumPixels,result,...snapshot.evidence}));
+  if(snapshot.evidence)console.log('LABEL_FAILURE_EVIDENCE',JSON.stringify({name,minimumPixels,minimumBlueRatio,result,...snapshot.evidence}));
   expect(result.length).toBeGreaterThanOrEqual(4);
   for(const row of result)expect(row.colored,JSON.stringify(row)).toBeGreaterThan(minimumPixels);
 }
@@ -66,7 +79,7 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
     test.setTimeout(120000);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
     const name=apiName(route);
-    const requests = await installGlyphFixtures(page);
+    const requests = await prepareLabelPixels(page);
     await page.goto(`/mapseekai/emap/examples/${route}/?parameters=open&gpu=${backend}`);
     await page.waitForFunction(name=>window[name],name);
     if(route==='luma-benchmark') await page.waitForFunction(()=>window.lumaBenchmark.state==='idle');else await ready(page,name);
@@ -130,7 +143,7 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
 
 test('public Emap labels follow layer filters, visibility and removal without new layer IDs', async ({page}) => {
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await installGlyphFixtures(page);
+  await prepareLabelPixels(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
   await page.evaluate(async glyphOptions=>{
@@ -149,7 +162,7 @@ test('public Emap labels follow layer filters, visibility and removal without ne
     window.formalLabelMap=map;
     window.countFormalLabelPixels=()=>{
       const canvas=host.querySelector('canvas'),data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
-      let n=0;for(let i=0;i<data.length;i+=4)if(data[i]>160&&data[i+1]<85&&data[i+2]>70&&data[i+3]>100)n++;return n;
+      let n=0;for(let i=0;i<data.length;i+=4)if(window.isLabelInk(data,i))n++;return n;
     };
   },glyphFixtureOptions(page));
   await expect.poll(()=>page.evaluate(()=>countFormalLabelPixels())).toBeGreaterThan(100);
@@ -173,7 +186,7 @@ for(const dpr of [1.5,2])for(const backend of ['webgl','webgpu'])test(`${backend
   const context=await browser.newContext({viewport:{width:1280,height:900},deviceScaleFactor:dpr});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   try {
-    await installGlyphFixtures(page);
+    await prepareLabelPixels(page);
     await page.goto(new URL(`/mapseekai/emap/examples/luma-25d/?parameters=open&gpu=${backend}`,info.project.use.baseURL).href);await ready(page,'luma25d');
     await page.locator('#file-input').setInputFiles({name:'labels.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(collection))});await ready(page,'luma25d');
     await page.evaluate(()=>{for(const l of luma25d.layers)luma25d.setLayerLabel(l.id,{field:'name',fontSize:18,color:'#dd1177',haloWidth:2});});
@@ -226,7 +239,7 @@ for(const backend of ['webgl','webgpu'])test(`${backend}: online SDF reuses glyp
       errors.push(message.text());
     }
   });
-  const requests = await installGlyphFixtures(page);
+  const requests = await prepareLabelPixels(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open&gpu='+backend);
   await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
   const features=[[-10,-6,''],[10,6,''],[-4,-2,'上海 A1'],[4,-2,'上海 A1'],[-4,2,'上海 A1'],[4,2,'上海 A1']].map(([x,y,name])=>({type:'Feature',properties:{name},geometry:{type:'Point',coordinates:[x,y]}}));
@@ -252,7 +265,7 @@ for(const backend of ['webgl','webgpu'])test(`${backend}: online SDF reuses glyp
   }
   const quality=await page.evaluate(async()=>{
     const a=window.lumaBenchmark;
-    async function mask(backend){a.draw(backend);const c=document.querySelector(backend==='canvas'?'#canvas2d':'#webgl');const bitmap=await createImageBitmap(c),out=document.createElement('canvas');out.width=bitmap.width;out.height=bitmap.height;const ctx=out.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();const rgba=ctx.getImageData(0,0,out.width,out.height).data;const pixels=new Uint8Array(out.width*out.height);for(let i=0;i<pixels.length;i++)pixels[i]=Number(rgba[i*4]>160&&rgba[i*4+1]<85&&rgba[i*4+2]>70&&rgba[i*4+3]>100);return{pixels,width:out.width,height:out.height};}
+    async function mask(backend){a.draw(backend);const c=document.querySelector(backend==='canvas'?'#canvas2d':'#webgl');const bitmap=await createImageBitmap(c),out=document.createElement('canvas');out.width=bitmap.width;out.height=bitmap.height;const ctx=out.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();const rgba=ctx.getImageData(0,0,out.width,out.height).data;const pixels=new Uint8Array(out.width*out.height);for(let i=0;i<pixels.length;i++)pixels[i]=Number(window.isLabelInk(rgba,i*4));return{pixels,width:out.width,height:out.height};}
     const gpu=await mask('luma'),ref=await mask('canvas');a.draw('luma');let expected=0,actual=0,missing=0,extra=0;
     const nearby=(pixels,x,y)=>{for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<gpu.width&&yy<gpu.height&&pixels[yy*gpu.width+xx])return true;}return false;};
     for(let y=0;y<gpu.height;y++)for(let x=0;x<gpu.width;x++){const i=y*gpu.width+x;if(ref.pixels[i]){expected++;if(!nearby(gpu.pixels,x,y))missing++;}if(gpu.pixels[i]){actual++;if(!nearby(ref.pixels,x,y))extra++;}}
@@ -276,7 +289,8 @@ for(const backend of ['webgl','webgpu'])test(`${backend}: online SDF reuses glyp
   await settle(page,'lumaBenchmark');
   const high=await page.evaluate(()=>lumaBenchmark.labelStats);
   expect(high.glyphCount).toBe(initial.glyphCount);expect(high.gpu.textureUploads).toBe(initial.gpu.textureUploads);
-  await eachLabelPainted(page,'lumaBenchmark');
+  // The recolor changes the blue-to-red chroma ratio from 0.5 to 0.8.
+  await eachLabelPainted(page, 'lumaBenchmark', 30, 0.65);
   await page.screenshot({path:info.outputPath('sdf-hidpi.png')});
   expect(requests).toHaveLength(3);
   await page.evaluate(id=>lumaBenchmark.setLayerLabel(id,{field:'name',fontStack:['Unavailable Test Font']}),layer);

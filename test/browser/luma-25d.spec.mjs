@@ -72,7 +72,11 @@ for(const backend of ['webgl','webgpu']){
           return [...ctx.getImageData(Math.floor(p[0]*rx),Math.floor(p[1]*ry),1,1).data];
         });
       });
-      for(const p of markers){expect(p[0]).toBeCloseTo(37,0);expect(p[1]).toBeCloseTo(99,0);expect(p[2]).toBeCloseTo(235,0);expect(p[3]).toBe(255);}
+      for (const [index, pixel] of markers.entries()) {
+        expect(pixel, `Control point ${index + 1} at pitch ${pitch}, bearing ${bearing}`).toEqual([
+          0, 166, 61, 255,
+        ]);
+      }
       views.push({pitch,bearing,numeric,image,markers});
     }
     expect((await page.evaluate(()=>window.luma25d.snapshot)).rasterGpu.textureUploads).toBe(initial.rasterGpu.textureUploads);

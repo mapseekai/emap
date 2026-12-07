@@ -243,10 +243,10 @@ test('webgpu: stroke sample masks preserve discard coverage and depth across pai
           type: layer.geometry_type === 'point' ? 'circle' : 'fill',
           paint: layer.geometry_type === 'point'
             ? { 'circle-color': '#ed5828', 'circle-radius': 40 }
-            : { 'fill-color': '#d73783', 'fill-opacity': .4 },
+            : { 'fill-color': '#d73783', 'fill-opacity': .4, 'line-width': 0 },
         });
         const line = strokeMap.getSource('s').getLayers()[0].name;
-        strokeMap.addLayer({ id: 'translucent', type: 'line', source: 's', 'source-layer': line, paint: { 'line-color': '#18a848', 'line-opacity': .4, 'line-width': 8 } });
+        strokeMap.addLayer({ id: 'translucent', type: 'line', source: 's', 'source-layer': line, paint: { 'line-color': 'rgba(24,168,72,.4)', 'line-width': 8 } });
         strokeMap.addLayer({ id: 'opaque-after-barriers', type: 'line', source: 's', 'source-layer': line, paint: { 'line-color': '#981f6d', 'line-width': 3 } });
         const p = strokeMap.ctx.render._painter;
         const gpu = p.gpu;

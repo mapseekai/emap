@@ -101,7 +101,7 @@ test('gallery: category search, language, and list view keep the matching exampl
   await page.goto(base);
   await expect(page.locator('#app')).toHaveAttribute('data-view', 'grid');
   await expect(page.locator('.catalog-example-navigation a')).toHaveCount(examples.length);
-  await expect(page.locator('.catalog-page-navigation')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '示例目录', exact: true })).toBeVisible();
   await page.locator('.catalog-category-tabs [data-category="style"]').click();
   await expect(page.locator('a.example-card')).toHaveCount(7);
   await page.locator('.catalog-category-button[data-category="data-layers"]').click();

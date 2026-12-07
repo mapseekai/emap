@@ -17,7 +17,7 @@ async function boot(page,renderer){
   const source=new emap.TopologySource('s');await source.setData({filename:'commands.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});source.getDisplayArcs=()=>null;
   await commandMap.addSource('s',source);
   for(const layer of source.getLayers()){
-   const area=layer.geometry_type==='polygon';commandMap.addLayer({id:area?'area':'line',type:area?'fill':'line',source:'s','source-layer':layer.name,
+   const area=layer.geometry_type==='polygon';commandMap.addLayer({id:area?'area':'line',type:area?'fill':'line',source:'s','source-layer':layer.id,
     paint:area?{'fill-color':'#de2255','fill-opacity':.55,'line-width':0}:{'line-color':'#164cc3','line-width':2}});
   }
   commandMap.setExtent(new emap.Bounds(-4,-4,4,4));commandMap.render();

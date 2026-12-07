@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 
 async function renderedPixels(page, selector = '#map') {
   const screenshot = await page.locator(selector).screenshot({
@@ -32,6 +34,18 @@ for (const [route, title, prefix] of [
   test(`${renderer} ${route}: loads data and applies symbol settings`, async ({ page }, info) => {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    const glyphRequests = prefix === 'label' ? await installGlyphFixtures(page) : [];
+    if (prefix === 'label') {
+      const fixture = JSON.parse(readFileSync(
+        new URL('../../packages/examples/public/fixtures/symbol-labels.geojson', import.meta.url),
+        'utf8',
+      ));
+      // Match the pinned CJK ranges while retaining the example's geometry and English names.
+      for (const { properties } of fixture.features) {
+        properties.name = properties.name.replace(/^\p{Script=Han}+/u, '上海');
+      }
+      await page.route('**/fixtures/symbol-labels.geojson', (route) => route.fulfill({ json: fixture }));
+    }
     await page.goto(`/mapseekai/emap/examples/${route}/?parameters=open&renderer=${renderer}`);
     await expect(page).toHaveTitle(new RegExp(title));
     await expect(page.locator('#status')).toHaveAttribute('data-state', 'ready');
@@ -46,6 +60,11 @@ for (const [route, title, prefix] of [
       await expect(page.locator('#label-offset-y')).toHaveValue('0');
       await expect.poll(async () => (await renderedPixels(page)).fill).toBeGreaterThan(1000);
       await expect.poll(async () => (await renderedPixels(page)).text).toBeGreaterThan(20);
+      expect(glyphRequests).toEqual(expect.arrayContaining(
+        ['0-255', '19968-20223', '27904-28159'].map((range) => ({
+          fontstack: 'Noto Sans Regular', range, status: 200,
+        })),
+      ));
     } else await expect.poll(async () => (await renderedPixels(page)).blue).toBeGreaterThan(500);
     await page.screenshot({ path: info.outputPath(`${route}-${renderer}.png`) });
 
@@ -81,15 +100,16 @@ for (const [route, title, prefix] of [
 
 for (const renderer of ['canvas2d', 'webgl2', 'webgpu'])
 test(`${renderer} labels: readable text above points and collision avoidance survive zooming`, async ({ page }, info) => {
+  await installGlyphFixtures(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
-  await page.evaluate(async renderer => {
+  await page.evaluate(async ({ renderer, glyphOptions }) => {
     window.lumaBenchmark.dispose();
     const host = document.createElement('div');
     host.id = 'symbol-zoom-map';
     Object.assign(host.style, { position: 'fixed', inset: '0', width: '800px', height: '600px', zIndex: '99999', background: 'white' });
     document.body.append(host);
-    const map = await emap.Emap.create({ container: host, preset: 'viewer', renderer });
+    const map = await emap.Emap.create({ container: host, preset: 'viewer', renderer, ...glyphOptions });
     const source = new emap.TopologySource('stations');
     const points = Array.from({ length: 99 }, (_, i) => [(i % 11) / 10, Math.floor(i / 11) / 10]);
     await source.setData({ filename: 'stations.geojson', content: new TextEncoder().encode(JSON.stringify({
@@ -122,7 +142,7 @@ test(`${renderer} labels: readable text above points and collision avoidance sur
         })),
       };
     };
-  }, renderer);
+  }, { renderer, glyphOptions: glyphFixtureOptions(page) });
   await expect.poll(() => page.evaluate(() => {
     const s = symbolZoomSnapshot(); return !s.pending && s.count > 30;
   })).toBe(true);
@@ -157,9 +177,14 @@ test(`${renderer} labels: readable text above points and collision avoidance sur
 
 test('benchmark links to standalone styling examples', async ({ page }) => {
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
-  await expect(page.locator('a[href="../labels/"]')).toBeVisible();
-  await expect(page.locator('a[href="../point-icons/"]')).toBeVisible();
+  const labels = page.locator('a.example-nav-link[href="/mapseekai/emap/examples/labels/"]');
+  const styles = page.locator('.example-nav-group').filter({ has: labels });
+  await styles.locator('summary').click();
+  await expect(labels).toBeVisible();
+  await expect(styles.locator('a[href="/mapseekai/emap/examples/point-icons/"]')).toBeVisible();
   await expect(page.locator('#label-settings, #icon-settings')).toHaveCount(0);
+  await labels.click();
+  await expect(page).toHaveURL(/\/examples\/labels\/$/);
 });
 
 test('catalog exposes both examples in the styling category', async ({ page }) => {

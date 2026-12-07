@@ -108,17 +108,23 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: read
     let green = 0;
     let mismatches = 0;
     let blue = 0;
+    let overlap = 0;
     for (let i = 0; i < top.length; i += 4) {
-      if (top[i + 1] > 250 && top[i + 3] > 250) {
+      const mixedAlpha = mixed[i + 3] / 255;
+      const topGreen = top[i + 1] * (top[i + 3] / 255);
+      if (topGreen >= 24) {
         green++;
-        if (mixed[i + 1] < 240) mismatches++;
+        // Red and blue underneath leave the green layer's premultiplied contribution intact.
+        if (Math.abs(mixed[i + 1] * mixedAlpha - topGreen) > 3) mismatches++;
+        if (mixed[i] * mixedAlpha >= 16) overlap++;
       }
-      if (mixed[i + 2] > 200 && mixed[i] < 30 && mixed[i + 1] < 30 && mixed[i + 3] > 100) blue++;
+      if ((mixed[i + 2] - Math.max(mixed[i], mixed[i + 1])) * mixedAlpha >= 24) blue++;
     }
-    return {green, mismatches, blue, textBefore, textWarm};
+    return {green, mismatches, blue, overlap, textBefore, textWarm};
   });
   expect(ordered.green).toBeGreaterThan(10);
   expect(ordered.blue).toBeGreaterThan(10);
+  expect(ordered.overlap).toBeGreaterThan(10);
   expect(ordered.mismatches).toBe(0);
   if (renderer !== 'canvas2d') {
     expect(ordered.textWarm.textureUploads).toBe(ordered.textBefore.textureUploads);
@@ -136,6 +142,15 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: read
 async function runtime(page, beforeGlyphResponse) {
   const requests = await installGlyphFixtures(page, beforeGlyphResponse);
   await installCanvasReadback(page);
+  await page.addInitScript(() => {
+    window.isMagentaLabelInk = (pixels, index) => {
+      const red = pixels[index];
+      const green = pixels[index + 1];
+      const blue = pixels[index + 2];
+      // White halos preserve channel differences. The purple icon is blue-dominant.
+      return pixels[index + 3] >= 32 && red > blue && red - green >= 20 && blue - green >= 10;
+    };
+  });
   await page.goto(base+'luma-benchmark/');
   await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
   await page.evaluate(()=>{lumaBenchmark.dispose();document.body.replaceChildren();});
@@ -183,7 +198,7 @@ for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: formal E
   await expect.poll(()=>page.evaluate(async()=>{await flushFormal();return formalMap.ctx.render._labels?.stats.placed??0;})).toBe(1);
   const symbolPixels=await page.evaluate(async()=>{
     const icon=await mapPixel(0,0),pixels=await readCanvasPixels(formalMap.ctx.render._canvas);let text=0;
-    for(let i=0;i<pixels.length;i+=4)if(pixels[i]>200&&pixels[i+1]<60&&pixels[i+2]>90&&pixels[i+2]<145&&pixels[i+3]>100)text++;
+    for(let i=0;i<pixels.length;i+=4)if(window.isMagentaLabelInk(pixels,i))text++;
     return {icon,text};
   });
   expect(symbolPixels.icon[2]).toBeGreaterThan(180);expect(symbolPixels.icon[0]).toBeGreaterThan(140);
@@ -259,7 +274,7 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: form
       formalMap.render();
       const pixels = await readCanvasPixels(formalMap.ctx.render._canvas);
       let painted = 0;
-      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] > 200 && pixels[i+1] < 60 && pixels[i+2] > 90 && pixels[i+2] < 145 && pixels[i+3] > 100) painted++;
+      for (let i = 0; i < pixels.length; i += 4) if (window.isMagentaLabelInk(pixels, i)) painted++;
       return {features: labels.placements.map(l => l.featureId), candidates: labels.stats.candidates, layoutMs: labels.stats.layoutMs, painted};
     });
     expect(result.features).toEqual([32999]);
@@ -581,11 +596,17 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: slow GPU navigat
   await expect.poll(() => page.evaluate(async () => { await flushFormal(); return formalMap.ctx.render._icons?.stats.images; })).toBe(1);
   await expect.poll(() => page.evaluate(async () => { await flushFormal(); return formalMap.ctx.render._labels?.stats.placed; })).toBe(1);
   await settleRequests(page);
-  const before = await page.evaluate(async () => {
+  await page.evaluate(() => {
     const r = formalMap.ctx.render;
     Object.defineProperty(r._scheduler, 'lastFrameMs', {configurable: true, value: 50});
     r.beginNavigation(); formalMap.ctx.view._viewport.pan(5, 0); r.updateNavigation();
-    await new Promise(requestAnimationFrame);
+  });
+  await settleRequests(page);
+  await expect.poll(() => page.evaluate(() => formalMap.ctx.render._painter.frameComplete)).toBe(true);
+  const before = await page.evaluate(() => {
+    const r = formalMap.ctx.render;
+    // Record the first eligible slow observation after the warm camera presentation.
+    r._painter.prefersFastNavigation(r._scheduler.lastFrameMs);
     const stats = {...r._painter.stats};
     formalMap.ctx.view._viewport.pan(25, 10); r.updateNavigation();
     return stats;

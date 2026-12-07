@@ -13,9 +13,9 @@ async function scene(page,renderer,screenPathFiltering=false,icons=false){
    {type:'Feature',properties:{name:'line'},geometry:{type:'LineString',coordinates:Array.from({length:100100},(_,i)=>[-3+i/100100*6,2+Math.sin(i/4500)*.25])}},
   ];
   await source.setData({filename:'fixture.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});await chunkMap.addSource('fixture',source);
-  for(const [i,l] of source.getLayers().entries()){
-   const type=l.geometry_type==='point'?'circle':l.geometry_type==='polygon'?'fill':'line',id=l.geometry_type==='point'?'points':l.geometry_type==='polygon'?'area':'line';
-   chunkMap.addLayer({id,source:'fixture','source-layer':l.name??String(i),type,...(type==='circle'?{pointLod:false}:{}),paint:type==='fill'?{'fill-color':'#dd2244','fill-opacity':.6,'line-width':0}:type==='line'?{'line-color':'#2266dd','line-width':4}:{'circle-radius':4,'circle-color':'#22cc55'}});
+  for(const layer of source.getLayers()){
+   const type=layer.geometry_type==='point'?'circle':layer.geometry_type==='polygon'?'fill':'line',id=layer.geometry_type==='point'?'points':layer.geometry_type==='polygon'?'area':'line';
+   chunkMap.addLayer({id,source:'fixture','source-layer':layer.id,type,...(type==='circle'?{pointLod:false}:{}),paint:type==='fill'?{'fill-color':'#dd2244','fill-opacity':.6,'line-width':0}:type==='line'?{'line-color':'#2266dd','line-width':4}:{'circle-radius':4,'circle-color':'#22cc55'}});
   }
   if(icons){const url='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#ee3344"/><rect width="6" height="12" fill="#2255dd"/></svg>');chunkMap.setLayerIcon('points',{url,size:18,opacity:.75});}
   chunkMap.setExtent(new emap.Bounds(-4,-4,4,4));chunkMap.render();
@@ -113,7 +113,7 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: bounded small-pat
   });
   await source.setData({filename:'batch-lines.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});
   await chunkMap.addSource('batch-lines',source);
-  chunkMap.addLayer({id:'batch-lines',source:'batch-lines','source-layer':source.getLayers()[0].name,type:'line',paint:{'line-color':'rgba(34,102,221,0.6)','line-width':2,'line-dasharray':[3,5]}});
+  chunkMap.addLayer({id:'batch-lines',source:'batch-lines','source-layer':source.getLayers()[0].id,type:'line',paint:{'line-color':'rgba(34,102,221,0.6)','line-width':2,'line-dasharray':[3,5]}});
   chunkMap.setExtent(new emap.Bounds(-10,-10,1040,810));chunkMap.render();
  });
  await settle(page);
