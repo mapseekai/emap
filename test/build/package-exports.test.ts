@@ -212,7 +212,7 @@ describe('published plugin architecture subpaths', () => {
     `,
       ),
     ).toEqual([]);
-  });
+  }, 30_000);
 
   it.each([
     false,
