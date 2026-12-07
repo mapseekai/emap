@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Rebind edited default styles after a same-name data refresh. Resolve names
   against participating sources when querying visible layers.
+- Use native layer UUIDs in example layer controls so mixed-geometry files with
+  shared layer names can be styled, queried, and edited.
 - Accept UUID-shaped names in raw GeoArrow and GeoParquet exports.
 - Match MapLibre's default JSON request header for hosted styles. Fall back to
   the map's glyph endpoint when a style supplies an unsupported template.

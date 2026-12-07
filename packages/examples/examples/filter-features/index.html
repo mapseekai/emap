@@ -67,8 +67,8 @@ const status = document.getElementById('status');
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     btn.disabled = source.getLayers().length === 0;
 }
@@ -107,11 +107,12 @@ btn.addEventListener('click', async () => {
         opts.invert = true;
     if (removeEmptyChk.checked)
         opts.removeEmpty = true;
-    status.textContent = `正在过滤 ${target}...`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    status.textContent = `正在过滤 ${targetLabel}...`;
     btn.disabled = true;
     try {
         const result = await map.ops.filterFeatures(opts);
-        status.textContent = result.ok ? `已过滤 ${target},Ctrl+Z 撤销。` : '过滤失败 (需要表达式或勾选 "同时移除空几何")。';
+        status.textContent = result.ok ? `已过滤 ${targetLabel},Ctrl+Z 撤销。` : '过滤失败 (需要表达式或勾选 "同时移除空几何")。';
     }
     finally {
         btn.disabled = false;

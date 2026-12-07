@@ -86,12 +86,12 @@ function populateLayerOptions(source) {
     dividerSel.innerHTML = '';
     const layers = source.getLayers();
     layers.forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
+        const name = lyr?.name || `layer-${i}`;
         if (lyr?.geometry_type === 'polyline') {
-            targetSel.appendChild(new Option(name, name));
+            targetSel.appendChild(new Option(name, lyr.id));
         }
         else if (lyr?.geometry_type === 'polygon') {
-            dividerSel.appendChild(new Option(name, name));
+            dividerSel.appendChild(new Option(name, lyr.id));
         }
     });
     btn.disabled = !(targetSel.options.length > 0 && dividerSel.options.length > 0);
@@ -153,11 +153,13 @@ btn.addEventListener('click', async () => {
         opts.fields = f.split(',').map((s) => s.trim()).filter(Boolean);
     if (forceInput.checked)
         opts.force = true;
-    status.textContent = `正在用 "${divider}" 切分 "${target}"...`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    const dividerLabel = dividerSel.selectedOptions[0].text;
+    status.textContent = `正在用 "${dividerLabel}" 切分 "${targetLabel}"...`;
     btn.disabled = true;
     try {
         const result = await map.ops.divideLayer(opts);
-        status.textContent = result.ok ? `"${target}" 已按 "${divider}" 切分,Ctrl+Z 撤销。` : '切分失败 (检查图层类型与名称)。';
+        status.textContent = result.ok ? `"${targetLabel}" 已按 "${dividerLabel}" 切分,Ctrl+Z 撤销。` : '切分失败 (检查图层类型与名称)。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populateLayerOptions(src);

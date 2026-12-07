@@ -118,15 +118,15 @@ function addLineLayer() {
             'line-arrow-size': Number(arrowSize.value),
         },
     });
-    status.textContent = `正在显示线图层 "${target}"`;
+    status.textContent = `正在显示线图层 "${targetSel.selectedOptions[0].text}"`;
 }
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, index) => {
         if (lyr?.geometry_type !== 'polyline')
             return;
-        const name = lyr?.name || lyr?.id || `layer-${index}`;
-        targetSel.appendChild(new Option(name, name));
+        const name = lyr?.name || `layer-${index}`;
+        targetSel.appendChild(new Option(name, lyr.id));
     });
     addLineLayer();
 }

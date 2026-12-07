@@ -68,7 +68,7 @@ function populate(source) {
         if (lyr?.geometry_type !== 'polyline')
             return;
         const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(name, name));
+        targetSel.appendChild(new Option(name, lyr.id));
     });
     btn.disabled = targetSel.options.length === 0;
 }
@@ -109,11 +109,12 @@ btn.addEventListener('click', async () => {
         opts.gapTolerance = Number(g);
     if (fromRingsInput.checked)
         opts.fromRings = true;
-    status.textContent = `正在把 "${target}" 转换为面...`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    status.textContent = `正在把 "${targetLabel}" 转换为面...`;
     btn.disabled = true;
     try {
         const result = await map.ops.polygonsLayer(opts);
-        status.textContent = result.ok ? `"${target}" 已转换为面,Ctrl+Z 撤销。` : '转换失败。';
+        status.textContent = result.ok ? `"${targetLabel}" 已转换为面,Ctrl+Z 撤销。` : '转换失败。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

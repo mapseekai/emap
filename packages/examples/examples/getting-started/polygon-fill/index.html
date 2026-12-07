@@ -127,14 +127,14 @@ function applyLayer() {
         'source-layer': target,
         paint,
     });
-    status.textContent = `当前: ${target} (${mode})`;
+    status.textContent = `当前: ${targetSel.selectedOptions[0].text} (${mode})`;
 }
 function populate(source) {
     targetSel.innerHTML = '';
     const polygonLayers = source.getLayers().filter((l) => l?.geometry_type === 'polygon');
     polygonLayers.forEach((lyr, i) => {
         const name = lyr?.name || `layer-${i}`;
-        targetSel.appendChild(new Option(name, name));
+        targetSel.appendChild(new Option(name, lyr.id));
     });
     if (polygonLayers.length === 0) {
         status.textContent = '此文件没有 polygon 图层';

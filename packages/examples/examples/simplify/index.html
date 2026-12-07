@@ -92,10 +92,10 @@ const status = document.getElementById('status');
 function populate(source) {
     scopeSel.innerHTML = '<option value="">整个数据源 (推荐)</option>';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
+        const name = lyr?.name || `layer-${i}`;
         const geom = lyr?.geometry_type ?? '?';
         if (geom === 'polygon' || geom === 'polyline') {
-            scopeSel.appendChild(new Option(`${name} (${geom})`, name));
+            scopeSel.appendChild(new Option(`${name} (${geom})`, lyr.id));
         }
     });
     btn.disabled = source.getLayers().length === 0;
@@ -176,7 +176,7 @@ btn.addEventListener('click', async () => {
         opts.lockBox = true;
     if (noRepairInput.checked)
         opts.noRepair = true;
-    const label = scope || '整个数据源';
+    const label = scope ? scopeSel.selectedOptions[0].text : '整个数据源';
     status.textContent = `正在简化 ${label}...`;
     btn.disabled = true;
     try {

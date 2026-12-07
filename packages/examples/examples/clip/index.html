@@ -64,9 +64,9 @@ function populate(source) {
   targetSel.innerHTML = '';
   maskSel.innerHTML = '';
   layers.forEach((layer, index) => {
-    const name = layer?.name || layer?.id || `layer-${index}`;
-    targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, name));
-    if (layer?.geometry_type === 'polygon') maskSel.appendChild(new Option(name, name));
+    const name = layer?.name || `layer-${index}`;
+    targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, layer.id));
+    if (layer?.geometry_type === 'polygon') maskSel.appendChild(new Option(name, layer.id));
   });
   runButton.disabled = !(layers.length >= 2 && maskSel.options.length >= 1);
 }

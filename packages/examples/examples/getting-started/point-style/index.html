@@ -106,15 +106,15 @@ function addPointLayer() {
         'source-layer': target,
         paint: currentPaint(),
     });
-    status.textContent = `正在显示点图层 "${target}"`;
+    status.textContent = `正在显示点图层 "${targetSel.selectedOptions[0].text}"`;
 }
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((layer, index) => {
         if (layer?.geometry_type !== 'point')
             return;
-        const name = layer?.name || layer?.id || `layer-${index}`;
-        targetSel.appendChild(new Option(name, name));
+        const name = layer?.name || `layer-${index}`;
+        targetSel.appendChild(new Option(name, layer.id));
     });
     addPointLayer();
 }

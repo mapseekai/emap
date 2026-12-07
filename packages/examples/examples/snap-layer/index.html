@@ -80,8 +80,8 @@ let activeSource = null;
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     const empty = source.getLayers().length === 0;
     btn.disabled = empty;
@@ -127,7 +127,8 @@ btn.addEventListener('click', async () => {
     if (endpointsChk.checked)
         opts.endpoints = true;
     const before = map.getSource(SOURCE_ID)?.getArcs?.()?.getPointCount?.() ?? 0;
-    status.textContent = `正在吸附 ${target}...(顶点 ${before})`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    status.textContent = `正在吸附 ${targetLabel}...(顶点 ${before})`;
     btn.disabled = true;
     try {
         const result = await map.ops.snapLayer(opts);
@@ -135,7 +136,7 @@ btn.addEventListener('click', async () => {
             const after = map.getSource(SOURCE_ID)?.getArcs?.()?.getPointCount?.() ?? 0;
             const delta = before - after;
             status.textContent =
-                `已吸附 ${target}: 顶点 ${before} → ${after}` +
+                `已吸附 ${targetLabel}: 顶点 ${before} → ${after}` +
                     (delta === 0 ? ' (未变化,试更大的容差)' : ` 合并 ${delta} 个,Ctrl+Z 撤销。`);
         }
         else {
