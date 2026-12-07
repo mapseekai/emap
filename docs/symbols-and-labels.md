@@ -90,7 +90,7 @@ const map = await Emap.create({
 });
 ```
 
-成功加载的 MapLibre 底图或样式叠加层可以提供自己的 `glyphs`。移除样式后恢复地图配置。图层可以通过 `symbol.layout['text-font']` 或 `label.fontStack` 选择字体，测量读数使用 `defaultFontStack`。省略默认字体时使用 `['Open Sans Regular', 'Arial Unicode MS Regular']`，服务必须提供所选字体栈。没有端点时，地图仍能绘制几何，首次需要文字时触发 `error`。[MapLibre 字形规范](https://maplibre.org/maplibre-style-spec/glyphs/)
+成功加载的 MapLibre 底图或样式叠加层可以提供自己的 `glyphs`。原生文字使用绝对 HTTP(S) 模板。样式使用 MapLibre 自定义协议时，原生文字回退到地图配置的模板。移除样式也会恢复地图配置。图层可以通过 `symbol.layout['text-font']` 或 `label.fontStack` 选择字体，测量读数使用 `defaultFontStack`。省略默认字体时使用 `['Open Sans Regular', 'Arial Unicode MS Regular']`，服务必须提供所选字体栈。没有端点时，地图仍能绘制几何，首次需要文字时触发 `error`。[MapLibre 字形规范](https://maplibre.org/maplibre-style-spec/glyphs/)
 
 每个分片覆盖 256 个 Unicode 码点。“上海 A1”使用同一字体栈的 `0-255`、`19968-20223` 和 `27904-28159` 三个分片。各图层与测量读数共享请求和缓存。WebGL2、WebGPU 与 Canvas2D 都使用 PBF 的字形、字宽和基线，空格保留推进量。慢分片到达时重新避让，缺字或需要一期无法提供的上下文塑形时跳过该条标注。单码点 emoji 可以按字库内容单色显示。
 
