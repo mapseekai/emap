@@ -654,13 +654,13 @@ export function resolveMapshaperCrsSignature(crs: string): string {
   return tokens.join(' ');
 }
 
-function prepareLegacySnapshotCrs(): void {
+function prepareBrowserEpsgAliases(): void {
   if (typeof window === 'undefined') return;
   const runtime = window as Window & { modules?: { mproj?: { internal: MprojInternals } } };
   const internal = runtime.modules?.mproj?.internal;
   if (!internal) return;
 
-  // Older workspace snapshots store canonical EPSG names that trigger an init-file lookup.
+  // Native exports and older snapshots can trigger an EPSG init-file lookup in the browser.
   const epsg = internal.mproj_search_libcache('epsg') ?? '';
   const aliases = ['4326', '3857']
     .filter((code) => !epsg.includes(`<${code}>`))
@@ -1218,7 +1218,7 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
   }
 
   unpackSessionData(bytes: Uint8Array): Promise<PackedSession> {
-    prepareLegacySnapshotCrs();
+    prepareBrowserEpsgAliases();
     return mapshaper.internal.unpackSessionData(bytes);
   }
 
@@ -1233,6 +1233,7 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     dataset: MapshaperDataset,
     opts: { format: string; no_quantization?: boolean },
   ): ExportedFile[] {
+    prepareBrowserEpsgAliases();
     return mapshaper.internal.exportFileContent(dataset, opts);
   }
 

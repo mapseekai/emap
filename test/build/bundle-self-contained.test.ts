@@ -259,6 +259,57 @@ d('shipped bundles are self-contained', () => {
   }, 30_000);
 
   it.each([
+    'geojson',
+    'shapefile',
+  ])('exports %s from a fresh browser source with default WGS84 metadata', (format) => {
+    const result = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import assert from 'node:assert/strict';
+      import { unzipSync } from 'fflate';
+      process.once('uncaughtException', (error) => {
+        console.error(String(error));
+        process.exitCode = 1;
+      });
+      globalThis.window = { document: {} };
+      const { TopologySource } = await import('@mapseekai/emap');
+      const source = new TopologySource('fresh');
+      const feature = {
+        type: 'Feature',
+        properties: { id: 'feature-42' },
+        geometry: { type: 'LineString', coordinates: [[1, 2], [3, 4]] },
+      };
+      const content = new TextEncoder().encode(JSON.stringify({
+        type: 'FeatureCollection', features: [feature],
+      }));
+      await source.setData({ filename: 'places.geojson', content });
+      assert.equal(source.getCRS(), 'EPSG:4326');
+      const layerId = source.getLayers()[0].id;
+      assert.match(layerId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+
+      const format = ${JSON.stringify(format)};
+      const blob = await source.export({ format });
+      if (format === 'geojson') {
+        const geojson = await blob.text();
+        assert.deepEqual(JSON.parse(geojson).features, [feature]);
+        assert.ok(!geojson.includes(layerId));
+      } else {
+        const projection = unzipSync(new Uint8Array(await blob.arrayBuffer()))['places.prj'];
+        assert.ok(projection, 'Shapefile export should contain places.prj');
+        assert.match(new TextDecoder().decode(projection), /WGS[_ ]?(1984|84)/);
+      }
+      console.log('fresh browser export verified');
+    `,
+      ],
+      { cwd: REPO, encoding: 'utf8', timeout: 15_000 },
+    );
+    expect(result).toContain('fresh browser export verified');
+  }, 20_000);
+
+  it.each([
     'EPSG:4326',
     'EPSG:3857',
   ])('migrates an older %s workspace snapshot in the browser bundle', async (crs) => {
