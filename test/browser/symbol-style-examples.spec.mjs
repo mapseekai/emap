@@ -7,7 +7,7 @@ async function renderedPixels(page, selector = '#map') {
     style: '.emap-example-workbench,[aria-label="实时性能监控"],#map :not(canvas){visibility:hidden!important}#map canvas{visibility:visible!important}',
   });
   return page.evaluate(async (png) => {
-    const result = { text: 0, fill: 0, blue: 0 };
+    const result = { text: 0, fill: 0, blue: 0, magentaText: 0 };
     const image = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
     const copy = document.createElement('canvas');
     copy.width = image.width;
@@ -21,6 +21,8 @@ async function renderedPixels(page, selector = '#map') {
       if (a > 100 && r < 100 && g < 100 && b < 120) result.text++;
       if (a > 50 && g > r + 10 && g > b + 5) result.fill++;
       if (a > 150 && r < 80 && g < 150 && b > 180) result.blue++;
+      // Channel differences retain the zoom label color after blending with its white halo.
+      if (a >= 32 && r > b && r - g >= 20 && b - g >= 10) result.magentaText++;
     }
     return result;
   }, [...screenshot]);
@@ -120,7 +122,7 @@ test(`${renderer} labels: readable text above points and collision avoidance sur
     await map.addSource('stations', source);
     map.addLayer({ id: 'stations', source: 'stations', type: 'circle',
       paint: { 'circle-color': '#2563eb', 'circle-radius': 3 },
-      label: { field: 'fid', fontSize: 24, color: '#243447', haloWidth: 1.5 },
+      label: { field: 'fid', fontSize: 24, color: '#dd1177', haloWidth: 1.5 },
     });
     map.reset();
     window.symbolZoomMap = map;
@@ -147,8 +149,8 @@ test(`${renderer} labels: readable text above points and collision avoidance sur
     const s = symbolZoomSnapshot(); return !s.pending && s.count > 30;
   })).toBe(true);
   const full = await page.evaluate(() => symbolZoomSnapshot());
-  const pixels = await renderedPixels(page, '#symbol-zoom-map');
-  expect(pixels.text).toBeGreaterThan(100);
+  const fullPixels = await renderedPixels(page, '#symbol-zoom-map');
+  expect(fullPixels.magentaText).toBeGreaterThan(100);
   expect(full).toMatchObject({ scale: 1, intersections: 0, anchorError: 0 });
   await page.mouse.move(500, 300);
   let wheelEvents = 0;
@@ -167,11 +169,14 @@ test(`${renderer} labels: readable text above points and collision avoidance sur
   expect(small.anchorError).toBeLessThan(1e-6);
   expect(small.fontPixels).toBe(12);
   const smallPixels = await renderedPixels(page, '#symbol-zoom-map');
-  expect(smallPixels.text).toBeGreaterThan(5);
-  expect(smallPixels.text).toBeLessThan(pixels.text);
+  expect(smallPixels.magentaText).toBeGreaterThan(5);
+  expect(smallPixels.magentaText).toBeLessThan(fullPixels.magentaText);
   await page.evaluate(() => symbolZoomMap.reset());
   await expect.poll(() => page.evaluate(() => symbolZoomSnapshot())).toEqual(full);
-  await info.attach('symbol-zoom-evidence', {body: JSON.stringify({full, small, wheelEvents}), contentType: 'application/json'});
+  await info.attach('symbol-zoom-evidence', {
+    body: JSON.stringify({ full, small, wheelEvents, fullLabelPixels: fullPixels.magentaText, smallLabelPixels: smallPixels.magentaText }),
+    contentType: 'application/json',
+  });
   await page.evaluate(() => symbolZoomMap.remove());
 });
 
