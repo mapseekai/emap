@@ -117,6 +117,40 @@ describe('native layer identity', () => {
     expect([...map.features.iterFiltered('by-id')]).toEqual([]);
   });
 
+  it('rebinds customized defaults by unique name after replacing source data', async () => {
+    const source = await addPoints('raw', ['roads', 'places', 'duplicate', 'duplicate']);
+    const [roads, places, firstDuplicate, secondDuplicate] = map.getRenderedLayers();
+    const originalIds = source.getLayers().map(layerId);
+    map.setLayerLabel(roads.id, { field: 'key' });
+    map.setLayerVisibility(roads.id, 'none');
+    map.setPaintProperty(places.id, 'circle-color', '#ff0000');
+
+    await source.replaceDataset({
+      info: { crs_string: 'EPSG:4326' },
+      layers: ['places', 'roads', 'duplicate'].map((name, index) => ({
+        name,
+        geometry_type: 'point',
+        shapes: [[[index, index]]],
+      })),
+    });
+    const [nextPlaces, nextRoads] = source.getLayers().map(layerId);
+
+    expect(map.getLayer(roads.id)).toMatchObject({
+      'source-layer': nextRoads,
+      label: { field: 'key' },
+      layout: { visibility: 'none' },
+    });
+    expect(map.getLayer(places.id)).toMatchObject({
+      'source-layer': nextPlaces,
+      paint: { 'circle-color': '#ff0000' },
+    });
+    expect([...map.features.iterFiltered(places.id)]).toMatchObject([
+      { ref: { source: 'raw', layer: nextPlaces, id: 0 }, geometry: [[0, 0]] },
+    ]);
+    expect(map.getLayer(firstDuplicate.id)?.['source-layer']).toBe(originalIds[2]);
+    expect(map.getLayer(secondDuplicate.id)?.['source-layer']).toBe(originalIds[3]);
+  });
+
   it('binds a style when its name first becomes unique and keeps that UUID through rename', async () => {
     const source = await addPoints('raw', ['unrelated']);
     map.addLayer({ id: 'dots', type: 'circle', source: 'raw', 'source-layer': 'roads' });
@@ -222,6 +256,47 @@ describe('native layer identity', () => {
     expect(await map.ops.deletePart({ point: [5, 0] })).toMatchObject({ ok: true });
     expect(map.features.get(lineRef)).toBeNull();
     expect(map.getSelection()).toEqual([{ source: 'raw', layer: pointId, id: 0 }]);
+  });
+
+  it('ignores entirely hidden sources in point and box queries by display name', async () => {
+    const visible = await addPoints('visible', ['roads']);
+    const hidden = await addPoints('hidden', ['roads', 'roads']);
+    const visibleId = layerId(visible.getLayers()[0]);
+    const hiddenId = layerId(hidden.getLayers()[0]);
+    map.addLayer({
+      id: 'visible-roads',
+      type: 'circle',
+      source: 'visible',
+      'source-layer': visibleId,
+    });
+    map.addLayer({
+      id: 'hidden-roads',
+      type: 'circle',
+      source: 'hidden',
+      'source-layer': hiddenId,
+      layout: { visibility: 'none' },
+    });
+
+    const point = map.project(0, 0);
+    const [x, y] = point;
+    const box: [[number, number], [number, number]] = [
+      [x - 1, y - 1],
+      [x + 1, y + 1],
+    ];
+    const byName = { layers: ['roads'] };
+    for (const geometry of [point, box]) {
+      expect(map.queryFeatures(geometry, byName)).toMatchObject([
+        { id: 0, source: 'visible', layer: visibleId },
+      ]);
+    }
+
+    map.setLayerVisibility('hidden-roads', 'visible');
+    for (const geometry of [point, box]) {
+      expect(() => map.queryFeatures(geometry, byName)).toThrow(/ambiguous/i);
+      expect(map.queryFeatures(geometry, { layers: [hiddenId] })).toMatchObject([
+        { id: 0, source: 'hidden', layer: hiddenId },
+      ]);
+    }
   });
 
   it('scopes display-name event filters to the registered source', async () => {

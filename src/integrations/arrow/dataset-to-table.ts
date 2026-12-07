@@ -24,6 +24,7 @@ import { isWebMercatorCrs } from '../../domain/geo/crs-resolver';
 import { webMercatorLatitude, webMercatorLongitude } from '../../domain/geo/web-mercator';
 import {
   getLayerId,
+  isLayerUuid,
   normalizePointShape,
   resolveLayerInList,
 } from '../../domain/source/layer-utils';
@@ -197,7 +198,8 @@ export function resolveArrowLayer(
   const layers = dataset.layers ?? [];
   if (layers.length === 0) throw new Error('Dataset has no layers to export');
   if (typeof selector === 'string') {
-    const found = resolveLayerInList(layers, selector);
+    const useName = isLayerUuid(selector) && !layers.some((layer) => isLayerUuid(layer?.id));
+    const found = resolveLayerInList(layers, useName ? { name: selector } : selector);
     if (!found) throw new Error(`Layer '${selector}' not found in dataset`);
     return found;
   }

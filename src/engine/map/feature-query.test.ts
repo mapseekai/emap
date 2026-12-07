@@ -1,6 +1,8 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { FeatureQuery } from './feature-query';
 import { AffineTransform } from '../../domain/geo/transform';
+import { TopologySource } from './topology-source';
+import { asMutableTopologySource } from '../../domain/source/source';
 import { getDefaultMapshaperAdapter } from '../../integrations/mapshaper/adapter';
 
 function setPrivate(target: object, key: string, value: unknown): void {
@@ -78,6 +80,25 @@ it('uses boundary distance only to rank overlapping polygons or find a nearby mi
   } finally {
     distance.mockRestore();
   }
+});
+
+it('skips a source when its visibility lookup excludes every layer', async () => {
+  const source = new TopologySource('hidden');
+  await source.replaceDataset({
+    layers: [
+      { name: 'roads', geometry_type: 'point', shapes: [[[0, 0]]] },
+      { name: 'roads', geometry_type: 'point', shapes: [[[1, 1]]] },
+    ],
+  });
+  const query = new FeatureQuery(
+    new Map([['hidden', asMutableTopologySource(source)]]),
+    () => new AffineTransform(),
+    () => ({ width: 100, height: 100 }),
+    () => 1,
+  );
+  const options = { layers: ['roads'] };
+  expect(query.query([0, 0], options, { get: () => ({ has: () => false }) })).toEqual([]);
+  expect(() => query.query([0, 0], options)).toThrow(/ambiguous/i);
 });
 
 describe('FeatureQuery._getOrBuildIndex', () => {

@@ -116,6 +116,18 @@ describe('GeoParquet round trip', () => {
     expect(recs[1]).not.toHaveProperty('bbox');
   });
 
+  it('exports a raw layer selected by a UUID-shaped display name', async () => {
+    const dataset = await datasetFromGeoJSON(FC);
+    const name = 'deadbeef-1234-4e01-8ace-0123456789ab';
+    dataset.layers[0].name = name;
+    expect(dataset.layers[0].id).toBeUndefined();
+
+    const exported = await exportGeoParquet(dataset, { layer: name });
+    const roundTrip = await importGeoParquet(exported);
+    expect(roundTrip.layers[0].geometry_type).toBe('polygon');
+    expect(roundTrip.layers[0].shapes).toHaveLength(2);
+  });
+
   it('writes GeoParquet bbox covering metadata by default', async () => {
     const dataset = await datasetFromGeoJSON(FC);
     const bytes = await exportGeoParquet(dataset, { reprojectToWgs84: false });

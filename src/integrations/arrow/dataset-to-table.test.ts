@@ -263,6 +263,26 @@ describe('toArrowTable', () => {
     expect(() => toArrowTable(dataset, { layer: 3 })).toThrow(/out of range/);
   });
 
+  it('selects UUID-shaped names in raw datasets and keeps native IDs strict', async () => {
+    const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);
+    const name = 'deadbeef-1234-4e01-8ace-0123456789ab';
+    const [pointLayer] = dataset.layers;
+    pointLayer.name = name;
+    expect(pointLayer.id).toBeUndefined();
+    expect(toArrowTable(dataset, { layer: name }).numRows).toBe(1);
+    expect(toArrowTable(dataset, { layer: 0 }).numRows).toBe(1);
+
+    const otherLayer = { ...pointLayer, shapes: [] };
+    dataset.layers.push(otherLayer);
+    expect(() => toArrowTable(dataset, { layer: name })).toThrow(/ambiguous/i);
+
+    otherLayer.id = 'deadbeef-1234-4e01-8ace-0123456789ac';
+    expect(() => toArrowTable(dataset, { layer: name })).toThrow(/not found/);
+    expect(toArrowTable(dataset, { layer: otherLayer.id }).numRows).toBe(0);
+    otherLayer.id = name;
+    expect(toArrowTable(dataset, { layer: name }).numRows).toBe(0);
+  });
+
   it('warns when exporting layer 0 of a multi-layer dataset', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);

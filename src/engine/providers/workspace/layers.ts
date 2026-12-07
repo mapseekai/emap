@@ -189,8 +189,21 @@ export class LayerServiceImpl {
   }
 
   private writableLayers(): LayerSpecification[] {
-    if (!this._layers.length)
-      this._layers = this._getEffectiveLayers().map(cloneLayerSpecification);
+    if (!this._layers.length) {
+      const registry = this.deps.document.layers;
+      this._layers = this._getEffectiveLayers().map((layer) => {
+        const style = cloneLayerSpecification(layer);
+        const selector = style['source-layer'];
+        if (isLayerUuid(selector)) {
+          const target = registry.resolve(style.source, selector);
+          const name = target?.name;
+          if (name && resolveStyleLayer(registry, style.source, { name }) === target) {
+            this.sourceLayerNames.set(style, name);
+          }
+        }
+        return style;
+      });
+    }
     return this._layers;
   }
 
@@ -270,9 +283,10 @@ export class LayerServiceImpl {
     if (index < 0) throw new Error(`Layer "${id}" not found`);
     const next = update(effective[index]);
     if (next === effective[index]) return;
-    const name = this.sourceLayerNames.get(effective[index]);
+    const layers = this.writableLayers();
+    const name = this.sourceLayerNames.get(layers[index]);
     if (name !== undefined) this.sourceLayerNames.set(next, name);
-    this.writableLayers()[index] = next;
+    layers[index] = next;
     this.deps.signals.requestRender();
     this._fireLayerChange('effective', id);
   }
