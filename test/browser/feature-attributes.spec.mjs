@@ -4,7 +4,7 @@ test('same-name point and line layers can be queried independently', async ({ pa
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/mapseekai/emap/examples/feature-attributes/?renderer=canvas2d');
-  await expect(page.locator('#status')).toContainText('task-6-polygons.geojson');
+  await expect(page.locator('#status')).toHaveText('当前: task-6-polygons.geojson');
 
   const data = {
     type: 'FeatureCollection',
@@ -26,7 +26,7 @@ test('same-name point and line layers can be queried independently', async ({ pa
     mimeType: 'application/geo+json',
     buffer: Buffer.from(JSON.stringify(data)),
   });
-  await expect(page.locator('#status')).toContainText('mixed.geojson');
+  await expect(page.locator('#status')).toHaveText('当前: mixed.geojson');
 
   const layers = page.locator('#layer-select');
   const viewport = await page.locator('#map canvas').first().boundingBox();
