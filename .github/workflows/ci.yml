@@ -19,7 +19,7 @@ env:
 jobs:
   core:
     name: Core quality and build
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4

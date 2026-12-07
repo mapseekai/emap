@@ -11,6 +11,7 @@ Commit verified worktree changes before tagging. The release tag must match `pac
 - `Core quality and build` CI and `.github/workflows/publish-npm.yml` both run `pnpm run release:verify:local` (non-browser gate).
 - `Minimum Node compatibility` runs separately on Linux.
 - `.github/workflows/browser-tests.yml` (`Browser tests`) triggers only via `workflow_dispatch` on macOS 15 with Metal.
+  Separate Chrome, Firefox, and WebKit jobs cover the full Playwright matrix and let failed jobs be retried independently.
 
 ## Build outputs
 

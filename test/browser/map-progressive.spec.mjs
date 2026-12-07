@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { installCanvasReadback } from './fixtures/canvas-readback.mjs';
 import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 const base='/mapseekai/emap/examples/';
 async function boot(page,renderer,screenPathFiltering=false){
@@ -41,6 +42,18 @@ async function pixels(page,mode='hash',at=[0,0]){
   return mode==='text'?{n,height:y1-y0+1}:{hash:hash>>>0};
  },{png:png.toString('base64'),mode,at});
 }
+async function srgbCenterPixel(page) {
+ return page.evaluate(async () => {
+  const source = progressMap.ctx.render._canvas;
+  const position = progressMap.getTransform().project(0, 0);
+  const x = Math.round(position[0] * source.width / source.clientWidth);
+  const y = Math.round(position[1] * source.height / source.clientHeight);
+  const pixels = await readCanvasPixels(source);
+  const offset = (y * source.width + x) * 4;
+  const alpha = pixels[offset + 3] / 255;
+  return [0, 1, 2].map(channel => Math.round(pixels[offset + channel] * alpha + 255 * (1 - alpha)));
+ });
+}
 async function dispose(page){
  const stats=await page.evaluate(async()=>{const p=progressMap.ctx.render._painter;await progressMap.dispose();return p.stats;});
  expect(stats.liveBufferBytes).toBe(0);expect(stats.geometryChunks.bytes).toBe(0);
@@ -49,7 +62,9 @@ async function dispose(page){
 }
 for(const renderer of ['webgl2','webgpu']){
  test(`${renderer}: first partial frame appears before the last job and recomposition never doubles alpha`,async({page})=>{
-  test.setTimeout(90000);await boot(page,renderer);
+  test.setTimeout(90000);
+  await installCanvasReadback(page);
+  await boot(page,renderer);
   await page.evaluate(async()=>{
    const cache=progressMap.ctx.render._painter.chunks,build=cache.worker.build.bind(cache.worker);
    const batch=cache.worker.buildBatch.bind(cache.worker);
@@ -59,18 +74,23 @@ for(const renderer of ['webgl2','webgpu']){
    for(const [id,color] of [['lower','#ff0000'],['upper','#0000ff']]){
     const source=await addProgressSource(id,[feature({type:'Polygon',coordinates:[square(-3,-3,6)]}),largeLine()]);
     const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-    progressMap.addLayer({id,source:id,'source-layer':layer.name,type:'fill',paint:{'fill-color':color,'fill-opacity':.5,'line-width':0}});
+    progressMap.addLayer({id,source:id,'source-layer':layer.id,type:'fill',paint:{'fill-color':color,'fill-opacity':.5,'line-width':0}});
    }
    progressMap.setExtent(new emap.Bounds(-4,-4,4,4));progressMap.render();
   });
   await expect.poll(()=>page.evaluate(()=>typeof releaseUpper==='function')).toBe(true);
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._painter.stats.presentation.partial)).toBeGreaterThan(0);
   expect(await page.evaluate(()=>progressMap.ctx.render._painter.frameComplete)).toBe(false);
-  const first=await pixels(page,'pixel');expect(first[0]).toBe(255);expect(first[1]).toBeGreaterThan(120);expect(first[1]).toBeLessThan(135);
+  const presentedFirst = await pixels(page, 'pixel');
+  expect(presentedFirst[0]).toBeGreaterThan(presentedFirst[2]);
+  // Check alpha compositing in sRGB independently of the screenshot color profile.
+  const first=await srgbCenterPixel(page);expect(first[0]).toBe(255);expect(first[1]).toBeGreaterThan(120);expect(first[1]).toBeLessThan(135);
   await page.evaluate(()=>releaseUpper());await settled(page);
-  const final=await pixels(page,'pixel');expect(final[2]).toBeGreaterThan(180);expect(final[0]).toBeGreaterThan(120);expect(final[0]).toBeLessThan(135);
+  const presentedFinal = await pixels(page, 'pixel');
+  expect(presentedFinal[2]).toBeGreaterThan(presentedFinal[0]);
+  const final=await srgbCenterPixel(page);expect(final[2]).toBeGreaterThan(180);expect(final[0]).toBeGreaterThan(120);expect(final[0]).toBeLessThan(135);
   expect(final[1]).toBeGreaterThan(55);expect(final[1]).toBeLessThan(75);
-  await page.evaluate(()=>{for(let i=0;i<5;i++)progressMap.render();});expect(await pixels(page,'pixel')).toEqual(final);
+  await page.evaluate(()=>{for(let i=0;i<5;i++)progressMap.render();});expect(await pixels(page,'pixel')).toEqual(presentedFinal);
   await dispose(page);
  });
  test(`${renderer}: navigation during initial loading does not retain an empty frame`,async({page})=>{
@@ -85,7 +105,7 @@ for(const renderer of ['webgl2','webgpu']){
    }
    const source=await addProgressSource('loading',[feature({type:'Polygon',coordinates:[square(-3,-3,6)]}),largeLine()]);
    const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-   progressMap.addLayer({id:'loading',source:'loading','source-layer':layer.name,type:'fill',paint:{'fill-color':'#22bb66','line-width':0}});
+   progressMap.addLayer({id:'loading',source:'loading','source-layer':layer.id,type:'fill',paint:{'fill-color':'#22bb66','line-width':0}});
    progressMap.setExtent(new emap.Bounds(-4,-4,4,4));progressMap.render();
   });
   await expect.poll(()=>page.evaluate(()=>{
@@ -131,7 +151,7 @@ for(const renderer of ['webgl2','webgpu']){
   await page.evaluate(async()=>{
    const features=Array.from({length:100},(_,i)=>feature({type:'Polygon',coordinates:[square((i%10)/10,Math.floor(i/10)/10,.07)]},{id:i}));
    const source=await addProgressSource('features',[...features,largeLine()]);const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-   progressMap.addLayer({id:'area',source:'features','source-layer':layer.name,type:'fill',paint:{'fill-color':'#2255cc','line-width':0}});
+   progressMap.addLayer({id:'area',source:'features','source-layer':layer.id,type:'fill',paint:{'fill-color':'#2255cc','line-width':0}});
    progressMap.setExtent(new emap.Bounds(-1,-1,2,2));progressMap.render();
   });await settled(page);
   const first=await page.evaluate(()=>progressMap.ctx.render._painter.stats.geometryChunks);
@@ -146,7 +166,7 @@ for(const renderer of ['webgl2','webgpu']){
   await page.evaluate(async()=>{
    const features=[];for(let y=0;y<10;y++)for(let x=0;x<32;x++)features.push(feature({type:'Polygon',coordinates:[square(x,y,.9)]}));
    const source=await addProgressSource('land',[...features,largeLine()]);const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-   progressMap.addLayer({id:'land',source:'land','source-layer':layer.name,type:'fill',paint:{'fill-color':'#22bb66','line-width':0}});
+   progressMap.addLayer({id:'land',source:'land','source-layer':layer.id,type:'fill',paint:{'fill-color':'#22bb66','line-width':0}});
    await addProgressSource('labels',[feature({type:'Point',coordinates:[5,4]},{name:'Old'}),feature({type:'Point',coordinates:[14,4]},{name:'New'})]);
    progressMap.addLayer({id:'labels',source:'labels',type:'circle',symbol:{layout:{'text-field':['get','name'],'text-size':18},paint:{'text-color':'#ff00ff'}}});
    progressMap.setExtent(new emap.Bounds(0,0,10,10));progressMap.render();
@@ -171,7 +191,11 @@ for(const renderer of ['webgl2','webgpu']){
   await page.evaluate(()=>{const r=progressMap.ctx.render;
    Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
    Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
-   r.beginNavigation();progressMap.ctx.view._viewport.transform.scale(2,400,300);r.updateNavigation();});
+   r.beginNavigation();
+   progressMap.ctx.view._viewport.transform.scale(2,400,300);
+   // Small point-only scenes normally redraw even when a native replay is available.
+   r._applyFastTransform(r._computeNavDelta());
+  });
   await expect.poll(()=>page.evaluate(()=>progressMap.ctx.render._painter.stats.presentation.replays)).toBeGreaterThan(0);
   const after=await pixels(page,'text');expect(after.n).toBeGreaterThan(10);expect(Math.abs(after.height-before.height)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(()=>progressMap.ctx.render._painter.stats.text.textureUploads)).toBe(uploads);
@@ -289,7 +313,7 @@ for (const renderer of ['webgl2', 'webgpu']) for (const kind of ['fill', 'path',
    const features=[1.05,1.1,1.15].map((x,id)=>feature({type:'Polygon',coordinates:[square(x,1.1,.035)]},{id}));
    const source=await addProgressSource('handoff',[...features,largeLine()]);
    const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-   progressMap.addLayer({id:'handoff',source:'handoff','source-layer':layer.name,type:kind==='path'?'line':'fill',paint:kind!=='path'?{'fill-color':'#0000ff','fill-opacity':.5,'line-width':kind==='polygon'?6:0,'line-color':'#00aa0080'}:{'line-color':'#0000ff80','line-width':6}});
+   progressMap.addLayer({id:'handoff',source:'handoff','source-layer':layer.id,type:kind==='path'?'line':'fill',paint:kind!=='path'?{'fill-color':'#0000ff','fill-opacity':.5,'line-width':kind==='polygon'?6:0,'line-color':'#00aa0080'}:{'line-color':'#0000ff80','line-width':6}});
    const c=progressMap.ctx.render._painter.chunks;
    window.handoffSelection=[0,1];window.handoffRequest=c.request.bind(c);
    c.request=(input,owner)=>handoffRequest(owner.id==='handoff'?{...input,ids:Uint32Array.from(handoffSelection)}:input,owner);
@@ -350,7 +374,7 @@ for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: polygon fill and
     cache.worker.buildBatch=async(p,signal)=>{await hold(p);return batch(p,signal);};
     const source=await addProgressSource('paired',[feature({type:'Polygon',coordinates:[square(-2,-2,4),square(-.5,-.5,1)]}),largeLine()]);
     const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-    progressMap.addLayer({id:'paired',source:'paired','source-layer':layer.name,type:'fill',paint:{'fill-color':'#22bb66','fill-opacity':.6,'line-color':'#2255cc','line-width':6}});
+    progressMap.addLayer({id:'paired',source:'paired','source-layer':layer.id,type:'fill',paint:{'fill-color':'#22bb66','fill-opacity':.6,'line-color':'#2255cc','line-width':6}});
     progressMap.setExtent(new emap.Bounds(-4,-4,4,4));progressMap.render();
   });
   await expect.poll(()=>page.evaluate(()=>window.polygonStrokeHeld===true)).toBe(true);
@@ -383,7 +407,7 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: complete polygon 
    feature({type:'Polygon',coordinates:[square(-3,-2,2)]}),
    feature({type:'Polygon',coordinates:[square(3,-2,2)]}),largeLine()]);
   const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-  progressMap.addLayer({id:'regions',source:'regions','source-layer':layer.name,type:'fill',paint:{'fill-color':'#22bb66','fill-opacity':.6,'line-color':'#2255cc','line-width':6}});
+  progressMap.addLayer({id:'regions',source:'regions','source-layer':layer.id,type:'fill',paint:{'fill-color':'#22bb66','fill-opacity':.6,'line-color':'#2255cc','line-width':6}});
   await addProgressSource('independent',[feature({type:'LineString',coordinates:[[-3,2],[5,2]]})]);
   progressMap.addLayer({id:'independent',source:'independent',type:'line',paint:{'line-color':'#ff0000','line-width':6}});
   progressMap.setExtent(new emap.Bounds(-4,-3,6,3));progressMap.render();
@@ -430,7 +454,7 @@ for (const renderer of ['webgl2','webgpu']) for (const lineColor of ['#2255cc','
     feature({type:'Polygon',coordinates:[square(1.05,1.1,.035)]},{id:0,color:'#22bb66'}),
     feature({type:'Polygon',coordinates:[square(1.085,1.1,.035)]},{id:1,color:'#ddbb22'}),largeLine()]);
    const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-   progressMap.addLayer({id:'shared',source:'shared','source-layer':layer.name,type:'fill',paint:{
+   progressMap.addLayer({id:'shared',source:'shared','source-layer':layer.id,type:'fill',paint:{
     'fill-color':['get','color'],
     'fill-opacity':.6,'line-color':lineColor,'line-width':6,
    }});
@@ -458,7 +482,7 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
   for(let y=0;y<100;y++)for(let x=0;x<100;x++)features.push(feature({type:'Polygon',coordinates:[square(x,y,.95),square(x+.2,y+.2,.2)]}));
   const source=await addProgressSource('retained',[...features,largeLine()]);
   const layer=source.getLayers().find(l=>l.geometry_type==='polygon');
-  progressMap.addLayer({id:'land',source:'retained','source-layer':layer.name,type:'fill',paint:{'fill-color':'#22bb66','fill-opacity':.55,'line-color':'#2255cc80','line-width':2}});
+  progressMap.addLayer({id:'land',source:'retained','source-layer':layer.id,type:'fill',paint:{'fill-color':'#22bb66','fill-opacity':.55,'line-color':'#2255cc80','line-width':2}});
   progressMap.setExtent(new emap.Bounds(5,5,25,25)); progressMap.render();
  }); await settled(page);
  for (const bounds of [[5,5,25,25],[10,10,15,15],[10.3,10.2,15.3,15.2]]) {

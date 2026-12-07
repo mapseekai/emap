@@ -12,9 +12,15 @@ env:
 
 jobs:
   browser:
-    name: Browser and GPU verification
+    name: Browser and GPU verification (${{ matrix.project }})
     runs-on: macos-15
     timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [chrome, firefox, webkit]
+    env:
+      EMAP_BROWSER_PROJECT: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
