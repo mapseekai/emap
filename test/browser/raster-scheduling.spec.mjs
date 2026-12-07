@@ -187,25 +187,32 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
   await installCanvasReadback(page);
   await page.goto(`/mapseekai/emap/examples/geotiff-viewer/?parameters=open&renderer=${renderer}`);
   await page.waitForFunction(() => window.geotiffDemo?.metadata && !window.geotiffDemo.loading);
-  await page.evaluate(() => {
-    const loader = geotiffDemo.map.ctx.geoTIFF, add = loader.addFile;
+  const file = process.env.EMAP_SCHEDULING_FILE;
+  if (file) await page.locator('#file-input').setInputFiles(file);
+  const committedBeforeInitial = await page.evaluate(async () => {
+    const demo = geotiffDemo;
+    const loader = demo.map.ctx.geoTIFF, add = loader.addFile;
     loader.addFile = (id, file, options) => add(id, file, { ...options, workerScheduling: 'cache-aware' });
+    await demo.load(document.querySelector('#file-input').files[0] ?? demo.file);
+    // The final fit in load() schedules a viewport batch for the replacement raster.
+    return demo.stats().committedFrames;
   });
-  if (process.env.EMAP_SCHEDULING_FILE) await page.locator('#file-input').setInputFiles(process.env.EMAP_SCHEDULING_FILE);
-  else await page.evaluate(() => geotiffDemo.load(geotiffDemo.file));
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async committedBeforeInitial => {
     const demo = geotiffDemo;
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-    const idle = async () => {
+    const idle = async committedBefore => {
       let stable = 0;
       const start = performance.now();
       while (stable < 4) {
         await frame();
         if (demo.error) throw Error(demo.error);
         const s = demo.stats(), p = demo.processing();
-        stable = !demo.loading && !s.activeReads && !s.queuedReads && !s.pendingFrames &&
-          !s.interacting && !p?.busyWorkers && !p?.queuedTasks && !p?.reservedBytes ? stable + 1 : 0;
-        if (performance.now() - start > 60_000) throw Error('Navigation did not settle');
+        stable = s.committedFrames > committedBefore && !demo.loading && !s.activeReads &&
+          !s.queuedReads && !s.pendingFrames && !s.interacting && !p?.busyWorkers &&
+          !p?.queuedTasks && !p?.reservedBytes ? stable + 1 : 0;
+        if (performance.now() - start > 60_000) {
+          throw Error(`Raster did not settle after commit ${committedBefore} (current ${s.committedFrames}, pending ${s.pendingFrames}, active ${s.activeReads}, queued ${s.queuedReads})`);
+        }
       }
     };
     const capture = async () => {
@@ -216,20 +223,21 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       const hashes = await Promise.all(pixels.map(async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].join(',')));
       return { painted, hashes };
     };
-    await idle();
+    await idle(committedBeforeInitial);
     const initial = await capture(), view = demo.map.ctx.view, center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
     const samples = [];
     for (const zoom of [2, 4, 8, 16, 8, 4, 2, 1]) {
+      const committedBeforeZoom = demo.stats().committedFrames;
       view.jumpTo({ center, scale: scale * zoom });
       await frame(); const during = await capture();
-      await idle(); const after = await capture();
+      await idle(committedBeforeZoom); const after = await capture();
       samples.push({ zoom, during: during.painted, after: after.painted });
     }
     const final = await capture();
     const selectedRenderer = demo.map.getRenderer();
     await demo.map.dispose();
     return { initial, final, samples, renderer: selectedRenderer, error: demo.error };
-  });
+  }, committedBeforeInitial);
   expect(result.renderer).toBe(renderer);
   expect(result.initial.painted).toBeGreaterThan(1000);
   expect(result.final.hashes).toEqual(result.initial.hashes);
