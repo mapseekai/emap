@@ -170,6 +170,7 @@ test('gallery: mobile catalog and example controls fit the viewport', async ({ p
   await expectNoOverflow(page);
   await page.locator('a.example-card').filter({ hasText: '线图层样式' }).click();
   await expect(page.locator('#map')).toBeVisible();
+  await expect(page.locator('#status')).toContainText('正在显示线图层');
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const frame = await page.locator('.example-application').boundingBox();
@@ -177,11 +178,15 @@ test('gallery: mobile catalog and example controls fit the viewport', async ({ p
     expect(map.width).toBeCloseTo(frame.width - 2, 0);
   }
   await expectNoOverflow(page);
-  await page.locator('#line-width').scrollIntoViewIfNeeded();
-  await expect(page.locator('#line-width')).toBeVisible();
-  await page.getByRole('button', { name: '收起操作', exact: true }).click();
+  const operations = page.getByRole('dialog', { name: '示例操作' });
+  const lineWidth = operations.locator('#line-width');
+  await lineWidth.scrollIntoViewIfNeeded();
+  await expect(lineWidth).toBeInViewport();
+  await operations.getByRole('button', { name: '收起操作', exact: true }).click();
+  await expect(operations).not.toBeVisible();
   await page.getByRole('button', { name: '展开操作', exact: true }).click();
-  await expect(page.locator('#line-width')).toBeVisible();
+  await expect(operations).toBeVisible();
+  await expect(lineWidth).toBeVisible();
   await expectNoOverflow(page);
 });
 
