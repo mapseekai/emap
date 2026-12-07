@@ -197,8 +197,10 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
     // The final fit in load() schedules a viewport batch for the replacement raster.
     return demo.stats().committedFrames;
   });
-  const result = await page.evaluate(async committedBeforeInitial => {
+  const diagnose = browserName === 'firefox' && renderer === 'webgl2';
+  const result = await page.evaluate(async ({ committedBeforeInitial, diagnose }) => {
     const demo = geotiffDemo;
+    const { render, raster, view } = demo.map.ctx;
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
     const idle = async committedBefore => {
       let stable = 0;
@@ -215,16 +217,145 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
         }
       }
     };
-    const capture = async () => {
+    const digest = async data => new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    const shortHash = async data => [...(await digest(data)).subarray(0, 8)]
+      .map(byte => byte.toString(16).padStart(2, '0')).join('');
+    const readDefaultFramebuffer = gl => {
+      const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
+      const bottomUp = new Uint8Array(width * height * 4);
+      const framebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+      const packBuffer = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+      const packing = [gl.PACK_ALIGNMENT, gl.PACK_ROW_LENGTH, gl.PACK_SKIP_ROWS, gl.PACK_SKIP_PIXELS]
+        .map(parameter => [parameter, gl.getParameter(parameter)]);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      const readBuffer = gl.getParameter(gl.READ_BUFFER);
+      try {
+        gl.readBuffer(gl.BACK);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+        for (const [parameter] of packing.slice(1)) gl.pixelStorei(parameter, 0);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bottomUp);
+      } finally {
+        for (const [parameter, value] of packing) gl.pixelStorei(parameter, value);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, packBuffer);
+        gl.readBuffer(readBuffer);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+      }
+      const data = new Uint8Array(bottomUp.length);
+      const stride = width * 4;
+      for (let y = 0; y < height; y++) {
+        data.set(bottomUp.subarray(y * stride, (y + 1) * stride), (height - 1 - y) * stride);
+      }
+      return { width, height, data };
+    };
+    const summarizeImage = async image => {
+      if (!image) return null;
+      const { width, height, data } = image;
+      let alpha = 0, opaque = 0, left = width, top = height, right = -1, bottom = -1;
+      for (let i = 3; i < data.length; i += 4) {
+        if (!data[i]) continue;
+        alpha++;
+        if (data[i] === 255) opaque++;
+        const x = (i >> 2) % width, y = Math.floor((i >> 2) / width);
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+      return { size: [width, height], bytes: data.length, hash: await shortHash(data),
+        alpha, opaque, alphaBounds: alpha ? [left, top, right + 1, bottom + 1] : null };
+    };
+    const pixelDelta = (a, b) => {
+      if (!a || !b || a.width !== b.width || a.height !== b.height || a.data.length !== b.data.length) return null;
+      let pixels = 0, alpha = 0, opaqueRgb = 0;
+      let left = a.width, top = a.height, right = -1, bottom = -1;
+      for (let i = 0; i < a.data.length; i += 4) {
+        const rgbChanged = a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2];
+        const alphaChanged = a.data[i + 3] !== b.data[i + 3];
+        if (!rgbChanged && !alphaChanged) continue;
+        pixels++;
+        if (alphaChanged) alpha++;
+        if (rgbChanged && a.data[i + 3] === 255 && b.data[i + 3] === 255) opaqueRgb++;
+        const x = (i >> 2) % a.width, y = Math.floor((i >> 2) / a.width);
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+      return { pixels, alpha, opaqueRgb, bounds: pixels ? [left, top, right + 1, bottom + 1] : null };
+    };
+    const frameState = () => {
+      const stats = demo.stats();
+      const transform = view.getTransform();
+      const plan = stats.planning;
+      const presentation = raster.displayed.get(demo.currentId);
+      const patches = presentation?.patches.map(({ key, bounds }) => {
+        const tile = raster.cache.get(key);
+        return [key, bounds, tile?.bounds ?? null, tile?.image ? [tile.image.width, tile.image.height] : null];
+      }) ?? [];
+      return {
+        transform: [transform.mx, transform.my, transform.bx, transform.by],
+        paintedTransform: render._paintedTransform,
+        gpuFrames: render._painter.stats.frames,
+        renderPending: render._pendingRender,
+        frameComplete: render._painter.frameComplete,
+        raster: {
+          id: demo.currentId, commits: stats.committedFrames, presented: stats.presentedTiles,
+          reads: stats.readRequests, active: stats.activeReads, queued: stats.queuedReads,
+          pending: stats.pendingFrames, plans: stats.performance.planningPasses,
+          viewport: plan?.viewportDevice, dpr: plan?.pixelRatio, bounds: presentation?.bounds,
+          layers: plan?.layers.map(({ id, grid, tiles, pixelSize, selectedLevels }) => ({
+            id, grid, tiles, pixelSize, levels: selectedLevels.map(({ level, tiles }) => [level, tiles]),
+          })),
+        },
+        patches,
+      };
+    };
+    const summarizeProbe = async probe => {
+      const { state, source, gl, bitmap, raw, repeat, repeatAt } = probe;
+      const { patches, ...frame } = state;
+      const encoder = new TextEncoder();
+      const rows = patches.map(patch => JSON.stringify(patch));
+      return {
+        frame, source, gl, repeatAt,
+        patches: {
+          count: rows.length,
+          orderedHash: await shortHash(encoder.encode(rows.join('\n'))),
+          geometryHash: await shortHash(encoder.encode(rows.toSorted().join('\n'))),
+          sample: patches.slice(0, 12),
+        },
+        bitmap: await summarizeImage(bitmap), raw: await summarizeImage(raw), repeat: await summarizeImage(repeat),
+        bitmapVsRaw: pixelDelta(bitmap, raw), bitmapVsRepeat: pixelDelta(bitmap, repeat),
+      };
+    };
+    const probes = [];
+    const capture = async (probe = false) => {
       demo.map.render();
-      const pixels = await Promise.all([...document.querySelectorAll('#map canvas')].map(readCanvasPixels));
+      const canvases = [...document.querySelectorAll('#map canvas')];
+      const bitmapReads = canvases.map(readCanvasPixels);
+      let snapshot;
+      if (probe) {
+        const canvas = render._canvas;
+        const gl = render._painter.gpu?.device.gl;
+        snapshot = {
+          state: frameState(),
+          source: { index: canvases.indexOf(canvas), size: [canvas.width, canvas.height] },
+          gl: gl?.getContextAttributes() ?? null,
+          raw: gl && !gl.isContextLost() ? readDefaultFramebuffer(gl) : null,
+        };
+      }
+      const pixels = await Promise.all(bitmapReads);
       let painted = 0;
       for (const data of pixels) for (let i = 3; i < data.length; i += 4) if (data[i]) painted++;
-      const hashes = await Promise.all(pixels.map(async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].join(',')));
+      const hashes = await Promise.all(pixels.map(async data => [...await digest(data)].join(',')));
+      if (snapshot && snapshot.source.index >= 0) {
+        const [width, height] = snapshot.source.size;
+        snapshot.bitmap = { width, height, data: pixels[snapshot.source.index] };
+        const canvas = canvases[snapshot.source.index];
+        snapshot.repeatAt = { gpuFrames: render._painter.stats.frames, commits: demo.stats().committedFrames };
+        snapshot.repeat = { width: canvas.width, height: canvas.height, data: await readCanvasPixels(canvas) };
+      }
+      if (snapshot) probes.push(snapshot);
       return { painted, hashes };
     };
     await idle(committedBeforeInitial);
-    const initial = await capture(), view = demo.map.ctx.view, center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
+    const initial = await capture(diagnose), center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
     const samples = [];
     for (const zoom of [2, 4, 8, 16, 8, 4, 2, 1]) {
       const committedBeforeZoom = demo.stats().committedFrames;
@@ -233,11 +364,22 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       await idle(committedBeforeZoom); const after = await capture();
       samples.push({ zoom, during: during.painted, after: after.painted });
     }
-    const final = await capture();
+    const final = await capture(diagnose);
+    let diagnostics;
+    if (diagnose) {
+      const [first, last] = probes;
+      diagnostics = {
+        initial: await summarizeProbe(first),
+        final: await summarizeProbe(last),
+        deltas: { bitmap: pixelDelta(first.bitmap, last.bitmap), raw: pixelDelta(first.raw, last.raw),
+          repeat: pixelDelta(first.repeat, last.repeat) },
+      };
+    }
     const selectedRenderer = demo.map.getRenderer();
     await demo.map.dispose();
-    return { initial, final, samples, renderer: selectedRenderer, error: demo.error };
-  }, committedBeforeInitial);
+    return { initial, final, samples, diagnostics, renderer: selectedRenderer, error: demo.error };
+  }, { committedBeforeInitial, diagnose });
+  if (result.diagnostics) console.log('RASTER_PIXEL_DIAGNOSTICS', JSON.stringify(result.diagnostics));
   expect(result.renderer).toBe(renderer);
   expect(result.initial.painted).toBeGreaterThan(1000);
   expect(result.final.hashes).toEqual(result.initial.hashes);

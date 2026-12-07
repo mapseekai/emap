@@ -476,6 +476,69 @@ for (const renderer of ['webgl2','webgpu']) for (const lineColor of ['#2255cc','
 
 
 for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source chunks match exact viewport selection pixels after pan and zoom`, async ({page}) => {
+ const frameState = (readRaw) => page.evaluate(({ readRaw, renderer }) => {
+  const render = progressMap.ctx.render;
+  const { _painter: painter, _canvas: canvas } = render;
+  const { mx, my, bx, by } = progressMap.getTransform();
+  const { frames, presentation, geometryChunks } = painter.stats;
+  const state = {
+   view: [mx, my, bx, by],
+   paintedView: render._paintedTransform,
+   frames,
+   presentation,
+   complete: painter.frameComplete,
+   pendingRender: render._pendingRender,
+   pendingChunks: geometryChunks.pending,
+   retained: painter.retainedVectorChunks,
+   canvas: [canvas.width, canvas.height, devicePixelRatio],
+   cssTransform: canvas.style.transform,
+  };
+  if (!readRaw || renderer !== 'webgl2') return state;
+
+  const gl = canvas.getContext('webgl2');
+  if (!gl || gl.isContextLost() || !gl.getContextAttributes()?.preserveDrawingBuffer) {
+   return { ...state, raw: { unavailable: 'No preserved WebGL2 drawing buffer' } };
+  }
+  if (gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) || gl.getParameter(gl.PACK_ROW_LENGTH) ||
+      gl.getParameter(gl.PACK_SKIP_ROWS) || gl.getParameter(gl.PACK_SKIP_PIXELS)) {
+   return { ...state, raw: { unavailable: 'Non-default pixel pack state' } };
+  }
+  const width = gl.drawingBufferWidth;
+  const height = gl.drawingBufferHeight;
+  const rgba = new Uint8Array(width * height * 4);
+  const framebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  if (framebuffer) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  try {
+   if (gl.getParameter(gl.READ_BUFFER) !== gl.BACK) {
+    return { ...state, raw: { unavailable: 'Default read buffer is not BACK' } };
+   }
+   gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+  } finally {
+   if (framebuffer) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+  }
+  let hash = 2166136261;
+  let painted = 0;
+  const alphaBounds = [width, height, -1, -1];
+  // Raw rows and alpha bounds use WebGL's bottom-left origin.
+  for (let i = 0; i < rgba.length; i++) {
+   hash = Math.imul(hash ^ rgba[i], 16777619);
+   if (i % 4 !== 3 || !rgba[i]) continue;
+   painted++;
+   const pixel = (i - 3) / 4;
+   const x = pixel % width, y = Math.floor(pixel / width);
+   alphaBounds[0] = Math.min(alphaBounds[0], x);
+   alphaBounds[1] = Math.min(alphaBounds[1], y);
+   alphaBounds[2] = Math.max(alphaBounds[2], x);
+   alphaBounds[3] = Math.max(alphaBounds[3], y);
+  }
+  return { ...state, raw: { size: [width, height], hash: hash >>> 0, painted, alphaBounds: painted ? alphaBounds : null } };
+ }, { readRaw, renderer });
+ const capture = async () => {
+  const before = await frameState(false);
+  const bitmap = await pixels(page);
+  const after = await frameState(true);
+  return { before, bitmap, after };
+ };
  test.setTimeout(120000); await boot(page, renderer, true);
  await page.evaluate(async () => {
   const features=[];
@@ -487,9 +550,11 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
  }); await settled(page);
  for (const bounds of [[5,5,25,25],[10,10,15,15],[10.3,10.2,15.3,15.2]]) {
   await page.evaluate(bounds=>{const p=progressMap.ctx.render._painter;p.retainedVectorChunks=true;progressMap.setExtent(new emap.Bounds(...bounds));progressMap.render();},bounds);await settled(page);
-  const retained=await pixels(page);
+  const retained = await capture();
   await page.evaluate(()=>{const p=progressMap.ctx.render._painter;p.retainedVectorChunks=false;progressMap.render();});await settled(page);
-  expect(await pixels(page)).toEqual(retained);
+  const exact = await capture();
+  console.log('RETAINED_PIXEL_DIAGNOSTIC', JSON.stringify({ renderer, bounds, retained, exact }));
+  expect(exact.bitmap).toEqual(retained.bitmap);
  }
  await dispose(page);
 });

@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [chrome, firefox, webkit]
+        project: [firefox]
     env:
       EMAP_BROWSER_PROJECT: ${{ matrix.project }}
     steps:
@@ -35,5 +35,11 @@ jobs:
       - name: Verify browser GPU adapters and pixel readback
         run: caffeinate -di node scripts/check-browser-gpu.mjs
         timeout-minutes: 2
-      - run: pnpm run release:verify
+      - run: pnpm run build
+      - run: pnpm run examples:build
+      - name: Diagnose Firefox WebGL readback
         shell: caffeinate -di bash -e {0}
+        run: |
+          pnpm exec playwright test --project=firefox --retries=1 \
+            test/browser/raster-scheduling.spec.mjs test/browser/map-progressive.spec.mjs \
+            -g 'webgl2: (cache-aware navigation retains imagery|retained source chunks match exact viewport selection pixels)'
