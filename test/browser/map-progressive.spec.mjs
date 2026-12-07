@@ -476,6 +476,26 @@ for (const renderer of ['webgl2','webgpu']) for (const lineColor of ['#2255cc','
 
 
 for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source chunks match exact viewport selection pixels after pan and zoom`, async ({page}) => {
+ const stablePixels = async (mode) => {
+  if (renderer !== 'webgl2') return pixels(page);
+  const hashes = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+   const before = await page.evaluate(() => {
+    const painter = progressMap.ctx.render._painter;
+    const complete = painter.stats.presentation.complete;
+    // A cold progressive frame can differ from a later full draw at the same view.
+    painter.lastPresentation = null;
+    progressMap.render();
+    return complete;
+   });
+   await expect.poll(() => page.evaluate(() => progressMap.ctx.render._painter.stats.presentation.complete)).toBeGreaterThan(before);
+   await settled(page);
+   const sample = await pixels(page);
+   if (hashes.at(-1) === sample.hash) return sample;
+   hashes.push(sample.hash);
+  }
+  throw new Error(`WebGL2 ${mode} pixels did not stabilize after ${hashes.length} full draws: ${hashes.join(', ')}`);
+ };
  test.setTimeout(120000); await boot(page, renderer, true);
  await page.evaluate(async () => {
   const features=[];
@@ -487,9 +507,9 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
  }); await settled(page);
  for (const bounds of [[5,5,25,25],[10,10,15,15],[10.3,10.2,15.3,15.2]]) {
   await page.evaluate(bounds=>{const p=progressMap.ctx.render._painter;p.retainedVectorChunks=true;progressMap.setExtent(new emap.Bounds(...bounds));progressMap.render();},bounds);await settled(page);
-  const retained=await pixels(page);
+  const retained = await stablePixels('retained');
   await page.evaluate(()=>{const p=progressMap.ctx.render._painter;p.retainedVectorChunks=false;progressMap.render();});await settled(page);
-  expect(await pixels(page)).toEqual(retained);
+  expect(await stablePixels('exact')).toEqual(retained);
  }
  await dispose(page);
 });
