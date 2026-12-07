@@ -258,7 +258,10 @@ d('shipped bundles are self-contained', () => {
     await expect(waitForLoad(src, { filename: 't.geojson', content })).resolves.toBeUndefined();
   }, 30_000);
 
-  it('exports a fresh browser source with default WGS84 metadata', () => {
+  it.each([
+    'geojson',
+    'shapefile',
+  ])('exports %s from a fresh browser source with default WGS84 metadata', (format) => {
     const result = execFileSync(
       process.execPath,
       [
@@ -287,14 +290,17 @@ d('shipped bundles are self-contained', () => {
       const layerId = source.getLayers()[0].id;
       assert.match(layerId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
-      // Capture the projection file before a GeoJSON export can initialize the CRS registry.
-      const shapefile = await source.export({ format: 'shapefile' });
-      const projection = unzipSync(new Uint8Array(await shapefile.arrayBuffer()))['places.prj'];
-      const geojson = await (await source.export({ format: 'geojson' })).text();
-      assert.deepEqual(JSON.parse(geojson).features, [feature]);
-      assert.ok(!geojson.includes(layerId));
-      assert.ok(projection, 'Shapefile export should contain places.prj');
-      assert.match(new TextDecoder().decode(projection), /WGS[_ ]?(1984|84)/);
+      const format = ${JSON.stringify(format)};
+      const blob = await source.export({ format });
+      if (format === 'geojson') {
+        const geojson = await blob.text();
+        assert.deepEqual(JSON.parse(geojson).features, [feature]);
+        assert.ok(!geojson.includes(layerId));
+      } else {
+        const projection = unzipSync(new Uint8Array(await blob.arrayBuffer()))['places.prj'];
+        assert.ok(projection, 'Shapefile export should contain places.prj');
+        assert.match(new TextDecoder().decode(projection), /WGS[_ ]?(1984|84)/);
+      }
       console.log('fresh browser export verified');
     `,
       ],
