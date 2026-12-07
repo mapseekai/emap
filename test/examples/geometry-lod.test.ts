@@ -15,6 +15,9 @@ afterEach(() => {
 });
 
 describe('geometry LOD local GeoPackage import', () => {
+  const lineLayerId = '0c1466ed-ab8a-4e56-a82c-d94c7ca4f280';
+  const polygonLayerId = '0c1466ed-ab8a-4e56-a82c-d94c7ca4f281';
+
   async function setup(
     options: {
       enabled?: boolean;
@@ -39,6 +42,7 @@ describe('geometry LOD local GeoPackage import', () => {
       remove: vi.fn(),
       getTransform: () => ({ mx: 1 }),
       ops: {
+        renameLayer: vi.fn(() => Promise.resolve({ ok: false })),
         simplifyLayer: vi.fn(async ({ source: id }: { source: string }) => {
           const result = await (options.prepare?.() ?? Promise.resolve({ ok: true }));
           if (result.ok)
@@ -54,7 +58,10 @@ describe('geometry LOD local GeoPackage import', () => {
         sources.push(this);
       }
       setDataset = vi.fn();
-      getLayers = () => [{ name: 'roads', geometry_type: 'polyline' }];
+      getLayers = () => [
+        { id: lineLayerId, name: 'roads', geometry_type: 'polyline' },
+        { id: polygonLayerId, name: 'roads', geometry_type: 'polygon' },
+      ];
       getArcs = () => ({
         getVertexData: () => ({
           xx: new Float64Array([0, 1, 2]),
@@ -106,7 +113,7 @@ describe('geometry LOD local GeoPackage import', () => {
     expect(document.querySelector<HTMLInputElement>('#pixel-tolerance')!.disabled).toBe(true);
   });
 
-  it('passes selected tables to the native worker and displays the returned source', async () => {
+  it('passes selected tables to the native worker and binds same-name layers by ID', async () => {
     vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
     const { map, select } = await setup();
     select();
@@ -121,8 +128,18 @@ describe('geometry LOD local GeoPackage import', () => {
         signal: expect.any(AbortSignal),
       }),
     );
-    expect(map.addLayer).toHaveBeenCalledWith(expect.objectContaining({ type: 'line' }));
-    expect(document.getElementById('status')!.dataset.state).toBe('ready');
+    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
+    expect(map.addLayer).toHaveBeenCalledTimes(2);
+    expect(map.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'geometry-1', 'source-layer': lineLayerId, type: 'line' }),
+    );
+    expect(map.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'geometry-1',
+        'source-layer': polygonLayerId,
+        type: 'fill',
+      }),
+    );
   });
 
   it('aborts a superseded worker import and ignores its late result', async () => {
