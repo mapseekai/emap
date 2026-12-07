@@ -267,6 +267,7 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       if (!a || !b || a.width !== b.width || a.height !== b.height || a.data.length !== b.data.length) return null;
       let pixels = 0, alpha = 0, opaqueRgb = 0;
       let left = a.width, top = a.height, right = -1, bottom = -1;
+      const maxRgb = [0, 0, 0], samples = [];
       for (let i = 0; i < a.data.length; i += 4) {
         const rgbChanged = a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2];
         const alphaChanged = a.data[i + 3] !== b.data[i + 3];
@@ -277,8 +278,14 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
         const x = (i >> 2) % a.width, y = Math.floor((i >> 2) / a.width);
         left = Math.min(left, x); right = Math.max(right, x);
         top = Math.min(top, y); bottom = Math.max(bottom, y);
+        for (let channel = 0; channel < 3; channel++) {
+          maxRgb[channel] = Math.max(maxRgb[channel], Math.abs(a.data[i + channel] - b.data[i + channel]));
+        }
+        if (samples.length < 6 && rgbChanged && a.data[i + 3] === 255 && b.data[i + 3] === 255) {
+          samples.push([x, y, [...a.data.subarray(i, i + 3)], [...b.data.subarray(i, i + 3)]]);
+        }
       }
-      return { pixels, alpha, opaqueRgb, bounds: pixels ? [left, top, right + 1, bottom + 1] : null };
+      return { pixels, alpha, opaqueRgb, maxRgb, bounds: pixels ? [left, top, right + 1, bottom + 1] : null, samples };
     };
     const frameState = () => {
       const stats = demo.stats();
@@ -313,7 +320,7 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       const encoder = new TextEncoder();
       const rows = patches.map(patch => JSON.stringify(patch));
       return {
-        frame, source, gl, repeatAt,
+        frame, source, gl, repeatAt, tileHashes: await probe.tileHashes,
         patches: {
           count: rows.length,
           orderedHash: await shortHash(encoder.encode(rows.join('\n'))),
@@ -336,9 +343,15 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
         snapshot = {
           state: frameState(),
           source: { index: canvases.indexOf(canvas), size: [canvas.width, canvas.height] },
-          gl: gl?.getContextAttributes() ?? null,
+          gl: gl ? { ...gl.getContextAttributes(), dither: gl.isEnabled(gl.DITHER),
+            samples: gl.getParameter(gl.SAMPLES), defaultDrawBuffer: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) === null } : null,
           raw: gl && !gl.isContextLost() ? readDefaultFramebuffer(gl) : null,
         };
+        const keys = [...new Set(snapshot.state.patches.map(([key]) => key))].sort();
+        snapshot.tileHashes = Promise.all(keys.map(async key => {
+          const image = raster.cache.get(key)?.image;
+          return [key, image && 'data' in image ? await shortHash(image.data) : null];
+        }));
       }
       const pixels = await Promise.all(bitmapReads);
       let painted = 0;
@@ -354,8 +367,74 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       if (snapshot) probes.push(snapshot);
       return { painted, hashes };
     };
+    const testPatchOrders = (reference = null) => {
+      const painter = render._painter;
+      const gpu = painter.gpu, gl = gpu?.device.gl;
+      const presentation = raster.displayed.get(demo.currentId);
+      if (!gl || gl.isContextLost() || !presentation) return {};
+      const patches = presentation.patches;
+      const dither = gl.isEnabled(gl.DITHER);
+      const patchId = (key, bounds) => JSON.stringify([key, bounds]);
+      const byId = new Map(patches.map(patch => [patchId(patch.key, patch.bounds), patch]));
+      const initialIds = reference?.map(([key, bounds]) => patchId(key, bounds));
+      const reordered = initialIds?.map(id => byId.get(id));
+      const samePatches = reordered?.length === patches.length && byId.size === patches.length &&
+        new Set(initialIds).size === patches.length && reordered.every(Boolean);
+      const canonical = [...byId.keys()].sort().map(id => byId.get(id));
+      const originalDraw = gpu.drawImage;
+      const ownDraw = Object.getOwnPropertyDescriptor(gpu, 'drawImage');
+      let imageDraws = 0;
+      gpu.drawImage = function (...args) {
+        const before = gpu.stats.drawCalls;
+        const result = originalDraw.apply(this, args);
+        imageDraws += gpu.stats.drawCalls - before;
+        return result;
+      };
+      const redraw = (order, force = true) => {
+        presentation.patches = order;
+        if (force) painter.lastPresentation = null;
+        const before = painter.stats, imagesBefore = imageDraws;
+        demo.map.render();
+        const after = painter.stats;
+        return {
+          pixels: readDefaultFramebuffer(gl), dither: gl.isEnabled(gl.DITHER),
+          frames: after.frames - before.frames, images: imageDraws - imagesBefore,
+          uploads: after.textureUploads - before.textureUploads,
+          presented: after.presentation.presented - before.presentation.presented,
+          replays: after.presentation.replays - before.presentation.replays,
+        };
+      };
+      try {
+        const samples = { ordinary: redraw(patches, false) };
+        if (samePatches) samples.initialOrder = redraw(reordered);
+        samples.sameOrder = redraw(patches);
+        if (byId.size === patches.length) samples.canonical = redraw(canonical);
+        if (samePatches && dither) {
+          gl.disable(gl.DITHER);
+          samples.initialOrderDitherOff = redraw(reordered);
+          gl.disable(gl.DITHER);
+          samples.finalOrderDitherOff = redraw(patches);
+        }
+        return samples;
+      } finally {
+        if (ownDraw) Object.defineProperty(gpu, 'drawImage', ownDraw);
+        else delete gpu.drawImage;
+        if (dither) gl.enable(gl.DITHER);
+        else gl.disable(gl.DITHER);
+        presentation.patches = patches;
+        painter.lastPresentation = null;
+        demo.map.render();
+      }
+    };
+    const summarizeOrders = async orders => Object.fromEntries(await Promise.all(
+      Object.entries(orders).map(async ([key, { pixels, ...stats }]) => [
+        key, { ...stats, hash: await shortHash(pixels.data) },
+      ]),
+    ));
     await idle(committedBeforeInitial);
-    const initial = await capture(diagnose), center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
+    const initial = await capture(diagnose);
+    const initialOrders = diagnose ? testPatchOrders() : null;
+    const center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
     const samples = [];
     for (const zoom of [2, 4, 8, 16, 8, 4, 2, 1]) {
       const committedBeforeZoom = demo.stats().committedFrames;
@@ -368,11 +447,26 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
     let diagnostics;
     if (diagnose) {
       const [first, last] = probes;
+      const finalOrders = testPatchOrders(first.state.patches);
       diagnostics = {
         initial: await summarizeProbe(first),
         final: await summarizeProbe(last),
         deltas: { bitmap: pixelDelta(first.bitmap, last.bitmap), raw: pixelDelta(first.raw, last.raw),
           repeat: pixelDelta(first.repeat, last.repeat) },
+        orderControls: {
+          initial: await summarizeOrders(initialOrders),
+          final: await summarizeOrders(finalOrders),
+          deltas: {
+            initialOrdinary: pixelDelta(first.raw, initialOrders.ordinary?.pixels),
+            initialForced: pixelDelta(first.raw, initialOrders.sameOrder?.pixels),
+            finalOrdinary: pixelDelta(last.raw, finalOrders.ordinary?.pixels),
+            finalForced: pixelDelta(last.raw, finalOrders.sameOrder?.pixels),
+            finalOrder: pixelDelta(finalOrders.initialOrder?.pixels, finalOrders.sameOrder?.pixels),
+            canonical: pixelDelta(initialOrders.canonical?.pixels, finalOrders.canonical?.pixels),
+            finalOrderDitherOff: pixelDelta(finalOrders.initialOrderDitherOff?.pixels, finalOrders.finalOrderDitherOff?.pixels),
+            ditherEffect: pixelDelta(finalOrders.sameOrder?.pixels, finalOrders.finalOrderDitherOff?.pixels),
+          },
+        },
       };
     }
     const selectedRenderer = demo.map.getRenderer();

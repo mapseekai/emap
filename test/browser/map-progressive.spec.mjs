@@ -476,7 +476,7 @@ for (const renderer of ['webgl2','webgpu']) for (const lineColor of ['#2255cc','
 
 
 for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source chunks match exact viewport selection pixels after pan and zoom`, async ({page}) => {
- const frameState = (readRaw) => page.evaluate(({ readRaw, renderer }) => {
+ const frameState = (phase) => page.evaluate(({ phase, renderer }) => {
   const render = progressMap.ctx.render;
   const { _painter: painter, _canvas: canvas } = render;
   const { mx, my, bx, by } = progressMap.getTransform();
@@ -493,7 +493,8 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
    canvas: [canvas.width, canvas.height, devicePixelRatio],
    cssTransform: canvas.style.transform,
   };
-  if (!readRaw || renderer !== 'webgl2') return state;
+  if (!phase || renderer !== 'webgl2') return state;
+  if (phase === 'retained') window.retainedPixelBaseline = undefined;
 
   const gl = canvas.getContext('webgl2');
   if (!gl || gl.isContextLost() || !gl.getContextAttributes()?.preserveDrawingBuffer) {
@@ -516,13 +517,24 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
   } finally {
    if (framebuffer) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
   }
+  const baseline = window.retainedPixelBaseline;
+  const reference = baseline?.width === width && baseline.height === height ? baseline.rgba : null;
+  const vsRetained = reference ? { counts: [0, 0, 0, 0], max: [0, 0, 0, 0] } : null;
   let hash = 2166136261;
   let painted = 0;
   const alphaBounds = [width, height, -1, -1];
   // Raw rows and alpha bounds use WebGL's bottom-left origin.
   for (let i = 0; i < rgba.length; i++) {
    hash = Math.imul(hash ^ rgba[i], 16777619);
-   if (i % 4 !== 3 || !rgba[i]) continue;
+   const channel = i % 4;
+   if (vsRetained) {
+    const delta = Math.abs(rgba[i] - reference[i]);
+    if (delta) {
+     vsRetained.counts[channel]++;
+     vsRetained.max[channel] = Math.max(vsRetained.max[channel], delta);
+    }
+   }
+   if (channel !== 3 || !rgba[i]) continue;
    painted++;
    const pixel = (i - 3) / 4;
    const x = pixel % width, y = Math.floor(pixel / width);
@@ -531,12 +543,16 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
    alphaBounds[2] = Math.max(alphaBounds[2], x);
    alphaBounds[3] = Math.max(alphaBounds[3], y);
   }
-  return { ...state, raw: { size: [width, height], hash: hash >>> 0, painted, alphaBounds: painted ? alphaBounds : null } };
- }, { readRaw, renderer });
- const capture = async () => {
-  const before = await frameState(false);
+  if (phase === 'retained') window.retainedPixelBaseline = { width, height, rgba };
+  return {
+   ...state,
+   raw: { size: [width, height], hash: hash >>> 0, painted, alphaBounds: painted ? alphaBounds : null, vsRetained },
+  };
+ }, { phase, renderer });
+ const capture = async (phase) => {
+  const before = await frameState();
   const bitmap = await pixels(page);
-  const after = await frameState(true);
+  const after = await frameState(phase);
   return { before, bitmap, after };
  };
  test.setTimeout(120000); await boot(page, renderer, true);
@@ -550,10 +566,18 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
  }); await settled(page);
  for (const bounds of [[5,5,25,25],[10,10,15,15],[10.3,10.2,15.3,15.2]]) {
   await page.evaluate(bounds=>{const p=progressMap.ctx.render._painter;p.retainedVectorChunks=true;progressMap.setExtent(new emap.Bounds(...bounds));progressMap.render();},bounds);await settled(page);
-  const retained = await capture();
+  const retained = await capture('retained');
+  await page.evaluate(() => {
+   // Force a draw of the same commands without changing the camera or geometry cache.
+   progressMap.ctx.render._painter.lastPresentation = null;
+   progressMap.render();
+  });
+  await settled(page);
+  const retainedRedraw = await capture('redraw');
   await page.evaluate(()=>{const p=progressMap.ctx.render._painter;p.retainedVectorChunks=false;progressMap.render();});await settled(page);
-  const exact = await capture();
-  console.log('RETAINED_PIXEL_DIAGNOSTIC', JSON.stringify({ renderer, bounds, retained, exact }));
+  const exact = await capture('exact');
+  const redrew = retainedRedraw.after.frames > retained.after.frames;
+  console.log('RETAINED_PIXEL_DIAGNOSTIC', JSON.stringify({ renderer, bounds, retained, retainedRedraw, redrew, exact }));
   expect(exact.bitmap).toEqual(retained.bitmap);
  }
  await dispose(page);
