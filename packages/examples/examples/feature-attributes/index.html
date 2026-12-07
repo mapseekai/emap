@@ -106,11 +106,8 @@ function populateLayers(source) {
     layerSelect.innerHTML = '<option value="">全部</option>';
     const layers = source.getLayers();
     layers.forEach((layer, idx) => {
-        const name = layer?.name || layer?.id || `layer-${idx}`;
-        const option = document.createElement("option");
-        option.value = name;
-        option.textContent = name;
-        layerSelect.appendChild(option);
+        const name = layer.name || `layer-${idx}`;
+        layerSelect.appendChild(new Option(`${name} (${layer.geometry_type ?? '?'})`, layer.id));
     });
 }
 fileInput.addEventListener("change", async (e) => {

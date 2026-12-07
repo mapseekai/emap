@@ -260,6 +260,93 @@ describe('online glyph range store', () => {
     for (const { response } of requests.slice(1)) response.resolve(new Response());
   });
 
+  it.each([
+    'owner cancellation',
+    'deadline',
+  ] as const)('cancels a stalled body on %s and admits the healthy queued range after cleanup', async (reason) => {
+    vi.useFakeTimers();
+    const { store, report } = createStore();
+    const stalled = Array.from({ length: 4 }, () => {
+      const cancel = vi.fn();
+      const body = new ReadableStream<Uint8Array>({ cancel });
+      return { body, cancel };
+    });
+    let releasedBeforeHealthyFetch = false;
+    const fetch = vi.fn(async (url: string, _options?: RequestInit) => {
+      const start = Number(url.match(/\/(\d+)-\d+\.pbf/)?.[1]);
+      if (start === 0) {
+        releasedBeforeHealthyFetch = stalled.some(
+          ({ body, cancel }) => !body.locked && cancel.mock.calls.length > 0,
+        );
+        return glyphResponse(0, { id: 65 });
+      }
+      return new Response(stalled[start / 256 - 1].body);
+    });
+    vi.stubGlobal('fetch', fetch);
+    const owners = stalled.map(() => new AbortController());
+    const waiting = owners.map(({ signal }, index) =>
+      store.load(fontStack, (index + 1) * 256, signal),
+    );
+    const healthy = store.load(fontStack, 65, new AbortController().signal);
+    void Promise.allSettled([...waiting, healthy]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(stalled.every(({ body }) => body.locked)).toBe(true);
+
+    if (reason === 'owner cancellation') {
+      owners[0].abort();
+      await expect(waiting[0]).rejects.toHaveProperty('name', 'AbortError');
+      await vi.advanceTimersByTimeAsync(0);
+    } else {
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+
+    expect(fetch).toHaveBeenCalledTimes(5);
+    await healthy;
+    expect(releasedBeforeHealthyFetch).toBe(true);
+    expect(stalled[0].cancel).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(store.get(fontStack, 65)?.id).toBe(65);
+    if (reason === 'owner cancellation') {
+      expect(store.get(fontStack, 256)).toBeUndefined();
+      expect(report).not.toHaveBeenCalled();
+    } else {
+      expect(store.get(fontStack, 256)).toBeNull();
+      expect(report.mock.calls[0][0].message).toBe(
+        'Glyph range 256-511 at https://example.test failed. Glyph request timed out',
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(store.get(fontStack, 256)).toBeUndefined();
+    }
+  });
+
+  it('keeps one deadline across the request transform and fetch, discarding a late response', async () => {
+    vi.useFakeTimers();
+    const { store } = createStore();
+    const { requests, fetch } = deferredFetch();
+    const transform = Promise.withResolvers<undefined>();
+    store.setSource({ ...source, transformRequest: () => transform.promise });
+    const loading = store.load(fontStack, 65, new AbortController().signal);
+    void Promise.allSettled([loading]);
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(fetch).not.toHaveBeenCalled();
+    transform.resolve(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(requests[0].signal?.aborted).toBe(true);
+    await loading;
+    expect(store.get(fontStack, 65)).toBeNull();
+
+    const cancel = vi.fn();
+    requests[0].response.resolve(new Response(new ReadableStream({ cancel })));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('uses a time-limited negative cache for 404 and bounded retry for transient responses', async () => {
     vi.useFakeTimers();
     const { store, report } = createStore();

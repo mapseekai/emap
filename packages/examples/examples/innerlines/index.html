@@ -64,8 +64,8 @@ const status = document.getElementById('status');
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     btn.disabled = source.getLayers().length === 0;
 }
@@ -103,11 +103,12 @@ btn.addEventListener('click', async () => {
         opts.where = whereInput.value;
     if (noReplace.checked)
         opts.noReplace = true;
-    status.textContent = `正在从 ${target} 抽取共享边...`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    status.textContent = `正在从 ${targetLabel} 抽取共享边...`;
     btn.disabled = true;
     try {
         const result = await map.ops.innerlinesLayer(opts);
-        status.textContent = result.ok ? `已抽取 ${target} 的共享边线,Ctrl+Z 撤销。` : '抽取失败。';
+        status.textContent = result.ok ? `已抽取 ${targetLabel} 的共享边线,Ctrl+Z 撤销。` : '抽取失败。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

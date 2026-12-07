@@ -65,8 +65,8 @@ const status = document.getElementById('status');
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     btn.disabled = source.getLayers().length === 0;
 }
@@ -103,11 +103,12 @@ btn.addEventListener('click', async () => {
     const opts = { source: SOURCE_ID, target, expression };
     if (noReplaceInput.checked)
         opts.noReplace = true;
-    status.textContent = `正在按 "${expression}" 拆分 "${target}"...`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    status.textContent = `正在按 "${expression}" 拆分 "${targetLabel}"...`;
     btn.disabled = true;
     try {
         const result = await map.ops.splitLayer(opts);
-        status.textContent = result.ok ? `已按 "${expression}" 拆分 "${target}",Ctrl+Z 撤销。` : '拆分失败。';
+        status.textContent = result.ok ? `已按 "${expression}" 拆分 "${targetLabel}",Ctrl+Z 撤销。` : '拆分失败。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

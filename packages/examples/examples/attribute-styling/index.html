@@ -148,11 +148,8 @@ function currentMode() {
     return document.querySelector('input[name="mode"]:checked').value;
 }
 function currentLayer() {
-    const src = map.getSource(SOURCE_ID);
     const target = targetSel.value;
-    if (!src || !target)
-        return null;
-    return src.getLayers().find((l, i) => (l?.name || l?.id || `layer-${i}`) === target) ?? null;
+    return target ? map.layers.resolve(SOURCE_ID, target) : null;
 }
 function fieldValues(field) {
     const records = currentLayer()?.data?.getRecords?.() ?? [];
@@ -296,8 +293,8 @@ async function populate(source) {
     targetSel.innerHTML = '';
     const layers = source.getLayers();
     layers.forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     const first = layers[0];
     geometrySel.value = first?.geometry_type === 'polyline' ? 'line' : first?.geometry_type === 'point' ? 'circle' : 'fill';

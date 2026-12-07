@@ -16,7 +16,7 @@ import type {
   PathPart,
   PathShape,
 } from '../../shared/types/mapshaper-types';
-import { hasLayerKey, type VisibleLayerLookup } from './structured-keys';
+import type { VisibleLayerLookup } from './structured-keys';
 
 const POINT_BULLSEYE_DIST = 2;
 
@@ -563,9 +563,19 @@ export class FeatureQuery {
     ) => void,
   ): void {
     for (const [sourceId, source] of this._sources) {
+      const visible = visibleLayers?.get(sourceId);
+      if (visibleLayers && !visible) continue;
       const layers = source.getLayers();
-      const matches = options.layers?.length
-        ? new Set(options.layers.map((id) => resolveLayerInList(layers, id)))
+      const selectors = options.layers;
+      if (
+        visible &&
+        selectors?.length &&
+        !layers.some((layer, index) => visible.has(getLayerId(layer, index)))
+      ) {
+        continue;
+      }
+      const matches = selectors?.length
+        ? new Set(selectors.map((id) => resolveLayerInList(layers, id)))
         : null;
       const displayArcs = source.getDisplayArcs();
       const tolerance = this.getGeometryLodTolerance();
@@ -580,7 +590,7 @@ export class FeatureQuery {
         if (matches && !matches.has(layer)) continue;
 
         const layerId = getLayerId(layer, layerIndex);
-        if (visibleLayers && !hasLayerKey(visibleLayers, sourceId, layerId)) continue;
+        if (visible && !visible.has(layerId)) continue;
         cb(sourceId, layerId, layerIndex, layer, arcs, dataset);
       }
     }

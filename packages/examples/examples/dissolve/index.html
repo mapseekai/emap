@@ -59,20 +59,19 @@ function populate(source) {
     targetSel.innerHTML = '';
     const layers = source.getLayers();
     layers.forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        const opt = new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name);
+        const name = lyr?.name || `layer-${i}`;
+        const opt = new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id);
         targetSel.appendChild(opt);
     });
-    refreshFieldOptions(source);
+    refreshFieldOptions();
     dissolveBtn.disabled = layers.length === 0;
 }
-function refreshFieldOptions(source) {
+function refreshFieldOptions() {
     fieldSel.innerHTML = '<option value="">— 整层合并 —</option>';
     const target = targetSel.value;
     if (!target)
         return;
-    const layers = source.getLayers();
-    const layer = layers.find((l, i) => (l?.name || l?.id || `layer-${i}`) === target);
+    const layer = map.layers.resolve(SOURCE_ID, target);
     const records = layer?.data?.getRecords?.();
     if (!records?.length)
         return;
@@ -81,11 +80,7 @@ function refreshFieldOptions(source) {
         fieldSel.appendChild(new Option(field, field));
     });
 }
-targetSel.addEventListener('change', () => {
-    const src = map.getSource(SOURCE_ID);
-    if (src)
-        refreshFieldOptions(src);
-});
+targetSel.addEventListener('change', refreshFieldOptions);
 fileInput.addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file)
@@ -115,12 +110,13 @@ dissolveBtn.addEventListener('click', async () => {
     if (!target)
         return;
     const field = fieldSel.value || undefined;
-    status.textContent = field ? `正在按 ${field} 融合 ${target}...` : `正在整层融合 ${target}...`;
+    const targetLabel = targetSel.selectedOptions[0].text;
+    status.textContent = field ? `正在按 ${field} 融合 ${targetLabel}...` : `正在整层融合 ${targetLabel}...`;
     dissolveBtn.disabled = true;
     try {
         const result = await map.ops.dissolveLayer({ source: SOURCE_ID, target, field });
         status.textContent = result.ok
-            ? `已完成 ${target}${field ? ` 按 ${field}` : ''} 的融合,Ctrl+Z 撤销。`
+            ? `已完成 ${targetLabel}${field ? ` 按 ${field}` : ''} 的融合,Ctrl+Z 撤销。`
             : '融合失败 (请检查图层名称)。';
         const src = map.getSource(SOURCE_ID);
         if (src)

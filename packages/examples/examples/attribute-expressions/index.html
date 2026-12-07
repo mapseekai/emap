@@ -179,8 +179,8 @@ const mapContainer = map.getCanvasContainer();
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     applyBtn.disabled = source.getLayers().length === 0;
 }
@@ -246,9 +246,11 @@ mapContainer.addEventListener('click', (e) => {
         return;
     }
     map.setHighlightedFeatures(features, { color: '#1e88e5', width: 3, radius: 6, fill: true });
+    const feature = features[0];
+    const layerName = map.layers.resolve(feature.source, feature.layer)?.name ?? feature.layer;
     attributes.textContent =
-        `hit ${features.length} feature(s)\n${features[0].layer}#${features[0].id}\n\n` +
-            JSON.stringify(features[0].properties, null, 2);
+        `hit ${features.length} feature(s)\n${layerName}#${feature.id}\n\n` +
+            JSON.stringify(feature.properties, null, 2);
 });
 await autoLoadExampleFixtures('attribute-expressions');
 </script>

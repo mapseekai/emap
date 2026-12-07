@@ -19,7 +19,10 @@ import type {
 
 type Rect = readonly [number, number, number, number];
 type Color = ReturnType<typeof sampleCanvasColor>;
-type GlyphSource = Pick<GlyphStore, 'generation' | 'get' | 'load' | 'waitForCapacity'>;
+type GlyphSource = Pick<
+  GlyphStore,
+  'generation' | 'get' | 'getRangeRetryAt' | 'load' | 'waitForCapacity'
+>;
 
 interface Shelf {
   x: number;
@@ -49,6 +52,7 @@ interface RangeRequest {
 }
 interface RangeAttempt {
   count: number;
+  retryAt?: number;
   task?: Promise<void>;
 }
 interface RangeRequests {
@@ -181,6 +185,7 @@ export class SdfLabelAtlas implements LabelAtlasProvider {
     requests: readonly LabelTextRequest[],
     signal: AbortSignal,
     onRangeReady?: () => void,
+    onRangeRetryAt?: (retryAt: number) => void,
   ): Promise<void> {
     signal.throwIfAborted();
     if (this.disposed) return;
@@ -207,23 +212,42 @@ export class SdfLabelAtlas implements LabelAtlasProvider {
         for (const codePoint of line) {
           const range = glyphKey(stackKey, Math.floor(codePoint / 256));
           const attempt = session.attempted.get(range);
-          let task = attempt?.task;
-          if (
-            !task &&
-            !session.deferred.has(range) &&
-            (attempt
-              ? attempt.count < MAX_RANGE_ATTEMPTS
-              : session.attempted.size < MAX_ATTEMPTED_RANGES) &&
-            !this.packed.has(glyphKey(stackKey, codePoint)) &&
-            this.store.get(stack, codePoint) === undefined
-          ) {
-            const nextAttempt = attempt ?? { count: 0 };
-            session.attempted.set(range, nextAttempt);
-            const request = { stack, codePoint, attempt: nextAttempt, onReady: onRangeReady };
-            task = this.loadRange(session, request);
-            if (!task) session.deferred.set(range, request);
+          if (attempt?.task) {
+            batch.add(attempt.task);
+            continue;
           }
+          if (
+            session.deferred.has(range) ||
+            (!attempt && session.attempted.size >= MAX_ATTEMPTED_RANGES) ||
+            this.packed.has(glyphKey(stackKey, codePoint))
+          )
+            continue;
+
+          const glyph = this.store.get(stack, codePoint);
+          if (glyph !== undefined) {
+            const retryAt =
+              glyph === null ? this.store.getRangeRetryAt(stack, codePoint) : undefined;
+            if (attempt) attempt.retryAt = retryAt;
+            if (retryAt !== undefined) {
+              if (!attempt) session.attempted.set(range, { count: 0, retryAt });
+              onRangeRetryAt?.(retryAt);
+            }
+            continue;
+          }
+
+          const retryAt = attempt?.retryAt;
+          if (retryAt !== undefined && retryAt > Date.now()) {
+            onRangeRetryAt?.(retryAt);
+            continue;
+          }
+          if (retryAt === undefined && attempt && attempt.count >= MAX_RANGE_ATTEMPTS) continue;
+
+          const nextAttempt = attempt ?? { count: 0 };
+          session.attempted.set(range, nextAttempt);
+          const request = { stack, codePoint, attempt: nextAttempt, onReady: onRangeReady };
+          const task = this.loadRange(session, request);
           if (task) batch.add(task);
+          else session.deferred.set(range, request);
         }
       }
     }
@@ -240,12 +264,16 @@ export class SdfLabelAtlas implements LabelAtlasProvider {
     if (!loaded) return undefined;
 
     const { attempt } = request;
-    // A range evicted before layout gets one re-read without churning an over-budget view.
-    attempt.count++;
+    // Expiry retries use the store's backoff independently of the eviction re-read budget.
+    if (attempt.retryAt === undefined) attempt.count++;
+    attempt.retryAt = undefined;
     session.pending++;
     const task = loaded
       .then(() => {
-        if (!scope.signal.aborted && this.generation === session.generation) request.onReady?.();
+        if (!scope.signal.aborted && this.generation === session.generation) {
+          attempt.retryAt = this.store.getRangeRetryAt(request.stack, request.codePoint);
+          request.onReady?.();
+        }
       })
       .finally(() => {
         attempt.task = undefined;

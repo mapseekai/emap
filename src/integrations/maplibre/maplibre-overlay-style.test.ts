@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type * as maplibregl from 'maplibre-gl';
 import type { MapLibreOverlayStyleService } from './maplibre-service';
 import {
+  type MapLibreStyleFetch,
   composeMapLibreStyle,
   loadMapLibreStyle,
   loadMapLibreOverlayStyle,
@@ -451,6 +452,29 @@ function createResponse(body: unknown, options: { status?: number; url?: string 
   } as unknown as Response;
 }
 
+it.each([
+  { kind: 'a default', accept: undefined },
+  { kind: 'a mixed-case override for the', accept: 'application/vnd.maplibre+json' },
+])('uses $kind basemap style Accept header', async ({ accept }) => {
+  const style = { version: 8, sources: {}, layers: [] };
+  const fetch = vi.fn<MapLibreStyleFetch>(async (_input, init) =>
+    new Headers(init?.headers).get('Accept') === (accept ?? 'application/json')
+      ? Response.json(style)
+      : new Response('<html>Map viewer</html>'),
+  );
+  const transformRequest = accept
+    ? (url: string) => ({ url, headers: { aCcEpT: accept } })
+    : undefined;
+
+  await expect(
+    loadMapLibreStyle(STYLE_URL, {
+      signal: new AbortController().signal,
+      fetch,
+      transformRequest,
+    }),
+  ).resolves.toEqual(style);
+});
+
 describe('loadMapLibreOverlayStyle', () => {
   it('loads overlay style objects without fetching and clones them', async () => {
     const style = createFixture();
@@ -469,7 +493,7 @@ describe('loadMapLibreOverlayStyle', () => {
 
   it('loads overlay styles through an async Style transform with matching Fetch parameters', async () => {
     const response = createResponse(createFixture());
-    const fetch = vi.fn().mockResolvedValue(response);
+    const fetch = vi.fn<MapLibreStyleFetch>().mockResolvedValue(response);
     const transformRequest = vi.fn().mockResolvedValue({
       url: 'https://cdn.example.test/bright.json',
       headers: { Authorization: 'Bearer token' },
@@ -490,13 +514,16 @@ describe('loadMapLibreOverlayStyle', () => {
     expect(transformRequest).toHaveBeenCalledWith('./bright.json', 'Style');
     expect(fetch).toHaveBeenCalledWith('https://cdn.example.test/bright.json', {
       signal: expect.anything(),
-      headers: { Authorization: 'Bearer token' },
+      headers: expect.anything(),
       method: 'POST',
       body: 'request body',
       credentials: 'include',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
     });
+    const headers = new Headers(fetch.mock.lastCall?.[1]?.headers);
+    expect(headers.get('Accept')).toBe('application/json');
+    expect(headers.get('Authorization')).toBe('Bearer token');
   });
 
   it('uses the redirected response URL as the overlay style base URL', async () => {

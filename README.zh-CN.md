@@ -168,7 +168,7 @@ export async function cleanAndSimplify(map: Emap, source: string, target: string
 
 - 操作返回 `OpResult`，通过 `ok` 处理业务失败，用 `try/catch` 捕获运行时异常。
 - `source` 为已注册的数据源 ID，`target` 为其中的数据图层名或 ID。
-- 原生图层通过 `getLayers()[i].id` 提供 UUID。点选返回的 `FeatureRef.layer` 使用该 UUID。显示名称请读 `name`。可用 `map.layers.resolve(sourceId, { name })` 显式按唯一名称查找，名称呈 UUID 格式时也适用。改名、重排和工程快照往返都保留 UUID。
+- 通过 `map.getSource(sourceId)?.getLayers()[i]?.id` 读取原生图层 UUID。点选返回的 `FeatureRef.layer` 使用该 UUID。显示名称请读 `name`。可用 `map.layers.resolve(sourceId, { name })` 显式按唯一名称查找，名称呈 UUID 格式时也适用。改名、重排和工程快照往返都保留 UUID。
 - 执行撤销/重做、清空历史或替换外部数据前，必须先提交或回滚未关闭的事务。外部替换数据集会重置该源的历史、选择与高亮状态。
 - 默认 `expressionPolicy: 'disabled'` 禁用 JavaScript 表达式求值；仅在应用完全掌控且审阅过表达式时启用 `'trusted'`。
 

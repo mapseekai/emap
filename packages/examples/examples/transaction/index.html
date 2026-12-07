@@ -161,21 +161,21 @@ clipBtn.addEventListener('click', async () => {
         log('需要至少 2 个图层 (target + mask)', 'rollback');
         return;
     }
-    const target = layers[0].name;
-    const mask = layers.find((l) => l.geometry_type === 'polygon')?.name;
+    const target = layers[0];
+    const mask = layers.find((layer) => layer.geometry_type === 'polygon');
     if (!mask) {
         log('没有可用的 polygon mask', 'rollback');
         return;
     }
-    const r = await map.ops.clipLayer({ source: SOURCE_ID, target, mask });
-    log(`clipLayer(target=${target}, mask=${mask}) → ${r.ok ? 'ok' : `Err ${r.error.kind}`}`, r.ok ? 'commit' : 'rollback');
+    const r = await map.ops.clipLayer({ source: SOURCE_ID, target: target.id, mask: mask.id });
+    log(`clipLayer(target=${target.name}, mask=${mask.name}) → ${r.ok ? 'ok' : `Err ${r.error.kind}`}`, r.ok ? 'commit' : 'rollback');
 });
 dissolveBtn.addEventListener('click', async () => {
-    const target = map.getSource(SOURCE_ID).getLayers()[0]?.name;
+    const target = map.getSource(SOURCE_ID).getLayers()[0];
     if (!target)
         return;
-    const r = await map.ops.dissolveLayer({ source: SOURCE_ID, target });
-    log(`dissolveLayer(target=${target}) → ${r.ok ? 'ok' : `Err ${r.error.kind}`}`, r.ok ? 'commit' : 'rollback');
+    const r = await map.ops.dissolveLayer({ source: SOURCE_ID, target: target.id });
+    log(`dissolveLayer(target=${target.name}) → ${r.ok ? 'ok' : `Err ${r.error.kind}`}`, r.ok ? 'commit' : 'rollback');
 });
 commitBtn.addEventListener('click', async () => {
     if (!currentTx)

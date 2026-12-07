@@ -26,6 +26,7 @@ function store(read: (id: number) => Glyph | null | undefined) {
   return {
     generation: 0,
     get: (_stack: readonly string[], id: number) => read(id),
+    getRangeRetryAt: () => undefined,
     load: vi.fn(async () => {}),
     waitForCapacity: vi.fn(async () => {}),
   };

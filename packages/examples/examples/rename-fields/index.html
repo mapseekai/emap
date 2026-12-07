@@ -52,8 +52,8 @@ const runButton = document.getElementById('run');
 function populate(source) {
   targetSel.innerHTML = '';
   source.getLayers().forEach((layer, index) => {
-    const name = layer?.name || layer?.id || `layer-${index}`;
-    targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, name));
+    const name = layer?.name || `layer-${index}`;
+    targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, layer.id));
   });
   runButton.disabled = source.getLayers().length === 0;
 }

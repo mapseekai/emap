@@ -94,13 +94,11 @@ const btn = document.getElementById('btn');
 const status = document.getElementById('status');
 const attrs = document.getElementById('attrs');
 function refreshAttrs() {
-    const src = map.getSource(SOURCE_ID);
-    const ds = src?.getDataset();
-    if (!ds) {
+    if (!map.getSource(SOURCE_ID)?.getDataset()) {
         attrs.textContent = '';
         return;
     }
-    const layer = ds.layers.find((l) => l.name === targetSel.value) || ds.layers[0];
+    const layer = map.layers.resolve(SOURCE_ID, targetSel.value || undefined);
     const records = layer?.data?.getRecords?.() ?? [];
     const fields = layer?.data?.getFields?.() ?? Object.keys(records[0] ?? {});
     const head = records.slice(0, 6);
@@ -111,8 +109,8 @@ function refreshAttrs() {
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, name));
+        const name = lyr?.name || `layer-${i}`;
+        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
     });
     targetSel.disabled = source.getLayers().length === 0;
     btn.disabled = false;
@@ -166,11 +164,12 @@ btn.addEventListener('click', async () => {
         opts.prefix = pf;
     if (unjoinedInput.checked)
         opts.unjoined = true;
+    const targetLabel = targetSel.selectedOptions[0].text;
     status.textContent = '正在 Join...';
     btn.disabled = true;
     try {
         const result = await map.ops.joinTable(opts);
-        status.textContent = result.ok ? `已 Join 到 "${target}"。Ctrl+Z 撤销。` : 'Join 失败。';
+        status.textContent = result.ok ? `已 Join 到 "${targetLabel}"。Ctrl+Z 撤销。` : 'Join 失败。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

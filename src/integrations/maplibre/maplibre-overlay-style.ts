@@ -308,10 +308,12 @@ async function fetchMapLibreStyle<T>(
       : undefined;
     const request = transformed ?? { url: styleUrl };
     if (delegateProtocol && usesMapLibreProtocol(request.url)) return delegateProtocol(request);
+    const headers = new Headers(request.headers as HeadersInit | undefined);
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json');
     const response = await awaitWithSignal(
       options.fetch(request.url, {
         signal: scope.signal,
-        headers: request.headers as HeadersInit | undefined,
+        headers,
         method: request.method,
         body: request.body,
         credentials: request.credentials,

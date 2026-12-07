@@ -7,14 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-07
+
 ### Changed
 
-- Native labels and measurement readouts now load MapLibre SDF glyph PBF ranges.
-  Set `glyphs` on the map or use the active MapLibre style's endpoint. Use
-  `defaultFontStack` and `text-font` (or `label.fontStack`) to select published
-  faces, including bold and italic. The MSDF Worker, font manifest, glyph-pack CLI,
-  outline font URLs, and CSS family, weight and style options have been removed.
-  [Configuration and migration](docs/symbols-and-labels.md#在线字形与字体选择)
+- Picks and `FeatureRef.layer` now use native sublayer UUIDs. Read the UUID with
+  `map.getSource(sourceId)?.getLayers()[i]?.id` and the display name from `name`.
+  Use `map.layers.resolve(sourceId, { name })` for a unique name lookup.
+- Native labels and measurement readouts load MapLibre SDF glyph PBF ranges.
+  Replace the MSDF Worker and outline font options with an HTTP(S) `glyphs`
+  template. Use `defaultFontStack`, `symbol.layout['text-font']`, or
+  `label.fontStack` to select a stack published by the service.
+  [Configure online glyphs](docs/symbols-and-labels.md#在线字形与字体选择)
+- Obtain transactions through `map.beginTransaction()` and import `Transaction`
+  as a type. For custom events, pass a typed callback or supply the event name and
+  payload type to `on`, `once`, and `off`.
+
+### Fixed
+
+- Rebind edited default styles after a same-name data refresh. Resolve names
+  against participating sources when querying visible layers.
+- Use native layer UUIDs in example layer controls so mixed-geometry files with
+  shared layer names can be styled, queried, and edited.
+- Accept UUID-shaped names in raw GeoArrow and GeoParquet exports.
+- Match MapLibre's default JSON request header for hosted styles. Fall back to
+  the map's glyph endpoint when a style supplies an unsupported template.
+- Set a deadline for glyph range requests and retry expired failures for labels
+  in the current view.
 
 ## [0.15.0] - 2026-10-21
 
@@ -1731,7 +1750,9 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.14.3...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/mapseekai/emap/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/mapseekai/emap/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/mapseekai/emap/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/mapseekai/emap/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/mapseekai/emap/compare/v0.14.0...v0.14.1

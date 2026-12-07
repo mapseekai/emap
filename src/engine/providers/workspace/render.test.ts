@@ -4,6 +4,7 @@ import { CanvasRenderService } from './render';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { RenderScheduler } from '../../rendering/render-scheduler';
 import type { BoundLabelManager } from '../../rendering/labels/manager';
+import type { GlyphStore } from '../../../integrations/glyphs/glyph-store';
 
 it('draws geometry on the first frame, then paints a ready PBF label without another fetch', async () => {
   let paint!: FrameRequestCallback;
@@ -64,6 +65,62 @@ it('draws geometry on the first frame, then paints a ready PBF label without ano
     ]);
     expect(fetchRange).toHaveBeenCalledTimes(1);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { action: 'retains', previousUrl: undefined, resets: 0 },
+  {
+    action: 'restores',
+    previousUrl: 'https://style.example.test/{fontstack}/{range}.pbf',
+    resets: 1,
+  },
+])('$action map glyphs when the active style uses a MapLibre protocol', async ({
+  previousUrl,
+  resets,
+}) => {
+  const mapUrl = 'https://map.example.test/{fontstack}/{range}.pbf';
+  const signal = new AbortController().signal;
+  const fire = vi.fn();
+  const render = new CanvasRenderService({ glyphs: mapUrl, signal, events: { fire } } as never);
+  const schedule = vi.spyOn(render, '_scheduleRender').mockImplementation(() => {});
+  const clearLabels = vi.fn();
+  render._painter = { clearLabels } as never;
+  const glyphs: GlyphStore = Reflect.get(render, '_glyphs');
+  const fontStack = ['Noto'];
+  const data = readFileSync(
+    new URL('../../../../test/fixtures/glyphs/NotoCJK/0-255.pbf', import.meta.url),
+  );
+  const fetchRange = vi.fn(async () => new Response(new Uint8Array(data)));
+  vi.stubGlobal('fetch', fetchRange);
+
+  try {
+    if (previousUrl) render.setStyleGlyphs({ url: previousUrl });
+    await glyphs.load(fontStack, 65, signal);
+    const generation = glyphs.generation;
+    schedule.mockClear();
+    clearLabels.mockClear();
+
+    render.setStyleGlyphs({ url: 'fontcache://styles/{fontstack}/{range}.pbf' });
+
+    expect(fire).toHaveBeenCalledExactlyOnceWith('error', {
+      error: expect.objectContaining({
+        message: 'Glyphs URL must be absolute HTTP(S) without embedded credentials',
+      }),
+    });
+    await glyphs.load(fontStack, 65, signal);
+    expect(glyphs.get(fontStack, 65)).toMatchObject({ id: 65 });
+    expect(fetchRange).toHaveBeenCalledTimes(resets + 1);
+    expect(fetchRange).toHaveBeenLastCalledWith(
+      'https://map.example.test/Noto/0-255.pbf',
+      expect.anything(),
+    );
+    expect(glyphs.generation).toBe(generation + resets);
+    expect(clearLabels).toHaveBeenCalledTimes(resets);
+    expect(schedule).toHaveBeenCalledTimes(resets);
+  } finally {
+    render.dispose();
     vi.unstubAllGlobals();
   }
 });

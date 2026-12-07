@@ -1,7 +1,9 @@
+import { createAbortScope } from '../../shared/abort-scope';
 import { awaitWithSignal } from '../../shared/await-with-signal';
 import { type DecodedGlyphRange, decodeGlyphPbf, glyphRangeName } from './glyph-pbf';
 
 const MAX_RANGE_BYTES = 4 * 1024 ** 2;
+const RANGE_TIMEOUT_MS = 10_000;
 const RETRY_DELAYS_MS = [150, 400];
 const NOT_FOUND_TTL_MS = 60_000;
 const TRANSIENT_FAILURE_TTL_MS = 5_000;
@@ -64,7 +66,7 @@ function discardBody(body: ReadableStream<Uint8Array> | null): void {
   void body?.cancel().catch(() => undefined);
 }
 
-async function readGlyphBytes(response: Response): Promise<Uint8Array> {
+async function readGlyphBytes(response: Response, signal: AbortSignal): Promise<Uint8Array> {
   const contentEncoding = response.headers.get('content-encoding');
   if (
     (!contentEncoding || contentEncoding.toLowerCase() === 'identity') &&
@@ -75,15 +77,20 @@ async function readGlyphBytes(response: Response): Promise<Uint8Array> {
   }
   if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener('abort', cancel, { once: true });
   let bytes = new Uint8Array();
   let length = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       if (done) break;
       const nextLength = length + value.byteLength;
       if (nextLength > MAX_RANGE_BYTES) {
-        void reader.cancel().catch(() => undefined);
+        cancel();
         throw new RangeRequestError('Glyph PBF exceeds the 4 MiB response limit');
       }
       if (nextLength > bytes.byteLength) {
@@ -97,6 +104,7 @@ async function readGlyphBytes(response: Response): Promise<Uint8Array> {
       length = nextLength;
     }
   } finally {
+    signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
   return bytes.subarray(0, length);
@@ -135,15 +143,23 @@ async function fetchGlyphRange(
     throw new RangeRequestError('Could not prepare the HTTP(S) glyph request');
   }
 
+  let pending: Promise<Response> | undefined;
   let response: Response;
   try {
-    response = await fetch(requestUrl, {
+    pending = fetch(requestUrl, {
       signal,
       headers: parameters?.headers,
       credentials: parameters?.credentials,
     });
+    response = await awaitWithSignal(pending, signal);
   } catch {
-    signal.throwIfAborted();
+    if (signal.aborted) {
+      void pending?.then(
+        (late) => discardBody(late.body),
+        () => {},
+      );
+      signal.throwIfAborted();
+    }
     throw new RangeRequestError('Glyph network request failed', true);
   }
   if (signal.aborted || !response.ok) {
@@ -158,7 +174,7 @@ async function fetchGlyphRange(
 
   let bytes: Uint8Array;
   try {
-    bytes = await readGlyphBytes(response);
+    bytes = await readGlyphBytes(response, signal);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof RangeRequestError) throw error;
@@ -173,7 +189,7 @@ export async function requestGlyphRange(
   source: GlyphSource,
   fontStack: readonly string[],
   start: number,
-  signal: AbortSignal,
+  ownerSignal: AbortSignal,
 ): Promise<DecodedGlyphRange | UnavailableGlyphRange> {
   const range = glyphRangeName(start);
   let url: string;
@@ -189,26 +205,44 @@ export async function requestGlyphRange(
     };
   }
 
-  for (let attempt = 0; ; attempt++) {
-    signal.throwIfAborted();
-    try {
-      return await fetchGlyphRange(source, url, start, signal);
-    } catch (error) {
+  const deadline = new AbortController();
+  const scope = createAbortScope([ownerSignal, deadline.signal]);
+  const { signal } = scope;
+  const timeout = setTimeout(() => {
+    deadline.abort(new DOMException('Glyph request timed out', 'TimeoutError'));
+  }, RANGE_TIMEOUT_MS);
+  try {
+    for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
-      const requestError = error instanceof RangeRequestError ? error : undefined;
-      const delay = RETRY_DELAYS_MS[attempt];
-      if (requestError?.retryable && delay !== undefined) {
-        await waitToRetry(delay, signal);
-        continue;
+      try {
+        return await fetchGlyphRange(source, url, start, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        const requestError = error instanceof RangeRequestError ? error : undefined;
+        const delay = RETRY_DELAYS_MS[attempt];
+        if (requestError?.retryable && delay !== undefined) {
+          await waitToRetry(delay, signal);
+          continue;
+        }
+        let retryAfterMs = Infinity;
+        if (requestError?.retryable) retryAfterMs = TRANSIENT_FAILURE_TTL_MS;
+        if (requestError?.status === 404) retryAfterMs = NOT_FOUND_TTL_MS;
+        const detail = error instanceof Error ? error.message : 'Invalid glyph PBF';
+        return {
+          error: new Error(`Glyph range ${range} at ${origin} failed. ${detail}`),
+          retryAfterMs,
+        };
       }
-      let retryAfterMs = Infinity;
-      if (requestError?.retryable) retryAfterMs = TRANSIENT_FAILURE_TTL_MS;
-      if (requestError?.status === 404) retryAfterMs = NOT_FOUND_TTL_MS;
-      const detail = error instanceof Error ? error.message : 'Invalid glyph PBF';
-      return {
-        error: new Error(`Glyph range ${range} at ${origin} failed. ${detail}`),
-        retryAfterMs,
-      };
     }
+  } catch (error) {
+    ownerSignal.throwIfAborted();
+    if (!deadline.signal.aborted) throw error;
+    return {
+      error: new Error(`Glyph range ${range} at ${origin} failed. Glyph request timed out`),
+      retryAfterMs: TRANSIENT_FAILURE_TTL_MS,
+    };
+  } finally {
+    clearTimeout(timeout);
+    scope.dispose();
   }
 }

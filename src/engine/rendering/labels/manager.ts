@@ -77,6 +77,7 @@ interface LayoutRequest {
   scale: number;
   candidates?: readonly LabelCandidate[];
   ranges: Set<Promise<void>>;
+  rangeRetryTimer?: ReturnType<typeof setTimeout>;
   revision: number;
   scheduled: boolean;
 }
@@ -242,6 +243,7 @@ export class BoundLabelManager {
   private cancelRequest(handoff = false): void {
     const run = this.requested;
     this.requested = null;
+    clearTimeout(run?.rangeRetryTimer);
     run?.controller.abort();
     if (handoff && run?.ranges.size) {
       // A surviving owner can subscribe before the previous view releases a shared range.
@@ -285,13 +287,19 @@ export class BoundLabelManager {
       });
   }
 
-  private prepareRanges(run: LayoutRequest, batch: readonly LabelTextRequest[]): void {
+  private requestRelayout(run: LayoutRequest): void {
+    if (!this.current(run)) return;
+    run.revision++;
+    this.schedule(run);
+  }
+
+  private prepareRanges(
+    run: LayoutRequest,
+    batch: readonly LabelTextRequest[],
+    onRangeRetryAt: (retryAt: number) => void,
+  ): void {
     const pending = this.atlas
-      .prepare(batch, run.rangeController.signal, () => {
-        if (!this.current(run)) return;
-        run.revision++;
-        this.schedule(run);
-      })
+      .prepare(batch, run.rangeController.signal, () => this.requestRelayout(run), onRangeRetryAt)
       .catch((error) => {
         if (this.current(run))
           this.report(error instanceof Error ? error : new Error(String(error)));
@@ -539,6 +547,8 @@ export class BoundLabelManager {
       scale,
       controller: { signal },
     } = run;
+    clearTimeout(run.rangeRetryTimer);
+    run.rangeRetryTimer = undefined;
     const start = performance.now();
     const candidates = (run.candidates ??= await this.collectCandidates(run));
     if (!this.current(run)) return;
@@ -547,6 +557,10 @@ export class BoundLabelManager {
     const grid = new LabelCollisionGrid(),
       labels: (PlacedLabel & { order: number })[] = [];
     const counts = new Map<string, number>();
+    let retryAt = Infinity;
+    const onRangeRetryAt = (time: number) => {
+      retryAt = Math.min(retryAt, time);
+    };
     let collisionSkipped = 0,
       capacitySkipped = 0,
       slice = performance.now();
@@ -570,7 +584,7 @@ export class BoundLabelManager {
           .slice(candidateIndex, candidateIndex + 128)
           .filter((c) => (counts.get(c.binding.id) ?? 0) < (c.binding.options.maxLabels ?? 1000))
           .map((c) => ({ text: c.text, options: c.binding.options }));
-        if (batch.length) this.prepareRanges(run, batch);
+        if (batch.length) this.prepareRanges(run, batch, onRangeRetryAt);
       }
       signal.throwIfAborted();
       const { binding, id, text, order } = candidate,
@@ -699,6 +713,15 @@ export class BoundLabelManager {
       atlasPages: this.atlas.pageCount,
       ...this.atlas.diagnostics,
     });
+    if (Number.isFinite(retryAt)) {
+      run.rangeRetryTimer = setTimeout(
+        () => {
+          run.rangeRetryTimer = undefined;
+          this.requestRelayout(run);
+        },
+        Math.max(0, retryAt - Date.now()),
+      );
+    }
     this.invalidate();
   }
   invalidateLayout(): void {

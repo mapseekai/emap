@@ -44,6 +44,7 @@ export interface LabelAtlasProvider {
     requests: readonly LabelTextRequest[],
     signal: AbortSignal,
     onRangeReady?: () => void,
+    onRangeRetryAt?: (retryAt: number) => void,
   ): Promise<void>;
   measure(
     text: string,
