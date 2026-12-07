@@ -215,16 +215,37 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
         }
       }
     };
-    const capture = async () => {
+    const capture = async (forceDraw = false) => {
+      const painter = demo.map.ctx.render._painter;
+      const previousPresentation = forceDraw ? painter.stats.presentation.presented : null;
+      if (forceDraw) painter.lastPresentation = null;
       demo.map.render();
+      if (previousPresentation !== null && painter.stats.presentation.presented <= previousPresentation) {
+        throw new Error('WebGL2 did not present a fresh raster frame');
+      }
       const pixels = await Promise.all([...document.querySelectorAll('#map canvas')].map(readCanvasPixels));
       let painted = 0;
       for (const data of pixels) for (let i = 3; i < data.length; i += 4) if (data[i]) painted++;
       const hashes = await Promise.all(pixels.map(async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].join(',')));
       return { painted, hashes };
     };
+    const captureStableWebgl = async endpoint => {
+      let previous;
+      // A cold WebGL draw can differ while an unchanged render reuses its pixels.
+      for (let draw = 0; draw < 6; draw++) {
+        const current = await capture(true);
+        if (previous && current.painted === previous.painted &&
+          current.hashes.length === previous.hashes.length &&
+          current.hashes.every((hash, index) => hash === previous.hashes[index])) return current;
+        previous = current;
+      }
+      throw new Error(`WebGL2 ${endpoint} pixels did not match across two consecutive fresh frames within six draws`);
+    };
     await idle(committedBeforeInitial);
-    const initial = await capture(), view = demo.map.ctx.view, center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
+    const cold = await capture();
+    const webgl = demo.map.getRenderer() === 'webgl2';
+    const initial = webgl ? await captureStableWebgl('initial') : cold;
+    const view = demo.map.ctx.view, center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
     const samples = [];
     for (const zoom of [2, 4, 8, 16, 8, 4, 2, 1]) {
       const committedBeforeZoom = demo.stats().committedFrames;
@@ -233,12 +254,13 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       await idle(committedBeforeZoom); const after = await capture();
       samples.push({ zoom, during: during.painted, after: after.painted });
     }
-    const final = await capture();
+    const final = webgl ? await captureStableWebgl('final') : await capture();
     const selectedRenderer = demo.map.getRenderer();
     await demo.map.dispose();
-    return { initial, final, samples, renderer: selectedRenderer, error: demo.error };
+    return { coldPainted: cold.painted, initial, final, samples, renderer: selectedRenderer, error: demo.error };
   }, committedBeforeInitial);
   expect(result.renderer).toBe(renderer);
+  expect(result.coldPainted).toBeGreaterThan(1000);
   expect(result.initial.painted).toBeGreaterThan(1000);
   expect(result.final.hashes).toEqual(result.initial.hashes);
   for (const sample of result.samples) {
