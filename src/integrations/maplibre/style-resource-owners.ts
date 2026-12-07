@@ -188,6 +188,7 @@ const MAX_RUNTIME_URLS = 4_096;
 
 interface StyleResourceRequest {
   resourceOwners: StyleRequestResourceOwners;
+  nativeStyleRequest?: { url: string; parameters: maplibregl.RequestParameters };
 }
 
 export function wrapStyleTransformRequest(
@@ -196,6 +197,13 @@ export function wrapStyleTransformRequest(
 ): NonNullable<maplibregl.MapOptions['transformRequest']> {
   if (!transformRequest) return () => undefined;
   return function (this: unknown, url, resourceType) {
+    const current =
+      resourceType === ('Style' as maplibregl.ResourceType) ? currentRequests()[0] : undefined;
+    if (current?.nativeStyleRequest?.url === url) {
+      const { parameters } = current.nativeStyleRequest;
+      delete current.nativeStyleRequest;
+      return parameters;
+    }
     const result = transformRequest.call(this, url, resourceType);
     if (!result) return result;
     const targets: Array<{ request: StyleResourceRequest; owner: string }> = [];

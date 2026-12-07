@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Native labels and measurement readouts now load MapLibre SDF glyph PBF ranges.
+  Set `glyphs` on the map or use the active MapLibre style's endpoint. Use
+  `defaultFontStack` and `text-font` (or `label.fontStack`) to select published
+  faces, including bold and italic. The MSDF Worker, font manifest, glyph-pack CLI,
+  outline font URLs, and CSS family, weight and style options have been removed.
+  [Configuration and migration](docs/symbols-and-labels.md#在线字形与字体选择)
+
 ## [0.15.0] - 2026-10-21
 
 ### Added

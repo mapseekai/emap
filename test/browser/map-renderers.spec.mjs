@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { resolve, sep } from 'node:path';
 import { installCanvasReadback } from './fixtures/canvas-readback.mjs';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 import { test, expect } from '@playwright/test';
 const base='/mapseekai/emap/examples/';
 for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: point styles have backend-independent alpha, zero radius and hollow strokes`,async({page})=>{
@@ -29,55 +30,122 @@ for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: point st
   });
   expect(samples[0][3]).toBe(0);expect(samples[1][3]).toBe(0);expect(samples[2][0]).toBeGreaterThan(180);expect(samples[3][3]).toBe(0);
 });
-for(const renderer of ['webgl2','webgpu'])test(`${renderer}: missing MSDF glyphs use browser text with visible diagnostics`,async({page})=>{
-  await runtime(page);await create(page,renderer);
-  await page.evaluate(async()=>{
-    for(const layer of formalMap.getLayers())formalMap.removeLayer(layer.id);
-    const source=new emap.TopologySource('languages');
-    await source.setData({filename:'languages.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:['Hello 北京','مرحبا','नमस्ते','😀'].map((name,i)=>({type:'Feature',properties:{name},geometry:{type:'Point',coordinates:[0,3-i*2]}}))}))});
-    await formalMap.addSource('languages',source);
-    formalMap.addLayer({id:'languages',source:'languages',type:'circle',paint:{'circle-radius':0},label:{field:'name',fontFamily:'sans-serif',fontSize:24,haloWidth:0,allowOverlap:true}});
-  });
-  await expect.poll(()=>page.evaluate(async()=>{await flushFormal();return formalMap.ctx.render._labels.stats.placed;})).toBe(4);
-  const result=await page.evaluate(async()=>{
-    const manager=formalMap.ctx.render._labels;
-    formalMap.render();const b=await createImageBitmap(formalMap.ctx.render._canvas),c=document.createElement('canvas');c.width=b.width;c.height=b.height;const ctx=c.getContext('2d');ctx.drawImage(b,0,0);b.close();
-    let colorful=0;const d=ctx.getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]>150&&d[i+1]>70&&d[i+2]<100&&d[i+3]>100)colorful++;
-    return {stats:manager.stats,rasters:manager.frame.labels.map(l=>({text:l.text,bitmap:!('mode' in l.raster)})),colorful,errors:renderErrors};
-  });
-  expect(result.stats.bitmapFallbackLabels).toBe(3);
-  expect(result.stats.missingGlyphs).toBeGreaterThan(0);
-  expect(result.rasters.find(r=>r.text==='Hello 北京').bitmap).toBe(false);
-  for(const text of ['مرحبا','नमस्ते','😀'])expect(result.rasters.find(r=>r.text===text).bitmap).toBe(true);
-  expect(result.colorful).toBeGreaterThan(10);expect(result.errors).toEqual([]);
-  const ordered=await page.evaluate(async()=>{
+for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: ready PBF labels paint while delayed and unsupported text stays hidden`, async ({page}) => {
+  let releaseSea;
+  const seaReady = new Promise(resolve => { releaseSea = resolve; });
+  const requests = await runtime(page, ({range}) => range === '27904-28159' ? seaReady : undefined);
+  await create(page, renderer);
+
+  try {
+    await page.evaluate(async () => {
+      for (const layer of formalMap.getLayers()) formalMap.removeLayer(layer.id);
+      const source = new emap.TopologySource('languages');
+      const names = ['上海 A1', 'ASCII A', 'مرحبا', 'नमस्ते', '😀'];
+      const features = names.map((name, i) => ({
+        type: 'Feature', properties: {name},
+        geometry: {type: 'Point', coordinates: [0, 3 - i * 1.5]},
+      }));
+      await source.setData({
+        filename: 'languages.geojson',
+        content: new TextEncoder().encode(JSON.stringify({type: 'FeatureCollection', features})),
+      });
+      await formalMap.addSource('languages', source);
+      formalMap.addLayer({
+        id: 'languages', source: 'languages', type: 'circle', paint: {'circle-radius': 0},
+        label: {field: 'name', color: '#ffaa22', fontSize: 24, haloWidth: 0, allowOverlap: true},
+      });
+      window.languagePixels = async () => {
+        formalMap.render();
+        const data = await readCanvasPixels(formalMap.ctx.render._canvas);
+        let pixels = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > 150 && data[i + 1] > 70 && data[i + 2] < 100 && data[i + 3] > 100) pixels++;
+        }
+        return pixels;
+      };
+      window.languagePlacements = () => formalMap.ctx.render._labels?.placements.map(label => label.text).sort();
+    });
+
+    await expect.poll(() => page.evaluate(() => languagePlacements())).toEqual(['ASCII A']);
+    const partialPixels = await page.evaluate(() => languagePixels());
+    expect(partialPixels).toBeGreaterThan(40);
+
+    releaseSea();
+    await expect.poll(() => page.evaluate(() => languagePlacements())).toEqual(['ASCII A', '上海 A1']);
+    await expect.poll(() => page.evaluate(() => languagePixels())).toBeGreaterThan(partialPixels);
+    await expect.poll(() => page.evaluate(() => renderErrors)).toEqual([
+      expect.stringContaining('128512-128767'),
+    ]);
+    const stats = await page.evaluate(() => formalMap.ctx.render._labels.stats);
+    expect(stats.unsupportedLabels).toBe(2);
+    expect(stats.missingLabels).toBe(1);
+    expect(stats.atlasBytes).toBe(1024 ** 2);
+    expect(requests.map(({range, status}) => [range, status]).sort()).toEqual([
+      ['0-255', 200], ['128512-128767', 404], ['19968-20223', 200], ['27904-28159', 200],
+    ]);
+  } finally {
+    releaseSea();
+  }
+
+  const ordered = await page.evaluate(async () => {
     formalMap.removeLayer('languages');
-    const label=(text,color)=>({text,fontFamily:'sans-serif',fontSize:32,color,haloWidth:0,allowOverlap:true});
-    formalMap.addLayer({id:'bottom',source:'poi',type:'circle',paint:{'circle-radius':0},label:label('MMMMMM','red')});
-    formalMap.addLayer({id:'middle',source:'poi',type:'circle',paint:{'circle-radius':0},label:label('مرحبا','blue')});
-    formalMap.addLayer({id:'top',source:'poi',type:'circle',paint:{'circle-radius':0},label:label('MMMMMM','#00ff00')});
-    const pixels=async()=>{await flushFormal();formalMap.render();const b=await createImageBitmap(formalMap.ctx.render._canvas),c=document.createElement('canvas');c.width=b.width;c.height=b.height;const ctx=c.getContext('2d');ctx.drawImage(b,0,0);b.close();return ctx.getImageData(0,0,c.width,c.height).data;};
-    const mixed=await pixels(),stats={...formalMap.ctx.render._painter.stats.text};await pixels();const warm={...formalMap.ctx.render._painter.stats.text};
-    formalMap.setLayerVisibility('bottom','none');formalMap.setLayerVisibility('middle','none');const top=await pixels();
-    let green=0,mismatches=0,blue=0;for(let i=0;i<top.length;i+=4){if(top[i+1]>250&&top[i+3]>250){green++;if(mixed[i+1]<240)mismatches++;}if(mixed[i+2]>200&&mixed[i]<30&&mixed[i+1]<30&&mixed[i+3]>100)blue++;}
-    return {green,mismatches,blue,stats,warm};
+    const label = (text, color, offset) => ({text, color, offset, fontSize: 32, haloWidth: 0, allowOverlap: true});
+    formalMap.addLayer({id: 'bottom', source: 'poi', type: 'circle', paint: {'circle-radius': 0}, label: label('MMMMMM', 'red', [0, 0])});
+    formalMap.addLayer({id: 'middle', source: 'poi', type: 'circle', paint: {'circle-radius': 0}, label: label('A1', 'blue', [0, -14])});
+    formalMap.addLayer({id: 'top', source: 'poi', type: 'circle', paint: {'circle-radius': 0}, label: label('MMMMMM', '#00ff00', [0, 0])});
+    const pixels = async () => {
+      await flushFormal();
+      formalMap.render();
+      return readCanvasPixels(formalMap.ctx.render._canvas);
+    };
+    const mixed = await pixels();
+    const textBefore = formalMap.ctx.render._painter.stats?.text;
+    await pixels();
+    const textWarm = formalMap.ctx.render._painter.stats?.text;
+    formalMap.setLayerVisibility('bottom', 'none');
+    formalMap.setLayerVisibility('middle', 'none');
+    const top = await pixels();
+    let green = 0;
+    let mismatches = 0;
+    let blue = 0;
+    for (let i = 0; i < top.length; i += 4) {
+      if (top[i + 1] > 250 && top[i + 3] > 250) {
+        green++;
+        if (mixed[i + 1] < 240) mismatches++;
+      }
+      if (mixed[i + 2] > 200 && mixed[i] < 30 && mixed[i + 1] < 30 && mixed[i + 3] > 100) blue++;
+    }
+    return {green, mismatches, blue, textBefore, textWarm};
   });
-  expect(ordered.green).toBeGreaterThan(10);expect(ordered.blue).toBeGreaterThan(10);expect(ordered.mismatches).toBe(0);
-  expect(ordered.warm.textureUploads).toBe(ordered.stats.textureUploads);expect(ordered.warm.bufferUploads).toBe(ordered.stats.bufferUploads);
-  const released=await page.evaluate(async()=>{const gpu=formalMap.ctx.render._painter.gpu;await formalMap.dispose();return gpu.memoryStats.nominalKnownGpuBytes;});
+  expect(ordered.green).toBeGreaterThan(10);
+  expect(ordered.blue).toBeGreaterThan(10);
+  expect(ordered.mismatches).toBe(0);
+  if (renderer !== 'canvas2d') {
+    expect(ordered.textWarm.textureUploads).toBe(ordered.textBefore.textureUploads);
+    expect(ordered.textWarm.bufferUploads).toBe(ordered.textBefore.bufferUploads);
+  }
+  expect(requests).toHaveLength(4);
+
+  const released = await page.evaluate(async () => {
+    const gpu = formalMap.ctx.render._painter.gpu;
+    await formalMap.dispose();
+    return gpu?.memoryStats.nominalKnownGpuBytes ?? 0;
+  });
   expect(released).toBe(0);
 });
-async function runtime(page) {
+async function runtime(page, beforeGlyphResponse) {
+  const requests = await installGlyphFixtures(page, beforeGlyphResponse);
   await installCanvasReadback(page);
   await page.goto(base+'luma-benchmark/');
   await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
   await page.evaluate(()=>{lumaBenchmark.dispose();document.body.replaceChildren();});
+  return requests;
 }
 async function create(page, renderer) {
-  return page.evaluate(async renderer=>{
+  return page.evaluate(async ({renderer, glyphOptions})=>{
     const host=document.createElement('div');host.id='map';
     Object.assign(host.style,{position:'fixed',inset:'0',width:'800px',height:'600px',background:'white'});document.body.append(host);
-    const map=await emap.Emap.create({container:host,...(renderer?{renderer}:{}),msdfWorkerUrl:'/mapseekai/emap/examples/emap-msdf-worker.js'});
+    const map=await emap.Emap.create({container:host,...(renderer?{renderer}:{}),...glyphOptions});
     window.formalMap=map;window.renderErrors=[];map.on('error',e=>renderErrors.push(String(e.error)));
     const add=async(id,type,geometry,paint)=>{
       const source=new emap.TopologySource(id);
@@ -98,7 +166,7 @@ async function create(page, renderer) {
     };
     window.flushFormal=async()=>{for(let i=0;i<3;i++){map.render();await new Promise(r=>requestAnimationFrame(r));await map.ctx.render._labels?.settled();}};
     return {renderer:map.getRenderer(),canvases:[...host.querySelectorAll('canvas')].map(c=>c.dataset.emapRenderer)};
-  },renderer);
+  },{renderer,glyphOptions:glyphFixtureOptions(page)});
 }
 for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: formal Emap geometry, symbols, cache, filters, edits and disposal`,async({page},info)=>{
   test.setTimeout(120000);const errors=[];page.on('pageerror',e=>errors.push(e.stack??e.message));await runtime(page);
@@ -231,44 +299,46 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: edit
   await page.evaluate(() => formalMap.dispose());
 });
 
-for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: a failed font keeps healthy labels visible and recovers after correction`, async ({page}) => {
+for (const renderer of ['webgl2', 'webgpu']) test(`${renderer}: a failed PBF stack keeps healthy labels visible and recovers after correction`, async ({page}) => {
   test.setTimeout(120000);
-  await installCanvasReadback(page);
-  await runtime(page); await create(page, renderer);
+  const requests = await runtime(page);
+  await create(page, renderer);
   await page.evaluate(async () => {
-    window.addFontLabel = async (id, x, fontFamily) => {
+    window.addFontLabel = async (id, x, fontStack) => {
       const source = new emap.TopologySource(id);
       await source.setData({filename: id+'.geojson', content: new TextEncoder().encode(JSON.stringify({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x,0]}}))});
       await formalMap.addSource(id, source);
       formalMap.addLayer({id, source: id, type: 'circle'});
-      formalMap.setLayerLabel(id, {text: id, fontFamily, color: '#00aaee', fontSize: 24, allowOverlap: true});
+      formalMap.setLayerLabel(id, {text: id, fontStack, color: '#00aaee', fontSize: 24, allowOverlap: true});
     };
     window.visibleFontLabels = async () => {
-      await flushFormal(); formalMap.render();
+      await flushFormal();
+      formalMap.render();
       const pixels = await readCanvasPixels(formalMap.ctx.render._canvas);
       let text = 0;
-      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 50 && pixels[i+1] > 100 && pixels[i+2] > 200 && pixels[i+3] > 100) text++;
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 50 && pixels[i + 1] > 100 && pixels[i + 2] > 200 && pixels[i + 3] > 100) text++;
       return {placed: formalMap.ctx.render._labels.stats.placed, text};
     };
-    await addFontLabel('healthy', -1.5, 'sans-serif');
+    await addFontLabel('healthy', -1.5, ['NotoCJK']);
   });
   await expect.poll(() => page.evaluate(() => visibleFontLabels())).toMatchObject({placed: 1});
-  const before = await page.evaluate(() => visibleFontLabels()); expect(before.text).toBeGreaterThan(30);
-  await page.evaluate(() => addFontLabel('bad-font', 1.5, 'Arial'));
-  await expect.poll(() => page.evaluate(async () => {await flushFormal(); return renderErrors;})).toContainEqual(expect.stringContaining('bad-font'));
+  const before = await page.evaluate(() => visibleFontLabels());
+  expect(before.text).toBeGreaterThan(30);
+  await page.evaluate(() => addFontLabel('bad-font', 1.5, ['Unavailable Test Font']));
+  await expect.poll(() => page.evaluate(async () => { await flushFormal(); return renderErrors; })).toEqual([
+    expect.stringContaining('404'),
+  ]);
   const mixed = await page.evaluate(() => visibleFontLabels());
-  expect(mixed.placed).toBe(1); expect(mixed.text).toBeGreaterThan(30);
-  await page.route('**/missing-font.ttf', route => route.fulfill({status: 404, body: 'Missing font'}));
-  await page.evaluate(() => {
-    renderErrors.length = 0;
-    formalMap.setLayerLabel('bad-font', {text: 'failed download', fontFamily: 'custom', fontUrl: '/missing-font.ttf', color: '#00aaee', fontSize: 24, allowOverlap: true});
-  });
-  await expect.poll(() => page.evaluate(async () => {await flushFormal(); return renderErrors;})).toContainEqual(expect.stringContaining('bad-font'));
-  const missing = await page.evaluate(() => visibleFontLabels());
-  expect(missing.placed).toBe(1); expect(missing.text).toBeGreaterThan(30);
-  await page.evaluate(() => formalMap.setLayerLabel('bad-font', {text: 'repaired', fontFamily: 'sans-serif', color: '#00aaee', fontSize: 24, allowOverlap: true}));
+  expect(mixed).toEqual(before);
+  await page.evaluate(() => formalMap.setLayerLabel('bad-font', {
+    text: 'repaired', fontStack: ['NotoCJK'], color: '#00aaee', fontSize: 24, allowOverlap: true,
+  }));
   await expect.poll(() => page.evaluate(() => visibleFontLabels())).toMatchObject({placed: 2});
   expect((await page.evaluate(() => visibleFontLabels())).text).toBeGreaterThan(mixed.text);
+  expect(requests).toEqual([
+    {fontstack: 'NotoCJK', range: '0-255', status: 200},
+    {fontstack: 'Unavailable Test Font', range: '0-255', status: 404},
+  ]);
   await page.evaluate(() => formalMap.dispose());
 });
 
@@ -333,7 +403,8 @@ for(const renderer of ['canvas2d','webgl2','webgpu'])test(`${renderer}: formal G
   await page.evaluate(async()=>{geotiffDemo.map.removeSource('overlay-point');geotiffDemo.map.ctx.raster.remove(geotiffDemo.currentId);geotiffDemo.map.render();await geotiffDemo.map.dispose();});
   await expect.poll(()=>page.workers().length).toBe(0);expect(errors).toEqual([]);
 });
-test('published ESM default backend and sibling MSDF resources work without experimental imports',async({page})=>{
+test('published ESM default backend loads online glyphs and its geometry Worker',async({page})=>{
+  const requests = await installGlyphFixtures(page);
   const root=resolve('dist'),errors=[];page.on('pageerror',e=>errors.push(e.stack??e.message));
   const dependency=await build({stdin:{contents:'export * from "cordis";',resolveDir:resolve('.')},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
   await page.route('**/__emap_deps/cordis.mjs',route=>route.fulfill({body:Buffer.from(dependency.outputFiles[0].contents),contentType:'text/javascript'}));
@@ -341,21 +412,22 @@ test('published ESM default backend and sibling MSDF resources work without expe
   await page.route('**/__emap_dist/**',async route=>{
     const relative=decodeURIComponent(new URL(route.request().url()).pathname.split('/__emap_dist/')[1]);const path=resolve(root,relative);
     if(!path.startsWith(root+sep)){await route.abort();return;}
-    const type=path.endsWith('.wasm')?'application/wasm':path.endsWith('.json')?'application/json':path.endsWith('.woff')?'font/woff':'text/javascript';
+    const type=path.endsWith('.wasm')?'application/wasm':path.endsWith('.json')?'application/json':'text/javascript';
     try{await route.fulfill({body:await readFile(path),contentType:type});}catch{await route.fulfill({status:404});}
   });
   await page.goto('/__emap_esm_test/');
-  await page.evaluate(async()=>{
+  await page.evaluate(async glyphOptions=>{
     const emap=await import('/__emap_dist/emap.mjs');
     const host=document.createElement('div');Object.assign(host.style,{width:'800px',height:'600px'});document.body.append(host);
-    const map=await emap.Emap.create({container:host});window.esmMap=map;
-    const source=new emap.TopologySource('esm');await source.setData({filename:'esm.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:[{type:'Feature',properties:{name:'北京 ESM'},geometry:{type:'Point',coordinates:[0,0]}}]}))});
+    const map=await emap.Emap.create({container:host,...glyphOptions});window.esmMap=map;
+    const source=new emap.TopologySource('esm');await source.setData({filename:'esm.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:[{type:'Feature',properties:{name:'上海 ESM'},geometry:{type:'Point',coordinates:[0,0]}}]}))});
     await map.addSource('esm',source);map.addLayer({id:'esm',source:'esm',type:'circle',symbol:{layout:{'text-field':['get','name']}}});
     map.setExtent(new emap.Bounds(-1,-1,1,1));map.render();
-  });
+  },glyphFixtureOptions(page));
   expect(await page.evaluate(()=>esmMap.getRenderer())).toBe('webgl2');
   await expect.poll(()=>page.evaluate(async()=>{esmMap.render();await esmMap.ctx.render._labels?.settled();esmMap.render();return esmMap.ctx.render._labels?.stats.placed??0;})).toBe(1);
-  expect(page.workers().some(w=>w.url().includes('/__emap_dist/emap-msdf-worker.js'))).toBe(true);
+  expect(requests.map(({range}) => range).sort()).toEqual(['0-255', '19968-20223', '27904-28159']);
+  expect(page.workers().some(w=>/msdf|harfbuzz/i.test(w.url()))).toBe(false);
   await page.evaluate(async()=>{
     const emap=await import('/__emap_dist/emap.mjs'),source=new emap.TopologySource('esm-lines');
     await source.setData({filename:'line.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:Array.from({length:100100},(_,i)=>[i/100100-.5,.2+Math.sin(i/5000)*.1])}}]}))});

@@ -12,7 +12,6 @@ afterEach(async () => {
 it.each<[EmapWorkerPool, number]>([
   ['mapshaper', 1],
   ['geometry', 4],
-  ['msdf', 4],
   ['geotiff', 8],
   ['geopackage', 2],
 ])('uses the default %s capacity when an optional size is undefined', (name, capacity) => {
@@ -125,9 +124,9 @@ it('keeps cancelled cooperative work physically occupied until its host finishes
   vi.stubGlobal('Worker', TasklaneTestWorker);
   const runtime = createEmapWorkerRuntime();
   runtimes.push(runtime);
-  const owner = new SessionOwner('msdf', 'ignored.js', runtime),
+  const owner = new SessionOwner('geometry', 'ignored.js', runtime),
     controller = new AbortController();
-  const handle = owner.ensureSession().enqueue('msdf', {
+  const handle = owner.ensureSession().enqueue('geometry', {
     budget: { inputBytes: 8, outputBytes: 8, scratchBytes: 8 },
     prepare: () => ({ payload: null }),
     signal: controller.signal,

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasPainter } from './canvas-painter';
 import type { MeasurementOverlayState } from './painter';
+import type { SdfTextRaster } from './labels/text-types';
 import { EMAP_THEME_COLORS, EMAP_THEME_FALLBACKS } from '../../shared/theme-colors';
 import type {
   ArcCollection,
@@ -1089,8 +1090,10 @@ interface CanvasContextStub {
   stroke(): void;
   setLineDash(segments: number[]): void;
   fillRect(x: number, y: number, width: number, height: number): void;
-  fillText(text: string, x: number, y: number): void;
-  measureText(text: string): { width: number };
+  drawImage(image: HTMLCanvasElement, x: number, y: number): void;
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  save(): void;
+  restore(): void;
   clearRect(): void;
 }
 
@@ -1117,9 +1120,6 @@ function makeContext(): CanvasContextFixture {
     },
     set lineCap(value: CanvasLineCap) {
       calls.push(['lineCap', value]);
-    },
-    set font(value: string) {
-      calls.push(['font', value]);
     },
     get globalAlpha() {
       return alpha;
@@ -1155,19 +1155,17 @@ function makeContext(): CanvasContextFixture {
     fillRect(x: number, y: number, width: number, height: number) {
       calls.push(['fillRect', x, y, width, height]);
     },
-    fillText(text: string, x: number, y: number) {
-      calls.push(['fillText', text, x, y]);
+    drawImage(image: HTMLCanvasElement, x: number, y: number) {
+      calls.push(['drawImage', image, x, y]);
     },
-    measureText() {
-      return { width: 48 };
+    setTransform(a: number, b: number, c: number, d: number, e: number, f: number) {
+      calls.push(['setTransform', a, b, c, d, e, f]);
     },
+    save() {},
+    restore() {},
     clearRect() {},
   };
   return { ctx, calls };
-}
-
-function makeMeasurementPainter(ctx: CanvasContextStub): CanvasPainter {
-  return createCanvasPainterHarness(ctx).painter;
 }
 
 const completedArea: MeasurementOverlayState = {
@@ -1245,25 +1243,62 @@ describe('CanvasPainter.drawVertexDots', () => {
 });
 
 describe('CanvasPainter.drawMeasurementOverlay', () => {
-  it('fills a completed area before drawing its vertex dots and label', () => {
+  it('draws the original measurement geometry while PBF text is pending', () => {
     const { ctx, calls } = makeContext();
-    const painter = makeMeasurementPainter(ctx);
-
-    painter.drawMeasurementOverlay(completedArea);
+    const { painter } = createCanvasPainterHarness(ctx);
+    painter.drawMeasurementOverlay(completedArea, () => null);
 
     const firstFill = calls.findIndex(([name]) => name === 'fill');
     const firstVertexArc = calls.findIndex(([name]) => name === 'arc');
     expect(firstFill).toBeGreaterThanOrEqual(0);
     expect(firstFill).toBeLessThan(firstVertexArc);
-    expect(calls).toContainEqual([
-      'fillRect',
-      expect.any(Number),
-      expect.any(Number),
-      expect.any(Number),
-      expect.any(Number),
+    expect(calls.filter(([name]) => name === 'fillRect' || name === 'drawImage')).toEqual([]);
+  });
+
+  it('places PBF text inside its existing measurement background', () => {
+    const { ctx, calls } = makeContext();
+    const canvas = document.createElement('canvas');
+    const { painter } = createCanvasPainterHarness(ctx, { canvas });
+    const pixelSource = {
+      createImageData: (width: number, height: number): ImageData => ({
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+        colorSpace: 'srgb',
+      }),
+      putImageData: vi.fn(),
+      drawImage: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => pixelSource as unknown as ReturnType<HTMLCanvasElement['getContext']>,
+    );
+    const page = { data: Uint8Array.of(255), width: 1, height: 1, generation: 1, version: 1 };
+    const resolve = vi.fn(
+      (text: string, fontSize: number): SdfTextRaster => ({
+        mode: 'sdf',
+        width: text === '5.50 km' ? 48 : 57,
+        height: fontSize,
+        haloWidth: 0,
+        color: [0.13, 0.27, 0.4, 1],
+        haloColor: [0, 0, 0, 0],
+        glyphs: [{ page, generation: 1, rect: [0, 0, 1, 1], plane: [0, 0, 1, 1], rangeCss: 4 }],
+      }),
+    );
+    painter.drawMeasurementOverlay(completedArea, resolve);
+    expect(resolve.mock.calls).toEqual([
+      ['5.50 km', 11, '#224466'],
+      ['12.4 km²', 12, '#224466'],
     ]);
-    expect(calls).toContainEqual(['fillText', '12.4 km²', expect.any(Number), expect.any(Number)]);
-    expect(calls).toContainEqual(['fillText', '5.50 km', expect.any(Number), expect.any(Number)]);
+    expect(calls).toContainEqual(['fillRect', 5, -15, 56, 15]);
+    expect(calls).toContainEqual(['fillRect', 0, -6, 65, 16]);
+    expect(calls).toContainEqual(['setTransform', 1, 0, 0, 1, 0, 0]);
+    expect(calls.filter(([name]) => name === 'drawImage')).toEqual([
+      ['drawImage', expect.any(HTMLCanvasElement), 32, -8],
+      ['drawImage', expect.any(HTMLCanvasElement), 32, 1],
+    ]);
+    expect(painter.textStats.canvasShadedBytes).toBeGreaterThan(0);
+    painter.dispose();
+    expect(painter.textStats.canvasShadedBytes).toBe(0);
   });
 });
 

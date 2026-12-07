@@ -1,17 +1,24 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanvasRenderService } from './render';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { RenderScheduler } from '../../rendering/render-scheduler';
 import type { BoundLabelManager } from '../../rendering/labels/manager';
 
-it('prepares project labels while the first paint is queued and draws them in that paint when ready', async () => {
+it('draws geometry on the first frame, then paints a ready PBF label without another fetch', async () => {
   let paint!: FrameRequestCallback;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     paint = callback;
     return 1;
   });
   vi.stubGlobal('window', { devicePixelRatio: 1 });
-  vi.stubGlobal('document', {});
+  const pixels = { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [0, 0, 0, 255] }) };
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => pixels }) });
+  const data = readFileSync(
+    new URL('../../../../test/fixtures/glyphs/NotoCJK/0-255.pbf', import.meta.url),
+  );
+  const fetchRange = vi.fn(async () => new Response(new Uint8Array(data)));
+  vi.stubGlobal('fetch', fetchRange);
   const layer = {
     geometry_type: 'point',
     shapes: [[[50, 50]]],
@@ -19,6 +26,8 @@ it('prepares project labels while the first paint is queued and draws them in th
   };
   const dataset = { layers: [layer] };
   const render = new CanvasRenderService({
+    glyphs: 'https://example.test/{fontstack}/{range}.pbf',
+    events: { fire: vi.fn() },
     signal: new AbortController().signal,
     document: {
       _sources: new Map([['rooms', { getDataset: () => dataset }]]),
@@ -38,31 +47,22 @@ it('prepares project labels while the first paint is queued and draws them in th
       },
     },
   } as never);
-  const draw = vi.fn(),
-    create = vi.fn(() => ({
-      begin() {},
-      measure: () => ({ width: 8, height: 8 }),
-      get: () => ({ width: 8, height: 8 }),
-      clear() {},
-      dispose() {},
-    }));
-  render._painter = {
-    prepareInitialLabels: true,
-    drawLabels: draw,
-    createLabelAtlas: create,
-  } as never;
+  const draw = vi.fn();
+  render._painter = { drawLabels: draw } as never;
   render.render = () => Reflect.get(render, '_renderBoundLabels').call(render);
   try {
     render._scheduleRender();
     render._scheduleRender();
-    await Promise.resolve();
+    paint(0);
+    expect(draw.mock.calls[0][0].labels).toEqual([]);
     const manager = Reflect.get(render, '_labels') as BoundLabelManager | null;
     expect(manager).not.toBeNull();
     await manager!.settled();
-    expect(draw).not.toHaveBeenCalled();
     paint(16);
-    expect(draw.mock.calls[0][0].labels.map((l: { text: string }) => l.text)).toEqual(['Room']);
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(draw.mock.calls.at(-1)![0].labels.map((l: { text: string }) => l.text)).toEqual([
+      'Room',
+    ]);
+    expect(fetchRange).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
   }

@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
 
 const collection = { type: 'FeatureCollection', features: [
-  { type: 'Feature', properties: { name: '北京 Alpha', rank: 9 }, geometry: { type: 'Point', coordinates: [-2, 2] } },
-  { type: 'Feature', properties: { name: '上海 Beta', rank: 8 }, geometry: { type: 'Point', coordinates: [2, 2] } },
-  { type: 'Feature', properties: { name: '道路 Road 01', rank: 4 }, geometry: { type: 'LineString', coordinates: [[-3,0],[0,.5],[3,0]] } },
-  { type: 'Feature', properties: { name: '地块 A', rank: 3 }, geometry: { type: 'Polygon', coordinates: [[[-2.8,-2.5],[-.8,-2.5],[-.8,-1],[-2.8,-1],[-2.8,-2.5]]] } },
-  { type: 'Feature', properties: { name: '孔洞面 B', rank: 2 }, geometry: { type: 'Polygon', coordinates: [[[.8,-2.6],[3,-2.6],[3,-1],[.8,-1],[.8,-2.6]],[[1.4,-2.2],[1.4,-1.5],[2.4,-1.5],[2.4,-2.2],[1.4,-2.2]]] } },
+  { type: 'Feature', properties: { name: '京 Alpha', rank: 9 }, geometry: { type: 'Point', coordinates: [-2, 2] } },
+  { type: 'Feature', properties: { name: '上海 A1', rank: 8 }, geometry: { type: 'Point', coordinates: [2, 2] } },
+  { type: 'Feature', properties: { name: '上海 Road 01', rank: 4 }, geometry: { type: 'LineString', coordinates: [[-3,0],[0,.5],[3,0]] } },
+  { type: 'Feature', properties: { name: '上 A', rank: 3 }, geometry: { type: 'Polygon', coordinates: [[[-2.8,-2.5],[-.8,-2.5],[-.8,-1],[-2.8,-1],[-2.8,-2.5]]] } },
+  { type: 'Feature', properties: { name: '海 B', rank: 2 }, geometry: { type: 'Polygon', coordinates: [[[.8,-2.6],[3,-2.6],[3,-1],[.8,-1],[.8,-2.6]],[[1.4,-2.2],[1.4,-1.5],[2.4,-1.5],[2.4,-2.2],[1.4,-2.2]]] } },
 ] };
 const apiName = route => route === 'luma-25d' ? 'luma25d' : 'lumaBenchmark';
 async function ready(page, name) {
@@ -15,7 +16,7 @@ async function ready(page, name) {
 async function settle(page, name) {
   await page.evaluate(async name=>{const a=window[name];a.draw('luma');await a.settleLabels();a.draw('luma');}, name);
   await expect.poll(()=>page.evaluate(name=>!!window[name].labelStats.pending,name)).toBe(false);
-  await page.waitForTimeout(120);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 async function paintedText(page, name) {
   return await page.evaluate(async name=>{
@@ -65,6 +66,7 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
     test.setTimeout(120000);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
     const name=apiName(route);
+    const requests = await installGlyphFixtures(page);
     await page.goto(`/mapseekai/emap/examples/${route}/?parameters=open&gpu=${backend}`);
     await page.waitForFunction(name=>window[name],name);
     if(route==='luma-benchmark') await page.waitForFunction(()=>window.lumaBenchmark.state==='idle');else await ready(page,name);
@@ -79,8 +81,8 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
     const labels=await page.evaluate(name=>window[name].labelPlacements,name);
     expect(labels.length).toBeGreaterThanOrEqual(4);
     expect(labels.some(l=>l.text.includes('Road'))).toBe(true);
-    expect(labels.some(l=>l.text.includes('地块'))).toBe(true);
-    expect(labels.some(l=>l.text.includes('北京'))).toBe(true);
+    expect(labels.some(l=>l.text === '上 A')).toBe(true);
+    expect(labels.some(l=>l.text.includes('京'))).toBe(true);
     expect(labels.some(l=>l.text.includes('上海'))).toBe(true);
     expect(await paintedText(page,name)).toBeGreaterThan(100);
     await eachLabelPainted(page,name);
@@ -89,7 +91,8 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
     await page.evaluate(name=>{for(let i=0;i<5;i++)window[name].draw('luma');},name);
     const again=await page.evaluate(name=>window[name].labelStats.gpu,name);
     expect(again.textureUploads).toBe(warm.textureUploads);expect(again.bufferUploads).toBe(warm.bufferUploads);
-    expect(again.liveTextureBytes).toBeLessThanOrEqual(16*1024*1024);
+    expect(again.liveTextureBytes).toBeLessThanOrEqual(4*1024**2);
+    expect(requests.map(({range}) => range).sort()).toEqual(['0-255', '19968-20223', '27904-28159']);
     const owner=before.find(l=>l[1]==='circle')[0];
     await page.evaluate(({name,owner})=>window[name].setLayerVisibility(owner,'none'),{name,owner});await settle(page,name);
     expect(await page.evaluate(({name,owner})=>window[name].labelPlacements.some(l=>l.ownerId===owner),{name,owner})).toBe(false);
@@ -104,8 +107,8 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
         expect(p.every(l=>Math.abs(l.angle)<=Math.PI/2)).toBe(true);
       }
     } else {
-      await page.evaluate(()=>{const a=window.lumaBenchmark,d=a.scene.dataset;const l=d.layers.find(l=>l.geometry_type==='point');l.data.getRecordAt(0).name='修改后的名称';d.attributeVersion=(d.attributeVersion??0)+1;a.draw('luma');});
-      await settle(page,name);expect(await page.evaluate(()=>window.lumaBenchmark.labelPlacements.some(l=>l.text==='修改后的名称'))).toBe(true);
+      await page.evaluate(()=>{const a=window.lumaBenchmark,d=a.scene.dataset;const l=d.layers.find(l=>l.geometry_type==='point');l.data.getRecordAt(0).name='上 A2 海';d.attributeVersion=(d.attributeVersion??0)+1;a.draw('luma');});
+      await settle(page,name);expect(await page.evaluate(()=>window.lumaBenchmark.labelPlacements.some(l=>l.text==='上 A2 海'))).toBe(true);
     }
     await page.screenshot({path:info.outputPath('bound-labels.png')});
     if(route==='luma-25d') {
@@ -127,17 +130,18 @@ for(const backend of ['webgl','webgpu'])for(const route of ['luma-benchmark','lu
 
 test('public Emap labels follow layer filters, visibility and removal without new layer IDs', async ({page}) => {
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await installGlyphFixtures(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
-  await page.evaluate(async()=>{
+  await page.evaluate(async glyphOptions=>{
     window.lumaBenchmark.dispose();
     const host=document.createElement('div');host.id='formal-label-test';
     Object.assign(host.style,{position:'fixed',inset:'0',width:'800px',height:'600px',background:'white',zIndex:'9999'});document.body.append(host);
-    const map=await emap.Emap.create({container:host,preset:'viewer',renderer:'canvas2d'});
+    const map=await emap.Emap.create({container:host,preset:'viewer',renderer:'canvas2d',...glyphOptions});
     const source=new emap.TopologySource('cities');
     await source.setData({filename:'cities.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:[
-      {type:'Feature',properties:{name:'北京 City A',value:1},geometry:{type:'Point',coordinates:[0,0]}},
-      {type:'Feature',properties:{name:'上海 City B',value:2},geometry:{type:'Point',coordinates:[1,1]}}
+      {type:'Feature',properties:{name:'京 City A',value:1},geometry:{type:'Point',coordinates:[0,0]}},
+      {type:'Feature',properties:{name:'上海 A1',value:2},geometry:{type:'Point',coordinates:[1,1]}}
     ]}))});
     await map.addSource('cities',source);
     map.addLayer({id:'city-points',source:'cities',type:'circle',label:{field:'name',fontSize:18,color:'#dd1177'}});
@@ -147,7 +151,7 @@ test('public Emap labels follow layer filters, visibility and removal without ne
       const canvas=host.querySelector('canvas'),data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
       let n=0;for(let i=0;i<data.length;i+=4)if(data[i]>160&&data[i+1]<85&&data[i+2]>70&&data[i+3]>100)n++;return n;
     };
-  });
+  },glyphFixtureOptions(page));
   await expect.poll(()=>page.evaluate(()=>countFormalLabelPixels())).toBeGreaterThan(100);
   expect(await page.evaluate(()=>formalLabelMap.getLayers().map(l=>[l.id,l.type]))).toEqual([['city-points','circle']]);
   const before=await page.evaluate(()=>countFormalLabelPixels());
@@ -165,10 +169,11 @@ test('public Emap labels follow layer filters, visibility and removal without ne
 });
 
 
-for(const dpr of [1.3,2])for(const backend of ['webgl','webgpu'])test(`${backend}: DPR ${dpr} keeps each attached label at CSS size`,async({browser},info)=>{
+for(const dpr of [1.5,2])for(const backend of ['webgl','webgpu'])test(`${backend}: DPR ${dpr} keeps each attached label at CSS size`,async({browser},info)=>{
   const context=await browser.newContext({viewport:{width:1280,height:900},deviceScaleFactor:dpr});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   try {
+    await installGlyphFixtures(page);
     await page.goto(new URL(`/mapseekai/emap/examples/luma-25d/?parameters=open&gpu=${backend}`,info.project.use.baseURL).href);await ready(page,'luma25d');
     await page.locator('#file-input').setInputFiles({name:'labels.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(collection))});await ready(page,'luma25d');
     await page.evaluate(()=>{for(const l of luma25d.layers)luma25d.setLayerLabel(l.id,{field:'name',fontSize:18,color:'#dd1177',haloWidth:2});});
@@ -188,6 +193,7 @@ test('real point file: opt-in labels retain original point LOD and bounded atlas
   test.skip(!process.env.EMAP_BENCHMARK_DATA_DIR,'Requires authorized real points.geojson.');test.setTimeout(120000);
   const {join}=await import('node:path');
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await installGlyphFixtures(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
   await page.locator('#file-input').setInputFiles(join(process.env.EMAP_BENCHMARK_DATA_DIR,'points.geojson'));
   await page.evaluate(()=>lumaBenchmark.loadFile(document.querySelector('#file-input').files[0]));await ready(page,'lumaBenchmark');
@@ -195,14 +201,13 @@ test('real point file: opt-in labels retain original point LOD and bounded atlas
   expect(before.labels.gpu.liveTextureBytes).toBe(0);expect(before.lod.geometryMode).toBe('point-lod');
   const start=Date.now();
   await page.evaluate(()=>{
-    const a=lumaBenchmark,layer=a.scene.dataset.layers[0],row=layer.data?.getRecordAt?.(0)??layer.data?.getRecords?.()[0];
-    const field=row&&Object.keys(row).find(k=>typeof row[k]==='string'||typeof row[k]==='number');
-    a.setLayerLabel(a.layers[0].id,field?{field,fontSize:12,color:'#dd1177',maxLabels:1000}:{text:'点',fontSize:12,color:'#dd1177',maxLabels:1000});
+    const a=lumaBenchmark;
+    a.setLayerLabel(a.layers[0].id,{text:'上海 A1',fontSize:12,color:'#dd1177',maxLabels:1000});
   });
   await settle(page,'lumaBenchmark');
   const after=await page.evaluate(()=>({lod:lumaBenchmark.lodStats,labels:lumaBenchmark.labelStats,first:lumaBenchmark.scene.dataset.layers[0].shapes[0]}));
   expect(after.labels.placed).toBeGreaterThan(0);expect(after.labels.placed).toBeLessThanOrEqual(1000);
-  expect(after.labels.gpu.liveTextureBytes).toBeLessThanOrEqual(16*1024*1024);
+  expect(after.labels.gpu.liveTextureBytes).toBeLessThanOrEqual(4*1024**2);
   expect(after.lod.geometryMode).toBe(before.lod.geometryMode);expect(after.lod.displayVertices).toBe(before.lod.displayVertices);expect(after.first).toEqual(before.first);
   const uploads=after.labels.gpu.textureUploads;
   await page.evaluate(()=>{for(let i=0;i<8;i++)lumaBenchmark.draw('luma');});
@@ -212,27 +217,37 @@ test('real point file: opt-in labels retain original point LOD and bounded atlas
 });
 
 
-for(const backend of ['webgl','webgpu'])test(`${backend}: true MSDF reuses glyphs across paint, size and live DPR changes`,async({page,browserName},info)=>{
+for(const backend of ['webgl','webgpu'])test(`${backend}: online SDF reuses glyphs across paint, size and live DPR changes`,async({page,browserName},info)=>{
   test.setTimeout(120000);
-  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  const errors=[];
+  page.on('pageerror',error => errors.push(error.message));
+  page.on('console',message => {
+    if (message.type() === 'error' && !message.location().url.includes('/Unavailable%20Test%20Font/')) {
+      errors.push(message.text());
+    }
+  });
+  const requests = await installGlyphFixtures(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open&gpu='+backend);
   await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
-  const features=[[-10,-6,''],[10,6,''],[-4,-2,'京A'],[4,-2,'京A'],[-4,2,'京A'],[4,2,'京A']].map(([x,y,name])=>({type:'Feature',properties:{name},geometry:{type:'Point',coordinates:[x,y]}}));
-  await page.locator('#file-input').setInputFiles({name:'msdf-reuse.geojson',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({type:'FeatureCollection',features}))});
+  const features=[[-10,-6,''],[10,6,''],[-4,-2,'上海 A1'],[4,-2,'上海 A1'],[-4,2,'上海 A1'],[4,2,'上海 A1']].map(([x,y,name])=>({type:'Feature',properties:{name},geometry:{type:'Point',coordinates:[x,y]}}));
+  await page.locator('#file-input').setInputFiles({name:'sdf-reuse.geojson',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({type:'FeatureCollection',features}))});
   await page.evaluate(()=>lumaBenchmark.loadFile(document.querySelector('#file-input').files[0]));await ready(page,'lumaBenchmark');
   const layer=await page.evaluate(()=>lumaBenchmark.layers[0].id);
-  expect(page.workers().filter(w=>w.url().includes('emap-msdf-worker')).length).toBe(0);
   async function paint(size,halo=1.5,color='#dd1177'){
     await page.evaluate(({layer,size,halo,color})=>lumaBenchmark.setLayerLabel(layer,{field:'name',fontSize:size,haloWidth:halo,color,allowOverlap:true}),{layer,size,halo,color});
     await settle(page,'lumaBenchmark');return page.evaluate(()=>lumaBenchmark.labelStats);
   }
-  const initial=await paint(18);expect(initial.mode).toBe('msdf');expect(initial.gpu.mode).toBe('msdf');
-  expect(initial.glyphCount).toBe(2);expect(initial.multichannelPixels).toBeGreaterThan(100);
-  expect(initial.gpu.glyphInstances).toBe(8);expect(initial.placed).toBe(4);expect(initial.missingGlyphs).toBe(0);
+  const initial=await paint(18);
+  expect(initial.gpu.mode).toBe('sdf');
+  expect(initial.gpu.liveTextureBytes).toBe(1024**2);
+  expect(initial.gpu.glyphInstances).toBe(16);
+  expect(initial.placed).toBe(4);
+  expect(initial.missingLabels).toBe(0);
+  expect(requests.map(({range}) => range).sort()).toEqual(['0-255', '19968-20223', '27904-28159']);
   const rows=[];
   for(const size of [12,24,48,96]){
     const state=await paint(size,2);expect(state.placed).toBe(4);
-    expect(state.glyphsGenerated).toBe(initial.glyphsGenerated);expect(state.gpu.textureUploads).toBe(initial.gpu.textureUploads);
+    expect(state.glyphCount).toBe(initial.glyphCount);expect(state.gpu.textureUploads).toBe(initial.gpu.textureUploads);
     await eachLabelPainted(page,'lumaBenchmark',Math.max(10,size*size*.05));rows.push({size,state});
   }
   const quality=await page.evaluate(async()=>{
@@ -260,18 +275,21 @@ for(const backend of ['webgl','webgpu'])test(`${backend}: true MSDF reuses glyph
   await expect.poll(()=>page.evaluate(()=>document.querySelector('#webgl').width===Math.floor(document.querySelector('#stage').getBoundingClientRect().width)*2)).toBe(true);
   await settle(page,'lumaBenchmark');
   const high=await page.evaluate(()=>lumaBenchmark.labelStats);
-  expect(high.glyphsGenerated).toBe(initial.glyphsGenerated);expect(high.gpu.textureUploads).toBe(initial.gpu.textureUploads);
+  expect(high.glyphCount).toBe(initial.glyphCount);expect(high.gpu.textureUploads).toBe(initial.gpu.textureUploads);
   await eachLabelPainted(page,'lumaBenchmark');
-  await page.screenshot({path:info.outputPath('msdf-hidpi.png')});
-  await page.evaluate(id=>lumaBenchmark.setLayerLabel(id,{field:'name',fontFamily:'Unregistered System Font'}),layer);
+  await page.screenshot({path:info.outputPath('sdf-hidpi.png')});
+  expect(requests).toHaveLength(3);
+  await page.evaluate(id=>lumaBenchmark.setLayerLabel(id,{field:'name',fontStack:['Unavailable Test Font']}),layer);
   await settle(page,'lumaBenchmark');
-  expect(await page.evaluate(()=>lumaBenchmark.labelStats.error)).toContain('fontUrl');
+  expect(requests.slice(3).map(({status}) => status)).toEqual([404, 404, 404]);
+  expect(await page.evaluate(()=>lumaBenchmark.labelStats.placed)).toBe(0);
   expect(await page.evaluate(()=>lumaBenchmark.state)).toBe('ready');
-  await paint(18);expect(await page.evaluate(()=>lumaBenchmark.labelStats.error)).toBeNull();
-  console.log('MSDF_REUSE',JSON.stringify({backend,glyphs:initial.glyphCount,instances:initial.gpu.glyphInstances,initialUploads:initial.gpu.textureUploads,highDprUploads:high.gpu.textureUploads,quality}));
+  expect((await paint(18)).placed).toBe(4);
+  expect(requests).toHaveLength(6);
+  console.log('SDF_REUSE',JSON.stringify({backend,glyphs:initial.glyphCount,instances:initial.gpu.glyphInstances,initialUploads:initial.gpu.textureUploads,highDprUploads:high.gpu.textureUploads,quality}));
   await page.evaluate(id=>lumaBenchmark.setLayerLabel(id,null),layer);await settle(page,'lumaBenchmark');
-  await expect.poll(()=>page.workers().filter(w=>w.url().includes('emap-msdf-worker')).length).toBe(0);
+  expect(page.workers().some(w=>/msdf|harfbuzz/i.test(w.url()))).toBe(false);
   const cleared=await page.evaluate(()=>lumaBenchmark.labelStats.gpu);expect(cleared.liveTextureBytes).toBe(0);expect(cleared.liveBufferBytes).toBe(0);
   expect(errors).toEqual([]);await page.evaluate(()=>lumaBenchmark.dispose());
-  await info.attach('msdf-reuse',{body:JSON.stringify({initial,rows,quality,colored,high,cleared},null,2),contentType:'application/json'});
+  await info.attach('sdf-reuse',{body:JSON.stringify({initial,rows,quality,colored,high,cleared},null,2),contentType:'application/json'});
 });

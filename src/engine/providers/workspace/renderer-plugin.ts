@@ -8,7 +8,6 @@ export const rendererPainterPlugin: Plugin.Object = {
   provide: ['painterFactory'],
   apply(ctx) {
     const backend = resolveRenderer(ctx.options.renderer);
-    const msdfWorkerUrl = ctx.options.msdfWorkerUrl;
     ctx.effect(function* () {
       yield ctx.provide('painterFactory', {
         async create(canvas, options) {
@@ -24,8 +23,6 @@ export const rendererPainterPlugin: Plugin.Object = {
             invalidate: options?.invalidate ?? (() => {}),
             report: options?.report ?? (() => {}),
             signal: options?.signal,
-            msdfWorkerUrl,
-            msdfGlyphPackUrl: ctx.options.msdfGlyphPackUrl,
             workerRuntime: ctx.options.workerRuntime,
             geometryWorkerUrl: ctx.options.geometryWorkerUrl,
             screenPathFiltering: ctx.options.screenPathFiltering,

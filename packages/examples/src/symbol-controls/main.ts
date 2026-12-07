@@ -60,17 +60,6 @@ export async function mountSymbolStyleExample(
       if (disposed || current !== generation) return;
       await map.addSource(id, source);
       added = true;
-      const names = source.getLayers().map((layer, index) => layer.name ?? `layer-${index}`);
-      if (new Set(names).size !== names.length) {
-        for (const [index, name] of [...new Set(names)].entries()) {
-          const result = await map.ops.renameLayer({
-            source: id,
-            target: name,
-            name: `${id}-${index}`,
-          });
-          if (!result.ok) throw new Error(`无法为图层 ${name} 设置唯一名称。`);
-        }
-      }
       if (disposed || current !== generation) {
         if (!disposed) map.removeSource(id);
         return;

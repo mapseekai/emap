@@ -27,16 +27,7 @@ export class TasklaneTestWorker extends EventTarget {
     super();
     TasklaneTestWorker.instances.push(this);
     const handlers: TaskHandlers<any> = {};
-    for (const name of [
-      'mapshaper',
-      'geometry',
-      'msdf',
-      'raster',
-      'import',
-      'next',
-      'take',
-      'benchmark',
-    ]) {
+    for (const name of ['mapshaper', 'geometry', 'raster', 'import', 'next', 'take', 'benchmark']) {
       handlers[name] = (payload, context) => {
         this.requests.push({ name, payload, context });
         const handler = TasklaneTestWorker.handlers[name];

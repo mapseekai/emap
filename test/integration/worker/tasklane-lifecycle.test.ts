@@ -301,7 +301,7 @@ it('geometry cache disposal must expose or retry failed Worker cleanup', async (
   }
 });
 it('partial Session construction failures should not leak scopes', async () => {
-  const { MsdfClient } = await import('../../../src/integrations/msdf/client');
+  const { SessionOwner } = await import('../../../src/integrations/tasklane/runtime');
   const r = createWorkerRuntime({
     pools: {
       geometry: {
@@ -313,11 +313,9 @@ it('partial Session construction failures should not leak scopes', async () => {
     },
   });
   runtimes.push(r);
-  const c = new MsdfClient(new URL('https://example.test/msdf.js'), r);
-  for (let i = 0; i < 3; i++) await c.shape([], new AbortController().signal).catch(() => {});
-  c.clear();
-  await c.closed;
-  console.log('PARTIAL_SESSION_LEAK', { scopes: r.stats.scopes });
+  const owner = new SessionOwner('geopackage', 'ignored.js', r);
+  for (let i = 0; i < 3; i++) expect(() => owner.ensureSession()).toThrow();
+  await owner.close();
   expect(r.stats.scopes).toBe(0);
 });
 
@@ -388,17 +386,17 @@ it('raster admission accounts for another pool occupying the global worker limit
   ).toBe(7);
 });
 it('global cache reservations also constrain persistent raster admission', async () => {
-  TasklaneTestWorker.handlers.msdf = () => output(null);
+  TasklaneTestWorker.handlers.geometry = () => output(null);
   const r = runtime({ limits: { budgets: { cacheBytes: 2 * 1024 ** 3 }, queueTimeoutMs: 60 } });
-  const scope = r.createScope('font-owners');
+  const scope = r.createScope('geometry-owners');
   for (let i = 0; i < 4; i++)
     await taskValue(
-      scope.session('msdf').enqueue('msdf', {
+      scope.session('geometry').enqueue('geometry', {
         budget: { inputBytes: 8, outputBytes: 8, scratchBytes: 0 },
         prepare: () => ({ payload: null }),
       }),
     );
-  for (let i = 0; i < 4; i++) await open(r, 1);
+  for (let i = 0; i < 7; i++) await open(r, 1);
   await expect(open(r, 1)).rejects.toMatchObject({ code: 'RASTER_WORKER_CAPACITY' });
   expect(r.stats.queued).toBe(0);
 });

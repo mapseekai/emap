@@ -10,7 +10,8 @@
 const map = await Emap.create({
   container: 'map',
   renderer: 'webgl2', // 'canvas2d' | 'webgl2' | 'webgpu'
-  msdfWorkerUrl: '/assets/emap-msdf-worker.js', // 同时部署同级 msdf/ 目录
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  defaultFontStack: ['Noto Sans Regular'],
   geometryWorkerUrl: '/assets/emap-geometry-worker.js',
   screenPathFiltering: true, // 大数据不透明实线屏幕过滤
 });
@@ -24,13 +25,13 @@ map.getRenderer();
 
 ## 渲染架构与绘制一致性
 
-GPU 主 Painter 复用 `GpuRenderer`：点与图标复用原始坐标缓冲，线路径使用 `pathGeometry` 与 `PathRangeIndex`，面填充使用保留孔洞信息的 `polygonGeometry`，文字使用 MSDF 图集。主帧在 `finally` 中提交，普通高亮、编辑手柄、绘制预览与测量文字运行在独立 Canvas2D 覆盖层上，不触发底层数据层重绘。
+GPU 主 Painter 复用 `GpuRenderer`：点与图标复用原始坐标缓冲，线路径使用 `pathGeometry` 与 `PathRangeIndex`，面填充使用保留孔洞信息的 `polygonGeometry`，文字使用单通道 R8 SDF 图集。主帧在 `finally` 中提交，普通高亮、编辑手柄、绘制预览与测量文字运行在独立 Canvas2D 覆盖层上，不触发底层数据层重绘。
 
 三后端保持一致的绘制语义：
 
 - **点样式**：半径为 `0` 时隐藏（Canvas2D 不再将其改回默认值），空心点描边宽 1 CSS px，半透明点逐点叠加。
 - **分数 DPR 对齐**：按实际整数 backing 宽高计算设备比例，统一对齐图片四边与 scissor 区域，避免瓦片接缝出现半像素空隙。
-- **文字回退**：MSDF 字体缺字时，整段文字由浏览器位图回退并经 GPU 合成，正常文字继续走 MSDF，混合排版保持原始顺序（详见 [符号、注记与图标](symbols-and-labels.md)）。
+- 原生标注与测量读数按 Unicode 码点请求同一在线 PBF 字库。服务缺字时跳过该条文字，已就绪的其他标注继续绘制。[符号、注记与图标](symbols-and-labels.md)
 - **Canvas2D 兼容路径**：大矢量绘制分摊到多个动画帧，通过视口大小的暂存画布保持图层顺序后再统一替换可见画面；小任务同步完成。静态样式且混合状态稳定的局部删除可走区域重绘，其余场景及撤销/重做走完整重绘。
 
 ## 大矢量 GPU 准备与提交管线

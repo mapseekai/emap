@@ -2616,8 +2616,7 @@ export const operationSchemas = {
                             items: {
                               type: 'string',
                             },
-                            description:
-                              'One font family/face. MSDF keeps its own Noto/custom-font resolver.',
+                            description: 'Server font stack in MapLibre priority order.',
                           },
                           'text-offset': {
                             type: 'array',
@@ -2799,36 +2798,6 @@ export const operationSchemas = {
                           enabled: {
                             type: 'boolean',
                           },
-                          fontUrl: {
-                            type: 'string',
-                          },
-                          fontWeight: {
-                            anyOf: [
-                              {
-                                type: 'number',
-                              },
-                              {
-                                type: 'string',
-                                enum: ['normal'],
-                              },
-                              {
-                                type: 'string',
-                                enum: ['bold'],
-                              },
-                            ],
-                          },
-                          fontStyle: {
-                            anyOf: [
-                              {
-                                type: 'string',
-                                enum: ['normal'],
-                              },
-                              {
-                                type: 'string',
-                                enum: ['italic'],
-                              },
-                            ],
-                          },
                           placement: {
                             anyOf: [
                               {
@@ -2925,45 +2894,18 @@ export const operationSchemas = {
                         description:
                           'Literal text or the existing safe style-expression subset (no JavaScript evaluation).',
                       },
-                      fontFamily: {
-                        type: 'string',
-                      },
-                      fontUrl: {
-                        type: 'string',
+                      fontStack: {
+                        type: 'array',
+                        items: {
+                          type: 'string',
+                        },
                         description:
-                          'Font outline URL for MSDF (TTF/OTF/WOFF1); resolved by the host, fetched locally in its Worker.',
+                          'Ordered server font names requested together through the MapLibre glyphs template.',
                       },
                       fontSize: {
                         type: 'number',
                         description:
                           'Base CSS-pixel size; zoom-out stops at 12px, or this size when it is smaller.',
-                      },
-                      fontWeight: {
-                        anyOf: [
-                          {
-                            type: 'number',
-                          },
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['bold'],
-                          },
-                        ],
-                      },
-                      fontStyle: {
-                        anyOf: [
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['italic'],
-                          },
-                        ],
                       },
                       color: {
                         type: 'string',
@@ -3200,8 +3142,7 @@ export const operationSchemas = {
                             items: {
                               type: 'string',
                             },
-                            description:
-                              'One font family/face. MSDF keeps its own Noto/custom-font resolver.',
+                            description: 'Server font stack in MapLibre priority order.',
                           },
                           'text-offset': {
                             type: 'array',
@@ -3383,36 +3324,6 @@ export const operationSchemas = {
                           enabled: {
                             type: 'boolean',
                           },
-                          fontUrl: {
-                            type: 'string',
-                          },
-                          fontWeight: {
-                            anyOf: [
-                              {
-                                type: 'number',
-                              },
-                              {
-                                type: 'string',
-                                enum: ['normal'],
-                              },
-                              {
-                                type: 'string',
-                                enum: ['bold'],
-                              },
-                            ],
-                          },
-                          fontStyle: {
-                            anyOf: [
-                              {
-                                type: 'string',
-                                enum: ['normal'],
-                              },
-                              {
-                                type: 'string',
-                                enum: ['italic'],
-                              },
-                            ],
-                          },
                           placement: {
                             anyOf: [
                               {
@@ -3509,45 +3420,18 @@ export const operationSchemas = {
                         description:
                           'Literal text or the existing safe style-expression subset (no JavaScript evaluation).',
                       },
-                      fontFamily: {
-                        type: 'string',
-                      },
-                      fontUrl: {
-                        type: 'string',
+                      fontStack: {
+                        type: 'array',
+                        items: {
+                          type: 'string',
+                        },
                         description:
-                          'Font outline URL for MSDF (TTF/OTF/WOFF1); resolved by the host, fetched locally in its Worker.',
+                          'Ordered server font names requested together through the MapLibre glyphs template.',
                       },
                       fontSize: {
                         type: 'number',
                         description:
                           'Base CSS-pixel size; zoom-out stops at 12px, or this size when it is smaller.',
-                      },
-                      fontWeight: {
-                        anyOf: [
-                          {
-                            type: 'number',
-                          },
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['bold'],
-                          },
-                        ],
-                      },
-                      fontStyle: {
-                        anyOf: [
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['italic'],
-                          },
-                        ],
                       },
                       color: {
                         type: 'string',
@@ -3910,8 +3794,7 @@ export const operationSchemas = {
                             items: {
                               type: 'string',
                             },
-                            description:
-                              'One font family/face. MSDF keeps its own Noto/custom-font resolver.',
+                            description: 'Server font stack in MapLibre priority order.',
                           },
                           'text-offset': {
                             type: 'array',
@@ -4093,36 +3976,6 @@ export const operationSchemas = {
                           enabled: {
                             type: 'boolean',
                           },
-                          fontUrl: {
-                            type: 'string',
-                          },
-                          fontWeight: {
-                            anyOf: [
-                              {
-                                type: 'number',
-                              },
-                              {
-                                type: 'string',
-                                enum: ['normal'],
-                              },
-                              {
-                                type: 'string',
-                                enum: ['bold'],
-                              },
-                            ],
-                          },
-                          fontStyle: {
-                            anyOf: [
-                              {
-                                type: 'string',
-                                enum: ['normal'],
-                              },
-                              {
-                                type: 'string',
-                                enum: ['italic'],
-                              },
-                            ],
-                          },
                           placement: {
                             anyOf: [
                               {
@@ -4219,45 +4072,18 @@ export const operationSchemas = {
                         description:
                           'Literal text or the existing safe style-expression subset (no JavaScript evaluation).',
                       },
-                      fontFamily: {
-                        type: 'string',
-                      },
-                      fontUrl: {
-                        type: 'string',
+                      fontStack: {
+                        type: 'array',
+                        items: {
+                          type: 'string',
+                        },
                         description:
-                          'Font outline URL for MSDF (TTF/OTF/WOFF1); resolved by the host, fetched locally in its Worker.',
+                          'Ordered server font names requested together through the MapLibre glyphs template.',
                       },
                       fontSize: {
                         type: 'number',
                         description:
                           'Base CSS-pixel size; zoom-out stops at 12px, or this size when it is smaller.',
-                      },
-                      fontWeight: {
-                        anyOf: [
-                          {
-                            type: 'number',
-                          },
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['bold'],
-                          },
-                        ],
-                      },
-                      fontStyle: {
-                        anyOf: [
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['italic'],
-                          },
-                        ],
                       },
                       color: {
                         type: 'string',
@@ -4535,8 +4361,7 @@ export const operationSchemas = {
                         items: {
                           type: 'string',
                         },
-                        description:
-                          'One font family/face. MSDF keeps its own Noto/custom-font resolver.',
+                        description: 'Server font stack in MapLibre priority order.',
                       },
                       'text-offset': {
                         type: 'array',
@@ -4717,36 +4542,6 @@ export const operationSchemas = {
                     properties: {
                       enabled: {
                         type: 'boolean',
-                      },
-                      fontUrl: {
-                        type: 'string',
-                      },
-                      fontWeight: {
-                        anyOf: [
-                          {
-                            type: 'number',
-                          },
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['bold'],
-                          },
-                        ],
-                      },
-                      fontStyle: {
-                        anyOf: [
-                          {
-                            type: 'string',
-                            enum: ['normal'],
-                          },
-                          {
-                            type: 'string',
-                            enum: ['italic'],
-                          },
-                        ],
                       },
                       placement: {
                         anyOf: [
@@ -5504,45 +5299,18 @@ export const operationSchemas = {
                     description:
                       'Literal text or the existing safe style-expression subset (no JavaScript evaluation).',
                   },
-                  fontFamily: {
-                    type: 'string',
-                  },
-                  fontUrl: {
-                    type: 'string',
+                  fontStack: {
+                    type: 'array',
+                    items: {
+                      type: 'string',
+                    },
                     description:
-                      'Font outline URL for MSDF (TTF/OTF/WOFF1); resolved by the host, fetched locally in its Worker.',
+                      'Ordered server font names requested together through the MapLibre glyphs template.',
                   },
                   fontSize: {
                     type: 'number',
                     description:
                       'Base CSS-pixel size; zoom-out stops at 12px, or this size when it is smaller.',
-                  },
-                  fontWeight: {
-                    anyOf: [
-                      {
-                        type: 'number',
-                      },
-                      {
-                        type: 'string',
-                        enum: ['normal'],
-                      },
-                      {
-                        type: 'string',
-                        enum: ['bold'],
-                      },
-                    ],
-                  },
-                  fontStyle: {
-                    anyOf: [
-                      {
-                        type: 'string',
-                        enum: ['normal'],
-                      },
-                      {
-                        type: 'string',
-                        enum: ['italic'],
-                      },
-                    ],
                   },
                   color: {
                     type: 'string',

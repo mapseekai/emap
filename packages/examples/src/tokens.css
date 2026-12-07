@@ -1,15 +1,19 @@
 :root {
-  --color-paper: oklch(100% 0 0);
-  --color-paper-2: oklch(98% 0.004 155);
-  --color-paper-3: oklch(95% 0.008 155);
-  --color-ink: oklch(26% 0.018 155);
-  --color-ink-2: oklch(43% 0.018 155);
-  --color-muted: oklch(51% 0.02 155);
-  --color-rule: oklch(89% 0.008 155);
-  --color-accent: #16715b;
-  --color-accent-ink: oklch(100% 0 0);
-  --color-focus: #16715b;
-  --color-selection: oklch(95% 0.02 155);
+  --color-paper: #fcfefd;
+  --color-paper-pure: #ffffff;
+  --color-paper-2: #f4f8f6;
+  --color-paper-3: #e9f2ed;
+  --color-ink: #183324;
+  --color-ink-2: #4b6255;
+  --color-muted: #6c8276;
+  --color-rule: #e2ebe5;
+  --color-control-border: #cfdcd4;
+  --color-control-border-hover: #a8bfb2;
+  --color-accent: #237a49;
+  --color-accent-hover: #1d683e;
+  --color-accent-ink: #ffffff;
+  --color-focus: #237a49;
+  --color-selection: #e6f4ec;
   --color-error: oklch(46% 0.17 27);
   --color-error-paper: oklch(97% 0.012 27);
   --color-code-keyword: oklch(41% 0.065 170);
@@ -37,8 +41,12 @@
   --space-3xl: 64px;
   --container: 1440px;
   --gutter: var(--space-lg);
-  --radius-input: 4px;
-  --radius-card: 8px;
+  --radius-input: 6px;
+  --radius-card: 10px;
+  --shadow-card-hover:
+    0 6px 18px -6px rgba(24, 51, 36, 0.1), 0 2px 4px -2px rgba(24, 51, 36, 0.04);
+  --shadow-panel:
+    0 10px 28px -8px rgba(24, 51, 36, 0.12), 0 2px 8px -2px rgba(24, 51, 36, 0.05);
   --duration-micro: 120ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --z-raised: 10;

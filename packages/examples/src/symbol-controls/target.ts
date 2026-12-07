@@ -13,7 +13,6 @@ export interface SymbolControlTarget
     atlasBytes?: number;
     glyphCount?: number;
     missingGlyphs?: number;
-    bitmapFallbackLabels?: number;
   };
   readonly iconStats?: {
     errors: readonly string[];

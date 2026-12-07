@@ -1,5 +1,6 @@
 import type { PointIcon } from './icons/images';
 import type { LabelFrame } from './labels/manager';
+import type { SdfTextRaster } from './labels/text-types';
 import type { MeasurementMode, MeasurementPoint } from '../../domain/geo/measurement';
 
 import type { AffineTransform } from '../../domain/geo/transform';
@@ -52,6 +53,12 @@ export interface MeasurementSegmentLabel {
   label: string;
   coord: MeasurementPoint;
 }
+
+export type MeasurementTextResolver = (
+  text: string,
+  size: number,
+  color: string,
+) => SdfTextRaster | null;
 
 export interface FillStyleBuckets {
   /** styleId → 该桶的 shape 索引（升序、去重）。 */
@@ -137,9 +144,6 @@ export interface CorePainter {
       geometryLod?: boolean;
     } | null,
   ): void;
-  /** @internal A project pack can prepare its first layout while the geometry frame is queued. */
-  readonly prepareInitialLabels?: boolean;
-  createLabelAtlas?(): import('./labels/text-types').LabelAtlasProvider;
   clearLabels?(): void;
   forgetImage?(image: CanvasImageSource): void;
   /** @internal Optional image symbols, consuming the same original/LOD point selection. */
@@ -230,5 +234,8 @@ export interface EditPainter extends CorePainter {
   ): void;
   drawVertexBand(band: { x0: number; y0: number; x1: number; y1: number }): void;
   drawDrawingOverlay(state: DrawOverlayState): void;
-  drawMeasurementOverlay(state: MeasurementOverlayState): void;
+  drawMeasurementOverlay(
+    state: MeasurementOverlayState,
+    resolveText?: MeasurementTextResolver,
+  ): void;
 }

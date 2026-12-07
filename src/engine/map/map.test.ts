@@ -378,7 +378,14 @@ describe('Emap rendering', () => {
     setPrivate(map, '_renderLayers', vi.fn());
     setPrivate(map, '_renderHighlight', vi.fn());
     (map as any)._renderImpl();
-    expect(renderOverlay).toHaveBeenCalledWith('vertex', vertexState, null, null, vertexArcFilter);
+    expect(renderOverlay).toHaveBeenCalledWith(
+      'vertex',
+      vertexState,
+      null,
+      null,
+      vertexArcFilter,
+      undefined,
+    );
   });
   it.each([
     { cpu: 5, gpu: 5, replay: true },

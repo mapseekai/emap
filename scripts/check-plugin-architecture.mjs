@@ -39,8 +39,8 @@ const bridges = [
     ['src/engine/rendering/raster/tile.ts', 'src/engine/rendering/raster/warp.ts'],
   ],
   [['src/integrations/geotiff/'], ['src/engine/rendering/raster/service.ts'], 'type'],
-  [['src/integrations/msdf/'], ['src/engine/rendering/labels/']],
-  [['src/integrations/msdf/'], ['src/engine/map/label.ts'], 'type'],
+  [['src/engine/providers/workspace/render.ts'], ['src/integrations/glyphs/glyph-store.ts']],
+  [['src/engine/rendering/labels/'], ['src/integrations/glyphs/'], 'type'],
   [
     ['src/integrations/mapshaper/plugin.ts'],
     ['src/engine/map/mapshaper-ops.ts', 'src/engine/map/operation-scope.ts'],

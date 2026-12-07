@@ -1,4 +1,9 @@
-import type { DrawOverlayState, EditPainter, MeasurementOverlayState } from './painter';
+import type {
+  DrawOverlayState,
+  EditPainter,
+  MeasurementOverlayState,
+  MeasurementTextResolver,
+} from './painter';
 import type { ArcCollection } from '../../shared/types/mapshaper-types';
 import type { EditVertexState } from '../map/types';
 import type { EditMode } from '../map/edit-state-store';
@@ -20,6 +25,7 @@ export class EditOverlayRenderer {
     drawState: DrawOverlayState | null,
     measurementState: MeasurementOverlayState | null,
     vertexArcFilter?: (arcId: number) => boolean,
+    resolveText?: MeasurementTextResolver,
   ): void {
     if (editMode === 'vertex' && vertexState) {
       this._renderVertexOverlay(vertexState, vertexArcFilter);
@@ -34,7 +40,7 @@ export class EditOverlayRenderer {
     ) {
       this._painter.drawDrawingOverlay(drawState);
     } else if (editMode === 'measure' && measurementState) {
-      this._painter.drawMeasurementOverlay(measurementState);
+      this._painter.drawMeasurementOverlay(measurementState, resolveText);
     }
   }
 

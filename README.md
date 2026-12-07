@@ -12,7 +12,7 @@
 
 - **Vector formats:** GeoJSON, TopoJSON, Shapefile ZIP, KML, and MSX snapshots built in; GeoArrow and GeoParquet via `@mapseekai/emap/arrow`; multi-layer GeoPackage with shared topology via `@mapseekai/emap/geopackage`.
 - **Layers and rendering:** `fill`, `line`, and `circle` layers on Canvas2D, WebGL2, or WebGPU with viewport culling, simplification-aware display arcs, and attribute-driven fill buckets. See the [renderer guide](docs/renderer-backends.md).
-- **Symbols and labels:** Attribute expressions, classified colors, dashed/arrowed lines, point markers, MSDF text labels, and image symbols. See [symbols and labels](docs/symbols-and-labels.md).
+- **Symbols and labels:** Attribute expressions, classified colors, dashed/arrowed lines, point markers, MapLibre PBF glyph labels, and image symbols. See [symbols and labels](docs/symbols-and-labels.md).
 - **Local raster:** Worker-based GeoTIFF/BigTIFF window reads, pyramids, band selection, and progressive display via `@mapseekai/emap/geotiff` (plus native GPU numeric texture paths in [GPU raster](docs/raster-gpu.md)).
 - **Editing and history:** Select, draw, translate, rotate, scale, split, merge, reshape, auto-complete polygons, and edit vertices, rings, holes, and multipart geometry—with undo, redo, transactions, validation, and selection restoration.
 - **Dataset operations:** `map.ops` exposes clip, erase, dissolve, buffer, filter, simplify, classify, join, projection, repair, and ring/part operations (see `MapshaperOps` in the API reference). Operations can offload to Web Workers with stale-result protection; see [worker runtime](docs/worker-runtime.md).
@@ -23,7 +23,7 @@
 | --- | --- |
 | Local data viewer | Multi-format import, multi-source layers, extent fitting, attribute inspection, export |
 | Interactive map editor | Selection, snapping, drawing, vertex/ring editing, validation, undo/redo, transactions |
-| Thematic map | Classification, style expressions, MSDF labels, image symbols, visibility filters |
+| Thematic map | Classification, style expressions, online SDF labels, image symbols, visibility filters |
 | Browser GIS analysis | Typed `map.ops`, projections, table joins, DuckDB spatial toolbox |
 | Mixed vector/raster workspace | Editable vector layers, GeoTIFF windows/bands, MapLibre basemaps |
 | Extensible application | Cordis services/plugins, presets, controls, events, typed AI capability registration |
@@ -333,7 +333,7 @@ src/
 ├── domain/          # GIS source, geometry, edit, and validation domain
 ├── engine/          # Map execution, interaction, rendering, workers, built-in providers
 ├── runtime/         # Native Cordis context, services, plugins, presets, AI capabilities
-├── integrations/    # Mapshaper, MapLibre, Arrow, DuckDB, GeoPackage, GeoTIFF, luma/MSDF
+├── integrations/    # Mapshaper, MapLibre, Arrow, DuckDB, GeoPackage, GeoTIFF, luma/glyph PBF
 ├── ui/              # Controls, icons, CSS, theme
 ├── shared/          # Ambient declarations and cross-layer type boundaries
 └── index.ts         # Explicit root public API

@@ -6,14 +6,13 @@
 | --- | --- |
 | Mapshaper 数据操作 | 运行时作用域，支持有界异步打包、硬取消与独立 Worker 槽位调度 |
 | GPU 几何准备 | 独占 Session，持有有界精确三角化缓存、transferable 批次、硬取消与重试新代际 |
-| MSDF 文字生成 | 独占 Session，持有字体引擎与 WASM 堆，支持协作取消与显式引擎销毁 |
 | GeoTIFF 解码 | 每个解码副本一个 Session；主读取器常驻，可选副本按需回收，物理释放后才归还槽位 |
 | GeoPackage 导入 | 独占导入 Session，采用拉取式（pull-based）按块租约读取，末尾单独发送结束哨兵 |
 | 示例 Benchmark Worker | 模块 Worker Session，持有示例导入的渲染数据集与 LOD 源 |
 
 ## 运行时所有权与部署
 
-地图默认按需创建懒加载运行时，并在 Cordis 生命周期结束时释放（同时等待几何、注记与栅格 Provider 的物理清理屏障，清理失败的 owner 保留以便后续 `dispose()` 重试）。Mapshaper、几何、字体与未自定义 URL 的 GeoTIFF Provider 共用该运行时；独立使用的导入/源/字体/几何客户端各自维护独立的兜底运行时。
+地图默认按需创建懒加载运行时，并在 Cordis 生命周期结束时释放（同时等待几何与栅格 Provider 的物理清理屏障，清理失败的 owner 保留以便后续 `dispose()` 重试）。Mapshaper、几何与未自定义 URL 的 GeoTIFF Provider 共用该运行时；独立使用的导入/源/几何客户端各自维护独立的兜底运行时。
 
 多实例共享同一运行时时，由应用显式创建并在全部消费者销毁后释放：
 
@@ -26,7 +25,6 @@ const workers = createEmapWorkerRuntime({
   urls: {
     mapshaper: '/assets/emap-worker.js',
     geometry: '/assets/emap-geometry-worker.js',
-    msdf: '/assets/emap-msdf-worker.js',
     geotiff: '/assets/emap-geotiff-worker.js',
     geopackage: '/assets/emap-geopackage-worker.js',
   },
@@ -51,7 +49,7 @@ await workers.dispose();
 ```
 
 - **借用隔离**：地图与客户端绝不销毁外部注入的 `workerRuntime`；运行时中配置的 pool URL 优先于单客户端 URL。`openGeoTIFF` 与 `importGeoPackageInWorker` 均支持传入 `workerRuntime`。
-- **同构构建部署**：主包与全部 Worker 资源必须来自同一构建（协议 v7）。Mapshaper 与 GeoPackage Worker 依赖同级 `mapshaper-vendor` 文件，GeoPackage 依赖 `sql-wasm.wasm`，MSDF 依赖同级 `msdf/` 目录。
+- **同构构建部署**：主包与全部 Worker 资源必须来自同一构建（协议 v7）。Mapshaper 与 GeoPackage Worker 依赖同级 `mapshaper-vendor` 文件，GeoPackage 依赖 `sql-wasm.wasm`。
 
 ## 池容量与内存准入预算
 
@@ -59,10 +57,10 @@ await workers.dispose();
 
 | 维度 | 默认配置 |
 | --- | --- |
-| 共享运行时全局上限 | 最多 **19** 个物理 Worker、**4** 个并发活跃任务、**1** 个异步准备、**64** 个排队任务 |
-| 各池并发槽位 | Mapshaper `1`、Geometry `4`、MSDF `4`、GeoTIFF `8`、GeoPackage `2` |
+| 共享运行时全局上限 | 最多 **15** 个物理 Worker、**4** 个并发活跃任务、**1** 个异步准备、**64** 个排队任务 |
+| 各池并发槽位 | Mapshaper `1`、Geometry `4`、GeoTIFF `8`、GeoPackage `2` |
 | 批量任务信封 | 导入任务上限 **2 GiB**；共享运行时在 2 GiB 基础上额外预留 **192 MiB** 输入与 **768 MiB** 输出余量，允许 3 个交互任务与 1 个满载批量任务并行；暂存预留 **4 GiB** |
-| Worker 缓存预留 | Geometry **64 MiB**；MSDF **256 MiB / Worker**；GeoTIFF **256 MiB / Worker**；GeoPackage **2 GiB** |
+| Worker 缓存预留 | Geometry **64 MiB**；GeoTIFF **256 MiB / Worker**；GeoPackage **2 GiB** |
 | 栅格解码常驻租约 | 每套 emap 运行时共享 **256 MiB**（可通过 `limits.budgets.residentBytes` 覆盖）；独立运行时互不占用配额 |
 | Mapshaper 超时 | `MapshaperWorkerPool.jobTimeoutMs` 须为 `1`–`2147483647` 整数，拒绝旧版 `0`（无界执行） |
 

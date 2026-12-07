@@ -63,6 +63,7 @@
 </section>
 </div></details>
 <script type="module">
+import { EXAMPLE_GLYPHS } from '/src/example-map-style.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 import { attachRasterBandControls } from '/src/raster-band-controls.ts';
@@ -73,7 +74,7 @@ const emap = await loadExampleRuntime();
 const base = '/mapseekai/emap/examples/';
 const rasterFeature = rasterPlugin({ cacheBytes: 32 * 1024 ** 2, concurrency: 2 });
 const loader = geoTIFFPlugin({ workerUrl: base + 'emap-geotiff-worker.js' });
-const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer(), msdfWorkerUrl: base + 'emap-msdf-worker.js' }).catch(error => { document.getElementById('status').textContent = String(error); throw error; });
+const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer(), ...EXAMPLE_GLYPHS }).catch(error => { document.getElementById('status').textContent = String(error); throw error; });
 const rasterFiber = map.ctx.plugin(rasterFeature); await rasterFiber.await();
 const loaderFiber = map.ctx.plugin(loader); await loaderFiber.await();
 const status = document.getElementById('status');

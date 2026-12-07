@@ -6,8 +6,7 @@ import type { AffineTransform } from '../../../domain/geo/transform';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { compileStyleExpression } from '../../map/style-expression';
 import { labelText, type LabelOptions } from '../../map/label';
-import { LabelAtlas } from './atlas';
-import type { LabelAtlasProvider, TextRaster } from './text-types';
+import type { LabelAtlasProvider, LabelTextRequest, SdfTextRaster } from './text-types';
 import {
   featureBounds,
   featurePaths,
@@ -32,7 +31,7 @@ export interface PlacedLabel extends LabelPose {
   ownerId: string;
   featureId: number;
   text: string;
-  raster: TextRaster;
+  raster: SdfTextRaster;
   bounds: Box;
   scale?: number;
   minSizeScale?: number;
@@ -56,6 +55,32 @@ interface IndexedLayer {
   trees: InstanceType<typeof Flatbush>[];
   anchors: Map<number, XY | null>;
 }
+interface LabelCandidate {
+  binding: LabelBinding;
+  anchors: IndexedLayer['anchors'];
+  id: number;
+  text: string;
+  priority: number;
+  order: number;
+}
+interface LayoutRequest {
+  key: string;
+  content: string;
+  generation: number;
+  controller: AbortController;
+  rangeController: AbortController;
+  bindings: readonly LabelBinding[];
+  view: AffineTransform;
+  width: number;
+  height: number;
+  dpr: number;
+  scale: number;
+  candidates?: readonly LabelCandidate[];
+  ranges: Set<Promise<void>>;
+  revision: number;
+  scheduled: boolean;
+}
+
 const INDEX_CHUNK_SIZE = 8192;
 const MAX_CANDIDATES = 20000,
   MAX_LABELS = 2000;
@@ -79,55 +104,23 @@ function forLabelLayer<T>(ownerId: string, operation: () => T): T {
     throw new LabelLayerError(ownerId, error);
   }
 }
-async function prepareLabelLayers<T extends { ownerId: string }>(
-  items: readonly T[],
-  prepare: (batch: T[]) => Promise<void> | undefined,
-  signal: AbortSignal,
-): Promise<void> {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const id = item.ownerId,
-      group = groups.get(id);
-    if (group) group.push(item);
-    else groups.set(id, [item]);
-  }
-  if (groups.size > 1) {
-    try {
-      await prepare([...items]);
-      return;
-    } catch {
-      signal.throwIfAborted();
-    }
-  }
-  for (const [id, group] of groups) {
-    signal.throwIfAborted();
-    try {
-      await prepare(group);
-    } catch (error) {
-      signal.throwIfAborted();
-      throw new LabelLayerError(id, error);
-    }
-  }
-}
-
 export class BoundLabelManager {
-  private atlas: LabelAtlasProvider;
   private indices = new Map<MapshaperLayer, IndexedLayer>();
   private ids = new WeakMap<object, number>();
   private serial = 0;
-  private requested = '';
+  private requested: LayoutRequest | null = null;
+  private retainedRanges: AbortController | null = null;
   private frame: LabelFrame = EMPTY;
+  private frameRequest = '';
+  private frameGeneration = 0;
   private priorityLabels: readonly PlacedLabel[] = [];
   private frameView: AffineTransform | null = null;
   private frameScale = 1;
   private requestedContent = '';
   private frameContent = '';
-  private controller: AbortController | null = null;
   private task: Promise<void> = Promise.resolve();
   private disposed = false;
   private paused = false;
-  private fontEpoch = 0;
-  private fonts = new Set<string>();
   readonly stats = {
     pending: false,
     candidates: 0,
@@ -138,23 +131,17 @@ export class BoundLabelManager {
     layoutMs: 0,
     atlasBytes: 0,
     atlasPages: 0,
+    glyphCount: 0,
+    frameGlyphs: 0,
+    missingLabels: 0,
+    unsupportedLabels: 0,
+    pendingLabels: 0,
   };
   constructor(
     private readonly invalidate: () => void,
     private readonly report: (error: Error) => void,
-    private readonly document: Document = globalThis.document,
-    atlas?: LabelAtlasProvider,
-  ) {
-    this.atlas = atlas ?? new LabelAtlas(document);
-    document.fonts?.addEventListener('loadingdone', this.fontChanged);
-  }
-  private fontChanged = (): void => {
-    if (this.disposed) return;
-    this.fontEpoch++;
-    this.clear();
-    this.fonts.clear();
-    this.invalidate();
-  };
+    private readonly atlas: LabelAtlasProvider,
+  ) {}
   private identity(value: object | null | undefined): number {
     if (!value) return 0;
     let id = this.ids.get(value);
@@ -167,11 +154,7 @@ export class BoundLabelManager {
   pause(value: boolean): void {
     if (this.paused === value) return;
     this.paused = value;
-    if (value) {
-      this.controller?.abort();
-      this.requested = '';
-      this.stats.pending = false;
-    }
+    if (value) this.cancelRequest();
   }
   request(
     bindings: readonly LabelBinding[],
@@ -193,9 +176,10 @@ export class BoundLabelManager {
       if (this.requested || this.indices.size) this.clear();
       return EMPTY;
     }
+    const generation = this.atlas.generation;
     const content = JSON.stringify([
       dpr,
-      this.fontEpoch,
+      generation,
       active.map((b) => [
         b.id,
         b.options,
@@ -209,8 +193,9 @@ export class BoundLabelManager {
         b.pointRadius,
       ]),
     ]);
-    if (navigating && this.stats.pending && this.requestedContent === content)
-      return this.frameContent === content ? this.preview(view, width, height, scale) : EMPTY;
+    if (navigating && this.requested?.scheduled && this.requestedContent === content)
+      return this.preview(view, width, height, scale);
+    this.requestedContent = content;
     const key = JSON.stringify([
       view.mx,
       view.my,
@@ -222,45 +207,111 @@ export class BoundLabelManager {
       content,
       scale,
     ]);
-    if (!this.paused && key !== this.requested) {
-      this.controller?.abort();
-      const controller = (this.controller = new AbortController());
-      this.requested = key;
-      this.requestedContent = content;
-      this.stats.pending = true;
-      const camera = view.clone();
-      this.task = this.task
-        .catch(() => {})
-        .then(async () => {
-          await yieldTimerTurn();
-          controller.signal.throwIfAborted();
-          await this.layout(
-            active,
-            camera,
-            width,
-            height,
-            dpr,
-            key,
-            controller.signal,
-            content,
-            scale,
-          );
-        })
-        .catch((error) => {
-          if (!controller.signal.aborted && !this.disposed) {
-            this.stats.pending = false;
-            this.report(error instanceof Error ? error : new Error(String(error)));
-          }
-        });
+    if (!this.paused && key !== this.requested?.key) {
+      this.cancelRequest(generation === this.requested?.generation);
+      this.requested = {
+        key,
+        content,
+        generation,
+        controller: new AbortController(),
+        rangeController: new AbortController(),
+        bindings: active,
+        view: view.clone(),
+        width,
+        height,
+        dpr,
+        scale,
+        ranges: new Set(),
+        revision: 0,
+        scheduled: false,
+      };
+      this.schedule(this.requested);
     }
-    return this.frame.key === key
-      ? this.frame
-      : this.frameContent === content
-        ? this.preview(view, width, height, scale)
-        : EMPTY;
+    return this.frameRequest === key ? this.frame : this.preview(view, width, height, scale);
   }
+
+  private current(run: LayoutRequest): boolean {
+    return this.requested === run && run.generation === this.atlas.generation;
+  }
+
+  private releaseRetainedRanges(): void {
+    this.retainedRanges?.abort();
+    this.retainedRanges = null;
+  }
+
+  private cancelRequest(handoff = false): void {
+    const run = this.requested;
+    this.requested = null;
+    run?.controller.abort();
+    if (handoff && run?.ranges.size) {
+      // A surviving owner can subscribe before the previous view releases a shared range.
+      this.releaseRetainedRanges();
+      this.retainedRanges = run.rangeController;
+    } else {
+      run?.rangeController.abort();
+      if (!handoff) this.releaseRetainedRanges();
+    }
+    this.stats.pending = false;
+  }
+
+  private schedule(run: LayoutRequest): void {
+    if (run.scheduled) return;
+    run.scheduled = true;
+    this.stats.pending = true;
+    this.task = this.task
+      .catch(() => {})
+      .then(async () => {
+        await yieldTimerTurn();
+        if (!this.current(run)) return;
+        const revision = run.revision;
+        try {
+          await this.layout(run);
+        } catch (error) {
+          if (this.current(run))
+            this.report(error instanceof Error ? error : new Error(String(error)));
+        } finally {
+          run.scheduled = false;
+          if (this.current(run)) {
+            if (this.retainedRanges) {
+              this.releaseRetainedRanges();
+              // Releasing old waiters may make queue capacity available.
+              if (this.stats.missingLabels > 0) run.revision++;
+            }
+            this.stats.pending = run.ranges.size > 0;
+            if (run.revision !== revision) this.schedule(run);
+            else if (!run.ranges.size) run.candidates = undefined;
+          }
+        }
+      });
+  }
+
+  private prepareRanges(run: LayoutRequest, batch: readonly LabelTextRequest[]): void {
+    const pending = this.atlas
+      .prepare(batch, run.rangeController.signal, () => {
+        if (!this.current(run)) return;
+        run.revision++;
+        this.schedule(run);
+      })
+      .catch((error) => {
+        if (this.current(run))
+          this.report(error instanceof Error ? error : new Error(String(error)));
+      })
+      .finally(() => {
+        run.ranges.delete(pending);
+        if (!this.current(run)) return;
+        this.stats.pending = run.scheduled || run.ranges.size > 0;
+        if (!this.stats.pending) run.candidates = undefined;
+      });
+    run.ranges.add(pending);
+  }
+
   preview(view: AffineTransform, width: number, height: number, scale = 1): LabelFrame {
-    if (!this.frameView || this.frameContent !== this.requestedContent || this.disposed)
+    if (
+      !this.frameView ||
+      this.frameContent !== this.requestedContent ||
+      this.frameGeneration !== this.atlas.generation ||
+      this.disposed
+    )
       return EMPTY;
     const previous = this.frameView;
     if (
@@ -319,7 +370,8 @@ export class BoundLabelManager {
     };
   }
   get placements() {
-    return this.frame.labels.map((l) => ({
+    const frame = this.frameGeneration === this.atlas.generation ? this.frame : EMPTY;
+    return frame.labels.map((l) => ({
       ownerId: l.ownerId,
       featureId: l.featureId,
       text: l.text,
@@ -330,7 +382,13 @@ export class BoundLabelManager {
     }));
   }
   async settled(): Promise<void> {
-    await this.task;
+    for (;;) {
+      const task = this.task;
+      await task;
+      const ranges = this.requested?.ranges;
+      if (ranges?.size) await Promise.all(ranges);
+      else if (task === this.task) return;
+    }
   }
   private async index(binding: LabelBinding, signal: AbortSignal): Promise<IndexedLayer> {
     const { dataset, layer } = binding,
@@ -380,67 +438,45 @@ export class BoundLabelManager {
     this.indices.set(layer, result);
     return result;
   }
-  private async layout(
-    bindings: readonly LabelBinding[],
-    view: AffineTransform,
-    width: number,
-    height: number,
-    dpr: number,
-    key: string,
-    signal: AbortSignal,
-    content: string,
-    scale: number,
-  ): Promise<void> {
-    let active = bindings;
+  private async layout(run: LayoutRequest): Promise<void> {
+    const signal = run.controller.signal;
     for (;;) {
       signal.throwIfAborted();
       try {
-        await this.layoutBindings(active, view, width, height, dpr, key, signal, content, scale);
+        await this.layoutBindings(run);
         return;
       } catch (error) {
-        signal.throwIfAborted();
+        if (!this.current(run)) return;
         if (!(error instanceof LabelLayerError)) throw error;
-        const remaining = active.filter((binding) => binding.id !== error.ownerId);
-        if (remaining.length === active.length) throw error;
+        const remaining = run.bindings.filter((binding) => binding.id !== error.ownerId);
+        if (remaining.length === run.bindings.length) throw error;
         this.report(error);
-        active = remaining;
+        run.bindings = remaining;
+        run.candidates = run.candidates?.filter(
+          (candidate) => candidate.binding.id !== error.ownerId,
+        );
       }
     }
   }
-  private async layoutBindings(
-    bindings: readonly LabelBinding[],
-    view: AffineTransform,
-    width: number,
-    height: number,
-    dpr: number,
-    key: string,
-    signal: AbortSignal,
-    content: string,
-    scale: number,
-  ): Promise<void> {
-    const start = performance.now(),
-      alive = new Set(bindings.map((b) => b.layer));
+
+  private async collectCandidates(run: LayoutRequest): Promise<LabelCandidate[]> {
+    const {
+      bindings,
+      view,
+      width,
+      height,
+      controller: { signal },
+    } = run;
+    const alive = new Set(bindings.map((b) => b.layer));
     for (const layer of this.indices.keys()) if (!alive.has(layer)) this.indices.delete(layer);
     const footprint = groundBounds(view, width, height, 32);
-    const candidates: {
-      binding: LabelBinding;
-      anchors: IndexedLayer['anchors'];
-      id: number;
-      text: string;
-      priority: number;
-      order: number;
-    }[] = [];
-    const compare = (a: (typeof candidates)[number], b: (typeof candidates)[number]) =>
+    const candidates: LabelCandidate[] = [];
+    const compare = (a: LabelCandidate, b: LabelCandidate) =>
       b.priority - a.priority || b.order - a.order || a.id - b.id;
     for (let order = bindings.length - 1; order >= 0; order--) {
       signal.throwIfAborted();
       const binding = bindings[order],
         { layer, options } = binding;
-      const font = `${options.fontWeight ?? 'normal'} ${options.fontSize ?? 14}px ${options.fontFamily ?? 'sans-serif'}`;
-      if (!this.atlas.mode && !this.fonts.has(font)) {
-        this.fonts.add(font);
-        void this.document.fonts?.load(font).catch(() => {});
-      }
       const index = await this.index(binding, signal);
       const text =
         options.field !== undefined
@@ -489,19 +525,42 @@ export class BoundLabelManager {
       }
     }
     candidates.sort(compare);
+    return candidates;
+  }
+
+  private async layoutBindings(run: LayoutRequest): Promise<void> {
+    const {
+      bindings,
+      view,
+      width,
+      height,
+      dpr,
+      content,
+      scale,
+      controller: { signal },
+    } = run;
+    const start = performance.now();
+    const candidates = (run.candidates ??= await this.collectCandidates(run));
+    if (!this.current(run)) return;
     signal.throwIfAborted();
     this.atlas.begin();
     const grid = new LabelCollisionGrid(),
-      accepted: (Omit<PlacedLabel, 'raster'> & { order: number; options: LabelOptions })[] = [];
+      labels: (PlacedLabel & { order: number })[] = [];
     const counts = new Map<string, number>();
     let collisionSkipped = 0,
       capacitySkipped = 0,
       slice = performance.now();
     for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+      if (run.generation !== this.atlas.generation) return;
       const candidate = candidates[candidateIndex];
       if (candidateIndex % 128 === 0) {
+        if (performance.now() - slice > 4) {
+          await yieldTimerTurn(signal);
+          if (!this.current(run)) return;
+          slice = performance.now();
+        }
         if (
-          accepted.length >= MAX_LABELS ||
+          labels.length >= MAX_LABELS ||
           bindings.every((b) => (counts.get(b.id) ?? 0) >= (b.options.maxLabels ?? 1000))
         ) {
           capacitySkipped += candidates.length - candidateIndex;
@@ -510,9 +569,8 @@ export class BoundLabelManager {
         const batch = candidates
           .slice(candidateIndex, candidateIndex + 128)
           .filter((c) => (counts.get(c.binding.id) ?? 0) < (c.binding.options.maxLabels ?? 1000))
-          .map((c) => ({ ownerId: c.binding.id, text: c.text, options: c.binding.options }));
-        if (this.atlas.prepare)
-          await prepareLabelLayers(batch, (group) => this.atlas.prepare!(group, signal), signal);
+          .map((c) => ({ text: c.text, options: c.binding.options }));
+        if (batch.length) this.prepareRanges(run, batch);
       }
       signal.throwIfAborted();
       const { binding, id, text, order } = candidate,
@@ -521,17 +579,14 @@ export class BoundLabelManager {
         labelScale = Math.max(minSizeScale, Math.min(1, scale)),
         pointRadius = layer.geometry_type === 'point' ? (binding.pointRadius ?? 4) : undefined;
       if (
-        accepted.length >= MAX_LABELS ||
+        labels.length >= MAX_LABELS ||
         (counts.get(binding.id) ?? 0) >= (options.maxLabels ?? 1000)
       ) {
         capacitySkipped++;
         continue;
       }
       const measured = forLabelLayer(binding.id, () => this.atlas.measure(text, options, dpr));
-      if (!measured) {
-        capacitySkipped++;
-        continue;
-      }
+      if (!measured) continue;
       const poses: (LabelPose & { anchor?: XY })[] = [];
       if (layer.geometry_type === 'point') {
         for (const p of normalizePointShape(layer.shapes?.[id])) {
@@ -570,7 +625,8 @@ export class BoundLabelManager {
           if (pose) poses.push({ ...pose, anchor: view.unproject(pose.x, pose.y) });
         }
       }
-      let placed = false;
+      if (!this.current(run)) return;
+      let classified = false;
       for (const p of poses) {
         const pose = {
           ...p,
@@ -585,14 +641,16 @@ export class BoundLabelManager {
         );
         if (box[0] < 0 || box[1] < 0 || box[2] > width || box[3] > height) continue;
         if (!options.allowOverlap && grid.collides(box)) continue;
-        if (forLabelLayer(binding.id, () => this.atlas.reserve?.(text, options)) === false) {
+        const raster = forLabelLayer(binding.id, () => this.atlas.get(text, options, dpr));
+        if (!raster) {
           capacitySkipped++;
+          classified = true;
           break;
         }
         grid.insert(box);
         const anchor = p.anchor ?? view.unproject(p.x, p.y),
           at = view.project(...anchor);
-        accepted.push({
+        labels.push({
           ...pose,
           scale: labelScale,
           minSizeScale,
@@ -605,45 +663,32 @@ export class BoundLabelManager {
           ownerId: binding.id,
           featureId: id,
           text,
-          options,
+          raster,
           bounds: box,
           order,
         });
         counts.set(binding.id, (counts.get(binding.id) ?? 0) + 1);
-        placed = true;
+        classified = true;
         break;
       }
-      if (!placed) collisionSkipped++;
+      if (!classified) collisionSkipped++;
       if (performance.now() - slice > 4) {
         await new Promise<void>((r) => setTimeout(r, 0));
         signal.throwIfAborted();
         slice = performance.now();
       }
     }
+    if (!this.current(run)) return;
     signal.throwIfAborted();
-    if (this.atlas.prepareGlyphs)
-      await prepareLabelLayers(
-        accepted,
-        (group) => this.atlas.prepareGlyphs!(group, signal),
-        signal,
-      );
-    signal.throwIfAborted();
-    const labels: (PlacedLabel & { order: number })[] = [];
-    for (const item of accepted) {
-      const raster = forLabelLayer(item.ownerId, () =>
-        this.atlas.get(item.text, item.options, dpr),
-      );
-      if (raster) labels.push({ ...item, raster });
-      else capacitySkipped++;
-    }
+    this.priorityLabels = labels.slice();
     labels.sort((a, b) => a.order - b.order || a.featureId - b.featureId);
-    this.frame = { key, labels };
-    this.priorityLabels = [...labels].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+    this.frameRequest = run.key;
+    this.frameGeneration = run.generation;
+    this.frame = { key: run.key + ':' + (this.stats.layouts + 1), labels };
     this.frameView = view.clone();
     this.frameScale = scale;
     this.frameContent = content;
     Object.assign(this.stats, {
-      pending: false,
       candidates: candidates.length,
       placed: labels.length,
       collisionSkipped,
@@ -657,90 +702,33 @@ export class BoundLabelManager {
     this.invalidate();
   }
   invalidateLayout(): void {
-    this.controller?.abort();
-    this.requested = '';
+    this.cancelRequest();
     this.frame = EMPTY;
+    this.frameRequest = '';
     this.priorityLabels = [];
     this.frameView = null;
     this.frameContent = this.requestedContent = '';
-    this.stats.pending = false;
   }
+
   clear(): void {
-    this.controller?.abort();
-    this.requested = '';
-    this.frame = EMPTY;
-    this.priorityLabels = [];
-    this.frameView = null;
-    this.frameContent = this.requestedContent = '';
+    this.invalidateLayout();
     this.indices.clear();
     this.atlas.clear();
     Object.assign(this.stats, {
-      pending: false,
       placed: 0,
       candidates: 0,
+      collisionSkipped: 0,
+      capacitySkipped: 0,
       atlasBytes: 0,
       atlasPages: 0,
+      ...this.atlas.diagnostics,
     });
   }
-  get closed(): Promise<void> {
-    return this.atlas.closed ?? Promise.resolve();
-  }
+
   dispose(): void {
-    if (this.disposed) {
-      this.atlas.dispose();
-      return;
-    }
+    if (this.disposed) return;
     this.disposed = true;
     this.clear();
     this.atlas.dispose();
-    this.document.fonts?.removeEventListener('loadingdone', this.fontChanged);
   }
-}
-
-export function drawCanvasLabels(
-  ctx: CanvasRenderingContext2D,
-  frame: LabelFrame,
-  pixelRatio: number,
-): void {
-  ctx.save();
-  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = 'source-over';
-  for (const label of frame.labels) {
-    const { raster } = label;
-    ctx.save();
-    ctx.translate(label.x, label.y);
-    ctx.rotate(label.angle);
-    ctx.scale(label.scale ?? 1, label.scale ?? 1);
-    if ('mode' in raster) {
-      const rgba = (c: readonly number[]) =>
-        `rgba(${c[0] * 255},${c[1] * 255},${c[2] * 255},${c[3]})`;
-      ctx.fillStyle = rgba(raster.color);
-      ctx.strokeStyle = rgba(raster.haloColor);
-      ctx.lineJoin = 'round';
-      for (const halo of [true, false])
-        for (const glyph of raster.glyphs) {
-          if (halo && !raster.haloWidth) continue;
-          ctx.save();
-          ctx.translate(...glyph.origin);
-          ctx.transform(glyph.pathScale, 0, raster.shear * glyph.pathScale, -glyph.pathScale, 0, 0);
-          const path = new Path2D(glyph.path);
-          if (halo) {
-            ctx.lineWidth = (raster.haloWidth * 2) / glyph.pathScale;
-            ctx.stroke(path);
-          } else ctx.fill(path);
-          ctx.restore();
-        }
-    } else
-      ctx.drawImage(
-        raster.page.canvas,
-        ...raster.rect,
-        -raster.width / 2,
-        -raster.height / 2,
-        raster.width,
-        raster.height,
-      );
-    ctx.restore();
-  }
-  ctx.restore();
 }

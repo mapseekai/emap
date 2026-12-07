@@ -9,10 +9,10 @@ export interface MapOptions {
   workerRuntime?: WorkerRuntime;
   /** Main-map backend. Defaults to webgl2; unavailable GPU backends reject creation without silent fallback. */
   renderer?: import('./renderer').RendererBackend;
-  /** Optional MSDF worker URL for GPU labels; publish its sibling msdf/ assets too. */
-  msdfWorkerUrl?: string | URL;
-  /** URL of a project-owned MSDF font manifest. GPU labels fetch only the glyph shards they use. */
-  msdfGlyphPackUrl?: string | URL;
+  /** Online MapLibre glyph URL template containing {fontstack} and {range}. */
+  glyphs?: string;
+  /** Server font names used by measurement text and layers without an explicit text-font. */
+  defaultFontStack?: readonly string[];
   /** Bounded GPU geometry preparation Worker. Defaults to the sibling emap-geometry-worker.js. */
   geometryWorkerUrl?: string | URL;
   /** Independent half-device-pixel filtering for opaque solid strokes in every renderer. Defaults to false; source coordinates never change. */

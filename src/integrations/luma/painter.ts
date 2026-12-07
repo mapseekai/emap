@@ -20,7 +20,6 @@ import {
   type PreparedGeometry,
   type CachedGeometry,
 } from './painter-cache';
-import { MsdfLabelAtlas } from '../msdf/atlas';
 import { pointsFromShapes, arcIdsFromShapes, readPart } from '../../engine/rendering/luma/geometry';
 import {
   polygonGeometry,
@@ -40,6 +39,7 @@ import type {
   PolygonDrawOptions,
   DrawOverlayState,
   MeasurementOverlayState,
+  MeasurementTextResolver,
 } from '../../engine/rendering/painter';
 import type { PointIcon } from '../../engine/rendering/icons/images';
 import type { LabelFrame } from '../../engine/rendering/labels/manager';
@@ -60,8 +60,6 @@ interface Options {
   report: (error: Error) => void;
   signal?: AbortSignal;
   workerRuntime?: WorkerRuntime;
-  msdfWorkerUrl?: string | URL;
-  msdfGlyphPackUrl?: string | URL;
   geometryWorkerUrl?: string | URL;
   screenPathFiltering?: boolean;
 }
@@ -375,26 +373,17 @@ export class LumaPainter implements EditPainter {
     this.completionMs = this.queueBusyMs = null;
     this.navigationCpuMs = 0;
   }
-  get prepareInitialLabels(): boolean {
-    return Boolean(this.options.msdfGlyphPackUrl);
-  }
-  createLabelAtlas(): MsdfLabelAtlas {
-    const url = this.options.msdfWorkerUrl;
-    return new MsdfLabelAtlas(
-      url
-        ? new URL(String(url), this.canvas.ownerDocument.baseURI)
-        : new URL('emap-msdf-worker.js', import.meta.url),
-      this.canvas.ownerDocument,
-      this.options.workerRuntime,
-      this.options.msdfGlyphPackUrl
-        ? { url: this.options.msdfGlyphPackUrl, report: this.options.report }
-        : undefined,
-    );
-  }
   clearLabels(): void {
-    if (this.hasLabels) this.lastPresentation = null;
+    if (this.hasLabels) {
+      this.lastPresentation = null;
+      this.paintedContent = null;
+      this.paintedCommands = [];
+      this.bitmapRetained = this.paintedComplete = this.paintedVisible = false;
+      this.framePresented = this.frameRetained = false;
+    }
     this.hasLabels = false;
     this.gpu.clearLabels();
+    this.decoration?.painter.clearLabels();
   }
   setLayerContext(
     context: (GeometryOwner & { bounds?: Rect; content?: string; geometryLod?: boolean }) | null,
@@ -1590,8 +1579,11 @@ export class LumaPainter implements EditPainter {
   drawDrawingOverlay(state: DrawOverlayState): void {
     this.decorate((p) => p.drawDrawingOverlay(state));
   }
-  drawMeasurementOverlay(state: MeasurementOverlayState): void {
-    this.decorate((p) => p.drawMeasurementOverlay(state));
+  drawMeasurementOverlay(
+    state: MeasurementOverlayState,
+    resolveText?: MeasurementTextResolver,
+  ): void {
+    this.decorate((p) => p.drawMeasurementOverlay(state, resolveText));
   }
   get closed(): Promise<void> {
     return this.chunks.closed;

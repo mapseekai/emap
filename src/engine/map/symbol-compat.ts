@@ -22,7 +22,7 @@ export function withSymbolLabel(style: SymbolStyle, input: LabelOptions | null):
   Object.assign(next.layout!, {
     'text-field': label.field !== undefined ? ['get', label.field] : label.text,
     'text-size': label.fontSize,
-    'text-font': label.fontFamily ? [label.fontFamily] : undefined,
+    'text-font': label.fontStack && [...label.fontStack],
     'text-offset': label.offset?.map((n) => n / size),
     'text-allow-overlap': label.allowOverlap,
     'text-padding': label.padding,
@@ -34,9 +34,6 @@ export function withSymbolLabel(style: SymbolStyle, input: LabelOptions | null):
   });
   Object.assign(next.labeling!, {
     enabled: label.enabled,
-    fontUrl: label.fontUrl,
-    fontWeight: label.fontWeight,
-    fontStyle: label.fontStyle,
     placement: label.placement,
     priority: label.priority,
     maxLabels: label.maxLabels,
