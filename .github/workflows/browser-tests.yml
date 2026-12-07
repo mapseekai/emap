@@ -37,9 +37,9 @@ jobs:
         timeout-minutes: 2
       - run: pnpm run build
       - run: pnpm run examples:build
-      - name: Diagnose Firefox WebGL readback
+      - name: Repeat Firefox framebuffer comparisons
         shell: caffeinate -di bash -e {0}
         run: |
-          pnpm exec playwright test --project=firefox --retries=1 \
+          pnpm exec playwright test --project=firefox --retries=0 --repeat-each=3 \
             test/browser/raster-scheduling.spec.mjs test/browser/map-progressive.spec.mjs \
             -g 'webgl2: (cache-aware navigation retains imagery|retained source chunks match exact viewport selection pixels)'
