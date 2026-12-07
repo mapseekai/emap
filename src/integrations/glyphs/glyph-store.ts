@@ -92,6 +92,15 @@ export class GlyphStore {
     return 'glyphs' in cached ? (cached.glyphs.get(codePoint) ?? null) : null;
   }
 
+  /** Reports the expiry of a cached range failure eligible for retry. */
+  getRangeRetryAt(fontStack: readonly string[], codePoint: number): number | undefined {
+    const start = glyphRangeStart(codePoint);
+    if (start === undefined) return undefined;
+    const range = this.cache.get(rangeKey(fontStack, start));
+    if (range && 'retryAt' in range && Number.isFinite(range.retryAt)) return range.retryAt;
+    return undefined;
+  }
+
   /** Requests a range, or returns undefined when the queue cannot admit it yet. */
   load(
     fontStack: readonly string[],

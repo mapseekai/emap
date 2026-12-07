@@ -30,6 +30,7 @@ function cachedAtlas() {
         advance: 14,
         bitmap,
       }),
+      getRangeRetryAt: () => undefined,
       load: async () => {},
       waitForCapacity: async () => {},
     },
@@ -60,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 const view = new AffineTransform();
 const records = [
@@ -233,6 +235,104 @@ describe('asynchronous owner-bound labels', () => {
       expect(f.manager.stats.pending).toBe(false);
       expect(render()).toBe(complete);
       expect(fetchGlyphs).toHaveBeenCalledTimes(2);
+    } finally {
+      f.manager.dispose();
+      store.dispose();
+    }
+  });
+
+  it.each([
+    'fresh',
+    'cached',
+  ] as const)('recovers %s missing ranges on a stationary view', async (state) => {
+    vi.useFakeTimers();
+    let available = false;
+    const fetchGlyphs = vi.fn(async (url: string) => {
+      if (!available) return new Response(null, { status: 404 });
+      return new Response(glyphFixture(url.endsWith('/0-255.pbf') ? '0-255' : '19968-20223'));
+    });
+    vi.stubGlobal('fetch', fetchGlyphs);
+    const store = new GlyphStore(glyphSource, vi.fn());
+    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+    f.binding.layer.shapes = [[[150, 150]]];
+    const binding = { ...f.binding, options: { text: 'A上' } };
+    try {
+      if (state === 'cached') {
+        const { signal } = new AbortController();
+        await Promise.all([
+          store.load(['NotoCJK'], 65, signal),
+          store.load(['NotoCJK'], 19978, signal),
+        ]);
+      }
+      f.manager.request([binding], view, 800, 600, 1);
+      await vi.advanceTimersByTimeAsync(10);
+      await f.manager.settled();
+      expect(f.manager.placements).toEqual([]);
+      expect(f.manager.stats.pending).toBe(false);
+      const retryTimers = vi.getTimerCount();
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(fetchGlyphs).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await f.manager.settled();
+      expect(f.manager.placements).toEqual([]);
+      expect(fetchGlyphs).toHaveBeenCalledTimes(4);
+
+      available = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await f.manager.settled();
+      expect(f.manager.placements.map(({ text }) => text)).toEqual(['A上']);
+      expect(fetchGlyphs).toHaveBeenCalledTimes(6);
+      expect(retryTimers).toBe(1);
+    } finally {
+      f.manager.dispose();
+      store.dispose();
+    }
+  });
+
+  it.each([
+    'view change',
+    'source change',
+    'clear',
+    'disposal',
+  ] as const)('retires a scheduled glyph retry on %s', async (reason) => {
+    vi.useFakeTimers();
+    const fetchGlyphs = vi
+      .fn(async () => new Response(glyphFixture('0-255')))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchGlyphs);
+    const store = new GlyphStore(glyphSource, vi.fn());
+    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+    f.binding.layer.shapes = [[[150, 150]]];
+    const binding = { ...f.binding, options: { text: 'A' } };
+    try {
+      f.manager.request([binding], view, 800, 600, 1);
+      await vi.advanceTimersByTimeAsync(10);
+      await f.manager.settled();
+      expect(vi.getTimerCount()).toBe(1);
+      switch (reason) {
+        case 'view change':
+          f.manager.request([binding], new AffineTransform(1, 1, 5000, 5000), 800, 600, 1);
+          break;
+        case 'source change':
+          store.setSource({ url: glyphSource.url.replace('glyphs.', 'replacement.') });
+          f.manager.request([binding], view, 800, 600, 1);
+          break;
+        case 'clear':
+          f.manager.clear();
+          break;
+        case 'disposal':
+          f.manager.dispose();
+          break;
+      }
+      await vi.advanceTimersByTimeAsync(10);
+      await f.manager.settled();
+      expect(vi.getTimerCount()).toBe(0);
+      const requests = reason === 'source change' ? 2 : 1;
+      expect(fetchGlyphs).toHaveBeenCalledTimes(requests);
+      const layouts = f.manager.stats.layouts;
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(fetchGlyphs).toHaveBeenCalledTimes(requests);
+      expect(f.manager.stats.layouts).toBe(layouts);
     } finally {
       f.manager.dispose();
       store.dispose();
