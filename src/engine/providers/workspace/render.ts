@@ -74,11 +74,12 @@ export class CanvasRenderService {
   setStyleGlyphs(source?: GlyphSource): void {
     if (this._disposed) return;
     const previous = this._glyphs.generation;
+    const mapGlyphs = this.deps.glyphs === undefined ? undefined : { url: this.deps.glyphs };
     try {
-      this._glyphs.setSource(source ?? (this.deps.glyphs ? { url: this.deps.glyphs } : undefined));
+      this._glyphs.setSource(source ?? mapGlyphs);
     } catch (error) {
       // A third-party style may reference a protocol the native glyph reader does not support.
-      this._glyphs.setSource(undefined);
+      this._glyphs.setSource(mapGlyphs);
       this.deps.events.fire('error', { error });
     }
     if (this._glyphs.generation === previous) return;
