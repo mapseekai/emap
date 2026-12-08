@@ -1710,9 +1710,8 @@ describe('VertexEditHandler selection and drag', () => {
       setPrivate(handler, '_selectedNodes', [
         { source: 'source', layer: 'layer', vertexIds: [1, 4], coords: [1, 1] },
       ]);
-      setPrivate(handler, '_batchDragging', true);
+      setPrivate(handler, '_batchDrag', { from: [1, 1], press: [1, 1], previewOffset: [0, 0] });
       setPrivate(handler, '_dragging', true);
-      setPrivate(handler, '_batchDragFrom', [1, 1]);
 
       callPrivate(handler, '_handleDrag', 3, 4);
       callPrivate(handler, '_finishDrag', 3, 4);
@@ -1763,8 +1762,7 @@ describe('VertexEditHandler selection and drag', () => {
       const before = Array.from({ length: 11 }, (_, id) => arcs.getVertex2!(id));
       const snapVertices = vi.spyOn(adapter, 'snapVertices');
       try {
-        setPrivate(handler, '_batchDragging', true);
-        setPrivate(handler, '_batchDragFrom', [1, 1]);
+        setPrivate(handler, '_batchDrag', { from: [1, 1], press: [10, 10], previewOffset: [0, 0] });
         callPrivate(handler, '_handleDrag', 40, 20);
         expect(snapVertices).toHaveBeenCalledOnce();
         expect(snapVertices).toHaveBeenCalledWith([5], [4, 2], arcs);
