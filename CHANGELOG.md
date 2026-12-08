@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-08
+
+### Added
+
+- Configure the radius and color of hovered vertex markers through
+  `map.vertexEdit.setOptions()`. Pass `null` to restore either default.
+
+### Changed
+
+- Increase the default hover radius for existing vertices from 6 to 8 CSS
+  pixels, without changing insertion markers or snapping.
+
 ## [0.16.1] - 2026-12-08
 
 ### Fixed
@@ -1757,7 +1769,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/mapseekai/emap/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/mapseekai/emap/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/mapseekai/emap/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/mapseekai/emap/compare/v0.14.3...v0.15.0

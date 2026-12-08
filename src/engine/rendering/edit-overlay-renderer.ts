@@ -73,14 +73,16 @@ export class EditOverlayRenderer {
       }
     }
 
+    const inserting = state.hoverType === 'interpolated';
     this._painter.drawVertexDots(state.shapes, arcs, {
       dotColor: EDIT_VERTEX_COLOR,
       dotRadius: 3,
       arcFilter,
       hoverVertex: state.hoverVertex,
       hoverType: state.hoverType ?? 'vertex',
-      hoverColor: EDIT_VERTEX_COLOR,
-      hoverRadius: 6,
+      hoverColor: inserting ? EDIT_VERTEX_COLOR : (state.hoverVertexColor ?? EDIT_VERTEX_COLOR),
+      hoverRadius: inserting ? 6 : (state.hoverVertexRadius ?? 8),
+      selectedRadius: 6,
       selectedVertices: state.selectedVertices,
       selectedColor: EMAP_THEME_COLORS.selection,
     });

@@ -72,7 +72,17 @@ const EMPTY_EDIT_ARCS: EditVertexArcs = {
 };
 
 const DEFAULT_POLYGON_FILL = EMAP_THEME_COLORS.selection;
+function validateHoverVertexRadius(radius: number | null | undefined): void {
+  if (radius != null && (!Number.isFinite(radius) || radius <= 0)) {
+    throw new RangeError('hoverVertexRadius must be a finite positive CSS-pixel radius');
+  }
+}
+
 export interface VertexEditOptions {
+  /** Radius of a hovered existing vertex in CSS pixels. Default 8. Pass null to reset. */
+  hoverVertexRadius?: number | null;
+  /** CSS color of a hovered existing vertex. Defaults to the theme primary. Pass null to reset. */
+  hoverVertexColor?: string | null;
   /** Restrict editable hit-testing to these layer ids/names. Default = all visible. */
   layers?: string[];
   /** Polygon hover fill. Default `EMAP_THEME_COLORS.selection`. */
@@ -90,6 +100,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   private readonly _map: EditHandlerHost;
   private _enabled = false;
   private _polygonFillColor: string | null;
+  private _hoverVertexRadius: number | null;
+  private _hoverVertexColor: string | null;
   private _layers: string[] | undefined;
 
   private _hoveredFeature: HoveredFeature | null = null;
@@ -133,7 +145,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   private _closeVertexMenu?: () => void;
 
   constructor(map: EditHandlerHost, opts: VertexEditOptions = {}) {
+    validateHoverVertexRadius(opts.hoverVertexRadius);
     this._map = map;
+    this._hoverVertexRadius = opts.hoverVertexRadius ?? null;
+    this._hoverVertexColor = opts.hoverVertexColor ?? null;
     this._layers = opts.layers;
     this._polygonFillColor =
       opts.polygonFillColor !== undefined ? opts.polygonFillColor : DEFAULT_POLYGON_FILL;
@@ -203,6 +218,12 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   }
 
   setOptions(o: Partial<VertexEditOptions>): void {
+    validateHoverVertexRadius(o.hoverVertexRadius);
+    const hoverStyleChanged =
+      (o.hoverVertexRadius !== undefined && o.hoverVertexRadius !== this._hoverVertexRadius) ||
+      (o.hoverVertexColor !== undefined && o.hoverVertexColor !== this._hoverVertexColor);
+    if (o.hoverVertexRadius !== undefined) this._hoverVertexRadius = o.hoverVertexRadius;
+    if (o.hoverVertexColor !== undefined) this._hoverVertexColor = o.hoverVertexColor;
     if (o.layers !== undefined) this._layers = o.layers;
     if (o.polygonFillColor !== undefined) {
       this._polygonFillColor = o.polygonFillColor;
@@ -210,10 +231,16 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     if (o.snapThreshold !== undefined) this._snapThreshold = o.snapThreshold;
     if (o.snapToVertex !== undefined) this._snapToVertex = o.snapToVertex;
     if (o.snapToEdge !== undefined) this._snapToEdge = o.snapToEdge;
+    if (hoverStyleChanged && this._enabled && this._hoverType === 'vertex') {
+      this._updateEditState();
+      this._map.render();
+    }
   }
 
   getOptions(): Readonly<VertexEditOptions> {
     return {
+      hoverVertexRadius: this._hoverVertexRadius,
+      hoverVertexColor: this._hoverVertexColor,
       layers: this._layers,
       polygonFillColor: this._polygonFillColor ?? undefined,
       snapThreshold: this._snapThreshold,
@@ -848,6 +875,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       arcs: this._hoveredFeature.arcs,
       hoverVertex: this._hoverVertexCoords,
       hoverType: this._hoverType,
+      hoverVertexRadius: this._hoverVertexRadius ?? undefined,
+      hoverVertexColor: this._hoverVertexColor ?? undefined,
       geometryType: geomType,
       polygonFill: geomType === 'polygon' ? this._polygonFillColor : null,
       neighborShapes: this._neighborShapes.length > 0 ? this._neighborShapes : undefined,
