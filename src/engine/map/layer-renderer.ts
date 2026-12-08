@@ -2,6 +2,11 @@ import type { PointIconImages } from '../rendering/icons/images';
 import { pointLodForPainter } from '../rendering/point-lod';
 import type { Viewport } from '../../domain/geo/viewport';
 import type { CorePainter, PolygonDrawOptions } from '../rendering/painter';
+import {
+  bitmapRevisionFor,
+  LAYER_BITMAP_KEY,
+  type LayerPresentationContext,
+} from '../rendering/layer-presentation';
 import type { MutableTopologySource } from '../../domain/source/source';
 import type {
   ArcCollection,
@@ -50,29 +55,39 @@ function retainsVectorChunks(
 
 const sourceDatasetIds = new WeakMap<MapshaperDataset, number>();
 let sourceDatasetSerial = 0;
-const sourceBoundsCache = new WeakMap<
-  MutableTopologySource,
-  { datasetId: number; revision: number; bounds: [number, number, number, number] | undefined }
->();
-function stableSourceBounds(
+interface SourceRenderState {
+  readonly datasetId: number;
+  readonly revision: number;
+  readonly bitmapRevision: number;
+  readonly bitmapKey: symbol;
+  readonly bounds?: readonly [number, number, number, number];
+}
+const sourceRenderStates = new WeakMap<MutableTopologySource, SourceRenderState>();
+function sourceRenderState(
   source: MutableTopologySource,
   dataset: MapshaperDataset | undefined,
-): [number, number, number, number] | undefined {
-  let datasetId = dataset ? sourceDatasetIds.get(dataset) : 0;
+): SourceRenderState {
+  let datasetId = dataset ? (sourceDatasetIds.get(dataset) ?? 0) : 0;
   if (dataset && !datasetId) {
     datasetId = ++sourceDatasetSerial;
     sourceDatasetIds.set(dataset, datasetId);
   }
   const revision = dataset?.editVersion ?? 0,
-    previous = sourceBoundsCache.get(source);
-  if (previous && previous.datasetId === datasetId && previous.revision === revision)
-    return previous.bounds;
-  const extent = source.getExtent?.(),
-    bounds = extent
-      ? ([extent.xmin, extent.ymin, extent.xmax, extent.ymax] as [number, number, number, number])
-      : undefined;
-  sourceBoundsCache.set(source, { datasetId: datasetId ?? 0, revision, bounds });
-  return bounds;
+    previous = sourceRenderStates.get(source),
+    sameDataset = previous?.datasetId === datasetId;
+  if (sameDataset && previous.revision === revision) return previous;
+  const bitmapRevision = dataset ? bitmapRevisionFor(dataset) : revision;
+  const extent = source.getExtent?.();
+  const state: SourceRenderState = {
+    datasetId,
+    revision,
+    bitmapRevision,
+    bitmapKey:
+      sameDataset && previous.bitmapRevision === bitmapRevision ? previous.bitmapKey : Symbol(),
+    bounds: extent ? [extent.xmin, extent.ymin, extent.xmax, extent.ymax] : undefined,
+  };
+  sourceRenderStates.set(source, state);
+  return state;
 }
 
 const bucketMembership = new WeakMap<
@@ -161,22 +176,30 @@ export function renderLayers(
 
     const ml = ctx.resolveSourceLayer(layer.source, layer['source-layer']);
     const dataset = source.getDataset?.();
-    ctx.painter.setLayerContext?.({
-      id: layer.id,
-      sourceId: layer.source,
-      revision: dataset?.editVersion ?? 0,
-      bounds: stableSourceBounds(source, dataset),
-      sourceSelection: retainsVectorChunks(ctx, layer, arcs),
-      geometryLod: tolerance !== 0,
-      content: JSON.stringify([
-        tolerance,
-        layer.paint,
-        layer.filter,
-        layer.label,
-        layer.type === 'circle' ? layer.icon : undefined,
-        dataset?.attributeVersion ?? 0,
-      ]),
-    });
+    if (ctx.painter.setLayerContext) {
+      const { revision, bounds, bitmapKey } = sourceRenderState(source, dataset);
+      const layerContext: LayerPresentationContext = {
+        id: layer.id,
+        sourceId: layer.source,
+        revision,
+        bounds,
+        [LAYER_BITMAP_KEY]: [bitmapKey, ml],
+        sourceSelection: retainsVectorChunks(ctx, layer, arcs),
+        geometryLod: tolerance !== 0,
+        content: JSON.stringify([
+          tolerance,
+          layer.type,
+          layer.paint,
+          layer.styleSource,
+          layer.filter,
+          layer.label,
+          layer.type === 'circle' ? layer.icon : undefined,
+          layer.type === 'circle' ? layer.pointLod : undefined,
+          dataset?.attributeVersion ?? 0,
+        ]),
+      };
+      ctx.painter.setLayerContext(layerContext);
+    }
     let featureMask: Uint8Array | null = null;
     if (layer.filter && dataset && ml?.shapes && ctx.filterResolver) {
       featureMask = ctx.filterResolver.mask({

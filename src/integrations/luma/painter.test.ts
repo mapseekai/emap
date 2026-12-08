@@ -1461,6 +1461,7 @@ describe('presentation invalidation', () => {
     f.frame(draw);
     expect(f.gpu.begin).toHaveBeenCalledTimes(5);
     f.painter.clearGeometryCache({ sourceId: 's' });
+    expect(f.painter.renderNavigation(f.view.transform)).toBe(false);
     f.frame(draw);
     expect(f.gpu.begin).toHaveBeenCalledTimes(6);
     f.painter.dispose();

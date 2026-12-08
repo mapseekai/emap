@@ -7,7 +7,7 @@ import { screenPathFrame } from '../../engine/rendering/luma/screen-path-frame';
 import { SLOW_FRAME_MS } from '../../engine/rendering/render-scheduler';
 import { fillStorageBounds } from '../../engine/rendering/luma/fill-storage';
 import type { GeometryEntry } from './geometry-cache';
-import { GeometryChunkCache, type GeometryOwner, type GeometryRequest } from './geometry-cache';
+import { GeometryChunkCache, type GeometryRequest } from './geometry-cache';
 import type { GeometryInput } from '../../engine/rendering/luma/geometry-jobs';
 import { cameraUniforms, groundBounds } from '../../domain/geo/perspective-transform';
 import { arcVisibilityFilter, arcVisibilityKey } from '../../domain/geo/arc-visibility';
@@ -31,6 +31,10 @@ import {
 import { pathGeometry } from '../../engine/rendering/luma/path-geometry';
 import { flatScreenPathGeometry } from '../../engine/rendering/luma/flat-path';
 import type { ScreenPathRequest } from '../../engine/rendering/luma/screen-paths';
+import {
+  LAYER_BITMAP_KEY,
+  type LayerPresentationContext,
+} from '../../engine/rendering/layer-presentation';
 import { CanvasPainter } from '../../engine/rendering/canvas-painter';
 import type {
   EditPainter,
@@ -231,9 +235,7 @@ export class LumaPainter implements EditPainter {
     string,
     { channels: (PolygonChannel & { valid: () => boolean })[]; presentation: PolygonPresentation }
   >();
-  private context:
-    | (GeometryOwner & { bounds?: Rect; content?: string; geometryLod?: boolean })
-    | null = null;
+  private context: LayerPresentationContext | null = null;
   private paintedContent: readonly unknown[] | null = null;
   private frameContent: unknown[] = [];
   private frameVersioned: boolean | undefined;
@@ -385,19 +387,18 @@ export class LumaPainter implements EditPainter {
     this.gpu.clearLabels();
     this.decoration?.painter.clearLabels();
   }
-  setLayerContext(
-    context: (GeometryOwner & { bounds?: Rect; content?: string; geometryLod?: boolean }) | null,
-  ): void {
+  setLayerContext(context: LayerPresentationContext | null): void {
     this.context = context;
     this.cache.contextFor(context);
     if (this.active && context) {
+      const bitmapKey = context[LAYER_BITMAP_KEY];
       this.frameContent.push(
         'layer',
         context.sourceId,
         context.id,
-        context.revision,
+        bitmapKey?.[0] ?? context.revision,
         context.content,
-        context.bounds,
+        bitmapKey === undefined ? context.bounds : bitmapKey[1],
         context.geometryLod,
       );
       this.frameVersioned = this.frameVersioned !== false && context.content !== undefined;
@@ -414,9 +415,18 @@ export class LumaPainter implements EditPainter {
     this.forgetPolygons(scope);
     this.cache.clear(scope);
     this.chunks.clear(scope);
-    this.paintedContent = null;
-    this.bitmapRetained = this.paintedComplete = this.paintedVisible = false;
+    this.bitmapRetained =
+      scope.sourceId !== undefined &&
+      scope.layerId === undefined &&
+      this.paintedContent !== null &&
+      this.paintedComplete &&
+      this.paintedVisible;
+    if (!this.bitmapRetained) {
+      this.paintedContent = null;
+      this.paintedComplete = this.paintedVisible = false;
+    }
     this.paintedCommands = [];
+    this.drawnEntries.clear();
     this.chunks.pin([]);
   }
   setScreenPathFiltering(enabled: boolean): void {
@@ -825,7 +835,10 @@ export class LumaPainter implements EditPainter {
         interval: input.arcs?.getRetainedInterval?.() ?? 0,
       },
       {
-        ...owner,
+        id: owner.id,
+        sourceId: owner.sourceId,
+        revision: owner.revision,
+        sourceSelection: owner.sourceSelection,
         content: JSON.stringify([
           owner.content,
           paint.color,

@@ -28,6 +28,7 @@ import { isSharedNode } from '../../../domain/edit/commands/split-shared-node';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit } from './modal-edit';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
+import { bumpVertexMoveVersion } from '../../rendering/layer-presentation';
 
 type EditableArcs = ArcCollection & Required<Pick<ArcCollection, 'getVertex2' | 'getVertexData'>>;
 
@@ -64,6 +65,12 @@ interface DragPreview {
   sourceId: string;
   editVersion: number | undefined;
   origins: Map<number, { ids: number[]; coords: [number, number] }>;
+}
+
+interface BatchDrag {
+  readonly from: readonly [number, number];
+  readonly press: readonly [number, number];
+  readonly previewOffset: [number, number];
 }
 
 const VERTEX_HIT_THRESHOLD = 10;
@@ -125,8 +132,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   private _bandStart: { x: number; y: number } | null = null;
   private _bandEnd: { x: number; y: number } | null = null;
   private _bandAdditive = false;
-  private _batchDragging = false;
-  private _batchDragFrom: [number, number] | null = null;
+  private _batchDrag: BatchDrag | null = null;
   private _onKeyDownBound = (event: KeyboardEvent) => this._onKeyDown(event);
 
   private _onMapMoveBound = () => this._onMapMove();
@@ -200,8 +206,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._clearSelectedNodes();
     this._bandStart = null;
     this._bandEnd = null;
-    this._batchDragging = false;
-    this._batchDragFrom = null;
+    this._batchDrag = null;
     this._dragging = false;
     this._dragFromCoords = null;
     this._releaseDragScope();
@@ -537,9 +542,14 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._map.getSource(sourceId)?.refreshDisplayArcs();
   }
 
-  private _bumpSourceEditVersion(sourceId: string): void {
+  private _bumpSourceEditVersion(sourceId: string, movedArcs?: ArcCollection): void {
     const source = this._map.getSource(sourceId);
-    bumpEditVersion(source?.getDataset?.() ?? null);
+    const dataset = source?.getDataset?.();
+    if (dataset && movedArcs && source?.getArcs() === movedArcs) {
+      bumpVertexMoveVersion(dataset);
+    } else {
+      bumpEditVersion(dataset);
+    }
   }
 
   private _dismissContextMenu(): void {
@@ -937,7 +947,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     return id;
   }
 
-  private _onMouseDown(_px: number, _py: number): void {
+  private _onMouseDown(px: number, py: number): void {
     if (this._dragging || !this._hoverVertexCoords || !this._hoveredFeature) return;
     const scope = this._map._editScope?.();
     if (scope?.isOpen === false) return;
@@ -956,9 +966,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._releaseEditScope = scope?.onClose(() => {
       this._releaseDragScope();
       this._dragging = false;
-      this._batchDragging = false;
+      this._batchDrag = null;
       this._dragFromCoords = null;
-      this._batchDragFrom = null;
       this._detachedNode = null;
       this._restoreDragPreview();
       this._clearHoverState();
@@ -966,9 +975,9 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     }, sources);
 
     if (batch) {
-      this._batchDragging = true;
+      const from: [number, number] = [...this._hoverVertexCoords];
+      this._batchDrag = { from, press: [px, py], previewOffset: [0, 0] };
       this._dragging = true;
-      this._batchDragFrom = [this._hoverVertexCoords[0], this._hoverVertexCoords[1]];
       return;
     }
 
@@ -1118,12 +1127,19 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._deleteVertices(vertexIdsBySource, `Delete ${this._selectedNodes.length} vertices`, true);
   }
 
-  private _handleBatchDrag(px: number, py: number): void {
-    const from = this._batchDragFrom;
-    if (!from) return;
-    const pointer = this._map.unproject(px, py);
-    const dx = pointer[0] - from[0];
-    const dy = pointer[1] - from[1];
+  private _resolveBatchDragCoords(
+    drag: BatchDrag,
+    px: number,
+    py: number,
+  ): readonly [number, number] {
+    return px === drag.press[0] && py === drag.press[1] ? drag.from : this._map.unproject(px, py);
+  }
+
+  private _handleBatchDrag(drag: BatchDrag, px: number, py: number): void {
+    const pointer = this._resolveBatchDragCoords(drag, px, py);
+    const dx = pointer[0] - drag.from[0];
+    const dy = pointer[1] - drag.from[1];
+    if (dx === 0 && dy === 0 && this._dragPreview.size === 0) return;
     for (const node of this._selectedNodes) {
       const arcs = this._map.getSource(node.source)?.getArcs();
       if (!arcs) continue;
@@ -1132,45 +1148,56 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
         node.coords[1] + dy,
       ]);
     }
+    drag.previewOffset[0] = dx;
+    drag.previewOffset[1] = dy;
     for (const sourceId of new Set(this._selectedNodes.map((node) => node.source)))
       this._map.fire('rendercacheclear', { sourceId });
     this._updateEditState();
     this._map.render();
   }
 
-  private _finishBatchDrag(px: number, py: number): void {
-    const from = this._batchDragFrom;
-    this._batchDragging = false;
+  private _finishBatchDrag(drag: BatchDrag, px: number, py: number): void {
+    this._batchDrag = null;
     this._dragging = false;
-    this._batchDragFrom = null;
-    this._dragPreview.clear();
-    if (!from) return;
-    const pointer = this._map.unproject(px, py);
-    const dx = pointer[0] - from[0];
-    const dy = pointer[1] - from[1];
-    if (dx === 0 && dy === 0) return;
+    const pointer = this._resolveBatchDragCoords(drag, px, py);
+    const dx = pointer[0] - drag.from[0];
+    const dy = pointer[1] - drag.from[1];
+    if (dx === 0 && dy === 0) {
+      if (this._dragPreview.size > 0) {
+        this._restoreDragPreview();
+        this._updateEditState();
+        this._map.render();
+      }
+      return;
+    }
+    const needsSnap = dx !== drag.previewOffset[0] || dy !== drag.previewOffset[1];
     const commands = [];
-    const sources = new Set<string>();
+    const sources = new Map<string, ArcCollection | undefined>();
     for (const node of this._selectedNodes) {
       const source = this._map.getSource(node.source);
       if (!source) continue;
+      const arcs = source.getArcs();
+      if (!arcs) continue;
+      const to: [number, number] = [node.coords[0] + dx, node.coords[1] + dy];
+      if (needsSnap) this._moveDragPreview(node.source, arcs, node.vertexIds, node.coords, to);
       commands.push(
         new VertexMoveCommand({
           vertexIds: node.vertexIds.slice(),
           from: [node.coords[0], node.coords[1]],
-          to: [node.coords[0] + dx, node.coords[1] + dy],
-          arcs: source.getArcs() as ArcCollection,
+          to,
+          arcs,
           source: source as TopologySource,
         }),
       );
-      node.coords = [node.coords[0] + dx, node.coords[1] + dy];
-      sources.add(node.source);
+      node.coords = [...to];
+      sources.set(node.source, this._dragPreview.has(arcs) ? arcs : undefined);
     }
+    this._dragPreview.clear();
     if (commands.length > 0) {
       this._map.pushCommand(new CompositeCommand(commands, `Move ${commands.length} vertices`));
-      for (const source of sources) {
+      for (const [source, arcs] of sources) {
         this._refreshSourceDisplayArcs(source);
-        this._bumpSourceEditVersion(source);
+        this._bumpSourceEditVersion(source, arcs);
       }
     }
     this._updateEditState();
@@ -1178,8 +1205,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   }
 
   private _handleDrag(px: number, py: number): void {
-    if (this._batchDragging) {
-      this._handleBatchDrag(px, py);
+    if (this._batchDrag) {
+      this._handleBatchDrag(this._batchDrag, px, py);
       return;
     }
     if (!this._hoveredFeature || this._hoverVertexIds.length === 0) return;
@@ -1406,8 +1433,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
 
   private _finishDrag(px: number, py: number): void {
     this._releaseDragScope();
-    if (this._batchDragging) {
-      this._finishBatchDrag(px, py);
+    if (this._batchDrag) {
+      this._finishBatchDrag(this._batchDrag, px, py);
       return;
     }
     if (!this._dragging || !this._hoveredFeature) return;
@@ -1438,10 +1465,13 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const arcs = feature.arcs;
 
     this._refreshSourceDisplayArcs(sourceId);
-    this._bumpSourceEditVersion(sourceId);
-
     const from = this._dragFromCoords;
     const dragMoved = from && (from[0] !== dataCoords[0] || from[1] !== dataCoords[1]);
+    this._bumpSourceEditVersion(
+      sourceId,
+      dragMoved && movedVertexIds.length > 0 ? arcs : undefined,
+    );
+
     const source = this._map.getSource(sourceId);
     if (dragMoved && movedVertexIds.length > 0 && source) {
       this._map.pushCommand(
