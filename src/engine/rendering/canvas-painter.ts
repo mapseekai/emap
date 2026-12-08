@@ -1380,7 +1380,8 @@ export class CanvasPainter implements EditPainter {
     const dotColor = this._resolveColor(style.dotColor, 'primary');
     const dotRadius = (style.dotRadius || 3) * pr;
     const hoverColor = this._resolveColor(style.hoverColor, 'primary');
-    const hoverRadius = (style.hoverRadius || 6) * pr;
+    const hoverRadiusCss = style.hoverRadius || 6;
+    const hoverRadius = hoverRadiusCss * pr;
     const hoverVertex = style.hoverVertex;
     const arcFilter = style.arcFilter;
     const left = -dotRadius;
@@ -1438,12 +1439,13 @@ export class CanvasPainter implements EditPainter {
     flushDots();
 
     if (style.selectedVertices?.length) {
+      const selectedRadius = (style.selectedRadius ?? hoverRadiusCss) * pr;
       ctx.fillStyle = this._resolveColor(style.selectedColor, 'selection');
       ctx.beginPath();
       for (const vertex of style.selectedVertices) {
         const x = vertex[0] * mx + bx;
         const y = vertex[1] * my + by;
-        ctx.arc(x, y, hoverRadius, 0, Math.PI * 2);
+        ctx.arc(x, y, selectedRadius, 0, Math.PI * 2);
       }
       ctx.fill();
     }

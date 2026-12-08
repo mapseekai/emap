@@ -409,6 +409,8 @@ export interface VertexDotStyle {
   hoverRadius?: number;
   selectedVertices?: [number, number][];
   selectedColor?: string;
+  /** Defaults to hoverRadius when omitted. */
+  selectedRadius?: number;
   /** Fill color for polygon shapes in vertex edit mode */
   polygonFill?: string | null;
   geometryType?: string;

@@ -74,6 +74,57 @@ function makeArcIter(points: Array<[number, number]>): {
 }
 
 describe('VertexEditHandler', () => {
+  it('updates an active hover style without moving the pointer or changing snapping', () => {
+    const arcs = getDefaultMapshaperAdapter().createArcCollection([
+      { xx: Float64Array.from([0, 100]), yy: Float64Array.from([0, 0]) },
+    ]);
+    const layer = { geometry_type: 'polyline', shapes: [[[0]]] } satisfies MapshaperLayer;
+    const render = vi.fn();
+    const setEditVertexState = vi.fn();
+    const host = createEditHandlerFixture({
+      queryFeatures: () => [{ id: 0, source: 's', layer: 'line', geometryType: 'polyline' }],
+      getSource: () => ({ getArcs: () => arcs, getLayers: () => [layer] }),
+      layers: { resolve: () => layer },
+      project: (x, y) => [x, y],
+      unproject: (x, y) => [x, y],
+      setEditVertexState,
+      render,
+    });
+    Reflect.set(mapshaper.internal as object, 'findNearestVertices', () => [0]);
+    const handler = new VertexEditHandler(host, { snapThreshold: 4, hoverVertexRadius: 9 });
+    handler.enable();
+    handler.handlePointer({
+      kind: 'move',
+      point: { x: 0, y: 0 },
+      button: 0,
+      modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+      originalEvent: new Event('mousemove'),
+    });
+    expect(setEditVertexState).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hoverVertex: [0, 0], hoverVertexRadius: 9 }),
+    );
+    render.mockClear();
+    handler.setOptions({ hoverVertexColor: '#2563eb' });
+    expect(render).toHaveBeenCalledOnce();
+    expect(setEditVertexState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hoverVertex: [0, 0],
+        hoverVertexRadius: 9,
+        hoverVertexColor: '#2563eb',
+      }),
+    );
+    expect(handler.getOptions().snapThreshold).toBe(4);
+
+    expect(() => handler.setOptions({ hoverVertexRadius: Infinity })).toThrow(RangeError);
+    expect(handler.getOptions().hoverVertexRadius).toBe(9);
+
+    handler.setOptions({ hoverVertexRadius: null, hoverVertexColor: null });
+    expect(setEditVertexState).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hoverVertexRadius: undefined, hoverVertexColor: undefined }),
+    );
+    handler.disable();
+  });
+
   it('leaves render-only arc collections untouched when vertex access is unavailable', () => {
     const arcs = {
       size: () => 1,

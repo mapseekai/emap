@@ -140,6 +140,12 @@ if (map.canUndo()) map.undo();
 if (map.canRedo()) map.redo();
 ```
 
+Use `map.vertexEdit.setOptions({ hoverVertexRadius: 9, hoverVertexColor: '#2563eb' })`
+to customize the circle shown over an existing vertex. The radius is in CSS pixels
+(default 8), and the default color follows the Emap primary theme. Pass `null` for
+either option to restore its default. Ordinary dots, selected vertices, insertion
+markers, and hit-testing and snapping tolerances are unchanged.
+
 Group multi-step operations in a transaction when they must commit or roll back atomically:
 
 ```ts

@@ -133,6 +133,57 @@ describe('EditOverlayRenderer', () => {
     );
   });
 
+  it.each([
+    ['vertex', 8],
+    ['interpolated', 6],
+  ] as const)('keeps the %s hover radius at %s independently of selection', (hoverType, radius) => {
+    const painter = makePainter();
+    const state: EditVertexState = {
+      shapes: [[[0]]],
+      arcs: { getArcIter: () => ({ x: 0, y: 0, hasNext: () => false }) },
+      hoverVertex: [1, 2],
+      hoverType,
+      selectedVertices: [[3, 4]],
+    };
+
+    new EditOverlayRenderer(painter).render('vertex', state, null, null);
+
+    expect(painter.drawVertexDots).toHaveBeenCalledWith(
+      state.shapes,
+      state.arcs,
+      expect.objectContaining({ dotRadius: 3, hoverRadius: radius, selectedRadius: 6 }),
+    );
+  });
+
+  it.each([
+    ['vertex', 9, '#2563eb'],
+    ['interpolated', 6, EMAP_THEME_COLORS.primary],
+  ] as const)('applies custom style only to an existing vertex (%s)', (hoverType, radius, color) => {
+    const painter = makePainter();
+    const state: EditVertexState = {
+      shapes: [[[0]]],
+      arcs: { getArcIter: () => ({ x: 0, y: 0, hasNext: () => false }) },
+      hoverVertex: [1, 2],
+      hoverType,
+      hoverVertexRadius: 9,
+      hoverVertexColor: '#2563eb',
+      selectedVertices: [[3, 4]],
+    };
+    new EditOverlayRenderer(painter).render('vertex', state, null, null);
+    expect(painter.drawVertexDots).toHaveBeenCalledWith(
+      state.shapes,
+      state.arcs,
+      expect.objectContaining({
+        dotRadius: 3,
+        dotColor: EMAP_THEME_COLORS.primary,
+        hoverRadius: radius,
+        hoverColor: color,
+        selectedRadius: 6,
+        selectedColor: EMAP_THEME_COLORS.selection,
+      }),
+    );
+  });
+
   it('uses the viewport arc filter for polygon fill in vertex edit mode', () => {
     const painter = makePainter();
     const renderer = new EditOverlayRenderer(painter);

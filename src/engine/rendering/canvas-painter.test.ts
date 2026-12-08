@@ -1196,6 +1196,24 @@ const completedArea: MeasurementOverlayState = {
 };
 
 describe('CanvasPainter.drawVertexDots', () => {
+  it.each([1, 2])('draws separate hover and selection radii at device scale %s', (pixelRatio) => {
+    const arc = vi.fn();
+    const { painter } = createCanvasPainterHarness(
+      { arc, beginPath() {}, fill() {} },
+      { pixelRatio },
+    );
+    const arcs = { size: () => 0 } as unknown as ArcCollection;
+
+    painter.drawVertexDots([], arcs, {
+      hoverVertex: [10, 10],
+      hoverRadius: 8,
+      selectedVertices: [[20, 20]],
+      selectedRadius: 6,
+    });
+
+    expect(arc.mock.calls.map((call) => call[2])).toEqual([6 * pixelRatio, 8 * pixelRatio]);
+  });
+
   it('deduplicates shared arcs and batches large vertex paths', () => {
     const fills: number[] = [];
     let dots = 0;

@@ -191,6 +191,8 @@ export interface EditVertexState {
   arcs: EditVertexArcs;
   hoverVertex: [number, number] | null;
   hoverType?: 'vertex' | 'interpolated' | null;
+  hoverVertexRadius?: number;
+  hoverVertexColor?: string;
   polygonFill?: string | null;
   geometryType?: string;
   neighborShapes?: EditVertexShape[];
