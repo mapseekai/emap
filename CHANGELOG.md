@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-08
+
+### Fixed
+
+- Keep polygon geometry visible throughout vertex drags and release.
+- Apply the final pointer displacement to batch vertex moves so undo restores
+  the starting positions and redo reapplies the move.
+
 ## [0.16.2] - 2026-12-08
 
 ### Added
@@ -1769,7 +1777,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/mapseekai/emap/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/mapseekai/emap/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/mapseekai/emap/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/mapseekai/emap/compare/v0.15.0...v0.16.0
