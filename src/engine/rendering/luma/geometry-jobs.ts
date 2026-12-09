@@ -9,6 +9,7 @@ import {
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
 import type { Rect } from '../../../integrations/luma/types';
+import type { VertexGeometryEdits } from '../layer-presentation';
 import type { Shapes } from './geometry';
 import type { ScreenPathRequest } from './screen-paths';
 
@@ -42,6 +43,7 @@ export interface GeometryJob {
   chunk: number;
   members: Int32Array;
   components?: Uint32Array;
+  vertexRevision?: number;
 }
 export const GEOMETRY_CHUNK_VERTICES = 262144;
 export const MAX_GEOMETRY_JOB_VERTICES = 2_000_000;
@@ -97,6 +99,48 @@ function geometryBounds(
     for (const part of shape as PathShape)
       for (const arc of part) cost += arcBox(input.arcs!, arc, target, data);
   return cost;
+}
+
+/** Updates jobs owning moved arcs, keeping their membership and ordering. */
+export function updateVertexJobs(
+  input: GeometryInput,
+  partition: GeometryPartition,
+  original: readonly GeometryJob[],
+  previous: GeometryJob[],
+  edits: VertexGeometryEdits,
+  since: number,
+): GeometryJob[] {
+  const changes = [...edits.changes].filter(([, change]) => change.revision > since);
+  if (changes.length === 0) return previous;
+  const data = edits.arcs.getVertexData?.();
+  return previous.map((job, index) => {
+    const dirty = changes.some(([arc, { bounds }]) => {
+      if (input.kind === 'path') {
+        const chunk = partition.membership[arc];
+        return (
+          (partition.batchIds?.[chunk] ?? chunk) === job.chunk &&
+          job.members.some((member) => absArcId(member) === arc)
+        );
+      }
+      const before = original[index].bounds;
+      if (
+        before &&
+        (before[0] > bounds[2] ||
+          before[1] > bounds[3] ||
+          before[2] < bounds[0] ||
+          before[3] < bounds[1])
+      )
+        return false;
+      return job.members.some((member) => {
+        const shape = input.shapes?.[member] as PathShape | null;
+        return shape?.some((part) => part.some((id) => absArcId(id) === arc)) ?? false;
+      });
+    });
+    if (!dirty) return job;
+    const bounds = box();
+    for (const member of job.members) geometryBounds(input, member, bounds, data);
+    return { ...job, bounds, vertexRevision: edits.revision };
+  });
 }
 export async function partitionGeometry(
   input: GeometryInput,

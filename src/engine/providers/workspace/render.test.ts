@@ -3,8 +3,67 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanvasRenderService } from './render';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { RenderScheduler } from '../../rendering/render-scheduler';
+import { VertexDragRegion } from '../../rendering/vertex-drag-region';
 import type { BoundLabelManager } from '../../rendering/labels/manager';
 import type { GlyphStore } from '../../../integrations/glyphs/glyph-store';
+
+it('queues the latest native vertex target until the current frame completes', () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  const render = new CanvasRenderService({
+    document: { _removed: false },
+    view: { _viewport: {} },
+    signal: new AbortController().signal,
+  } as never);
+  const clearGeometryCache = vi.fn();
+  const painter = {
+    backend: 'webgl2',
+    retainedVectorChunks: true,
+    frameComplete: false,
+    clearGeometryCache,
+  };
+  render._painter = painter as never;
+  render.render = vi.fn();
+  render._renderEditOverlay = () => {
+    render._overlayPending = false;
+  };
+  const region = new VertexDragRegion();
+  region.native = true;
+  const arcs = { size: () => 0, getArcIter: () => ({ x: 0, y: 0, hasNext: () => false }) };
+  region.include('edit', arcs, [0], [1, 2], true);
+
+  try {
+    expect(render.previewVertexDrag(region)).toBe(true);
+    expect(region.deferMoves).toBe(true);
+    render._doRender();
+    expect(render.render).toHaveBeenCalledOnce();
+    const first = vi.fn();
+    const latest = vi.fn();
+    region.queueMove(arcs, 0, first);
+    render.previewVertexDrag(region);
+    region.queueMove(arcs, 0, latest);
+    render.previewVertexDrag(region);
+    render._doRender();
+    expect(render.render).toHaveBeenCalledOnce();
+    expect(latest).not.toHaveBeenCalled();
+
+    painter.frameComplete = true;
+    Reflect.apply(Reflect.get(render, '_flushNativeDrag'), render, []);
+    render._doRender();
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledOnce();
+    expect(render.render).toHaveBeenCalledTimes(2);
+    expect(clearGeometryCache).not.toHaveBeenCalled();
+
+    const abandoned = vi.fn();
+    region.queueMove(arcs, 0, abandoned);
+    render.previewVertexDrag(region);
+    region.phase = 'committed';
+    render._doRender();
+    expect(abandoned).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it('draws geometry on the first frame, then paints a ready PBF label without another fetch', async () => {
   let paint!: FrameRequestCallback;

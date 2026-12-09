@@ -1,5 +1,6 @@
 import type { FillRangeIndex } from '../../engine/rendering/luma/fill-ranges';
 import type { GeometryHandoffGroup } from '../../engine/rendering/luma/geometry-handoff';
+import type { VertexGeometryEdits } from '../../engine/rendering/layer-presentation';
 import type {
   GeometryInput,
   GeometryJob,
@@ -15,6 +16,7 @@ export interface GeometryOwner {
   revision: number;
   content?: string;
   sourceSelection?: boolean;
+  vertexEdits?: VertexGeometryEdits;
 }
 
 export interface GeometryPlan {
@@ -25,6 +27,7 @@ export interface GeometryPlan {
   count: number;
   boundsBytes: number;
   revision: number;
+  vertexEdits?: VertexGeometryEdits;
   used: number;
   ready: boolean;
 }
@@ -61,6 +64,7 @@ export interface GeometryEntry {
 export interface GeometryRequest {
   slot?: number;
   selectionKey?: string;
+  vertexRevision?: number;
   input: GeometryInput;
   owner: GeometryOwner;
   plan: GeometryPlan;

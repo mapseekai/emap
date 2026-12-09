@@ -5,12 +5,13 @@ import { GpuRenderer } from './gpu-renderer';
 import type { PointIcon } from '../../engine/rendering/icons/images';
 import type { LabelFrame } from '../../engine/rendering/labels/manager';
 import { buildGeometryPacket } from '../../engine/rendering/luma/geometry-packet';
+import { LAYER_BITMAP_KEY, LayerBitmapRevision } from '../../engine/rendering/layer-presentation';
 import type { GeometryEntry, GeometryRequest } from './geometry-cache';
 import { Viewport } from '../../domain/geo/viewport';
 import { Bounds } from '../../domain/geo/bounds';
 import { PerspectiveTransform } from '../../domain/geo/perspective-transform';
 import { AffineTransform } from '../../domain/geo/transform';
-import type { ArcCollection } from '../../shared/types/mapshaper-types';
+import type { ArcCollection, MapshaperLayer } from '../../shared/types/mapshaper-types';
 vi.mock('./gpu-renderer', () => ({ GpuRenderer: { create: vi.fn() } }));
 vi.mock('./colors', () => ({
   GpuColors: class {
@@ -748,6 +749,124 @@ it('retains a proven complete frame before the first partial replacement can ove
   expect(f.gpu.begin).toHaveBeenCalledOnce();
   expect(f.gpu.resize).toHaveBeenLastCalledWith(900, 700, 2);
   f.painter.dispose();
+});
+
+describe('vertex revision handoff', () => {
+  const nativeLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[0]]] };
+  const first = new LayerBitmapRevision();
+  const draw = (
+    f: Awaited<ReturnType<typeof fixture>>,
+    revision: number,
+    bitmapRevision: LayerBitmapRevision,
+    content = 'stable style',
+    sourceId = 's',
+  ) => {
+    f.painter.setLayerContext({
+      id: 'line',
+      sourceId,
+      revision,
+      content,
+      [LAYER_BITMAP_KEY]: [bitmapRevision, nativeLayer, content],
+    });
+    f.painter.drawArcs(f.arcs, { width: 1 });
+  };
+
+  it.each([
+    'single layer',
+    'stacked layers',
+  ] as const)('waits for the latest complete vertex revision with %s', async (scene) => {
+    const stacked = scene === 'stacked layers';
+    const f = await fixture();
+    try {
+      const chunks = Reflect.get(f.painter, 'chunks');
+      vi.spyOn(chunks, 'isResident').mockReturnValue(true);
+      const run = (revision: number, bitmapRevision: LayerBitmapRevision, pending?: object) => {
+        f.frame(() => {
+          if (stacked) draw(f, 0, first, 'unchanged sibling', 'other');
+          draw(f, revision, bitmapRevision);
+          if (pending) Reflect.get(f.painter, 'requests').push(pending);
+        });
+      };
+      run(0, first);
+      const last = new LayerBitmapRevision(first.vertexSeries);
+      f.gpu.begin.mockClear();
+      f.gpu.drawMesh.mockClear();
+      run(1, new LayerBitmapRevision(first.vertexSeries), { entries: null });
+      expect(f.painter.frameRetained).toBe(true);
+      run(2, last, { entries: null, fallback: [{ meshes: [] }] });
+      expect(f.painter.frameRetained).toBe(true);
+      expect(f.painter.frameComplete).toBe(false);
+      expect(f.gpu.begin).not.toHaveBeenCalled();
+      expect(f.gpu.drawMesh).not.toHaveBeenCalled();
+
+      run(2, last);
+      expect(f.painter.frameRetained).toBe(false);
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.gpu.begin).toHaveBeenCalledOnce();
+      expect(f.gpu.drawMesh).toHaveBeenCalledTimes(stacked ? 2 : 1);
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it('requires a complete previous bitmap for a vertex revision handoff', async () => {
+    const f = await fixture();
+    const run = (revision: number, bitmapRevision: LayerBitmapRevision) => {
+      f.frame(() => {
+        draw(f, revision, bitmapRevision);
+        Reflect.get(f.painter, 'requests').push({ entries: null });
+      });
+    };
+    try {
+      run(0, first);
+      expect(f.painter.framePresented).toBe(true);
+      expect(f.painter.frameComplete).toBe(false);
+      const chunks = Reflect.get(f.painter, 'chunks');
+      expect(Reflect.get(chunks, 'options').retainPresentation()).toBe(true);
+      f.gpu.begin.mockClear();
+      run(1, new LayerBitmapRevision(first.vertexSeries));
+      expect(f.painter.frameRetained).toBe(false);
+      expect(f.gpu.begin).toHaveBeenCalledOnce();
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it.each([
+    'camera',
+    'DPR',
+    'style',
+    'source',
+    'topology',
+  ] as const)('discards the previous revision while pending after a %s change', async (change) => {
+    const f = await fixture();
+    try {
+      f.frame(() => draw(f, 0, first));
+      const moved = new LayerBitmapRevision(first.vertexSeries);
+      f.frame(() => {
+        draw(f, 1, moved);
+        Reflect.get(f.painter, 'requests').push({ entries: null });
+      });
+      expect(f.painter.frameRetained).toBe(true);
+      f.gpu.begin.mockClear();
+      if (change === 'camera') f.view.pan(20, 0);
+      if (change === 'DPR') f.painter.setPixelRatio(2);
+      f.frame(() => {
+        draw(
+          f,
+          1,
+          change === 'topology' ? new LayerBitmapRevision() : moved,
+          change === 'style' ? 'changed style' : undefined,
+          change === 'source' ? 'other' : undefined,
+        );
+        Reflect.get(f.painter, 'requests').push({ entries: null });
+      });
+      expect(f.painter.frameRetained).toBe(false);
+      expect(f.gpu.begin).toHaveBeenCalledOnce();
+    } finally {
+      f.painter.dispose();
+    }
+  });
 });
 
 it.each([

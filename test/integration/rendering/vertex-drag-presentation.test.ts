@@ -4,8 +4,11 @@ import type { EditCommand } from '../../../src/domain/edit/edit-command';
 import { EditHistory } from '../../../src/domain/edit/edit-history';
 import { Bounds } from '../../../src/domain/geo/bounds';
 import { Viewport } from '../../../src/domain/geo/viewport';
+import { asMutableTopologySource } from '../../../src/domain/source/source';
 import { VertexEditHandler } from '../../../src/engine/core/handlers/vertex-edit';
+import type { LayerSpecification } from '../../../src/engine/map/layer';
 import { renderLayers } from '../../../src/engine/map/layer-renderer';
+import { TopologySource } from '../../../src/engine/map/topology-source';
 import { buildGeometryPacket } from '../../../src/engine/rendering/luma/geometry-packet';
 import { LumaPainter } from '../../../src/integrations/luma/painter';
 import type { GeometryBuffer } from '../../../src/integrations/luma/types';
@@ -35,7 +38,9 @@ it.each([
   'batch stationary off-center',
   'batch stationary off-center move packet',
   'batch release without preview',
-] as const)('keeps the complete polygon frame through vertex release (%s)', async (kind) => {
+] as const)('keeps the complete polygon frame through vertex release and replay (%s)', async (kind) => {
+  const stacked = kind === 'batch';
+  const retainedPreview = kind === 'single' || stacked;
   const repeatedPress = kind === 'batch stationary off-center move packet';
   const stationary = repeatedPress || kind === 'batch stationary off-center';
   const returnToPress = kind === 'batch return to off-center press';
@@ -59,7 +64,7 @@ it.each([
     })),
     destroyMesh: vi.fn(),
     dispose: vi.fn(),
-    drawMesh: vi.fn(() => {
+    drawMesh: vi.fn<(...args: unknown[]) => void>(() => {
       gpu.stats.drawCalls++;
     }),
     stats: { drawCalls: 0 },
@@ -110,27 +115,45 @@ it.each([
     layers: { resolve: () => nativeLayer },
     queryFeatures: () => [{ id: 0, source: 's', layer: 'polygon', geometryType: 'polygon' }],
     render: () => render(),
+    _previewVertexDrag: retainedPreview
+      ? () => {
+          render();
+          return true;
+        }
+      : undefined,
     canRedo: () => history.canRedo(),
     pushCommand,
   });
   const source = host.getSource('s');
   if (!source) throw new Error('Expected the polygon source');
+  const sources = new Map([['s', source]]);
+  const layers: LayerSpecification[] = [
+    { id: 'polygon', source: 's', type: 'fill', paint: { 'fill-color': 'red', 'line-width': 1 } },
+  ];
+  const belowLayer = { geometry_type: 'polygon' as const, shapes: [[[0]]] };
+  if (stacked) {
+    const below = new TopologySource('below');
+    below.setDataset(
+      {
+        arcs: adapter.createArcCollection([
+          { xx: Float64Array.of(1, 3, 3, 1, 1), yy: Float64Array.of(0, 0, 2, 2, 0) },
+        ]),
+        layers: [belowLayer],
+      },
+      false,
+    );
+    sources.set('below', asMutableTopologySource(below));
+    layers.unshift({ id: 'below', source: 'below', type: 'fill', paint: { 'fill-color': 'blue' } });
+  }
   const render = () => {
     painter.clear();
     renderLayers(
       {
-        layers: [
-          {
-            id: 'polygon',
-            source: 's',
-            type: 'fill',
-            paint: { 'fill-color': 'red', 'line-width': 1 },
-          },
-        ],
-        sources: new Map([['s', source]]),
+        layers,
+        sources,
         viewport: view,
         painter,
-        resolveSourceLayer: () => nativeLayer,
+        resolveSourceLayer: (id) => (id === 'below' ? belowLayer : nativeLayer),
         getLayerArcIds: () => null,
       },
       1,
@@ -162,8 +185,20 @@ it.each([
       expect(painter.frameComplete).toBe(true);
     });
   };
+  const replay = (action: 'undo' | 'redo', positions: number[][]) => {
+    gpu.begin.mockClear();
+    gpu.drawMesh.mockClear();
+    expect(history[action]()).toBeDefined();
+    expect(movedVertices()).toEqual(positions);
+    render();
+    expect(painter.frameComplete).toBe(false);
+    expect(painter.frameRetained).toBe(true);
+    expect(gpu.begin).not.toHaveBeenCalled();
+  };
   try {
     await settled();
+    const belowMesh = stacked ? gpu.drawMesh.mock.calls[0]?.[0] : undefined;
+    if (stacked) expect(belowMesh).toBeDefined();
     handler.enable();
     if (kind !== 'single') {
       pointer('down', 1, -1);
@@ -173,6 +208,7 @@ it.each([
     pointer('move', pressX);
     expect(pointer('down', pressX)).toBe('exclusive');
     gpu.begin.mockClear();
+    gpu.destroyMesh.mockClear();
     gpu.drawMesh.mockClear();
     for (const x of hasPreview ? [4, 5] : []) {
       pointer('move', x);
@@ -208,13 +244,24 @@ it.each([
     expect(source.getExtent().xmax).toBe(15);
     expect(painter.frameComplete).toBe(false);
     expect(painter.frameRetained).toBe(true);
-    if (hasPreview) expect(gpu.destroyMesh).toHaveBeenCalled();
+    if (retainedPreview) expect(gpu.destroyMesh).not.toHaveBeenCalled();
+    else if (hasPreview) expect(gpu.destroyMesh).toHaveBeenCalled();
     expect(gpu.begin).not.toHaveBeenCalled();
+    if (retainedPreview) {
+      replay('undo', originalVertices);
+      replay('redo', committedVertices);
+    }
     await settled();
     expect(painter.frameRetained).toBe(false);
     expect(painter.framePresented).toBe(true);
     expect(gpu.drawMesh).toHaveBeenCalled();
+    if (stacked) expect(gpu.drawMesh.mock.calls.some(([mesh]) => mesh === belowMesh)).toBe(true);
     expect(build.mock.calls.some(([packet]) => packet.coordinates.includes(15))).toBe(true);
+    replay('undo', originalVertices);
+    expect(history.canUndo()).toBe(false);
+    await settled();
+    replay('redo', committedVertices);
+    await settled();
 
     gpu.begin.mockClear();
     painter.clearGeometryCache({ sourceId: 's' });
@@ -231,12 +278,6 @@ it.each([
     expect(painter.frameComplete).toBe(false);
     expect(painter.frameRetained).toBe(false);
     expect(gpu.begin).toHaveBeenCalledOnce();
-
-    history.undo();
-    expect(movedVertices()).toEqual(originalVertices);
-    expect(history.canUndo()).toBe(false);
-    history.redo();
-    expect(movedVertices()).toEqual(committedVertices);
   } finally {
     handler.disable();
     painter.dispose();

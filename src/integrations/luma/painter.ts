@@ -33,6 +33,7 @@ import { flatScreenPathGeometry } from '../../engine/rendering/luma/flat-path';
 import type { ScreenPathRequest } from '../../engine/rendering/luma/screen-paths';
 import {
   LAYER_BITMAP_KEY,
+  LAYER_VERTEX_EDITS,
   LayerBitmapRevision,
   type LayerPresentationContext,
 } from '../../engine/rendering/layer-presentation';
@@ -107,7 +108,7 @@ function copyIcon(icon: PointIcon): PointIcon {
 function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 }
-function sameBitmapContent(painted: readonly unknown[], next: readonly unknown[]): boolean {
+function sameVertexFrame(painted: readonly unknown[], next: readonly unknown[]): boolean {
   return (
     painted.length === next.length &&
     painted.every((value, index) => {
@@ -555,16 +556,24 @@ export class LumaPainter implements EditPainter {
         this.transform.by,
         ...cameraUniforms(this.transform),
       ];
+      const painted = this.paintedContent;
+      const sameContent = pending && painted !== null && sameValues(painted, this.frameContent);
+      const sameCamera =
+        pending && this.paintedCamera !== undefined && sameValues(this.paintedCamera, camera);
       if (
         pending &&
-        this.paintedContent !== null &&
+        painted !== null &&
         this.paintedVisible &&
-        (this.paintedComplete || this.bitmapRetained) &&
         this.requests.some((request) => this.chunks.pending(request)) &&
-        !compatible &&
         (!this.passErrors || this.passErrors.failedAt === Infinity) &&
-        (sameBitmapContent(this.paintedContent, this.frameContent) ||
-          this.canWaitForDelete(this.paintedContent, camera))
+        // Compatible chunks can still combine different vertex revisions in one frame.
+        ((this.paintedComplete &&
+          !sameContent &&
+          sameCamera &&
+          sameVertexFrame(painted, this.frameContent)) ||
+          (!compatible &&
+            ((sameContent && (this.paintedComplete || this.bitmapRetained)) ||
+              this.canWaitForDelete(painted, camera))))
       ) {
         this.resetNavigationTiming();
         this.bitmapRetained = true;
@@ -584,12 +593,7 @@ export class LumaPainter implements EditPainter {
         states.length === previous.commands.length &&
         states.every((state, i) => state !== null && sameValues(state, previous.commands[i]));
       const completeReplay =
-        pending &&
-        this.paintedComplete &&
-        this.paintedVisible &&
-        this.paintedContent !== null &&
-        sameBitmapContent(this.paintedContent, this.frameContent) &&
-        sameCommands;
+        this.paintedComplete && this.paintedVisible && sameContent && sameCamera && sameCommands;
       const unchanged =
         !retained && previous && sameValues(previous.camera, camera) && sameCommands;
       if (!unchanged) {
@@ -914,6 +918,7 @@ export class LumaPainter implements EditPainter {
         sourceId: owner.sourceId,
         revision: owner.revision,
         sourceSelection: owner.sourceSelection,
+        vertexEdits: owner[LAYER_VERTEX_EDITS],
         content: JSON.stringify([
           owner.content,
           paint.color,

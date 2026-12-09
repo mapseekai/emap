@@ -240,6 +240,7 @@ describe('VertexEditHandler', () => {
 
   it('moves all shared vertices during drag', () => {
     const mapMock: MockMap = {
+      getSource: () => undefined,
       getCanvasContainer: () => ({
         getBoundingClientRect: () => ({ left: 10, top: 20 }),
       }),

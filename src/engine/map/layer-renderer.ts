@@ -5,8 +5,10 @@ import type { CorePainter, PolygonDrawOptions } from '../rendering/painter';
 import {
   bitmapRevisionFor,
   LAYER_BITMAP_KEY,
+  LAYER_VERTEX_EDITS,
   LayerBitmapRevision,
   type LayerPresentationContext,
+  vertexGeometryEditsFor,
 } from '../rendering/layer-presentation';
 import { onlyFeatureDeletesSince } from '../../domain/edit/commands/feature-delete';
 import type { MutableTopologySource } from '../../domain/source/source';
@@ -59,7 +61,10 @@ const sourceDatasetIds = new WeakMap<MapshaperDataset, number>();
 let sourceDatasetSerial = 0;
 interface SourceRenderState {
   readonly datasetId: number;
+  readonly arcs: ArcCollection | undefined;
   readonly revision: number;
+  readonly vertexRevision: number;
+  readonly geometryRevision: number;
   readonly bitmapRevision: number;
   readonly attributes: number;
   readonly bitmapKey: LayerBitmapRevision;
@@ -69,6 +74,7 @@ const sourceRenderStates = new WeakMap<MutableTopologySource, SourceRenderState>
 function sourceRenderState(
   source: MutableTopologySource,
   dataset: MapshaperDataset | undefined,
+  vertexRevision: number,
 ): SourceRenderState {
   let datasetId = dataset ? (sourceDatasetIds.get(dataset) ?? 0) : 0;
   if (dataset && !datasetId) {
@@ -78,18 +84,22 @@ function sourceRenderState(
   const revision = dataset?.editVersion ?? 0,
     attributes = dataset?.attributeVersion ?? 0,
     previous = sourceRenderStates.get(source),
-    sameDataset = previous?.datasetId === datasetId;
-  if (sameDataset && previous.revision === revision) {
+    sameDataset = previous?.datasetId === datasetId && previous.arcs === dataset?.arcs,
+    sameEdit = sameDataset && previous.revision === revision;
+  if (sameEdit && previous.vertexRevision === vertexRevision) {
     if (previous.attributes === attributes) return previous;
     const state = { ...previous, attributes, bitmapKey: new LayerBitmapRevision() };
     sourceRenderStates.set(source, state);
     return state;
   }
   const bitmapRevision = dataset ? bitmapRevisionFor(dataset) : revision;
-  const extent = source.getExtent?.();
+  const extent = sameEdit ? undefined : source.getExtent?.();
   const state: SourceRenderState = {
     datasetId,
+    arcs: dataset?.arcs,
     revision,
+    vertexRevision,
+    geometryRevision: previous ? Math.max(revision, previous.geometryRevision + 1) : revision,
     bitmapRevision,
     attributes,
     bitmapKey: new LayerBitmapRevision(
@@ -104,7 +114,9 @@ function sourceRenderState(
         ? previous.bitmapKey.deleteSeries
         : undefined,
     ),
-    bounds: extent ? [extent.xmin, extent.ymin, extent.xmax, extent.ymax] : undefined,
+    bounds: sameEdit
+      ? previous.bounds
+      : extent && [extent.xmin, extent.ymin, extent.xmax, extent.ymax],
   };
   sourceRenderStates.set(source, state);
   return state;
@@ -197,7 +209,15 @@ export function renderLayers(
     const ml = ctx.resolveSourceLayer(layer.source, layer['source-layer']);
     const dataset = source.getDataset?.();
     if (ctx.painter.setLayerContext) {
-      const { revision, bounds, bitmapKey } = sourceRenderState(source, dataset);
+      const vertexEdits =
+        dataset && ctx.painter.retainedVectorChunks
+          ? vertexGeometryEditsFor(dataset, arcs)
+          : undefined;
+      const { geometryRevision, bounds, bitmapKey } = sourceRenderState(
+        source,
+        dataset,
+        vertexEdits?.revision ?? 0,
+      );
       const style = JSON.stringify([
         tolerance,
         layer.type,
@@ -211,9 +231,10 @@ export function renderLayers(
       const layerContext: LayerPresentationContext = {
         id: layer.id,
         sourceId: layer.source,
-        revision,
+        revision: ctx.painter.retainedVectorChunks ? geometryRevision : (dataset?.editVersion ?? 0),
         bounds,
         [LAYER_BITMAP_KEY]: [bitmapKey, ml, style],
+        [LAYER_VERTEX_EDITS]: vertexEdits,
         sourceSelection: retainsVectorChunks(ctx, layer, arcs),
         geometryLod: tolerance !== 0,
         content: style + ':' + (dataset?.attributeVersion ?? 0),

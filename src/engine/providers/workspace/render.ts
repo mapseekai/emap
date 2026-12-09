@@ -368,6 +368,11 @@ export class CanvasRenderService {
       this._pendingAction = 'redraw';
       this._pendingNavDelta = null;
       this._pendingRedrawIsSettle = false;
+      const drag = this._trailingDrag;
+      if (drag?.ready) {
+        this._trailingDrag = undefined;
+        if (drag.region.phase === 'dragging' && drag.current()) this._applyNativeDrag(drag.region);
+      }
       this.render(req);
     }
     if (this._overlayPending) this._renderEditOverlay();
@@ -407,7 +412,7 @@ export class CanvasRenderService {
   }
 
   private _vertexRegion?: VertexDragRegion;
-  private _trailingDrag?: { region: VertexDragRegion; current: () => boolean };
+  private _trailingDrag?: { region: VertexDragRegion; current: () => boolean; ready: boolean };
   private _vertexPatch?: VertexDragPatch;
   private _vertexHandoff?: ReturnType<typeof setTimeout>;
 
@@ -453,6 +458,7 @@ export class CanvasRenderService {
       this._queueRender();
       return true;
     }
+    if (!this._painter) return false;
     if (this._vertexRegion && this._vertexRegion !== region) {
       this._retireVertexSnapshot();
       region.native = true;
@@ -464,27 +470,43 @@ export class CanvasRenderService {
       (this._canvas && this._canvas.width * this._canvas.height > MAX_DRAG_PIXELS)
     )
       region.native = true;
-    if (region.native && this._painter) {
+    if (
+      !region.native &&
+      (!region.valid ||
+        this._painter.frameComplete === false ||
+        this._vertexPatchPadding() === null)
+    ) {
+      if (!this._usesVertexChunks(region)) return false;
+      region.native = true;
+    }
+    if (region.native) {
       if (this._vertexRegion === region) this._clearVertexPatch();
       this._scheduleOverlayRender();
       this._queueNativeDrag(region);
       return true;
     }
-    if (
-      !region.valid ||
-      !this._painter ||
-      this._painter.frameComplete === false ||
-      this._vertexPatchPadding() === null
-    )
-      return false;
     this._vertexRegion = region;
     this._scheduleOverlayRender();
     return true;
   }
 
+  private _usesVertexChunks(region: VertexDragRegion): boolean {
+    return (
+      !!this._painter.retainedVectorChunks &&
+      !this.deps.view._viewport.geometryLodTolerance &&
+      region.untrackedSources.size === 0
+    );
+  }
+
   private _queueNativeDrag(region: VertexDragRegion): void {
-    this._trailingDrag = { region, current: this._frameCurrent };
-    this._flushNativeDrag();
+    // Leave the in-flight geometry stable and consume the latest target on the next frame.
+    const entering = !region.deferMoves;
+    region.deferMoves = true;
+    if (this._trailingDrag?.region !== region)
+      this._trailingDrag = { region, current: this._frameCurrent, ready: entering };
+    // The first pointer move already wrote to the arcs, so an in-flight frame can be stale.
+    if (entering) this._queueRender();
+    else this._flushNativeDrag();
   }
 
   private _flushNativeDrag(): void {
@@ -494,14 +516,15 @@ export class CanvasRenderService {
       this._trailingDrag = undefined;
       return;
     }
-    if (this._painter.frameComplete === false || this._pendingRender) return;
-    this._trailingDrag = undefined;
-    this._nativeDragFrame(trailing.region);
+    if (trailing.ready || this._painter.frameComplete === false || this._pendingRender) return;
+    trailing.ready = true;
+    this._queueRender();
   }
 
-  private _nativeDragFrame(region: VertexDragRegion): void {
-    for (const sourceId of region.sources) this.clearLodCache({ sourceId });
-    this._scheduleRender();
+  private _applyNativeDrag(region: VertexDragRegion): void {
+    region.applyQueuedMoves();
+    if (!this._usesVertexChunks(region))
+      for (const sourceId of region.sources) this.clearLodCache({ sourceId });
   }
 
   private _paintVertexPatch(): void {
@@ -582,7 +605,8 @@ export class CanvasRenderService {
     this._clearVertexPatch();
     if (region.phase === 'dragging') {
       region.native = true;
-      for (const id of region.sources) this.clearLodCache({ sourceId: id });
+      if (!this._usesVertexChunks(region))
+        for (const id of region.sources) this.clearLodCache({ sourceId: id });
     }
   }
 
