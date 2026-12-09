@@ -175,6 +175,7 @@ export class CanvasRenderService {
   }
 
   beginNavigation(): void {
+    this._trailingDrag = undefined;
     this._ensureNavSnapshot();
   }
   updateNavigation(): void {
@@ -266,6 +267,7 @@ export class CanvasRenderService {
   }
 
   _updateSize(): void {
+    this._trailingDrag = undefined;
     const width = this.deps.surface._container.clientWidth;
     const height = this.deps.surface._container.clientHeight;
     this.deps.view._viewport.updateSize(width, height);
@@ -382,6 +384,7 @@ export class CanvasRenderService {
   }
 
   private _vertexRegion?: VertexDragRegion;
+  private _trailingDrag?: { region: VertexDragRegion; current: () => boolean };
   private _vertexPatch?: VertexDragPatch;
 
   private _vertexPatchPadding(): number | null {
@@ -422,9 +425,7 @@ export class CanvasRenderService {
     if (region.native && this._painter) {
       if (this._vertexRegion === region) this._clearVertexPatch();
       this._scheduleOverlayRender();
-      // Don't cancel an in-flight native frame on every move. The final commit renders normally.
-      if (this._painter.frameComplete !== false && !this._pendingRender)
-        this._nativeDragFrame(region);
+      this._queueNativeDrag(region);
       return true;
     }
     if (
@@ -437,6 +438,23 @@ export class CanvasRenderService {
     this._vertexRegion = region;
     this._scheduleOverlayRender();
     return true;
+  }
+
+  private _queueNativeDrag(region: VertexDragRegion): void {
+    this._trailingDrag = { region, current: this._frameCurrent };
+    this._flushNativeDrag();
+  }
+
+  private _flushNativeDrag(): void {
+    const trailing = this._trailingDrag;
+    if (!trailing) return;
+    if (trailing.region.phase !== 'dragging' || !trailing.current() || this._disposed) {
+      this._trailingDrag = undefined;
+      return;
+    }
+    if (this._painter.frameComplete === false || this._pendingRender) return;
+    this._trailingDrag = undefined;
+    this._nativeDragFrame(trailing.region);
   }
 
   private _nativeDragFrame(region: VertexDragRegion): void {
@@ -511,7 +529,7 @@ export class CanvasRenderService {
     if (!drawn) {
       region.native = true;
       this._clearVertexPatch();
-      if (region.phase === 'dragging') this._nativeDragFrame(region);
+      if (region.phase === 'dragging') this._queueNativeDrag(region);
     }
   }
 
@@ -639,6 +657,7 @@ export class CanvasRenderService {
     if (this._vertexRegion?.phase === 'committed' && this._painter.frameComplete !== false)
       this._clearVertexPatch();
     this._renderEditOverlay();
+    this._flushNativeDrag();
   }
 
   _renderEditOverlay(): void {
@@ -877,6 +896,7 @@ export class CanvasRenderService {
           this._captureRenderSnapshot(),
         );
         this._renderEditOverlay();
+        this._flushNativeDrag();
       },
       () => this._frameCurrent(),
     );
@@ -981,6 +1001,7 @@ export class CanvasRenderService {
       this._measurementText = undefined;
       attempt(() => this._glyphs.dispose());
       this._frameCurrent = () => false;
+      this._trailingDrag = undefined;
       this._paintedTransform = null;
       attempt(() => this._vertexPatch?.dispose());
       this._vertexRegion = this._vertexPatch = undefined;

@@ -29,100 +29,118 @@ async function runtime(page) {
   await page.addScriptTag({ path: resolve('dist/emap.js') });
 }
 
-async function install(page, renderer) {
+async function install(page, renderer, parcels = 0) {
   await runtime(page);
-  await page.evaluate(async (backend) => {
-    const map = (window.dragMap = await emap.Emap.create({
-      container: document.querySelector('#map'),
-      renderer: backend,
-    }));
-    const add = async (id, filename, data) => {
-      const source = new emap.TopologySource(id);
-      await source.setData({ filename, content: new TextEncoder().encode(JSON.stringify(data)) });
-      await map.addSource(id, source);
-    };
-    await add('under', 'under.geojson', {
-      type: 'Polygon',
-      coordinates: [
-        [
-          [-4, -4],
-          [-4, 4],
-          [4, 4],
-          [4, -4],
-          [-4, -4],
-        ],
-      ],
-    });
-    map.addLayer({
-      id: 'under',
-      type: 'fill',
-      source: 'under',
-      paint: { 'fill-color': '#22aa44', 'line-width': 0 },
-    });
-    await add('draw', 'faces.topojson', {
-      type: 'Topology',
-      arcs: [
-        [
-          [-1, -1],
-          [-1, 1],
-        ],
-        [
-          [-1, 1],
-          [1, 1],
-          [1, -1],
-          [-1, -1],
-        ],
-        [
-          [-1.5, -0.5],
-          [-1.5, 0.65],
-          [-0.2, 0.65],
-          [-0.2, -0.5],
-          [-1.5, -0.5],
-        ],
-      ],
-      objects: {
-        faces: {
-          type: 'GeometryCollection',
-          geometries: [
-            { type: 'Polygon', arcs: [[0, 1]] },
-            { type: 'Polygon', arcs: [[2]] },
+  await page.evaluate(
+    async ({ backend, parcels }) => {
+      const map = (window.dragMap = await emap.Emap.create({
+        container: document.querySelector('#map'),
+        renderer: backend,
+      }));
+      const add = async (id, filename, data) => {
+        if (id === 'draw')
+          for (let i = 0; i < parcels; i++) {
+            const x = 1.5 + (i % 317) * 0.0075,
+              y = -1.9 + Math.floor(i / 317) * 0.012,
+              w = 0.0045,
+              arc = data.arcs.length;
+            data.arcs.push([
+              [x, y],
+              [x, y + w],
+              [x + w, y + w],
+              [x + w, y],
+              [x, y],
+            ]);
+            data.objects.faces.geometries.push({ type: 'Polygon', arcs: [[arc]] });
+          }
+        const source = new emap.TopologySource(id);
+        await source.setData({ filename, content: new TextEncoder().encode(JSON.stringify(data)) });
+        await map.addSource(id, source);
+      };
+      await add('under', 'under.geojson', {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-4, -4],
+            [-4, 4],
+            [4, 4],
+            [4, -4],
+            [-4, -4],
           ],
+        ],
+      });
+      map.addLayer({
+        id: 'under',
+        type: 'fill',
+        source: 'under',
+        paint: { 'fill-color': '#22aa44', 'line-width': 0 },
+      });
+      await add('draw', 'faces.topojson', {
+        type: 'Topology',
+        arcs: [
+          [
+            [-1, -1],
+            [-1, 1],
+          ],
+          [
+            [-1, 1],
+            [1, 1],
+            [1, -1],
+            [-1, -1],
+          ],
+          [
+            [-1.5, -0.5],
+            [-1.5, 0.65],
+            [-0.2, 0.65],
+            [-0.2, -0.5],
+            [-1.5, -0.5],
+          ],
+        ],
+        objects: {
+          faces: {
+            type: 'GeometryCollection',
+            geometries: [
+              { type: 'Polygon', arcs: [[0, 1]] },
+              { type: 'Polygon', arcs: [[2]] },
+            ],
+          },
+          boundary: { type: 'GeometryCollection', geometries: [{ type: 'LineString', arcs: [0] }] },
         },
-        boundary: { type: 'GeometryCollection', geometries: [{ type: 'LineString', arcs: [0] }] },
-      },
-    });
-    map.addLayer({
-      id: 'faces',
-      source: 'draw',
-      'source-layer': 'faces',
-      type: 'fill',
-      paint: {
-        'fill-color': '#4422ee',
-        'fill-opacity': 0.5,
-        'line-color': '#4422ee',
-        'line-width': 1,
-      },
-    });
-    map.addLayer({
-      id: 'edge',
-      source: 'draw',
-      'source-layer': 'boundary',
-      type: 'line',
-      paint: { 'line-color': '#ee2211', 'line-width': 5 },
-    });
-    map.setExtent(new emap.Bounds(-4, -3, 4, 3));
-    const id = map
-      .queryFeatures(map.getTransform().project(0, 0))
-      .find((hit) => hit.source === 'draw' && hit.geometryType === 'polygon').layer;
-    map.vertexEdit.setOptions({
-      layers: [id],
-      snapToVertex: false,
-      snapToEdge: false,
-      hoverVertexColor: '#00caff',
-    });
-    map.vertexEdit.enable();
-    map.render();
-  }, renderer);
+      });
+      map.addLayer({
+        id: 'faces',
+        source: 'draw',
+        'source-layer': 'faces',
+        type: 'fill',
+        paint: {
+          'fill-color': '#4422ee',
+          'fill-opacity': 0.5,
+          'line-color': '#4422ee',
+          'line-width': 1,
+        },
+      });
+      map.addLayer({
+        id: 'edge',
+        source: 'draw',
+        'source-layer': 'boundary',
+        type: 'line',
+        paint: { 'line-color': '#ee2211', 'line-width': 5 },
+      });
+      map.setExtent(new emap.Bounds(-4, -3, 4, 3));
+      const id = map
+        .queryFeatures(map.getTransform().project(0, 0))
+        .find((hit) => hit.source === 'draw' && hit.geometryType === 'polygon').layer;
+      map.vertexEdit.setOptions({
+        layers: [id],
+        snapToVertex: false,
+        snapToEdge: false,
+        hoverVertexColor: '#00caff',
+      });
+      map.vertexEdit.enable();
+      map.render();
+    },
+    { backend: renderer, parcels },
+  );
   await page.waitForFunction(() => dragMap.ctx.render._painter.frameComplete !== false);
 }
 
@@ -473,4 +491,44 @@ test('dense parcel interiors outside the swept edges are not enumerated for a ve
     -3, 2,
   ]);
   await page.evaluate(() => dragMap.dispose());
+});
+
+test('the last native preview arrives while the pointer is stationary, without a pointerup or a redraw request', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium');
+  await install(page, 'webgl2', 99998);
+  await page.waitForFunction(
+    () =>
+      dragMap.ctx.render._painter.frameComplete &&
+      !dragMap.ctx.render._painter.stats.geometryChunks.pending,
+  );
+  const start = await xy(page, [-1, 1]);
+  await page.mouse.move(...start);
+  await page.waitForFunction(() => dragMap.vertexEdit._hoverType === 'vertex');
+  await page.evaluate(() => {
+    dragMap.ctx.render._overlayCanvas.style.visibility = 'hidden';
+  });
+  await page.mouse.down();
+  await page.evaluate(async () => {
+    const h = dragMap.vertexEdit;
+    for (let i = 0; i < 8; i++) {
+      const [x, y] = dragMap.getTransform().project(-0.55 + (0.25 * i) / 7, 1.16 + (0.34 * i) / 7);
+      h.handlePointer({
+        kind: 'move',
+        point: { x, y },
+        button: 0,
+        modifiers: {},
+        originalEvent: new Event('pointermove'),
+      });
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await expect.poll(async () => (await pixels(page, [[-0.65, 0.25]]))[0][0]).toBeGreaterThan(180);
+  expect(await page.evaluate(() => dragMap.vertexEdit._dragRegion.native)).toBe(true);
+  await page.evaluate(() => {
+    dragMap.vertexEdit.disable();
+    dragMap.dispose();
+  });
 });
