@@ -193,7 +193,13 @@ for (const renderer of ['webgl2', 'canvas2d', 'webgpu']) {
       const before = await pixels(page);
       await page.mouse.down();
       await page.mouse.move(...moved);
-      await page.waitForFunction(() => dragMap.ctx.render._canvas.style.clipPath);
+      await page.waitForFunction(
+        () =>
+          dragMap.ctx.render._canvas.style.clipPath ||
+          (dragMap.ctx.render.backend === 'webgpu' &&
+            dragMap.ctx.render._painter.frameComplete &&
+            !dragMap.ctx.render._pendingRender),
+      );
       const during = await pixels(page);
       for (const i of [0, 1, 2, 5, 6])
         expect(close(before[i], during[i]), 'changed sample ' + i).toBe(false);
@@ -229,7 +235,13 @@ for (const renderer of ['webgl2', 'canvas2d', 'webgpu']) {
       await page.mouse.move(...moved);
       await page.mouse.down();
       await page.mouse.move(...original);
-      await page.waitForFunction(() => dragMap.ctx.render._canvas.style.clipPath);
+      await page.waitForFunction(
+        () =>
+          dragMap.ctx.render._canvas.style.clipPath ||
+          (dragMap.ctx.render.backend === 'webgpu' &&
+            dragMap.ctx.render._painter.frameComplete &&
+            !dragMap.ctx.render._pendingRender),
+      );
       await page.evaluate(() => dragMap.vertexEdit.disable());
       await page.mouse.up();
       await expect
@@ -464,7 +476,13 @@ test('dense parcel interiors outside the swept edges are not enumerated for a ve
     };
   });
   await page.mouse.move(start[0] - 25, start[1] - 10, { steps: 8 });
-  await page.waitForFunction(() => dragMap.ctx.render._canvas.style.clipPath);
+  await page.waitForFunction(
+    () =>
+      dragMap.ctx.render._canvas.style.clipPath ||
+      (dragMap.ctx.render.backend === 'webgpu' &&
+        dragMap.ctx.render._painter.frameComplete &&
+        !dragMap.ctx.render._pendingRender),
+  );
   const seen = await page.evaluate(() => seenParcels.size);
   expect(seen).toBeGreaterThan(0);
   expect(seen).toBeLessThan(10000);
@@ -532,3 +550,93 @@ test('the last native preview arrives while the pointer is stationary, without a
     dragMap.dispose();
   });
 });
+
+for (const dpr of [1, 1.25, 1.5, 2]) {
+  test.describe(`viewport bitmap at DPR ${dpr}`, () => {
+    test.use({ deviceScaleFactor: dpr });
+    test('an opaque cover stays seamless at a fractional origin, through transformed layout and resize', async ({
+      page,
+    }) => {
+      await install(page, 'webgl2');
+      await page.evaluate(() => {
+        const el = document.querySelector('#map');
+        el.style.marginLeft = '11.5px';
+        el.style.marginTop = '3.25px';
+        dragMap.ctx.render._overlayCanvas.style.visibility = 'hidden';
+        dragMap.addLayer({
+          id: 'cover',
+          source: 'under',
+          type: 'fill',
+          paint: { 'fill-color': '#223344', 'line-width': 0 },
+        });
+        dragMap.render();
+        window.dragInput = (kind, x, y) => {
+          const p = dragMap.getTransform().project(x, y);
+          return dragMap.vertexEdit.handlePointer({
+            kind,
+            point: { x: p[0], y: p[1] },
+            button: 0,
+            modifiers: {},
+            originalEvent: new Event('pointer' + kind),
+          });
+        };
+      });
+      const interior = async () => {
+        const data = (await page.locator('#map').screenshot()).toString('base64');
+        return page.evaluate(async (str) => {
+          const im = await createImageBitmap(
+            await (await fetch('data:image/png;base64,' + str)).blob(),
+          );
+          const c = new OffscreenCanvas(im.width, im.height),
+            ctx = c.getContext('2d');
+          ctx.drawImage(im, 0, 0);
+          im.close();
+          const margin = Math.ceil(45 * devicePixelRatio);
+          const a = ctx.getImageData(
+            margin,
+            margin,
+            c.width - 2 * margin,
+            c.height - 2 * margin,
+          ).data;
+          let wrong = 0;
+          for (let i = 0; i < a.length; i += 4)
+            if (
+              Math.abs(a[i] - 34) > 5 ||
+              Math.abs(a[i + 1] - 51) > 5 ||
+              Math.abs(a[i + 2] - 68) > 5
+            )
+              wrong++;
+          return wrong;
+        }, data);
+      };
+      await expect.poll(interior).toBe(0);
+      await page.evaluate(() => {
+        dragInput('move', -1, 1);
+        dragInput('down', -1, 1);
+        dragInput('move', -0.27, 1.53);
+      });
+      await page.waitForFunction(() => dragMap.ctx.render._canvas.style.clipPath);
+      expect(await interior()).toBe(0);
+      await page.evaluate(() => {
+        const el = document.querySelector('#map');
+        el.style.transformOrigin = '0 0';
+        el.style.transform = 'translate(0.75px,1.5px) scale(0.95)';
+        dragInput('move', -0.3, 1.45);
+      });
+      expect(await interior()).toBe(0);
+      await page.evaluate(() => {
+        document.querySelector('#map').style.width = '773px';
+        dragMap.resize();
+      });
+      expect(await page.evaluate(() => dragMap.ctx.render._canvas.style.clipPath)).toBe('');
+      await page.waitForFunction(
+        () => dragMap.ctx.render._painter.frameComplete && !dragMap.ctx.render._pendingRender,
+      );
+      expect(await interior()).toBe(0);
+      await page.evaluate(() => {
+        dragMap.vertexEdit.disable();
+        dragMap.dispose();
+      });
+    });
+  });
+}

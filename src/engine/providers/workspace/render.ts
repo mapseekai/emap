@@ -14,7 +14,12 @@ import { resolveStyleLayer } from '../../map/layer-registry';
 import { renderLayers } from '../../map/layer-renderer';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
 import { planCanvasDirtyRegion, type CanvasDirtyRegion } from '../../rendering/canvas-dirty-region';
-import { patchPadding, VertexDragPatch, type PatchLayer } from '../../rendering/vertex-drag-patch';
+import {
+  MAX_DRAG_PIXELS,
+  patchPadding,
+  VertexDragPatch,
+  type PatchLayer,
+} from '../../rendering/vertex-drag-patch';
 import type { VertexDragRegion } from '../../rendering/vertex-drag-region';
 import { EditOverlayRenderer } from '../../rendering/edit-overlay-renderer';
 import { type EditPainter } from '../../rendering/painter';
@@ -176,6 +181,7 @@ export class CanvasRenderService {
 
   beginNavigation(): void {
     this._trailingDrag = undefined;
+    this._retireVertexSnapshot();
     this._ensureNavSnapshot();
   }
   updateNavigation(): void {
@@ -268,6 +274,7 @@ export class CanvasRenderService {
 
   _updateSize(): void {
     this._trailingDrag = undefined;
+    this._retireVertexSnapshot();
     const width = this.deps.surface._container.clientWidth;
     const height = this.deps.surface._container.clientHeight;
     this.deps.view._viewport.updateSize(width, height);
@@ -404,7 +411,7 @@ export class CanvasRenderService {
       !this.deps.cache._featureQuery ||
       !this.backend ||
       (this._canvas.style.clipPath && !this._vertexRegion) ||
-      !globalThis.CSS?.supports('clip-path', 'path(evenodd, "M0 0H1V1Z")')
+      !globalThis.CSS?.supports('clip-path', 'inset(100%)')
     )
       return null;
     const layers = this.deps.layers._getEffectiveLayers();
@@ -422,6 +429,16 @@ export class CanvasRenderService {
   }
 
   previewVertexDrag(region: VertexDragRegion): boolean {
+    if (this._vertexRegion && this._vertexRegion !== region) {
+      this._retireVertexSnapshot();
+      region.native = true;
+    }
+    // WebGPU's presented swapchain texture is no longer a readable canvas bitmap.
+    if (
+      this.backend === 'webgpu' ||
+      (this._canvas && this._canvas.width * this._canvas.height > MAX_DRAG_PIXELS)
+    )
+      region.native = true;
     if (region.native && this._painter) {
       if (this._vertexRegion === region) this._clearVertexPatch();
       this._scheduleOverlayRender();
@@ -469,7 +486,8 @@ export class CanvasRenderService {
     if (region.phase === 'cancelled' || !region.valid || padding === null) {
       this._clearVertexPatch();
       if (region.phase === 'dragging') {
-        this._nativeDragFrame(region);
+        region.native = true;
+        this._queueNativeDrag(region);
       }
       return;
     }
@@ -530,6 +548,16 @@ export class CanvasRenderService {
       region.native = true;
       this._clearVertexPatch();
       if (region.phase === 'dragging') this._queueNativeDrag(region);
+    }
+  }
+
+  private _retireVertexSnapshot(): void {
+    const region = this._vertexRegion;
+    if (!region) return;
+    this._clearVertexPatch();
+    if (region.phase === 'dragging') {
+      region.native = true;
+      for (const id of region.sources) this.clearLodCache({ sourceId: id });
     }
   }
 
@@ -601,6 +629,8 @@ export class CanvasRenderService {
   }
 
   _renderImpl(): void {
+    // A full redraw may replace layers or styles outside the damage mask.
+    if (this._vertexRegion?.phase === 'dragging') this._retireVertexSnapshot();
     this._painter.setCooperativeRendering?.(this._passes.size === 0);
     this._prepareIcons();
     const transform = this.deps.view._viewport.transform;
