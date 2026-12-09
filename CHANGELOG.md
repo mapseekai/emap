@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.5] - 2026-12-09
+
+### Fixed
+
+- Rebuild affected geometry chunks when dense overlapping layers exceed the
+  vertex drag preview budget. Reuse other chunks and queue the latest pointer
+  position while the current frame is prepared (MAP-454).
+- Keep the previous complete frame visible during vertex undo and redo until
+  the new frame is ready (MAP-455).
+
 ## [0.16.4] - 2026-12-09
 
 ### Fixed
@@ -1786,7 +1796,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.5...HEAD
+[0.16.5]: https://github.com/mapseekai/emap/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/mapseekai/emap/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/mapseekai/emap/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/mapseekai/emap/compare/v0.16.1...v0.16.2
