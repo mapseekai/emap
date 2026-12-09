@@ -110,7 +110,7 @@ export class GeometryPayloadCache {
     return JSON.stringify([
       request.owner.sourceId,
       request.owner.id,
-      request.owner.revision,
+      request.plan.vertexEdits ? undefined : request.owner.revision,
       request.owner.content,
       request.plan.key,
       entry.job.chunk,
@@ -128,6 +128,7 @@ export class GeometryPayloadCache {
       !retained ||
       !this.context.ownsEntry(entry) ||
       !this.context.plans.has(retained.partition) ||
+      retained.job.vertexRevision !== entry.job.vertexRevision ||
       !sameJob(retained.job, entry.job)
     )
       return undefined;
@@ -158,11 +159,15 @@ export class GeometryPayloadCache {
       key === undefined ||
       !this.context.ownsEntry(entry) ||
       !this.context.plans.has(entry.partition) ||
-      this.fillResults.has(key) ||
       result.screenSpace ||
       result.geometries.some((g) => g.kind !== 'fill')
     )
       return;
+    const previous = this.fillResults.get(key);
+    if (previous) {
+      if (previous.job.vertexRevision === entry.job.vertexRevision) return;
+      this.dropFillResult(key);
+    }
     this.trimOverBudget();
     const bytes =
       resultByteLength(result, entry.job) +

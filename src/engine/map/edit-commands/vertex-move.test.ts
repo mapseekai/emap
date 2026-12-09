@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mapshaper from 'mapshaper';
 import { VertexMoveCommand } from './vertex-move';
 import type { TopologySource } from '../../../domain/source/source';
+import { TopologySource as TopologySourceImpl } from '../topology-source';
+import { bitmapRevisionFor } from '../../rendering/layer-presentation';
+import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 
 describe('VertexMoveCommand', () => {
   const original = Reflect.get(mapshaper.internal as object, 'snapVerticesToPoint');
@@ -66,6 +70,41 @@ describe('VertexMoveCommand', () => {
     cmd.undo();
     expect(snapSpy).toHaveBeenNthCalledWith(1, [0], [2, 2], arcs);
     expect(snapSpy).toHaveBeenNthCalledWith(2, [0], [1, 1], arcs);
+  });
+
+  it.each([
+    'live arcs',
+    'detached arcs',
+  ] as const)('bumps the revision and invalidates display arcs when replay uses %s', (kind) => {
+    const live = kind === 'live arcs';
+    const makeArcs = () =>
+      getDefaultMapshaperAdapter().createArcCollection([
+        { xx: Float64Array.of(0, 1), yy: Float64Array.of(0, 1) },
+      ]);
+    const arcs = makeArcs();
+    const dataset: MapshaperDataset = {
+      arcs: live ? arcs : makeArcs(),
+      layers: [],
+      editVersion: 7,
+    };
+    const source = new TopologySourceImpl('move');
+    source.setDataset(dataset, false);
+    const dirty = vi.spyOn(source, 'markDisplayArcsDirty');
+    const command = new VertexMoveCommand({
+      vertexIds: [1],
+      from: [1, 1],
+      to: [2, 2],
+      arcs,
+      source,
+    });
+
+    command.undo();
+    expect(dataset.editVersion).toBe(8);
+    expect(bitmapRevisionFor(dataset)).toBe(live ? 7 : 8);
+    command.do();
+    expect(dataset.editVersion).toBe(9);
+    expect(bitmapRevisionFor(dataset)).toBe(live ? 7 : 9);
+    expect(dirty).toHaveBeenCalledTimes(2);
   });
 
   describe('mergeable + merge', () => {

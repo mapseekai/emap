@@ -5,6 +5,8 @@ import { buildGeometryPacket } from '../../engine/rendering/luma/geometry-packet
 import { FeatureGeometryCache } from '../../engine/rendering/luma/feature-geometry-cache';
 import type { GeometryInput } from '../../engine/rendering/luma/geometry-jobs';
 import type { GpuRenderer } from './gpu-renderer';
+import { getDefaultMapshaperAdapter } from '../mapshaper/adapter';
+import type { Rect } from './types';
 function fixture(
   cacheBytes = 1024 ** 2,
   partitionCacheBytes?: number,
@@ -3757,6 +3759,114 @@ it('does not reuse stable source membership after in-place ID edits or source re
     await vi.waitFor(() => expect(f.cache.complete(third)).toBe(true));
     expect(f.cache.stats.selectionBuilds).toBe(3);
   } finally {
+    f.cache.dispose();
+  }
+});
+
+it('rebuilds both sides of a moved shared edge and reuses other fill chunks', async () => {
+  const f = fixture();
+  const adapter = getDefaultMapshaperAdapter();
+  const arcs = adapter.createArcCollection(
+    [
+      [
+        [1, 1],
+        [1, 2],
+      ],
+      [
+        [1, 2],
+        [0, 2],
+        [0, 1],
+        [1, 1],
+      ],
+      [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+        [1, 2],
+      ],
+      [
+        [6, 6],
+        [6, 7],
+        [7, 7],
+        [7, 6],
+        [6, 6],
+      ],
+    ].map((points) => ({
+      xx: Float64Array.from(points, (point) => point[0]),
+      yy: Float64Array.from(points, (point) => point[1]),
+    })),
+  );
+  const input: GeometryInput = {
+    kind: 'fill',
+    arcs,
+    shapes: [[[0, 1]], [[~0, 2]], [[3]]],
+    interval: 0,
+    bounds: [0, 0, 16, 16],
+    sourceSelection: true,
+    viewBounds: [0, 0, 8, 8],
+  };
+  const vertexEdits = {
+    arcs,
+    revision: 0,
+    changes: new Map<number, { revision: number; bounds: Rect }>(),
+  };
+  const frame = (revision: number, viewBounds = input.viewBounds) => {
+    f.cache.begin();
+    const request = f.cache.request(
+      { ...input, viewBounds },
+      { id: 'p', sourceId: 's', revision, vertexEdits },
+    );
+    f.cache.finish();
+    return request;
+  };
+  const move = (x: number) => {
+    const revision = ++vertexEdits.revision;
+    vertexEdits.changes.set(0, { revision, bounds: [1, 1, x, 2] });
+    for (const id of [0, 5, 6]) adapter.snapVertices([id], [x, 1], arcs);
+  };
+  let finishObsolete: (() => void) | undefined;
+  try {
+    const first = frame(0);
+    await vi.waitFor(() => expect(f.cache.complete(first)).toBe(true));
+    const untouched = f.cache.drawable(first).find((entry) => entry.job.members.includes(2));
+    const retainedResults = f.cache.stats.fillResultCacheEntries;
+    expect(untouched).toBeDefined();
+    f.transport.build.mockClear();
+    move(1.5);
+    const next = frame(1);
+    await vi.waitFor(() => expect(f.cache.complete(next)).toBe(true));
+    expect(
+      f.transport.build.mock.calls.flatMap(([packet]) => [...packet.featureIds!]).sort(),
+    ).toEqual([0, 1]);
+    expect(f.cache.drawable(next)).toContain(untouched);
+
+    f.transport.build.mockImplementationOnce(async (packet) => {
+      await new Promise<void>((resolve) => {
+        finishObsolete = resolve;
+      });
+      return buildGeometryPacket(packet);
+    });
+    move(9);
+    const obsolete = frame(2);
+    await vi.waitFor(() => expect(finishObsolete).toBeDefined());
+    move(14);
+    const latest = frame(3, [13, 0, 16, 3]);
+    finishObsolete?.();
+    await vi.waitFor(() => expect(f.cache.complete(latest)).toBe(true));
+    expect(f.cache.complete(obsolete)).toBe(false);
+    expect(
+      f.cache
+        .drawable(latest)
+        .flatMap((entry) => [...entry.job.members])
+        .sort(),
+    ).toEqual([0, 1]);
+    expect(
+      f.transport.build.mock.calls.slice(-2).every(([packet]) => packet.coordinates.includes(14)),
+    ).toBe(true);
+    expect(f.cache.stats.selectionBuilds).toBe(1);
+    expect(f.cache.stats.fillResultCacheEntries).toBe(retainedResults);
+  } finally {
+    finishObsolete?.();
     f.cache.dispose();
   }
 });

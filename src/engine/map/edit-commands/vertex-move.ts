@@ -1,11 +1,12 @@
 import type { EditCommand } from '../../../domain/edit/edit-command';
-import type { ArcCollection } from '../../../shared/types/mapshaper-types';
-import type { TopologySource } from '../../../domain/source/source';
+import { bumpEditVersion, type ArcCollection } from '../../../shared/types/mapshaper-types';
+import { asMutableTopologySource, type TopologySource } from '../../../domain/source/source';
 import {
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
-import { markSourceChanged, MERGE_WINDOW_MS } from '../../../domain/edit/commands/_shared';
+import { MERGE_WINDOW_MS } from '../../../domain/edit/commands/_shared';
+import { bumpVertexMoveVersion, recordVertexMove } from '../../rendering/layer-presentation';
 
 export interface VertexMoveCommandOptions {
   /**
@@ -43,15 +44,24 @@ export class VertexMoveCommand implements EditCommand {
   constructor(private readonly opts: VertexMoveCommandOptions) {}
 
   do(): void {
-    const adapter = this.opts.adapter ?? getDefaultMapshaperAdapter();
-    adapter.snapVertices(this.opts.vertexIds, this.opts.to, this.opts.arcs);
-    markSourceChanged(this.opts.source);
+    this.apply(this.opts.to);
   }
 
   undo(): void {
+    this.apply(this.opts.from);
+  }
+
+  private apply(coordinates: [number, number]): void {
+    const { arcs, vertexIds } = this.opts;
+    const source = asMutableTopologySource(this.opts.source);
+    const dataset = source.getDataset?.();
+    const live = dataset && dataset.arcs === arcs && source.getArcs() === arcs;
     const adapter = this.opts.adapter ?? getDefaultMapshaperAdapter();
-    adapter.snapVertices(this.opts.vertexIds, this.opts.from, this.opts.arcs);
-    markSourceChanged(this.opts.source);
+    if (live) recordVertexMove(dataset, arcs, vertexIds, coordinates);
+    adapter.snapVertices(vertexIds, coordinates, arcs);
+    source.markDisplayArcsDirty?.();
+    if (live) bumpVertexMoveVersion(dataset);
+    else bumpEditVersion(dataset);
   }
 
   mergeable(prev: EditCommand): boolean {

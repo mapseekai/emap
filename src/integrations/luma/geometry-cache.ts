@@ -13,6 +13,7 @@ import {
   geometryYield,
   partitionGeometry,
   selectGeometryJobs,
+  updateVertexJobs,
   type GeometryInput,
   type GeometryPartition,
   type GeometryJob,
@@ -46,6 +47,7 @@ interface StableSelection {
   bytes: number;
   used: number;
   controller: AbortController;
+  vertexJobs?: { revision: number; jobs: GeometryJob[] };
 }
 type GeometryTransport = Pick<GeometryWorker, 'build' | 'dispose' | 'stats'> &
   Partial<Pick<GeometryWorker, 'triangulation' | 'retainSources' | 'buildBatch' | 'closed'>>;
@@ -72,6 +74,11 @@ class GeometryMetadataAdmissionError extends GeometryAdmissionError {
 function containsBounds(a: readonly number[], b: readonly number[]): boolean {
   return a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
 }
+
+function vertexRequestCurrent(request: GeometryRequest): boolean {
+  return request.owner.vertexEdits?.revision === request.vertexRevision;
+}
+
 export class GeometryChunkCache {
   private requests = new Map<string, GeometryRequest>();
   private readonly plans = new Map<string, GeometryPlan>();
@@ -271,6 +278,8 @@ export class GeometryChunkCache {
       owner.sourceId,
       owner.id,
       owner.revision,
+      this.identity(owner.vertexEdits),
+      owner.vertexEdits?.revision,
       owner.content,
       input.kind,
       input.sourceSelection,
@@ -293,6 +302,8 @@ export class GeometryChunkCache {
   }
   request(input: GeometryInput, owner: GeometryOwner): GeometryRequest {
     this.selectionChanged();
+    if (owner.vertexEdits && owner.vertexEdits.arcs !== input.arcs)
+      owner = { ...owner, vertexEdits: undefined };
     const ownerId = JSON.stringify([owner.sourceId, owner.id, owner.content, input.kind]),
       slot = this.slots.get(ownerId) ?? 0;
     this.slots.set(ownerId, slot + 1);
@@ -330,15 +341,24 @@ export class GeometryChunkCache {
         components: input.components?.slice(),
       },
       controller = new AbortController();
+    const visibility = input.arcs && arcVisibilityKey(input.arcs, input.filter);
+    const vertexEdits =
+      input.sourceSelection &&
+      !input.ordered &&
+      !input.screen &&
+      (input.kind === 'path' || input.kind === 'fill') &&
+      (!input.filter || visibility?.[0] === 0)
+        ? owner.vertexEdits
+        : undefined;
     const planKey = JSON.stringify([
       owner.sourceId,
-      owner.revision,
+      vertexEdits ? ['vertex', this.identity(vertexEdits)] : owner.revision,
       input.kind === 'path' ? 'arcs' : input.kind,
       input.ordered,
       input.wholeLayer,
       this.identity(input.kind === 'path' ? input.arcs : input.shapes),
       this.identity(input.arcs),
-      input.bounds,
+      vertexEdits ? undefined : input.bounds,
     ]);
     let plan = this.plans.get(planKey);
     if (!plan) {
@@ -350,6 +370,7 @@ export class GeometryChunkCache {
         count: 0,
         boundsBytes: 0,
         revision: owner.revision,
+        vertexEdits,
         used: ++this.clock,
         ready: false,
         promise: geometryYield(signal.signal)
@@ -372,6 +393,7 @@ export class GeometryChunkCache {
     }
     const request: GeometryRequest = {
       slot,
+      vertexRevision: owner.vertexEdits?.revision,
       selectionKey: this.selectionKey(snapshot, owner, plan, slot),
       input: snapshot,
       owner: { ...owner },
@@ -382,6 +404,7 @@ export class GeometryChunkCache {
       fallback:
         previous &&
         previous.owner.revision === owner.revision &&
+        previous.vertexRevision === owner.vertexEdits?.revision &&
         previous.owner.content === owner.content &&
         previous.input.shapes === input.shapes &&
         previous.input.kind === input.kind &&
@@ -401,8 +424,10 @@ export class GeometryChunkCache {
     void (async () => {
       const partition = await plan.promise;
       controller.signal.throwIfAborted();
+      if (!vertexRequestCurrent(request)) return;
       const jobs = await this.selectJobs(request, partition);
       controller.signal.throwIfAborted();
+      if (!vertexRequestCurrent(request)) return;
       if (
         request.fallback?.length &&
         !snapshot.wholeLayer &&
@@ -642,8 +667,27 @@ export class GeometryChunkCache {
       selection.used = ++this.clock;
       this.counters.selectionHits++;
     }
-    const jobs = await selection.promise;
+    const original = await selection.promise;
     request.controller.signal.throwIfAborted();
+    const edits = request.plan.vertexEdits;
+    let jobs = original;
+    if (edits && vertexRequestCurrent(request)) {
+      const previous = selection.vertexJobs;
+      if ((previous?.revision ?? 0) !== edits.revision) {
+        selection.vertexJobs = {
+          revision: edits.revision,
+          jobs: updateVertexJobs(
+            input,
+            partition,
+            original,
+            previous?.jobs ?? original,
+            edits,
+            previous?.revision ?? 0,
+          ),
+        };
+      }
+      jobs = selection.vertexJobs?.jobs ?? original;
+    }
     if (input.wholeLayer) return jobs;
     const view = input.viewBounds;
     const visible = view
@@ -673,8 +717,7 @@ export class GeometryChunkCache {
     for (const [key, selection] of this.selections) {
       if (
         !this.plans.has(selection.plan.key) ||
-        !owners.has(token(selection.owner)) ||
-        (!selection.ready && !activeKeys.has(key))
+        (!activeKeys.has(key) && (!selection.ready || !owners.has(token(selection.owner))))
       ) {
         selection.controller.abort();
         this.selections.delete(key);
@@ -729,6 +772,7 @@ export class GeometryChunkCache {
       request.plan.key,
       request.input.kind,
       job.chunk,
+      job.vertexRevision,
       jobHash,
       request.input.compactStroke,
     ]);
@@ -967,7 +1011,7 @@ export class GeometryChunkCache {
   }
   private current(): GeometryRequest[] {
     return [...this.requests.values()].filter(
-      (r) => r.frame === this.frame && !r.controller.signal.aborted,
+      (r) => r.frame === this.frame && !r.controller.signal.aborted && vertexRequestCurrent(r),
     );
   }
   private wanted(): Set<GeometryEntry> {
@@ -1641,6 +1685,10 @@ export class GeometryChunkCache {
           for (let i = 0; i < tasks.length; i++) {
             const { request, entry } = tasks[i];
             if (this.disposed || this.entries.get(entry.id) !== entry) continue;
+            if (!vertexRequestCurrent(request)) {
+              controller.abort();
+              controller.signal.throwIfAborted();
+            }
             try {
               const item = results[i];
               if (!item || item.error !== undefined || !item.result)

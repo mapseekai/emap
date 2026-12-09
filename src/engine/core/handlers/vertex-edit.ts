@@ -29,7 +29,7 @@ import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit } from './modal-edit';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
 import { VertexDragRegion } from '../../rendering/vertex-drag-region';
-import { bumpVertexMoveVersion } from '../../rendering/layer-presentation';
+import { bumpVertexMoveVersion, recordVertexMove } from '../../rendering/layer-presentation';
 
 type EditableArcs = ArcCollection & Required<Pick<ArcCollection, 'getVertex2' | 'getVertexData'>>;
 
@@ -1176,7 +1176,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       }
       return;
     }
-    const needsSnap = dx !== drag.previewOffset[0] || dy !== drag.previewOffset[1];
+    const needsSnap =
+      this._dragRegion?.hasQueuedMoves ||
+      dx !== drag.previewOffset[0] ||
+      dy !== drag.previewOffset[1];
     const commands = [];
     const sources = new Map<string, ArcCollection | undefined>();
     for (const node of this._selectedNodes) {
@@ -1246,27 +1249,39 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     origin: [number, number] | null,
     target: [number, number],
   ): void {
-    if (this._map._previewVertexDrag)
-      (this._dragRegion ??= new VertexDragRegion()).include(sourceId, arcs, ids, target);
+    const dataset = this._map.getSource(sourceId)?.getDataset?.();
+    const region = this._map._previewVertexDrag
+      ? (this._dragRegion ??= new VertexDragRegion())
+      : undefined;
     const first = ids[0];
     if (origin && first !== undefined) {
       let preview = this._dragPreview.get(arcs);
       if (!preview) {
         preview = {
           sourceId,
-          editVersion: this._map.getSource(sourceId)?.getDataset()?.editVersion,
+          editVersion: dataset?.editVersion,
           origins: new Map(),
         };
         this._dragPreview.set(arcs, preview);
       }
       if (!preview.origins.has(first)) preview.origins.set(first, { ids, coords: origin });
     }
-    getDefaultMapshaperAdapter().snapVertices(ids, target, arcs);
+    const move = () => {
+      const tracked = recordVertexMove(dataset, arcs, ids, target);
+      region?.include(sourceId, arcs, ids, target, tracked);
+      getDefaultMapshaperAdapter().snapVertices(ids, target, arcs);
+    };
+    if (region?.deferMoves && this._dragging && first !== undefined)
+      region.queueMove(arcs, first, move);
+    else move();
   }
 
   private _endDragRegion(phase: 'committed' | 'cancelled'): VertexDragRegion | undefined {
     const region = this._dragRegion;
-    if (region) region.phase = phase;
+    if (region) {
+      region.phase = phase;
+      region.discardQueuedMoves();
+    }
     this._dragRegion = undefined;
     return region;
   }
@@ -1282,7 +1297,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       const { sourceId, editVersion, origins } = preview;
       const source = this._map.getSource(sourceId);
       if (source?.getArcs() !== arcs || source.getDataset()?.editVersion !== editVersion) continue;
-      for (const { ids, coords } of origins.values()) adapter.snapVertices(ids, coords, arcs);
+      for (const { ids, coords } of origins.values()) {
+        recordVertexMove(source.getDataset(), arcs, ids, coords);
+        adapter.snapVertices(ids, coords, arcs);
+      }
       source.refreshDisplayArcs();
       restored.push(sourceId);
     }
@@ -1464,20 +1482,15 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const feature = this._hoveredFeature;
     const sourceId = feature.source;
     const movedVertexIds = this._hoverVertexIds.slice();
-    this._dragRegion?.include(sourceId, feature.arcs, movedVertexIds, dataCoords);
-    const region = this._endDragRegion('committed');
     const finishingDetachedNode = this._matchesDetachedNode(this._hoveredFeature);
     if (movedVertexIds.length > 0) {
-      getDefaultMapshaperAdapter().snapVertices(
-        movedVertexIds,
-        [dataCoords[0], dataCoords[1]],
-        feature.arcs,
-      );
+      this._moveDragPreview(sourceId, feature.arcs, movedVertexIds, null, dataCoords);
       this._hoverVertexCoords = [dataCoords[0], dataCoords[1]];
       if (finishingDetachedNode && this._detachedNode) {
         this._detachedNode.coords = [dataCoords[0], dataCoords[1]];
       }
     }
+    const region = this._endDragRegion('committed');
 
     // mapshaper's snapVerticesToPoint already updates the moved arcs' bounds
     // during the drag (see paths/mapshaper-vertex-utils.mjs). Avoid a no-op

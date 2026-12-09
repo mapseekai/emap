@@ -11,14 +11,47 @@ const MAX_BANDS = 512;
 /** The fill can only change where an old boundary segment swept to its current position. */
 export class VertexDragRegion {
   readonly sources = new Set<string>();
+  readonly untrackedSources = new Set<string>();
   phase: 'dragging' | 'committed' | 'cancelled' = 'dragging';
   native = false;
+  deferMoves = false;
   private supported = true;
   private count = 0;
   private readonly edges = new Map<ArcCollection, Map<number, Segment>>();
+  private readonly queuedMoves = new Map<ArcCollection, Map<number, () => void>>();
 
-  include(source: string, arcs: ArcCollection, ids: readonly number[], to: Point): void {
+  get hasQueuedMoves(): boolean {
+    return this.queuedMoves.size > 0;
+  }
+
+  /** Replaces the pending target of this node while a native frame is preparing. */
+  queueMove(arcs: ArcCollection, vertex: number, move: () => void): void {
+    let moves = this.queuedMoves.get(arcs);
+    if (!moves) this.queuedMoves.set(arcs, (moves = new Map<number, () => void>()));
+    moves.set(vertex, move);
+  }
+
+  /** Applies the latest target of each node before a new native frame starts. */
+  applyQueuedMoves(): void {
+    for (const moves of this.queuedMoves.values()) {
+      for (const move of moves.values()) move();
+    }
+    this.queuedMoves.clear();
+  }
+
+  discardQueuedMoves(): void {
+    this.queuedMoves.clear();
+  }
+
+  include(
+    source: string,
+    arcs: ArcCollection,
+    ids: readonly number[],
+    to: Point,
+    tracked = false,
+  ): void {
     this.sources.add(source);
+    if (!tracked) this.untrackedSources.add(source);
     if (!this.supported || this.native) return;
     const data = arcs.getVertexData?.();
     if (!data || (arcs.getRetainedInterval?.() ?? 0) > 0 || !ids.length) {
