@@ -2,10 +2,47 @@ import type { EditCommand } from '../edit-command';
 import type {
   DataTableRow,
   FeatureShape,
+  MapshaperDataset,
   MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
-import type { TopologySource } from '../../source/source';
+import { asMutableTopologySource, type TopologySource } from '../../source/source';
 import { markShapeCountChanged, WithSelectionCommand, type SelectionEditOptions } from './_shared';
+
+// A contiguous run of deletes (or their inverse) changes both counters in lockstep.
+const deleteRevisions = new WeakMap<
+  MapshaperDataset,
+  { first: number; last: number; attributes: number }
+>();
+
+export function onlyFeatureDeletesSince(
+  dataset: MapshaperDataset,
+  revision: number,
+  attributes: number,
+): boolean {
+  const run = deleteRevisions.get(dataset);
+  return (
+    !!run &&
+    run.last === dataset.editVersion &&
+    run.attributes === dataset.attributeVersion &&
+    revision >= run.first &&
+    revision < run.last &&
+    run.last - revision === run.attributes - attributes
+  );
+}
+
+function markFeatureDeletion(source: TopologySource): void {
+  const dataset = asMutableTopologySource(source).getDataset?.();
+  const revision = dataset?.editVersion ?? 0;
+  const attributes = dataset?.attributeVersion ?? 0;
+  const prior = dataset && deleteRevisions.get(dataset);
+  markShapeCountChanged(source);
+  if (dataset)
+    deleteRevisions.set(dataset, {
+      first: prior?.last === revision && prior.attributes === attributes ? prior.first : revision,
+      last: dataset.editVersion ?? 0,
+      attributes: dataset.attributeVersion ?? 0,
+    });
+}
 
 export interface FeatureDeleteCommandOptions {
   /** The layer object that owns the feature. */
@@ -58,7 +95,7 @@ export class FeatureDeleteCommand implements EditCommand {
     layer.shapes.splice(featureId, 1);
     const records = layer.data?.getRecords?.();
     records?.splice(featureId, 1);
-    markShapeCountChanged(this.opts.source);
+    markFeatureDeletion(this.opts.source);
   }
 
   undo(): void {
@@ -71,7 +108,7 @@ export class FeatureDeleteCommand implements EditCommand {
       records.splice(featureId, 0, value === rowHole ? undefined : cloneRecord(value));
       if (value === rowHole) Reflect.deleteProperty(records, featureId);
     }
-    markShapeCountChanged(this.opts.source);
+    markFeatureDeletion(this.opts.source);
   }
 }
 
@@ -182,7 +219,7 @@ export class BulkFeatureDeleteCommand implements EditCommand {
       }
       records.length = rdst;
     }
-    markShapeCountChanged(this.opts.source);
+    markFeatureDeletion(this.opts.source);
   }
 
   undo(): void {
@@ -222,7 +259,7 @@ export class BulkFeatureDeleteCommand implements EditCommand {
         }
       }
     }
-    markShapeCountChanged(this.opts.source);
+    markFeatureDeletion(this.opts.source);
   }
 }
 

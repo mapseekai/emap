@@ -518,12 +518,13 @@ for (const renderer of ['webgl2', 'webgpu']) {
   test(`${renderer}: deleting a polygon keeps its neighbours visible until the replacement is ready`, async ({page}) => {
     await boot(page, renderer);
     await page.evaluate(async () => {
-      const polygon = (x, size) => feature({type: 'Polygon', coordinates: [square(x, -1, size)]});
+      const polygon = (x, size, color, parcelId) => feature({type: 'Polygon', coordinates: [square(x, -1, size)]}, {color, parcelId});
       await addProgressSource('under', [polygon(-3, 2)]);
-      const source = await addProgressSource('parcels', [polygon(-3, 2), polygon(1, 2), largeLine()]);
+      const source = await addProgressSource('parcels', [polygon(-3, 2, '#aa44cc', 'retired'), polygon(1, 2, '#2255cc', 'survivor'), largeLine()]);
       const native = source.getLayers().find(layer => layer.geometry_type === 'polygon');
       window.parcelRef = {source: 'parcels', layer: native.id, id: 0};
-      for (const [id, color] of [['under', '#bb2222'], ['parcels', '#2255cc']]) {
+      window.parcelIds = () => native.data.getRecords().map(record => record.parcelId);
+      for (const [id, color] of [['under', '#bb2222'], ['parcels', ['get', 'color']]]) {
         progressMap.addLayer({id, source: id, type: 'fill', 'source-layer': id === 'parcels' ? native.id : undefined,
           paint: {'fill-color': color, 'fill-opacity': 1, 'line-width': 0}});
       }
@@ -534,13 +535,21 @@ for (const renderer of ['webgl2', 'webgpu']) {
     const target = [-2, 0], neighbour = [2, 0];
     const blue = await pixels(page, 'pixel', neighbour);
     expect(blue[2]).toBeGreaterThan(blue[0] + 60);
-    expect(await pixels(page, 'pixel', target)).toEqual(blue);
+    const purple = await pixels(page, 'pixel', target);
+    expect(purple[0]).toBeGreaterThan(purple[1] + 50);
+    expect(purple[2]).toBeGreaterThan(purple[1] + 70);
     await page.evaluate(() => {
       const worker = progressMap.ctx.render._painter.chunks.worker;
-      const gate = new Promise(resolve => { window.releaseDelete = resolve; });
+      let gate;
+      window.holdDelete = () => { gate = new Promise(resolve => { window.releaseDelete = resolve; }); };
+      holdDelete();
       for (const method of ['build', 'buildBatch']) {
         const original = worker[method].bind(worker);
-        worker[method] = async (...args) => { await gate; return original(...args); };
+        worker[method] = async (...args) => {
+          await gate;
+          if (window.rejectDelete) throw new Error('Synthetic delete worker failure');
+          return original(...args);
+        };
       }
       progressMap.select([parcelRef]);
       if (!progressMap.deleteSelected()) throw new Error('Delete rejected');
@@ -549,15 +558,56 @@ for (const renderer of ['webgl2', 'webgpu']) {
     expect(await page.evaluate(() => progressMap.getSelection())).toEqual([]);
     expect(await page.evaluate(() => progressMap.ctx.render._painter.frameComplete)).toBe(false);
     expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
-    await page.evaluate(() => releaseDelete());
+    await page.evaluate(() => {
+      // Re-enter history before any worker is allowed to finish.
+      progressMap.undo(); progressMap.render();
+      progressMap.redo(); progressMap.render();
+      releaseDelete();
+    });
     await settled(page);
+    expect(await page.evaluate(() => parcelIds())).toEqual(['survivor']);
     const red = await pixels(page, 'pixel', target);
     expect(red[0]).toBeGreaterThan(red[2] + 60);
     expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
-    for (const [action, expected] of [['undo', blue], ['redo', red]]) {
+    for (const [action, expected] of [['undo', purple], ['redo', red]]) {
       await page.evaluate(action => progressMap[action](), action);
       await settled(page);
+      expect(await page.evaluate(() => parcelIds())).toEqual(action === 'undo' ? ['retired', 'survivor'] : ['survivor']);
       expect(await pixels(page, 'pixel', target)).toEqual(expected);
+      expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
+    }
+    for (const change of ['stall', 'style', 'camera', 'failure']) {
+      await page.evaluate(() => progressMap.undo());
+      await settled(page);
+      await page.evaluate(change => {
+        holdDelete(); progressMap.redo(); progressMap.render();
+        if (change === 'style') progressMap.setPaintProperty('under', 'fill-color', '#22bb22');
+        if (change === 'camera') progressMap.setExtent(new emap.Bounds(-4.5, -3, 3.5, 3));
+        if (change === 'failure') { window.rejectDelete = true; releaseDelete(); }
+        if (change === 'style' || change === 'camera') {
+          progressMap.render();
+          if (progressMap.ctx.render._painter.frameRetained) throw new Error('Stale view retained');
+        }
+      }, change);
+      if (change === 'style') {
+        const green = await pixels(page, 'pixel', target);
+        expect(green[1]).toBeGreaterThan(green[0] + 60);
+      } else {
+        await expect.poll(() => pixels(page, 'pixel', target), {timeout: 2500}).toEqual(red);
+      }
+      expect(await page.evaluate(() => progressMap.ctx.render._painter.frameComplete)).toBe(false);
+      if (change === 'failure') {
+        const errors = await page.evaluate(() => progressErrors.splice(0));
+        expect(errors.length).toBeGreaterThan(0);
+        expect(errors.every(message => message.includes('Synthetic delete worker failure'))).toBe(true);
+      }
+      await page.evaluate(change => {
+        window.rejectDelete = false; releaseDelete();
+        if (change === 'failure') { progressMap.undo(); progressMap.redo(); }
+        progressMap.setPaintProperty('under', 'fill-color', '#bb2222');
+        progressMap.setExtent(new emap.Bounds(-4, -3, 4, 3));
+      }, change);
+      await settled(page);
       expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
     }
     await page.evaluate(() => {
