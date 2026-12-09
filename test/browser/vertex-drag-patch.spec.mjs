@@ -258,9 +258,13 @@ for (const action of ['release at B', 'cancel', 'close edit scope']) {
     'queued vertex preview: ' + action + ' before the next animation frame',
     async ({ page }) => {
       await install(page, 'webgl2');
-      const result = await page.evaluate((action) => {
+      const result = await page.evaluate(async (action) => {
         const map = dragMap,
-          h = map.vertexEdit;
+          h = map.vertexEdit,
+          render = map.ctx.render;
+        // This case needs a queued local preview, not the fallback for a still-loading scene.
+        while (render._pendingRender || render._painter.frameComplete === false)
+          await new Promise(requestAnimationFrame);
         const tx = action === 'close edit scope' ? map.beginTransaction() : null;
         const send = (kind, xy) => {
           const [x, y] = map.getTransform().project(...xy);
