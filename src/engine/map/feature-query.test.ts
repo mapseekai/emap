@@ -357,3 +357,21 @@ it('caches dense null candidate results and invalidates them when bounds change'
   expect(fq.getRenderCandidates('s', layer, [1, 0, 11, 10])).toBeNull();
   expect(search).toHaveBeenCalledTimes(2);
 });
+
+it('stops a crowded drag-region query at its budget without caching a partial layer', () => {
+  const fq = makeFeatureQuery();
+  const layer = {
+    geometry_type: 'point' as const,
+    shapes: Array.from({ length: 12000 }, () => [[5, 5]]),
+  };
+  setPrivate(
+    fq,
+    '_sources',
+    new Map([
+      ['s', { getLayers: () => [layer], getArcs: () => undefined, getDataset: () => undefined }],
+    ]),
+  );
+  expect(fq.getRenderCandidates('s', layer, [0, 0, 10, 10], 16)).toBeNull();
+  expect(fq.getRenderCandidates('s', layer, [0, 0, 10, 10], 12000)?.length).toBe(12000);
+  expect(fq.getRenderCandidates('s', layer, [20, 20, 30, 30], 16)).toHaveLength(0);
+});

@@ -33,6 +33,7 @@ import { flatScreenPathGeometry } from '../../engine/rendering/luma/flat-path';
 import type { ScreenPathRequest } from '../../engine/rendering/luma/screen-paths';
 import {
   LAYER_BITMAP_KEY,
+  LayerBitmapRevision,
   type LayerPresentationContext,
 } from '../../engine/rendering/layer-presentation';
 import { CanvasPainter } from '../../engine/rendering/canvas-painter';
@@ -106,6 +107,44 @@ function copyIcon(icon: PointIcon): PointIcon {
 function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 }
+function sameBitmapContent(painted: readonly unknown[], next: readonly unknown[]): boolean {
+  return (
+    painted.length === next.length &&
+    painted.every((value, index) => {
+      const current = next[index];
+      return (
+        Object.is(value, current) ||
+        (value instanceof LayerBitmapRevision &&
+          current instanceof LayerBitmapRevision &&
+          value.vertexSeries === current.vertexSeries)
+      );
+    })
+  );
+}
+const endNativeLayer = Symbol('endNativeLayer');
+
+function sameDeleteFrame(painted: readonly unknown[], next: readonly unknown[]): boolean {
+  let p = 0,
+    n = 0;
+  while (p < painted.length && n < next.length) {
+    const previous = painted[p++],
+      current = next[n++];
+    if (Object.is(previous, current)) continue;
+    if (
+      !(
+        previous instanceof LayerBitmapRevision &&
+        current instanceof LayerBitmapRevision &&
+        previous.deleteSeries === current.deleteSeries
+      )
+    )
+      return false;
+    // The same layer/style may have fewer draw calls after its last feature of a color is deleted.
+    while (p < painted.length && painted[p] !== endNativeLayer) p++;
+    while (n < next.length && next[n] !== endNativeLayer) n++;
+  }
+  return p === painted.length && n === next.length;
+}
+
 function commandState(command: DrawCommand): unknown[] | null {
   const numbers = (values?: readonly number[]) => [values?.length, ...(values ?? [])];
   const mesh = (value: MeshDraw['mesh']) => [
@@ -241,6 +280,9 @@ export class LumaPainter implements EditPainter {
   private frameVersioned: boolean | undefined;
   private paintedDimensions = '';
   private bitmapRetained = false;
+  private paintedCamera: readonly number[] | undefined;
+  private deleteWaitBuilds = -1;
+  private deleteWait?: ReturnType<typeof setTimeout> | 'expired';
   private paintedComplete = false;
   private paintedVisible = false;
   frameComplete = true;
@@ -388,6 +430,7 @@ export class LumaPainter implements EditPainter {
     this.decoration?.painter.clearLabels();
   }
   setLayerContext(context: LayerPresentationContext | null): void {
+    if (this.active && this.context?.[LAYER_BITMAP_KEY]) this.frameContent.push(endNativeLayer);
     this.context = context;
     this.cache.contextFor(context);
     if (this.active && context) {
@@ -396,10 +439,10 @@ export class LumaPainter implements EditPainter {
         'layer',
         context.sourceId,
         context.id,
-        bitmapKey?.[0] ?? context.revision,
-        context.content,
+        bitmapKey?.[2] ?? context.content,
         bitmapKey === undefined ? context.bounds : bitmapKey[1],
         context.geometryLod,
+        bitmapKey?.[0] ?? context.revision,
       );
       this.frameVersioned = this.frameVersioned !== false && context.content !== undefined;
     }
@@ -410,6 +453,7 @@ export class LumaPainter implements EditPainter {
     if (!value) this.resetNavigationTiming();
   }
   clearGeometryCache(scope: { sourceId?: string; layerId?: string } = {}): void {
+    this.endDeleteWait();
     this.resetNavigationTiming();
     this.lastPresentation = null;
     this.forgetPolygons(scope);
@@ -501,26 +545,6 @@ export class LumaPainter implements EditPainter {
                   compactStrokeCompatible(this.transform, entry.screenView)),
             )),
       );
-      if (
-        pending &&
-        this.paintedContent !== null &&
-        sameValues(this.paintedContent, this.frameContent) &&
-        this.paintedVisible &&
-        (this.paintedComplete || this.bitmapRetained) &&
-        this.requests.some((request) => this.chunks.pending(request)) &&
-        !compatible &&
-        (!this.passErrors || this.passErrors.failedAt === Infinity)
-      ) {
-        this.resetNavigationTiming();
-        this.bitmapRetained = true;
-        this.frameRetained = true;
-        return;
-      }
-      const retained = this.bitmapRetained;
-      this.bitmapRetained = false;
-      this.drawnEntries.clear();
-      this.selected = [];
-      for (const command of this.commands) command();
       const camera = [
         this.width,
         this.height,
@@ -531,6 +555,28 @@ export class LumaPainter implements EditPainter {
         this.transform.by,
         ...cameraUniforms(this.transform),
       ];
+      if (
+        pending &&
+        this.paintedContent !== null &&
+        this.paintedVisible &&
+        (this.paintedComplete || this.bitmapRetained) &&
+        this.requests.some((request) => this.chunks.pending(request)) &&
+        !compatible &&
+        (!this.passErrors || this.passErrors.failedAt === Infinity) &&
+        (sameBitmapContent(this.paintedContent, this.frameContent) ||
+          this.canWaitForDelete(this.paintedContent, camera))
+      ) {
+        this.resetNavigationTiming();
+        this.bitmapRetained = true;
+        this.frameRetained = true;
+        return;
+      }
+      this.endDeleteWait();
+      const retained = this.bitmapRetained;
+      this.bitmapRetained = false;
+      this.drawnEntries.clear();
+      this.selected = [];
+      for (const command of this.commands) command();
       const states = this.selected.map(commandState);
       const previous = this.lastPresentation;
       const sameCommands =
@@ -542,7 +588,7 @@ export class LumaPainter implements EditPainter {
         this.paintedComplete &&
         this.paintedVisible &&
         this.paintedContent !== null &&
-        sameValues(this.paintedContent, this.frameContent) &&
+        sameBitmapContent(this.paintedContent, this.frameContent) &&
         sameCommands;
       const unchanged =
         !retained && previous && sameValues(previous.camera, camera) && sameCommands;
@@ -576,6 +622,7 @@ export class LumaPainter implements EditPainter {
       this.paintedContent = this.frameContent.slice();
       this.paintedComplete = this.frameComplete || completeReplay;
       this.paintedDimensions = dimensions;
+      this.paintedCamera = camera;
       if (!unchanged) {
         this.chunks.didPresent(performance.now() - this.frameStarted);
         this.measureCompletion(this.frameStarted);
@@ -610,6 +657,33 @@ export class LumaPainter implements EditPainter {
       this.lastImages = new Set(this.images);
     }
   }
+  private canWaitForDelete(painted: readonly unknown[], camera: readonly number[]): boolean {
+    if (
+      !this.paintedComplete ||
+      !this.paintedCamera ||
+      !sameValues(this.paintedCamera, camera) ||
+      this.requests.some((request) => this.chunks.failed(request)) ||
+      !sameDeleteFrame(painted, this.frameContent)
+    )
+      return false;
+
+    // Only a lack of geometry progress expires the handoff, not a slow complete rebuild.
+    const completed = this.chunks.completedBuilds;
+    if (this.deleteWaitBuilds === completed) return this.deleteWait !== 'expired';
+    this.endDeleteWait();
+    this.deleteWaitBuilds = completed;
+    this.deleteWait = setTimeout(() => {
+      this.deleteWait = 'expired';
+      this.options.invalidate('geometry');
+    }, 500);
+    return true;
+  }
+  private endDeleteWait(): void {
+    this.deleteWaitBuilds = -1;
+    if (this.deleteWait !== undefined && this.deleteWait !== 'expired')
+      clearTimeout(this.deleteWait);
+    this.deleteWait = undefined;
+  }
   renderNavigation(view: AffineTransform, labels: LabelFrame = { key: '', labels: [] }): boolean {
     const start = performance.now();
     if (
@@ -630,6 +704,7 @@ export class LumaPainter implements EditPainter {
     )
       return false;
     this.lastPresentation = null;
+    this.paintedCamera = undefined;
     this.transform = view.clone();
     this.navigationLabels = labels;
     this.drawnEntries.clear();
@@ -1607,6 +1682,7 @@ export class LumaPainter implements EditPainter {
       return;
     }
     this.disposed = true;
+    this.endDeleteWait();
     this.resetNavigationTiming();
     this.active = false;
     this.commands = this.paintedCommands = [];

@@ -34,6 +34,7 @@ type IndexedLayer = {
 const RENDER_INDEX_MIN_SHAPES = 10_000;
 const RENDER_INDEX_MAX_FRACTION = 0.25;
 const EMPTY_RENDER_CANDIDATES = new Uint32Array();
+const tooManyDragCandidates = new Error('Drag candidate budget exhausted');
 
 interface IndexedLayerCacheEntry {
   shapes: MapshaperLayer['shapes'];
@@ -130,13 +131,15 @@ export class FeatureQuery {
     }
   }
 
-  /** Ordered broad-phase IDs only; null keeps the direct scan, [] means no candidates. */
+  /** Regular render: ordered IDs or null for a direct scan. Drag: unsorted, bounded IDs or null to defer to the native painter. */
   getRenderCandidates(
     sourceId: string,
     layer: MapshaperLayer,
     bounds: readonly number[],
+    dragLimit?: number,
   ): Uint32Array | null {
-    if ((layer.shapes?.length ?? 0) < RENDER_INDEX_MIN_SHAPES) return null;
+    if (dragLimit === undefined && (layer.shapes?.length ?? 0) < RENDER_INDEX_MIN_SHAPES)
+      return null;
     const source = this._sources.get(sourceId);
     if (!source) return null;
     const layerIndex = source.getLayers().indexOf(layer);
@@ -149,6 +152,21 @@ export class FeatureQuery {
       source.getDataset?.(),
     );
     if (!indexed) return null;
+    if (dragLimit !== undefined) {
+      let count = 0;
+      try {
+        return Uint32Array.from(
+          indexed.index.search(bounds[0], bounds[1], bounds[2], bounds[3], () => {
+            // Flatbush's visit callback has no stop return value.
+            if (++count > dragLimit) throw tooManyDragCandidates;
+            return true;
+          }),
+        );
+      } catch (error) {
+        if (error !== tooManyDragCandidates) throw error;
+        return null;
+      }
+    }
     const cached = indexed.renderQuery;
     if (cached && cached.bounds.every((value, i) => value === bounds[i])) return cached.ids;
     const remember = (ids: Uint32Array | null) => {

@@ -9,8 +9,19 @@ type PainterLayerContext = NonNullable<Parameters<NonNullable<CorePainter['setLa
 
 export const LAYER_BITMAP_KEY = Symbol('layerBitmapKey');
 
+export class LayerBitmapRevision {
+  constructor(
+    readonly vertexSeries = Symbol(),
+    readonly deleteSeries = Symbol(),
+  ) {}
+}
+
 export interface LayerPresentationContext extends PainterLayerContext {
-  readonly [LAYER_BITMAP_KEY]?: readonly [source: symbol, layer: MapshaperLayer | null];
+  readonly [LAYER_BITMAP_KEY]?: readonly [
+    revision: LayerBitmapRevision,
+    layer: MapshaperLayer | null,
+    style: string,
+  ];
 }
 
 const vertexMoveRevisions = new WeakMap<

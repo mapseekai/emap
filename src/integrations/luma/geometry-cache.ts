@@ -193,6 +193,9 @@ export class GeometryChunkCache {
       ownsEntry: (entry) => !this.disposed && this.entries.get(entry.id) === entry,
     });
   }
+  get completedBuilds(): number {
+    return this.counters.builds;
+  }
   get stats() {
     const requests = this.current(),
       entries = this.wanted();

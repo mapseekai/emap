@@ -5,8 +5,10 @@ import type { CorePainter, PolygonDrawOptions } from '../rendering/painter';
 import {
   bitmapRevisionFor,
   LAYER_BITMAP_KEY,
+  LayerBitmapRevision,
   type LayerPresentationContext,
 } from '../rendering/layer-presentation';
+import { onlyFeatureDeletesSince } from '../../domain/edit/commands/feature-delete';
 import type { MutableTopologySource } from '../../domain/source/source';
 import type {
   ArcCollection,
@@ -59,7 +61,8 @@ interface SourceRenderState {
   readonly datasetId: number;
   readonly revision: number;
   readonly bitmapRevision: number;
-  readonly bitmapKey: symbol;
+  readonly attributes: number;
+  readonly bitmapKey: LayerBitmapRevision;
   readonly bounds?: readonly [number, number, number, number];
 }
 const sourceRenderStates = new WeakMap<MutableTopologySource, SourceRenderState>();
@@ -73,17 +76,34 @@ function sourceRenderState(
     sourceDatasetIds.set(dataset, datasetId);
   }
   const revision = dataset?.editVersion ?? 0,
+    attributes = dataset?.attributeVersion ?? 0,
     previous = sourceRenderStates.get(source),
     sameDataset = previous?.datasetId === datasetId;
-  if (sameDataset && previous.revision === revision) return previous;
+  if (sameDataset && previous.revision === revision) {
+    if (previous.attributes === attributes) return previous;
+    const state = { ...previous, attributes, bitmapKey: new LayerBitmapRevision() };
+    sourceRenderStates.set(source, state);
+    return state;
+  }
   const bitmapRevision = dataset ? bitmapRevisionFor(dataset) : revision;
   const extent = source.getExtent?.();
   const state: SourceRenderState = {
     datasetId,
     revision,
     bitmapRevision,
-    bitmapKey:
-      sameDataset && previous.bitmapRevision === bitmapRevision ? previous.bitmapKey : Symbol(),
+    attributes,
+    bitmapKey: new LayerBitmapRevision(
+      sameDataset &&
+        previous.bitmapRevision === bitmapRevision &&
+        previous.attributes === attributes
+        ? previous.bitmapKey.vertexSeries
+        : undefined,
+      sameDataset &&
+        dataset &&
+        onlyFeatureDeletesSince(dataset, previous.revision, previous.attributes)
+        ? previous.bitmapKey.deleteSeries
+        : undefined,
+    ),
     bounds: extent ? [extent.xmin, extent.ymin, extent.xmax, extent.ymax] : undefined,
   };
   sourceRenderStates.set(source, state);
@@ -178,25 +198,25 @@ export function renderLayers(
     const dataset = source.getDataset?.();
     if (ctx.painter.setLayerContext) {
       const { revision, bounds, bitmapKey } = sourceRenderState(source, dataset);
+      const style = JSON.stringify([
+        tolerance,
+        layer.type,
+        layer.paint,
+        layer.styleSource,
+        layer.filter,
+        layer.label,
+        layer.type === 'circle' ? layer.icon : undefined,
+        layer.type === 'circle' ? layer.pointLod : undefined,
+      ]);
       const layerContext: LayerPresentationContext = {
         id: layer.id,
         sourceId: layer.source,
         revision,
         bounds,
-        [LAYER_BITMAP_KEY]: [bitmapKey, ml],
+        [LAYER_BITMAP_KEY]: [bitmapKey, ml, style],
         sourceSelection: retainsVectorChunks(ctx, layer, arcs),
         geometryLod: tolerance !== 0,
-        content: JSON.stringify([
-          tolerance,
-          layer.type,
-          layer.paint,
-          layer.styleSource,
-          layer.filter,
-          layer.label,
-          layer.type === 'circle' ? layer.icon : undefined,
-          layer.type === 'circle' ? layer.pointLod : undefined,
-          dataset?.attributeVersion ?? 0,
-        ]),
+        content: style + ':' + (dataset?.attributeVersion ?? 0),
       };
       ctx.painter.setLayerContext(layerContext);
     }

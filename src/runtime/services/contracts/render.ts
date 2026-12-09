@@ -16,6 +16,10 @@ export interface RenderContract {
     pass: RenderPass,
     stage?: 'before-layers' | 'after-layers' | { readonly sourceId: string },
   ): () => void;
+  /** @internal */
+  previewVertexDrag?(
+    region: import('../../../engine/rendering/vertex-drag-region').VertexDragRegion,
+  ): boolean;
   render(request?: RenderRequest): void;
   resize(): void;
   beginNavigation(): void;

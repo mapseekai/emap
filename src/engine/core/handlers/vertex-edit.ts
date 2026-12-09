@@ -28,6 +28,7 @@ import { isSharedNode } from '../../../domain/edit/commands/split-shared-node';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit } from './modal-edit';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
+import { VertexDragRegion } from '../../rendering/vertex-drag-region';
 import { bumpVertexMoveVersion } from '../../rendering/layer-presentation';
 
 type EditableArcs = ArcCollection & Required<Pick<ArcCollection, 'getVertex2' | 'getVertexData'>>;
@@ -123,6 +124,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   private _nextShapeSignatureId = 1;
   private _dragFromCoords: [number, number] | null = null;
   private _releaseEditScope?: () => void;
+  private _dragRegion?: VertexDragRegion;
   private readonly _dragPreview = new Map<ArcCollection, DragPreview>();
   private _snapThreshold: number;
   private _snapToVertex: boolean;
@@ -815,7 +817,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     if (!this._hoveredFeature || this._hoveredFeature.geometryType !== 'polygon') return;
 
     const { ii } = arcs.getVertexData();
-    const hoveredShapeId = this._hoveredFeature.id;
+    const hoveredShape = this._hoveredFeature.shape;
 
     const arcIdSet = new Set<number>();
 
@@ -835,9 +837,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     for (const lyr of this._hoveredFeature.allLayers) {
       if (!lyr.shapes) continue;
       for (let shapeIdx = 0; shapeIdx < lyr.shapes.length; shapeIdx++) {
-        if (shapeIdx === hoveredShapeId) continue;
         const shape = lyr.shapes[shapeIdx];
-        if (!shape) continue;
+        if (!shape || shape === hoveredShape) continue;
         let found = false;
         for (const part of shape) {
           for (const rawArcId of part) {
@@ -855,6 +856,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
   }
 
   private _updateEditState(): void {
+    const offset = this._batchDrag?.previewOffset;
+    const displayPoint = (p: [number, number]): [number, number] =>
+      offset ? [p[0] + offset[0], p[1] + offset[1]] : p;
+    const selectedVertices = this._selectedNodes.map((node) => displayPoint(node.coords));
     const band =
       this._bandStart && this._bandEnd
         ? { x0: this._bandStart.x, y0: this._bandStart.y, x1: this._bandEnd.x, y1: this._bandEnd.y }
@@ -869,7 +874,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
           shapes: [],
           arcs: selectedArcs ?? EMPTY_EDIT_ARCS,
           hoverVertex: null,
-          selectedVertices: this._selectedNodes.map((node) => node.coords),
+          selectedVertices,
           band,
         });
       }
@@ -883,14 +888,14 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     this._map.setEditVertexState({
       shapes: allShapes,
       arcs: this._hoveredFeature.arcs,
-      hoverVertex: this._hoverVertexCoords,
+      hoverVertex: this._hoverVertexCoords && displayPoint(this._hoverVertexCoords),
       hoverType: this._hoverType,
       hoverVertexRadius: this._hoverVertexRadius ?? undefined,
       hoverVertexColor: this._hoverVertexColor ?? undefined,
       geometryType: geomType,
       polygonFill: geomType === 'polygon' ? this._polygonFillColor : null,
       neighborShapes: this._neighborShapes.length > 0 ? this._neighborShapes : undefined,
-      selectedVertices: this._selectedNodes.map((node) => node.coords),
+      selectedVertices,
       band,
     });
   }
@@ -1150,9 +1155,10 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     }
     drag.previewOffset[0] = dx;
     drag.previewOffset[1] = dy;
+    this._updateEditState();
+    if (this._dragRegion && this._map._previewVertexDrag?.(this._dragRegion)) return;
     for (const sourceId of new Set(this._selectedNodes.map((node) => node.source)))
       this._map.fire('rendercacheclear', { sourceId });
-    this._updateEditState();
     this._map.render();
   }
 
@@ -1192,7 +1198,9 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       node.coords = [...to];
       sources.set(node.source, this._dragPreview.has(arcs) ? arcs : undefined);
     }
+    const region = this._endDragRegion('committed');
     this._dragPreview.clear();
+    if (this._hoverVertexCoords) this._hoverVertexCoords = [pointer[0], pointer[1]];
     if (commands.length > 0) {
       this._map.pushCommand(new CompositeCommand(commands, `Move ${commands.length} vertices`));
       for (const [source, arcs] of sources) {
@@ -1201,7 +1209,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       }
     }
     this._updateEditState();
-    this._map.render();
+    if (!region || !this._map._previewVertexDrag?.(region)) this._map.render();
   }
 
   private _handleDrag(px: number, py: number): void {
@@ -1225,8 +1233,9 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       this._detachedNode.coords = [dataCoords[0], dataCoords[1]];
     }
 
-    this._map.fire('rendercacheclear', { sourceId: this._hoveredFeature.source });
     this._updateEditState();
+    if (this._dragRegion && this._map._previewVertexDrag?.(this._dragRegion)) return;
+    this._map.fire('rendercacheclear', { sourceId: this._hoveredFeature.source });
     this._map.render();
   }
 
@@ -1237,6 +1246,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     origin: [number, number] | null,
     target: [number, number],
   ): void {
+    if (this._map._previewVertexDrag)
+      (this._dragRegion ??= new VertexDragRegion()).include(sourceId, arcs, ids, target);
     const first = ids[0];
     if (origin && first !== undefined) {
       let preview = this._dragPreview.get(arcs);
@@ -1253,7 +1264,15 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     getDefaultMapshaperAdapter().snapVertices(ids, target, arcs);
   }
 
+  private _endDragRegion(phase: 'committed' | 'cancelled'): VertexDragRegion | undefined {
+    const region = this._dragRegion;
+    if (region) region.phase = phase;
+    this._dragRegion = undefined;
+    return region;
+  }
+
   private _restoreDragPreview(): void {
+    this._endDragRegion('cancelled');
     if (this._dragPreview.size === 0) return;
     const previews = [...this._dragPreview];
     this._dragPreview.clear();
@@ -1445,6 +1464,8 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const feature = this._hoveredFeature;
     const sourceId = feature.source;
     const movedVertexIds = this._hoverVertexIds.slice();
+    this._dragRegion?.include(sourceId, feature.arcs, movedVertexIds, dataCoords);
+    const region = this._endDragRegion('committed');
     const finishingDetachedNode = this._matchesDetachedNode(this._hoveredFeature);
     if (movedVertexIds.length > 0) {
       getDefaultMapshaperAdapter().snapVertices(
@@ -1522,6 +1543,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       coords: dataCoords,
     });
 
-    this._map.render();
+    if (!region || !this._map._previewVertexDrag?.(region)) this._map.render();
   }
 }
