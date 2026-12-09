@@ -513,3 +513,60 @@ for (const renderer of ['webgl2','webgpu']) test(`${renderer}: retained source c
  }
  await dispose(page);
 });
+
+for (const renderer of ['webgl2', 'webgpu']) {
+  test(`${renderer}: deleting a polygon keeps its neighbours visible until the replacement is ready`, async ({page}) => {
+    await boot(page, renderer);
+    await page.evaluate(async () => {
+      const polygon = (x, size) => feature({type: 'Polygon', coordinates: [square(x, -1, size)]});
+      await addProgressSource('under', [polygon(-3, 2)]);
+      const source = await addProgressSource('parcels', [polygon(-3, 2), polygon(1, 2), largeLine()]);
+      const native = source.getLayers().find(layer => layer.geometry_type === 'polygon');
+      window.parcelRef = {source: 'parcels', layer: native.id, id: 0};
+      for (const [id, color] of [['under', '#bb2222'], ['parcels', '#2255cc']]) {
+        progressMap.addLayer({id, source: id, type: 'fill', 'source-layer': id === 'parcels' ? native.id : undefined,
+          paint: {'fill-color': color, 'fill-opacity': 1, 'line-width': 0}});
+      }
+      progressMap.setExtent(new emap.Bounds(-4, -3, 4, 3));
+      progressMap.render();
+    });
+    await settled(page);
+    const target = [-2, 0], neighbour = [2, 0];
+    const blue = await pixels(page, 'pixel', neighbour);
+    expect(blue[2]).toBeGreaterThan(blue[0] + 60);
+    expect(await pixels(page, 'pixel', target)).toEqual(blue);
+    await page.evaluate(() => {
+      const worker = progressMap.ctx.render._painter.chunks.worker;
+      const gate = new Promise(resolve => { window.releaseDelete = resolve; });
+      for (const method of ['build', 'buildBatch']) {
+        const original = worker[method].bind(worker);
+        worker[method] = async (...args) => { await gate; return original(...args); };
+      }
+      progressMap.select([parcelRef]);
+      if (!progressMap.deleteSelected()) throw new Error('Delete rejected');
+      progressMap.render();
+    });
+    expect(await page.evaluate(() => progressMap.getSelection())).toEqual([]);
+    expect(await page.evaluate(() => progressMap.ctx.render._painter.frameComplete)).toBe(false);
+    expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
+    await page.evaluate(() => releaseDelete());
+    await settled(page);
+    const red = await pixels(page, 'pixel', target);
+    expect(red[0]).toBeGreaterThan(red[2] + 60);
+    expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
+    for (const [action, expected] of [['undo', blue], ['redo', red]]) {
+      await page.evaluate(action => progressMap[action](), action);
+      await settled(page);
+      expect(await pixels(page, 'pixel', target)).toEqual(expected);
+      expect(await pixels(page, 'pixel', neighbour)).toEqual(blue);
+    }
+    await page.evaluate(() => {
+      progressMap.select([parcelRef, {source: 'under', layer: progressMap.getSource('under').getLayers()[0].id, id: 0}]);
+      if (!progressMap.deleteSelected()) throw new Error('Final delete rejected');
+    });
+    await settled(page);
+    expect(await pixels(page, 'pixel', target)).toEqual([255,255,255,255]);
+    expect(await pixels(page, 'pixel', neighbour)).toEqual([255,255,255,255]);
+    await dispose(page);
+  });
+}
