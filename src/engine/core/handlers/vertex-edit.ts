@@ -1198,7 +1198,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       node.coords = [...to];
       sources.set(node.source, this._dragPreview.has(arcs) ? arcs : undefined);
     }
-    this._endDragRegion('committed');
+    const region = this._endDragRegion('committed');
     this._dragPreview.clear();
     if (this._hoverVertexCoords) this._hoverVertexCoords = [pointer[0], pointer[1]];
     if (commands.length > 0) {
@@ -1209,7 +1209,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       }
     }
     this._updateEditState();
-    this._map.render();
+    if (!region || !this._map._previewVertexDrag?.(region)) this._map.render();
   }
 
   private _handleDrag(px: number, py: number): void {
@@ -1264,9 +1264,11 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     getDefaultMapshaperAdapter().snapVertices(ids, target, arcs);
   }
 
-  private _endDragRegion(phase: 'committed' | 'cancelled'): void {
-    if (this._dragRegion) this._dragRegion.phase = phase;
+  private _endDragRegion(phase: 'committed' | 'cancelled'): VertexDragRegion | undefined {
+    const region = this._dragRegion;
+    if (region) region.phase = phase;
     this._dragRegion = undefined;
+    return region;
   }
 
   private _restoreDragPreview(): void {
@@ -1463,7 +1465,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const sourceId = feature.source;
     const movedVertexIds = this._hoverVertexIds.slice();
     this._dragRegion?.include(sourceId, feature.arcs, movedVertexIds, dataCoords);
-    this._endDragRegion('committed');
+    const region = this._endDragRegion('committed');
     const finishingDetachedNode = this._matchesDetachedNode(this._hoveredFeature);
     if (movedVertexIds.length > 0) {
       getDefaultMapshaperAdapter().snapVertices(
@@ -1541,6 +1543,6 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       coords: dataCoords,
     });
 
-    this._map.render();
+    if (!region || !this._map._previewVertexDrag?.(region)) this._map.render();
   }
 }

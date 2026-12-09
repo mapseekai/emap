@@ -29,10 +29,10 @@ async function runtime(page) {
   await page.addScriptTag({ path: resolve('dist/emap.js') });
 }
 
-async function install(page, renderer, parcels = 0) {
+async function install(page, renderer, parcels = 0, offscreen = false) {
   await runtime(page);
   await page.evaluate(
-    async ({ backend, parcels }) => {
+    async ({ backend, parcels, offscreen }) => {
       const map = (window.dragMap = await emap.Emap.create({
         container: document.querySelector('#map'),
         renderer: backend,
@@ -40,8 +40,8 @@ async function install(page, renderer, parcels = 0) {
       const add = async (id, filename, data) => {
         if (id === 'draw')
           for (let i = 0; i < parcels; i++) {
-            const x = 1.5 + (i % 317) * 0.0075,
-              y = -1.9 + Math.floor(i / 317) * 0.012,
+            const x = (offscreen ? 15 : 1.5) + (i % 317) * 0.0075,
+              y = (offscreen ? 6.1 : -1.9) + Math.floor(i / 317) * 0.012,
               w = 0.0045,
               arc = data.arcs.length;
             data.arcs.push([
@@ -139,7 +139,7 @@ async function install(page, renderer, parcels = 0) {
       map.vertexEdit.enable();
       map.render();
     },
-    { backend: renderer, parcels },
+    { backend: renderer, parcels, offscreen },
   );
   await page.waitForFunction(() => dragMap.ctx.render._painter.frameComplete !== false);
 }
@@ -550,6 +550,80 @@ test('the last native preview arrives while the pointer is stationary, without a
     dragMap.dispose();
   });
 });
+
+for (const change of ['paint while dragging', 'paint', 'visibility', 'data', 'camera', 'stalled']) {
+  const name = change === 'stalled'
+    ? 'a stalled vertex build releases its viewport snapshot'
+    : `unrelated ${change} is visible while vertex geometry is blocked`;
+  test(name, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium');
+    await install(page, 'webgl2', 99998, true);
+    await page.waitForFunction(() => !dragMap.ctx.render._painter.stats.geometryChunks.pending);
+    const start = await xy(page, [-1, 1]),
+      end = await xy(page, [-0.3, 1.5]);
+    await page.mouse.move(...start);
+    await page.waitForFunction(() => dragMap.vertexEdit._hoverType === 'vertex');
+    await page.evaluate(() => {
+      const r = dragMap.ctx.render;
+      r._overlayCanvas.style.visibility = 'hidden';
+      const worker = r._painter.chunks.worker;
+      const gate = new Promise((resolve) => (window.releaseGeometry = resolve));
+      for (const key of ['build', 'buildBatch']) {
+        const build = worker[key].bind(worker);
+        worker[key] = async (...args) => {
+          await gate;
+          return build(...args);
+        };
+      }
+    });
+    await page.mouse.down();
+    await page.mouse.move(...end);
+    await page.waitForFunction(() => !!dragMap.ctx.render._canvas.style.clipPath);
+    if (change !== 'paint while dragging') {
+      await page.mouse.up();
+      await page.waitForFunction(() => dragMap.ctx.render._painter.stats.geometryChunks.pending > 0);
+      // The commit itself must preserve the moved shared boundary, not roll back to the old frame.
+      expect(close((await pixels(page, [[-0.65, 0.25]]))[0], [238, 34, 17])).toBe(true);
+    }
+    if (change === 'stalled') {
+      await page.waitForFunction(() => document.querySelectorAll('#map canvas').length === 2);
+      const pending = await page.evaluate(() => dragMap.ctx.render._painter.stats.geometryChunks.pending);
+      expect(pending).toBeGreaterThan(0);
+    } else {
+      const mask = await page.evaluate(async (kind) => {
+        if (kind.startsWith('paint')) dragMap.setPaintProperty('under', 'fill-color', '#ffcc22');
+        if (kind === 'visibility') dragMap.setLayerVisibility('under', 'none');
+        if (kind === 'camera') dragMap.setExtent(new emap.Bounds(9, 7, 17, 13));
+        if (kind === 'data') {
+          const polygon = {
+            type: 'Polygon',
+            coordinates: [[[-3, -1], [-3, 1], [-2, 1], [-2, -1], [-3, -1]]],
+          };
+          await dragMap.getSource('under').setData({
+            filename: 'under.geojson',
+            content: new TextEncoder().encode(JSON.stringify(polygon)),
+          });
+        }
+        return dragMap.ctx.render._canvas.style.clipPath;
+      }, change);
+      expect(mask).toBe('');
+      const sample = change === 'camera' ? [13, 10] : [2, 2];
+      const expected = change.startsWith('paint') ? [255, 204, 34] : [255, 255, 255];
+      await expect.poll(async () => (await pixels(page, [sample]))[0]).toEqual(expected);
+    }
+    if (change === 'paint while dragging') await page.mouse.up();
+    await page.evaluate(() => window.releaseGeometry());
+    await page.waitForFunction(() => dragMap.ctx.render._painter.frameComplete);
+    if (change === 'data') {
+      const moved = await pixels(page, [[-2.5, 0], [2, 2]]);
+      expect(moved).toEqual([[34, 170, 68], [255, 255, 255]]);
+    }
+    await page.evaluate(() => dragMap.dispose());
+  });
+}
 
 for (const dpr of [1, 1.25, 1.5, 2]) {
   test.describe(`viewport bitmap at DPR ${dpr}`, () => {

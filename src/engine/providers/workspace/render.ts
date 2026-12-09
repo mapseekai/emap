@@ -72,6 +72,9 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_viewport'>;
 }
 
+// Give normal geometry preparation time to replace the committed frame, but not forever.
+const VERTEX_HANDOFF_MS = 1000;
+
 export class CanvasRenderService {
   private _disposed = false;
   get backend() {
@@ -290,6 +293,16 @@ export class CanvasRenderService {
     settleRedraw = false,
     dirtyBounds?: readonly [number, number, number, number],
   ): void {
+    this._retireVertexSnapshot();
+    this._queueRender(action, navDelta, settleRedraw, dirtyBounds);
+  }
+
+  private _queueRender(
+    action: RenderAction = 'redraw',
+    navDelta?: AffineDelta,
+    settleRedraw = false,
+    dirtyBounds?: readonly [number, number, number, number],
+  ): void {
     if (this._disposed || this.deps.document._removed || this.deps.signal.aborted) return;
     this._dirtyBounds =
       dirtyBounds &&
@@ -333,7 +346,8 @@ export class CanvasRenderService {
   private _schedulePreparedRender(): void {
     if (this._disposed) return;
     if (this._navSnapshotTransform && this._scheduler.fastActive) return;
-    this._scheduleRender();
+    if (this._vertexRegion?.phase === 'committed') this._queueRender();
+    else this._scheduleRender();
   }
 
   _scheduleOverlayRender(): void {
@@ -361,6 +375,8 @@ export class CanvasRenderService {
 
   public render(req?: RenderRequest): void {
     if (this._disposed || this.deps.signal.aborted) return;
+    if (req?.action === 'nav' || this._vertexRegion?.phase === 'dragging')
+      this._retireVertexSnapshot();
     this._scheduler?.schedule(req ?? { action: 'redraw' });
   }
 
@@ -393,6 +409,7 @@ export class CanvasRenderService {
   private _vertexRegion?: VertexDragRegion;
   private _trailingDrag?: { region: VertexDragRegion; current: () => boolean };
   private _vertexPatch?: VertexDragPatch;
+  private _vertexHandoff?: ReturnType<typeof setTimeout>;
 
   private _vertexPatchPadding(): number | null {
     const view = this.deps.view._viewport;
@@ -429,12 +446,20 @@ export class CanvasRenderService {
   }
 
   previewVertexDrag(region: VertexDragRegion): boolean {
+    if (region.phase !== 'dragging') {
+      // Only the originating drag can carry its own geometry change across pointerup.
+      if (region.phase !== 'committed' || this._vertexRegion !== region) return false;
+      this._vertexHandoff ??= setTimeout(() => this._clearVertexPatch(), VERTEX_HANDOFF_MS);
+      this._queueRender();
+      return true;
+    }
     if (this._vertexRegion && this._vertexRegion !== region) {
       this._retireVertexSnapshot();
       region.native = true;
     }
     // WebGPU's presented swapchain texture is no longer a readable canvas bitmap.
     if (
+      (!this._vertexRegion && this._pendingRender > 0) ||
       this.backend === 'webgpu' ||
       (this._canvas && this._canvas.width * this._canvas.height > MAX_DRAG_PIXELS)
     )
@@ -562,6 +587,8 @@ export class CanvasRenderService {
   }
 
   private _clearVertexPatch(): void {
+    if (this._vertexHandoff !== undefined) clearTimeout(this._vertexHandoff);
+    this._vertexHandoff = undefined;
     if (!this._vertexRegion) return;
     this._vertexPatch?.dispose();
     this._vertexPatch = undefined;
@@ -629,8 +656,6 @@ export class CanvasRenderService {
   }
 
   _renderImpl(): void {
-    // A full redraw may replace layers or styles outside the damage mask.
-    if (this._vertexRegion?.phase === 'dragging') this._retireVertexSnapshot();
     this._painter.setCooperativeRendering?.(this._passes.size === 0);
     this._prepareIcons();
     const transform = this.deps.view._viewport.transform;
@@ -1033,8 +1058,7 @@ export class CanvasRenderService {
       this._frameCurrent = () => false;
       this._trailingDrag = undefined;
       this._paintedTransform = null;
-      attempt(() => this._vertexPatch?.dispose());
-      this._vertexRegion = this._vertexPatch = undefined;
+      attempt(() => this._clearVertexPatch());
       attempt(() => this._icons?.dispose());
       this._icons = null;
       attempt(() => this._painter?.clearIcons?.());
