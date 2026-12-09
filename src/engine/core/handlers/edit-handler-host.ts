@@ -13,6 +13,9 @@ import type { SelectionHandlerHost } from './selection-handler-host';
 export type VertexContextMenuRequest = EmapEventMap['vertex_contextmenu'];
 
 export interface EditHandlerHost extends SelectionHandlerHost {
+  _previewVertexDrag?(
+    region: import('../../rendering/vertex-drag-patch').VertexDragRegion,
+  ): boolean;
   _presentVertexContextMenu?(request: VertexContextMenuRequest): () => void;
   readonly _selection?: Selection;
   _fireSelectionChange?(diff: SelectionDiff): void;

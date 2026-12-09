@@ -10,7 +10,15 @@ export const vertexEditPlugin: Plugin.Object = {
   apply(ctx) {
     ctx.effect(function* () {
       const host = createEditHandlerHost(ctx);
+      let preview: typeof host._previewVertexDrag;
+      ctx.inject(['render'], (renderCtx) => {
+        preview = (region) => renderCtx.render.previewVertexDrag?.(region) ?? false;
+        renderCtx.effect(() => () => {
+          preview = undefined;
+        });
+      });
       const handler = new VertexEditHandler({
+        _previewVertexDrag: (region) => preview?.(region) ?? false,
         ...host,
         _presentVertexContextMenu: (request) =>
           presentVertexContextMenu(host.getCanvasContainer(), request),

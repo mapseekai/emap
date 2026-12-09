@@ -14,6 +14,12 @@ import { resolveStyleLayer } from '../../map/layer-registry';
 import { renderLayers } from '../../map/layer-renderer';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
 import { planCanvasDirtyRegion, type CanvasDirtyRegion } from '../../rendering/canvas-dirty-region';
+import {
+  patchPadding,
+  VertexDragPatch,
+  type VertexDragRegion,
+  type PatchLayer,
+} from '../../rendering/vertex-drag-patch';
 import { EditOverlayRenderer } from '../../rendering/edit-overlay-renderer';
 import { type EditPainter } from '../../rendering/painter';
 import { pointLodForPainter } from '../../rendering/point-lod';
@@ -375,6 +381,104 @@ export class CanvasRenderService {
     this._scheduler.recordFrame(performance.now() - t0, this._captureRenderSnapshot());
   }
 
+  private _vertexRegion?: VertexDragRegion;
+  private _vertexPatch?: VertexDragPatch;
+
+  private _vertexPatchPadding(): number | null {
+    const view = this.deps.view._viewport;
+    const painted = this._paintedTransform,
+      t = view.transform;
+    if (
+      !painted ||
+      painted.mx !== t.mx ||
+      painted.my !== t.my ||
+      painted.bx !== t.bx ||
+      painted.by !== t.by ||
+      this._navSnapshotTransform ||
+      this._passes.size ||
+      view.screenPathFiltering ||
+      view.geometryLodTolerance ||
+      !this.deps.cache._featureQuery ||
+      !this.backend ||
+      (this._canvas.style.clipPath && !this._vertexRegion) ||
+      !globalThis.CSS?.supports('clip-path', 'polygon(evenodd, 0 0, 1px 0, 0 1px, 0 0)')
+    )
+      return null;
+    const layers = this.deps.layers._getEffectiveLayers();
+    for (const layer of layers) {
+      if (
+        layer.type === 'line' &&
+        layer.layout?.visibility !== 'none' &&
+        !resolveStyleLayer(this.deps.document.layers, layer.source, layer['source-layer'])
+          ?.shapes &&
+        this.deps.document._sources.get(layer.source)?.getArcs()
+      )
+        return null;
+    }
+    return patchPadding(layers, view.getLineScale());
+  }
+
+  previewVertexDrag(region: VertexDragRegion): boolean {
+    if (
+      !region.valid ||
+      !this._painter ||
+      this._painter.frameComplete === false ||
+      this._vertexPatchPadding() === null
+    )
+      return false;
+    this._vertexRegion = region;
+    this._scheduleOverlayRender();
+    return true;
+  }
+
+  private _paintVertexPatch(): void {
+    const region = this._vertexRegion;
+    if (!region) return;
+    const padding = this._vertexPatchPadding();
+    if (region.phase === 'cancelled' || padding === null) {
+      this._clearVertexPatch();
+      if (region.phase === 'dragging') {
+        for (const sourceId of region.sources) this.clearLodCache({ sourceId });
+        this._scheduleRender();
+      }
+      return;
+    }
+    const view = this.deps.view._viewport,
+      deps = this.deps;
+    this._vertexPatch ??= new VertexDragPatch(this._canvas);
+    this._vertexPatch.paint(
+      region.bounds,
+      view.transform,
+      view.width,
+      view.height,
+      window.devicePixelRatio || 1,
+      padding,
+      view.getLineScale(),
+      function* (box): Generator<PatchLayer> {
+        for (const spec of deps.layers._getEffectiveLayers()) {
+          if (spec.layout?.visibility === 'none' || spec.type === 'circle') continue;
+          const native = resolveStyleLayer(deps.document.layers, spec.source, spec['source-layer']);
+          const arcs = deps.document._sources.get(spec.source)?.getArcs();
+          if (!native?.shapes || !arcs) continue;
+          const candidates = deps.cache._featureQuery!.getRenderCandidates(
+            spec.source,
+            native,
+            box,
+            true,
+          );
+          yield { spec, native, arcs, candidates };
+        }
+      },
+    );
+  }
+
+  private _clearVertexPatch(): void {
+    if (!this._vertexRegion) return;
+    this._vertexPatch?.dispose();
+    this._vertexPatch = undefined;
+    this._vertexRegion = undefined;
+  }
+
   private _prepareIcons(): void {
     const icons = this.deps.layers
       ._getEffectiveLayers()
@@ -489,11 +593,14 @@ export class CanvasRenderService {
       this._painter.setLayerContext?.(null);
       this._painter.finishFrame?.();
     }
+    if (this._vertexRegion?.phase === 'committed' && this._painter.frameComplete !== false)
+      this._clearVertexPatch();
     this._renderEditOverlay();
   }
 
   _renderEditOverlay(): void {
     this._overlayPending = false;
+    this._paintVertexPatch();
     const edit = this.deps.editState._editState;
     const measurement = edit.mode === 'measure' ? edit.measurement : null;
     if (!measurement && this._measurementText) {
@@ -718,6 +825,7 @@ export class CanvasRenderService {
         const { mx, my, bx, by } = transform;
         this._paintedTransform = { mx, my, bx, by };
         if (this._navSnapshotTransform) this._navSnapshotTransform = this._paintedTransform;
+        if (this._vertexRegion?.phase === 'committed') this._clearVertexPatch();
         this._scheduler.recordFrame(
           performance.now() - this._frameStarted,
           this._captureRenderSnapshot(),
@@ -828,6 +936,8 @@ export class CanvasRenderService {
       attempt(() => this._glyphs.dispose());
       this._frameCurrent = () => false;
       this._paintedTransform = null;
+      attempt(() => this._vertexPatch?.dispose());
+      this._vertexRegion = this._vertexPatch = undefined;
       attempt(() => this._icons?.dispose());
       this._icons = null;
       attempt(() => this._painter?.clearIcons?.());

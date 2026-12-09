@@ -135,8 +135,9 @@ export class FeatureQuery {
     sourceId: string,
     layer: MapshaperLayer,
     bounds: readonly number[],
+    exact = false,
   ): Uint32Array | null {
-    if ((layer.shapes?.length ?? 0) < RENDER_INDEX_MIN_SHAPES) return null;
+    if (!exact && (layer.shapes?.length ?? 0) < RENDER_INDEX_MIN_SHAPES) return null;
     const source = this._sources.get(sourceId);
     if (!source) return null;
     const layerIndex = source.getLayers().indexOf(layer);
@@ -150,7 +151,8 @@ export class FeatureQuery {
     );
     if (!indexed) return null;
     const cached = indexed.renderQuery;
-    if (cached && cached.bounds.every((value, i) => value === bounds[i])) return cached.ids;
+    if (cached && (!exact || cached.ids) && cached.bounds.every((value, i) => value === bounds[i]))
+      return cached.ids;
     const remember = (ids: Uint32Array | null) => {
       indexed.renderQuery = { bounds: bounds.slice(), ids };
       return ids;
@@ -165,9 +167,10 @@ export class FeatureQuery {
       width > 0 ? (Math.min(xmax, extent[2]) - Math.max(xmin, extent[0])) / width : 1;
     const yFraction =
       height > 0 ? (Math.min(ymax, extent[3]) - Math.max(ymin, extent[1])) / height : 1;
-    if (xFraction * yFraction >= RENDER_INDEX_MAX_FRACTION) return remember(null);
+    if (!exact && xFraction * yFraction >= RENDER_INDEX_MAX_FRACTION) return remember(null);
     const ids: number[] = indexed.index.search(xmin, ymin, xmax, ymax);
-    if (ids.length >= indexed.shapeCount * RENDER_INDEX_MAX_FRACTION) return remember(null);
+    if (!exact && ids.length >= indexed.shapeCount * RENDER_INDEX_MAX_FRACTION)
+      return remember(null);
     const candidates = Uint32Array.from(ids.sort((a, b) => a - b));
     return remember(candidates);
   }
