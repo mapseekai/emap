@@ -14,12 +14,8 @@ import { resolveStyleLayer } from '../../map/layer-registry';
 import { renderLayers } from '../../map/layer-renderer';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
 import { planCanvasDirtyRegion, type CanvasDirtyRegion } from '../../rendering/canvas-dirty-region';
-import {
-  patchPadding,
-  VertexDragPatch,
-  type VertexDragRegion,
-  type PatchLayer,
-} from '../../rendering/vertex-drag-patch';
+import { patchPadding, VertexDragPatch, type PatchLayer } from '../../rendering/vertex-drag-patch';
+import type { VertexDragRegion } from '../../rendering/vertex-drag-region';
 import { EditOverlayRenderer } from '../../rendering/edit-overlay-renderer';
 import { type EditPainter } from '../../rendering/painter';
 import { pointLodForPainter } from '../../rendering/point-lod';
@@ -34,7 +30,11 @@ import {
   type RenderPassStage,
 } from '../../rendering/source-order';
 import { getLayerId } from '../../../domain/source/layer-utils';
-import type { ArcCollection, MapshaperLayer } from '../../../shared/types/mapshaper-types';
+import type {
+  ArcCollection,
+  MapshaperLayer,
+  PathShape,
+} from '../../../shared/types/mapshaper-types';
 import type { CacheContract as WorkspaceCache } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 import type { EditStateContract as EditStateServiceImpl } from '../../../runtime/services/contracts/edit-state';
@@ -401,7 +401,7 @@ export class CanvasRenderService {
       !this.deps.cache._featureQuery ||
       !this.backend ||
       (this._canvas.style.clipPath && !this._vertexRegion) ||
-      !globalThis.CSS?.supports('clip-path', 'polygon(evenodd, 0 0, 1px 0, 0 1px, 0 0)')
+      !globalThis.CSS?.supports('clip-path', 'path(evenodd, "M0 0H1V1Z")')
     )
       return null;
     const layers = this.deps.layers._getEffectiveLayers();
@@ -415,10 +415,18 @@ export class CanvasRenderService {
       )
         return null;
     }
-    return patchPadding(layers, view.getLineScale());
+    return patchPadding(layers, view.getLineScale(), this.backend !== 'canvas2d');
   }
 
   previewVertexDrag(region: VertexDragRegion): boolean {
+    if (region.native && this._painter) {
+      if (this._vertexRegion === region) this._clearVertexPatch();
+      this._scheduleOverlayRender();
+      // Don't cancel an in-flight native frame on every move. The final commit renders normally.
+      if (this._painter.frameComplete !== false && !this._pendingRender)
+        this._nativeDragFrame(region);
+      return true;
+    }
     if (
       !region.valid ||
       !this._painter ||
@@ -431,45 +439,80 @@ export class CanvasRenderService {
     return true;
   }
 
+  private _nativeDragFrame(region: VertexDragRegion): void {
+    for (const sourceId of region.sources) this.clearLodCache({ sourceId });
+    this._scheduleRender();
+  }
+
   private _paintVertexPatch(): void {
     const region = this._vertexRegion;
     if (!region) return;
     const padding = this._vertexPatchPadding();
-    if (region.phase === 'cancelled' || padding === null) {
+    if (region.phase === 'cancelled' || !region.valid || padding === null) {
       this._clearVertexPatch();
       if (region.phase === 'dragging') {
-        for (const sourceId of region.sources) this.clearLodCache({ sourceId });
-        this._scheduleRender();
+        this._nativeDragFrame(region);
       }
       return;
     }
     const view = this.deps.view._viewport,
       deps = this.deps;
     this._vertexPatch ??= new VertexDragPatch(this._canvas);
-    this._vertexPatch.paint(
-      region.bounds,
+    const drawn = this._vertexPatch.paint(
+      region,
       view.transform,
       view.width,
       view.height,
       window.devicePixelRatio || 1,
       padding,
       view.getLineScale(),
-      function* (box): Generator<PatchLayer> {
+      (boxes) => {
+        const layers: PatchLayer[] = [];
+        // Count repeated broad-phase hits as well as unique draw work on this frame.
+        let remainingHits = 32_000,
+          remainingFeatures = 12_000,
+          remainingVertices = 96_000;
         for (const spec of deps.layers._getEffectiveLayers()) {
           if (spec.layout?.visibility === 'none' || spec.type === 'circle') continue;
           const native = resolveStyleLayer(deps.document.layers, spec.source, spec['source-layer']);
           const arcs = deps.document._sources.get(spec.source)?.getArcs();
           if (!native?.shapes || !arcs) continue;
-          const candidates = deps.cache._featureQuery!.getRenderCandidates(
-            spec.source,
-            native,
-            box,
-            true,
-          );
-          yield { spec, native, arcs, candidates };
+          const counts = arcs.getVertexData?.().nn;
+          if (!counts || native.geometry_type === 'point') return null;
+          const ids = new Set<number>();
+          for (const box of [
+            ...boxes,
+            ...region.offscreenOrigins(arcs, view.transform, view.width, view.height),
+          ]) {
+            const found = deps.cache._featureQuery!.getRenderCandidates(
+              spec.source,
+              native,
+              box,
+              Math.min(remainingHits, remainingFeatures + ids.size),
+            );
+            if (!found) return null;
+            remainingHits -= found.length;
+            for (const id of found) {
+              if (ids.has(id)) continue;
+              ids.add(id);
+              if (--remainingFeatures < 0) return null;
+              for (const part of (native.shapes[id] as PathShape | null) ?? [])
+                for (const arc of part) {
+                  remainingVertices -= counts[arc < 0 ? ~arc : arc];
+                  if (remainingVertices < 0) return null;
+                }
+            }
+          }
+          layers.push({ spec, native, arcs, candidates: Uint32Array.from(ids).sort() });
         }
+        return layers;
       },
     );
+    if (!drawn) {
+      region.native = true;
+      this._clearVertexPatch();
+      if (region.phase === 'dragging') this._nativeDragFrame(region);
+    }
   }
 
   private _clearVertexPatch(): void {
@@ -600,7 +643,6 @@ export class CanvasRenderService {
 
   _renderEditOverlay(): void {
     this._overlayPending = false;
-    this._paintVertexPatch();
     const edit = this.deps.editState._editState;
     const measurement = edit.mode === 'measure' ? edit.measurement : null;
     if (!measurement && this._measurementText) {
@@ -614,7 +656,10 @@ export class CanvasRenderService {
       this.deps.editState._editState.draw ||
       this.deps.editState._editState.measurement
     );
-    if (!hasOverlay && !this._overlayPainted) return;
+    if (!hasOverlay && !this._overlayPainted) {
+      this._paintVertexPatch();
+      return;
+    }
     const viewport = this.deps.view._viewport;
     this._overlayPainter.setScreenPathFiltering?.(viewport.screenPathFiltering ?? false);
     this._overlayPainter.setTransform(viewport.transform);
@@ -640,6 +685,7 @@ export class CanvasRenderService {
           )).request(measurement, window.devicePixelRatio || 1)
         : undefined,
     );
+    this._paintVertexPatch();
   }
 
   _captureRenderSnapshot(): RenderSnapshot {

@@ -18,7 +18,7 @@ export interface RenderContract {
   ): () => void;
   /** @internal */
   previewVertexDrag?(
-    region: import('../../../engine/rendering/vertex-drag-patch').VertexDragRegion,
+    region: import('../../../engine/rendering/vertex-drag-region').VertexDragRegion,
   ): boolean;
   render(request?: RenderRequest): void;
   resize(): void;

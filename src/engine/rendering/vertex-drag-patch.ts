@@ -1,52 +1,14 @@
-import { Bounds } from '../../domain/geo/bounds';
-import { findArcIdForVertex } from '../../domain/edit/commands/_shared';
+import type { DragRect, VertexDragRegion } from './vertex-drag-region';
 import type { AffineTransform } from '../../domain/geo/transform';
 import type { ArcCollection, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import { EMAP_THEME_COLORS } from '../../shared/theme-colors';
 import { resolveStrokeStyle, type LayerSpecification } from '../map/layer';
 import { CanvasPainter } from './canvas-painter';
 
-export class VertexDragRegion {
-  readonly bounds = new Bounds();
-  readonly sources = new Set<string>();
-  phase: 'dragging' | 'committed' | 'cancelled' = 'dragging';
-  private supported = true;
-
-  include(
-    source: string,
-    arcs: ArcCollection,
-    ids: readonly number[],
-    to: readonly [number, number],
-  ): void {
-    this.sources.add(source);
-    const data = arcs.getVertexData?.();
-    if (!data || (arcs.getRetainedInterval?.() ?? 0) > 0 || !ids.length) {
-      this.supported = false;
-      return;
-    }
-    this.bounds.mergePoint(...to);
-    for (const id of ids) {
-      const arc = findArcIdForVertex(id, data);
-      if (arc < 0) {
-        this.supported = false;
-        return;
-      }
-      const first = data.ii[arc],
-        end = first + data.nn[arc];
-      for (let i = Math.max(first, id - 1); i < Math.min(end, id + 2); i++) {
-        this.bounds.mergePoint(data.xx[i], data.yy[i]);
-      }
-    }
-  }
-
-  get valid(): boolean {
-    return this.supported && this.bounds.hasBounds();
-  }
-}
-
 export function patchPadding(
   layers: readonly LayerSpecification[],
   lineScale: number,
+  opaqueStrokesOnly = false,
 ): number | null {
   let pad = 2;
   for (const layer of layers) {
@@ -60,7 +22,15 @@ export function patchPadding(
       (layer.paint?.['line-dashstyle'] ?? 'solid') !== 'solid'
     )
       return null;
-    const width = resolveStrokeStyle(layer.paint, lineScale).width ?? 0;
+    const stroke = resolveStrokeStyle(layer.paint, lineScale);
+    const width = stroke.width ?? 0;
+    // A single Canvas stroke and independent GPU stroke instances blend crossings differently.
+    if (
+      opaqueStrokesOnly &&
+      width > 0 &&
+      !/^#(?:[\da-f]{3}f?|[\da-f]{6}(?:ff)?)$/i.test(stroke.color ?? '')
+    )
+      return null;
     pad = Math.max(pad, 2 + 10 * width);
   }
   return pad;
@@ -70,7 +40,7 @@ export interface PatchLayer {
   spec: Exclude<LayerSpecification, { type: 'circle' }>;
   native: MapshaperLayer;
   arcs: ArcCollection;
-  candidates: Uint32Array | null;
+  candidates: Uint32Array;
 }
 
 /** A transparent replacement for this rectangle, not an overlay on the old polygon. */
@@ -86,34 +56,42 @@ export class VertexDragPatch {
   }
 
   paint(
-    bounds: Bounds,
+    region: VertexDragRegion,
     view: AffineTransform,
     width: number,
     height: number,
     dpr: number,
     padding: number,
     lineScale: number,
-    layers: (box: readonly number[]) => Iterable<PatchLayer>,
-  ): void {
-    const a = view.project(bounds.xmin, bounds.ymin),
-      b = view.project(bounds.xmax, bounds.ymax);
-    const leftPixel = Math.max(0, Math.floor((Math.min(a[0], b[0]) - padding) * dpr));
-    const x = leftPixel / dpr;
-    const topPixel = Math.max(0, Math.floor((Math.min(a[1], b[1]) - padding) * dpr));
-    const y = topPixel / dpr;
-    const right =
-      Math.min(this.main.width, Math.ceil((Math.max(a[0], b[0]) + padding) * dpr)) / dpr;
-    const bottom =
-      Math.min(this.main.height, Math.ceil((Math.max(a[1], b[1]) + padding) * dpr)) / dpr;
-    if (right <= x || bottom <= y) {
+    layers: (boxes: DragRect[]) => PatchLayer[] | null,
+  ): boolean {
+    const rects = region.damage(view, dpr, this.main.width, this.main.height, padding);
+    if (!rects) return false;
+    if (!rects.length) {
       this.hide();
-      return;
+      return true;
     }
+    const leftPixel = Math.min(...rects.map((r) => r[0])),
+      topPixel = Math.min(...rects.map((r) => r[1]));
+    const w = Math.max(...rects.map((r) => r[2])) - leftPixel,
+      h = Math.max(...rects.map((r) => r[3])) - topPixel;
+    const x = leftPixel / dpr,
+      y = topPixel / dpr;
+    const boxes = rects.map(([left, top, right, bottom]): DragRect => {
+      const p = view.unproject(left / dpr - padding, top / dpr - padding),
+        q = view.unproject(right / dpr + padding, bottom / dpr + padding);
+      return [
+        Math.min(p[0], q[0]),
+        Math.min(p[1], q[1]),
+        Math.max(p[0], q[0]),
+        Math.max(p[1], q[1]),
+      ];
+    });
+    const plan = layers(boxes);
+    if (!plan) return false;
     const c = this.canvas,
       painter = this.painter;
     painter.setPixelRatio(dpr);
-    const w = Math.round(right * dpr) - leftPixel,
-      h = Math.round(bottom * dpr) - topPixel;
     if (c.width !== w) c.width = w;
     if (c.height !== h) c.height = h;
     c.style.width = w / dpr + 'px';
@@ -124,15 +102,7 @@ export class VertexDragPatch {
     transform.translate(-x, -y);
     painter.setTransform(transform);
     painter.clear();
-    const p = view.unproject(x - padding, y - padding),
-      q = view.unproject(right + padding, bottom + padding);
-    const box = [
-      Math.min(p[0], q[0]),
-      Math.min(p[1], q[1]),
-      Math.max(p[0], q[0]),
-      Math.max(p[1], q[1]),
-    ];
-    for (const { spec, native, arcs, candidates } of layers(box)) {
+    for (const { spec, native, arcs, candidates } of plan) {
       const shapes = native.shapes!;
       if (spec.type === 'fill') {
         const color = spec.paint?.['fill-color'];
@@ -142,7 +112,7 @@ export class VertexDragPatch {
           typeof color === 'string' ? color : EMAP_THEME_COLORS.muted,
           undefined,
           spec.paint?.['fill-opacity'],
-          { shapeIndices: candidates ?? undefined },
+          { shapeIndices: candidates },
         );
       }
       painter.drawPaths(
@@ -150,12 +120,21 @@ export class VertexDragPatch {
         resolveStrokeStyle(spec.paint, lineScale),
         arcs,
         undefined,
-        candidates ?? undefined,
+        candidates,
         0,
       );
     }
     c.style.display = '';
-    this.main.style.clipPath = `polygon(evenodd, 0 0, ${width}px 0, ${width}px ${height}px, 0 ${height}px, 0 0, ${x}px ${y}px, ${x}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${y}px, ${x}px ${y}px, 0 0)`;
+    const path = (ox: number, oy: number) =>
+      rects
+        .map(
+          ([a, b, c, d]) =>
+            `M${(a - ox) / dpr} ${(b - oy) / dpr}H${(c - ox) / dpr}V${(d - oy) / dpr}H${(a - ox) / dpr}Z`,
+        )
+        .join('');
+    c.style.clipPath = `path("${path(leftPixel, topPixel)}")`;
+    this.main.style.clipPath = `path(evenodd, "M0 0H${width}V${height}H0Z${path(0, 0)}")`;
+    return true;
   }
 
   hide(): void {

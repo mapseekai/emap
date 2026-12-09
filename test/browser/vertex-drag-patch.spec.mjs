@@ -12,7 +12,7 @@ const probes = [
 ];
 const close = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 5);
 
-async function install(page, renderer) {
+async function runtime(page) {
   await page.route('**/vertex-drag-fixture/**', async (route) => {
     const name = new URL(route.request().url()).pathname.split('/').at(-1);
     if (name === 'index.html')
@@ -27,6 +27,10 @@ async function install(page, renderer) {
   await page.goto('/vertex-drag-fixture/index.html');
   await page.addScriptTag({ path: resolve('dist/mapshaper-vendor.js') });
   await page.addScriptTag({ path: resolve('dist/emap.js') });
+}
+
+async function install(page, renderer) {
+  await runtime(page);
   await page.evaluate(async (backend) => {
     const map = (window.dragMap = await emap.Emap.create({
       container: document.querySelector('#map'),
@@ -125,10 +129,10 @@ async function install(page, renderer) {
 async function xy(page, point) {
   return page.evaluate(([x, y]) => dragMap.getTransform().project(x, y), point);
 }
-async function pixels(page) {
+async function pixels(page, samples = probes) {
   const points = await page.evaluate(
     (ps) => ps.map((p) => dragMap.getTransform().project(...p)),
-    probes,
+    samples,
   );
   const data = (await page.locator('#map').screenshot()).toString('base64');
   return page.evaluate(
@@ -285,3 +289,188 @@ for (const action of ['release at B', 'cancel', 'close edit scope']) {
     },
   );
 }
+
+for (const renderer of ['webgl2', 'webgpu', 'canvas2d']) {
+  test(`${renderer}: crossing translucent strokes keep their native blend during an unrelated drag`, async ({
+    page,
+  }) => {
+    await install(page, renderer);
+    await page.evaluate(async () => {
+      const m = dragMap,
+        s = new emap.TopologySource('cross');
+      const coords = [
+        [
+          [-0.9, 0],
+          [0.9, 0],
+        ],
+        [
+          [0.2, -0.8],
+          [0.2, 0.8],
+        ],
+        [
+          [-0.6, -0.9],
+          [-0.6, 0.9],
+        ],
+        [
+          [-0.6, 0],
+          [0.4, 0],
+        ],
+      ];
+      await s.setData({
+        filename: 'cross.geojson',
+        content: new TextEncoder().encode(
+          JSON.stringify({
+            type: 'FeatureCollection',
+            features: coords.map((coordinates) => ({
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates },
+            })),
+          }),
+        ),
+      });
+      await m.addSource('cross', s);
+      m.addLayer({
+        id: 'cross',
+        source: 'cross',
+        type: 'line',
+        paint: { 'line-color': 'rgba(255,0,0,.4)', 'line-width': 10 },
+      });
+      m.ctx.render._overlayCanvas.style.visibility = 'hidden';
+      m.render();
+    });
+    const cross = [
+        [0.2, 0],
+        [-0.6, 0],
+        [0.3, 0],
+        [0.2, 0.4],
+      ],
+      start = await xy(page, [-1, 1]),
+      away = await xy(page, [-0.89, 1.1]);
+    await page.mouse.move(...start);
+    await page.waitForFunction(() => dragMap.vertexEdit._hoverType === 'vertex');
+    const before = await pixels(page, cross);
+    await page.mouse.down();
+    await page.mouse.move(...away);
+    for (const point of [away, start]) {
+      await page.mouse.move(...point);
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+      const during = await pixels(page, cross);
+      expect(during.every((p, i) => close(p, before[i]))).toBe(true);
+    }
+    await page.mouse.up();
+    await page.evaluate(() => dragMap.dispose());
+  });
+}
+
+test('dense parcel interiors outside the swept edges are not enumerated for a vertex drag', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'The same candidate pruning applies to all main painters');
+  await runtime(page);
+  const start = await page.evaluate(async () => {
+    const map = (window.dragMap = await emap.Emap.create({
+      container: document.querySelector('#map'),
+      renderer: 'webgl2',
+      geometryWorkerUrl: '/vertex-drag-fixture/emap-geometry-worker.js',
+    }));
+    const square = (x, y, w, h) => ({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [x, y],
+            [x, y + h],
+            [x + w, y + h],
+            [x + w, y],
+            [x, y],
+          ],
+        ],
+      },
+    });
+    const features = [square(-3, -2, 6, 4)],
+      n = 317;
+    for (let i = 0; i < 99999; i++)
+      features.push(
+        square(
+          -2.55 + ((i % n) * 5.1) / n,
+          -1.75 + (Math.floor(i / n) * 3.5) / n,
+          2.8 / n,
+          1.9 / n,
+        ),
+      );
+    const source = new emap.TopologySource('dense');
+    await source.setData({
+      filename: 'dense.geojson',
+      content: new TextEncoder().encode(JSON.stringify({ type: 'FeatureCollection', features })),
+    });
+    await map.addSource('dense', source);
+    map.addLayer({
+      id: 'faces',
+      source: 'dense',
+      type: 'fill',
+      paint: {
+        'fill-color': '#2563eb',
+        'fill-opacity': 0.35,
+        'line-width': 1,
+        'line-color': '#2563eb',
+      },
+    });
+    map.setExtent(new emap.Bounds(-4, -3, 4, 3));
+    const p = map.getTransform().project(-3, 2),
+      hit = map.queryFeatures(p).find((h) => h.source === 'dense');
+    map.vertexEdit.setOptions({ layers: [hit.layer], snapToVertex: false, snapToEdge: false });
+    map.vertexEdit.enable();
+    map.render();
+    return p;
+  });
+  await page.waitForFunction(
+    () => dragMap.ctx.render._painter.frameComplete && !dragMap.ctx.render._pendingRender,
+  );
+  await page.mouse.move(...start);
+  await page.waitForFunction(() => dragMap.vertexEdit._hoverType === 'vertex');
+  await page.mouse.down();
+  await page.evaluate(() => {
+    const q = dragMap.ctx.cache._featureQuery,
+      get = q.getRenderCandidates.bind(q);
+    window.seenParcels = new Set();
+    q.getRenderCandidates = (...args) => {
+      const found = get(...args);
+      if (args[3] && found) for (const id of found) seenParcels.add(id);
+      return found;
+    };
+  });
+  await page.mouse.move(start[0] - 25, start[1] - 10, { steps: 8 });
+  await page.waitForFunction(() => dragMap.ctx.render._canvas.style.clipPath);
+  const seen = await page.evaluate(() => seenParcels.size);
+  expect(seen).toBeGreaterThan(0);
+  expect(seen).toBeLessThan(10000);
+  // The second move sweeps through the dense interior. Fall back without truncating candidates
+  // or leaving the previous cutout in place while the native frame is being prepared.
+  const final = [start[0] + 180, start[1] + 150];
+  await page.mouse.move(...final);
+  await page.waitForFunction(
+    () => dragMap.vertexEdit._dragRegion?.native && !dragMap.ctx.render._canvas.style.clipPath,
+  );
+  expect(
+    await page.evaluate((p) => {
+      const a = dragMap.getSource('dense').getArcs().getVertex2(1);
+      const q = dragMap.getTransform().project(...a);
+      return Math.hypot(q[0] - p[0], q[1] - p[1]);
+    }, final),
+  ).toBeLessThan(1);
+  await page.mouse.up();
+  await page.waitForFunction(
+    () => dragMap.ctx.render._painter.frameComplete && !dragMap.ctx.render._pendingRender,
+  );
+  await page.evaluate(() => dragMap.undo());
+  expect(await page.evaluate(() => dragMap.getSource('dense').getArcs().getVertex2(1))).toEqual([
+    -3, 2,
+  ]);
+  await page.evaluate(() => dragMap.dispose());
+});

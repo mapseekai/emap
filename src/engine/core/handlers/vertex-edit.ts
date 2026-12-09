@@ -28,7 +28,7 @@ import { isSharedNode } from '../../../domain/edit/commands/split-shared-node';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit } from './modal-edit';
 import { EMAP_THEME_COLORS } from '../../../shared/theme-colors';
-import { VertexDragRegion } from '../../rendering/vertex-drag-patch';
+import { VertexDragRegion } from '../../rendering/vertex-drag-region';
 import { bumpVertexMoveVersion } from '../../rendering/layer-presentation';
 
 type EditableArcs = ArcCollection & Required<Pick<ArcCollection, 'getVertex2' | 'getVertexData'>>;
