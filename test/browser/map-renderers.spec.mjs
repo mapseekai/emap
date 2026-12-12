@@ -269,9 +269,17 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: form
       formalMap.setLayerLabel('tail-labels', {field: mode === 'empty text' ? 'tailName' : 'name', priority: ['get', 'rank'], maxLabels: 1, fontSize: 18, color: '#dd1177'});
     }, mode);
     await page.evaluate(() => flushFormal());
+    if (renderer === 'canvas2d') {
+      // Label layout can finish before the staged Canvas2D frame reaches the visible canvas.
+      await page.evaluate(() => formalMap.render());
+      await page.waitForFunction(() => {
+        const render = formalMap.ctx.render;
+        return render._painter.frameComplete && render._pendingRender === 0;
+      });
+    }
     const result = await page.evaluate(async () => {
       const labels = formalMap.ctx.render._labels;
-      formalMap.render();
+      if (formalMap.getRenderer() !== 'canvas2d') formalMap.render();
       const pixels = await readCanvasPixels(formalMap.ctx.render._canvas);
       let painted = 0;
       for (let i = 0; i < pixels.length; i += 4) if (window.isMagentaLabelInk(pixels, i)) painted++;

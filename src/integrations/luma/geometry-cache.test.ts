@@ -733,7 +733,7 @@ it('reserves known retry costs across one Worker batch and does not rebuild losi
     external = 64;
     draw();
     await vi.waitFor(() => expect(f.cache.stats.failedEntries).toBe(4));
-    expect(f.report).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(f.report).toHaveBeenCalledTimes(4));
     f.transport.build.mockClear();
     const buildBatch = vi.fn(async (packets: Parameters<typeof buildGeometryPacket>[0][]) => {
       expect(f.cache.stats.bytes + external + packets.length * 32).toBeLessThanOrEqual(208);
