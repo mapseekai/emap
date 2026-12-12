@@ -905,6 +905,7 @@ it.each([
     draw();
     await vi.waitFor(() => expect(f.cache.failed(selected)).toBe(true));
     const blocked = selected!;
+    await vi.waitFor(() => expect(f.report).toHaveBeenCalledOnce());
     for (let i = 0; i < 5; i++) draw();
     expect(selected!).toBe(blocked);
     expect(f.cache.stats.bytes).toBe(initialBytes);
