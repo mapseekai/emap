@@ -1,13 +1,8 @@
-import {
-  colorizeRasterTile,
-  rasterBands,
-  validateRasterStyle,
-} from '../../engine/rendering/raster/tile';
-import { rasterWarpLocator, validateRasterRender } from '../../engine/rendering/raster/warp';
-import { RasterError } from '../../domain/raster/policy';
+import { colorizeRasterTile } from '../../engine/rendering/raster/tile';
+import { rasterWarpLocator } from '../../engine/rendering/raster/warp';
+import { validateRasterWindow } from '../../domain/raster/policy';
 import { resolveRasterRanges, stretchRasterValue } from '../../domain/raster/statistics';
 import type {
-  RasterReadRequest,
   RasterReadResult,
   RasterRenderRequest,
   RasterRenderResult,
@@ -15,28 +10,7 @@ import type {
 } from '../../domain/raster/types';
 import type { GeoTIFFReader } from './reader';
 import type { InterleavedRgb8Window } from './read-window';
-
-function canRenderDirectRgb8(
-  source: GeoTIFFReader,
-  request: RasterRenderRequest,
-  bands: readonly number[],
-): boolean {
-  const metadata = source.metadata,
-    level = metadata.levels.find((value) => value.id === request.read.level);
-  return Boolean(
-    level &&
-      request.style.resampling !== 'bilinear' &&
-      metadata.alphaBand === null &&
-      !metadata.palette &&
-      level.photometric === 2 &&
-      level.samples === 3 &&
-      bands.length === 3 &&
-      bands.every((band) => band >= 0 && band < 3) &&
-      level.bits.every((bits) => bits === 8) &&
-      level.formats.every((format) => format === 1) &&
-      source.supportsInterleavedRgb8(level.id),
-  );
-}
+import { planRasterRenderBatch, RGB8_SAMPLES, validateRasterRenderBytes } from './render-budget';
 
 function colorizeInterleavedRgb8Into(
   source: GeoTIFFReader,
@@ -83,32 +57,6 @@ function colorizeInterleavedRgb8Into(
       }
       out[target + 3] = 255;
     }
-}
-
-function unionReadRequest(requests: readonly RasterRenderRequest[]): RasterReadRequest {
-  const first = requests[0].read;
-  if (
-    requests.some(
-      (request) =>
-        request.read.level !== first.level ||
-        request.read.samples.length !== first.samples.length ||
-        request.read.samples.some((sample, index) => sample !== first.samples[index]),
-    )
-  )
-    throw new RasterError(
-      'INVALID_RASTER_BATCH',
-      'Batched raster tiles must use one level and sample set.',
-    );
-  return {
-    level: first.level,
-    samples: [...first.samples],
-    window: [
-      Math.min(...requests.map((request) => request.read.window[0])),
-      Math.min(...requests.map((request) => request.read.window[1])),
-      Math.max(...requests.map((request) => request.read.window[2])),
-      Math.max(...requests.map((request) => request.read.window[3])),
-    ],
-  };
 }
 
 export function diagnostics(
@@ -160,41 +108,23 @@ export async function renderRasterBatch(
   signal?: AbortSignal,
 ): Promise<readonly RasterRenderResult[]> {
   signal?.throwIfAborted();
-  if (!requests.length || requests.length > 16)
-    throw new RasterError('INVALID_RASTER_BATCH', 'Raster render batches must contain 1–16 tiles.');
   const workerStarted = performance.now();
   const before = source.getTaskDiagnosticsSnapshot();
-  for (const request of requests) {
-    validateRasterRender(source.metadata, request);
-    validateRasterStyle(source.metadata, request.style);
-  }
-  const combined = unionReadRequest(requests);
-  const bandsByRequest = requests.map((request) => {
-    const bands = rasterBands(source.metadata, request.style);
-    const needed = [
-      ...bands,
-      ...(source.metadata.alphaBand === null ? [] : [source.metadata.alphaBand]),
-    ];
-    if (needed.some((band) => !request.read.samples.includes(band)))
-      throw new RasterError(
-        'INVALID_BANDS',
-        'Display request omits a selected color or alpha band.',
-      );
-    return bands;
-  });
-  const level = source.metadata.levels.find((value) => value.id === combined.level)!;
-  const directRgb8 = requests.every((request, index) =>
-    canRenderDirectRgb8(source, request, bandsByRequest[index]),
+  const plan = planRasterRenderBatch(source.metadata, requests);
+  const { level, bandsByRequest } = plan;
+  const directRgb8 = plan.rgb8 && source.supportsInterleavedRgb8(level.id);
+  const chunks = source.splitRowStripedReadRequests(plan.read, plan.overlap);
+  const samples = directRgb8 ? RGB8_SAMPLES : plan.read.samples;
+  const readBytes = chunks.reduce(
+    (largest, chunk) => Math.max(largest, validateRasterWindow(level, chunk.window, samples)),
+    0,
   );
+  validateRasterRenderBytes(plan, readBytes);
   const outputs = requests.map(
     (request) => new Uint8ClampedArray(request.width * request.height * 4),
   );
   let readMs = 0,
     colorizeMs = 0;
-  const chunks = source.splitRowStripedReadRequests(
-    combined,
-    requests.some((request) => request.style.resampling === 'bilinear') ? 1 : 0,
-  );
   for (const chunk of chunks) {
     signal?.throwIfAborted();
     const readStarted = performance.now();

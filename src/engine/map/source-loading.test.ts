@@ -61,6 +61,10 @@ function deferred<T>(): {
   };
 }
 describe('source loading preflight', () => {
+  const utm = '+proj=utm +zone=33 +datum=WGS84 +units=m';
+  const decimalMeridianCrs = utm + ' +pm=2.3375';
+  const dmsMeridianCrs = utm + ` +pm=2d20'15"E`;
+
   it('creates and registers an empty layer using the existing project CRS', async () => {
     const { map } = await createBareMap();
     const first = await map.createLayer('draft', {
@@ -205,9 +209,100 @@ describe('source loading preflight', () => {
     await map.confirmSource(result.plan);
     expect(prepare).not.toHaveBeenCalled();
   });
-  it('normalizes a custom mutable source without consulting getCRS', async () => {
+  it.each([
+    'implicit',
+    'explicit',
+  ])('preserves coordinates when an %s source CRS has an equivalent prime meridian', async (mode) => {
+    const map = await Emap.create({ preset: 'headless' });
+    const source = new TopologySource('points');
+    const datasetAt = (x: number): MapshaperDataset => ({
+      layers: [{ name: 'points', geometry_type: 'point', shapes: [[[x, 5000]]] }],
+      info: { crs_string: dmsMeridianCrs },
+    });
+    try {
+      map.setCRS(decimalMeridianCrs);
+      await source.replaceDataset(datasetAt(501090));
+      const prepare = vi.spyOn(source, 'prepareReprojectDataset');
+      const result = await map.preflightSource({
+        id: 'points',
+        source,
+        sourceCrs: mode === 'explicit' ? decimalMeridianCrs : undefined,
+      });
+      if (result.status !== 'ready') throw new Error('expected ready source plan');
+      expect.soft(result.diagnostics).toEqual([]);
+      await map.confirmSource(result.plan);
+      expect.soft(prepare).not.toHaveBeenCalled();
+      expect.soft(source.getLayers()[0].shapes).toEqual([[[501090, 5000]]]);
+
+      prepare.mockClear();
+      await source.replaceDataset(datasetAt(501100));
+      expect.soft(prepare).not.toHaveBeenCalled();
+      expect(source.getLayers()[0].shapes).toEqual([[[501100, 5000]]]);
+    } finally {
+      await map.dispose();
+    }
+  });
+  it('requires a valid source CRS when the metadata prime meridian is non-finite', async () => {
+    const map = await Emap.create({ preset: 'headless' });
+    const source = new TopologySource('points');
+    const dataset: MapshaperDataset = {
+      layers: [{ name: 'points', geometry_type: 'point', shapes: [[[501090, 5000]]] }],
+      info: { crs_string: `${utm} +pm=${'9'.repeat(309)}` },
+    };
+    try {
+      map.setCRS(decimalMeridianCrs);
+      await source.replaceDataset(dataset);
+
+      const result = await map.preflightSource({ id: 'points', source });
+
+      expect(result).toMatchObject({
+        status: 'needs-input',
+        requirements: [{ code: 'source-crs', field: 'sourceCrs', reason: 'invalid' }],
+        diagnostics: [{ code: 'source-crs-invalid', severity: 'error' }],
+      });
+      expect(map.getSource('points')).toBeUndefined();
+      expect(source.getDataset()).toBe(dataset);
+    } finally {
+      await map.dispose();
+    }
+  });
+  it('preserves a registered dataset and its edit history when replacement has a non-finite prime meridian', async () => {
+    const map = await Emap.create({ preset: 'headless' });
+    const source = new TopologySource('points');
+    try {
+      map.setCRS(decimalMeridianCrs);
+      await source.replaceDataset({
+        layers: [{ name: 'points', geometry_type: 'point', shapes: [[[501090, 5000]]] }],
+        info: { crs_string: decimalMeridianCrs },
+      });
+      await map.addSource('points', source);
+      const registered = source.getDataset();
+      const undo = vi.fn();
+      map.pushCommand({ do: vi.fn(), undo });
+
+      await expect
+        .soft(
+          source.replaceDataset({
+            layers: [{ name: 'points', geometry_type: 'point', shapes: [[[501100, 5000]]] }],
+            info: { crs_string: `${utm} +pm=${'9'.repeat(309)}` },
+          }),
+        )
+        .rejects.toThrow(/prime meridian/i);
+
+      expect.soft(source.getDataset()).toBe(registered);
+      expect.soft(source.getLayers()[0].shapes).toEqual([[[501090, 5000]]]);
+      expect.soft(map.undo()).toBe(true);
+      expect(undo).toHaveBeenCalledOnce();
+    } finally {
+      await map.dispose();
+    }
+  });
+  it.each([
+    ['EPSG:3857', 'EPSG:3857'],
+    [decimalMeridianCrs, dmsMeridianCrs],
+  ])('normalizes a custom mutable source to %s without consulting getCRS', async (targetCrs, preparedCrs) => {
     const { map } = await createBareMap();
-    map.setCRS('EPSG:3857');
+    map.setCRS(targetCrs);
     const source = sourceWithDataset('custom-no-get-crs', {
       layers: [],
       info: { crs_string: 'EPSG:4326' },
@@ -215,13 +310,13 @@ describe('source loading preflight', () => {
     Reflect.set(source, 'getCRS', undefined);
     const projected: MapshaperDataset = {
       layers: [],
-      info: { crs_string: 'EPSG:3857' },
+      info: { crs_string: preparedCrs },
     };
     const prepare = vi.spyOn(source, 'prepareReprojectDataset').mockResolvedValue(projected);
     const result = await map.preflightSource({ id: 'custom-no-get-crs', source });
     if (result.status !== 'ready') throw new Error('expected ready source plan');
     await map.confirmSource(result.plan);
-    expect(prepare).toHaveBeenCalledWith(expect.any(Object), 'EPSG:3857', 'EPSG:3857');
+    expect(prepare).toHaveBeenCalledWith(expect.any(Object), targetCrs, targetCrs);
     expect(source.getDataset()).toBe(projected);
   });
   it('treats an explicit whitespace CRS as invalid instead of falling back to metadata', async () => {

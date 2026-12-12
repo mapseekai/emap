@@ -83,8 +83,8 @@ async function createFixture(
     runPreparedDatasetMutation: async () => {
       throw new Error('Dataset mutation is not used by this direct-edit fixture');
     },
-    runPreparedEditCommandMany: (sourceIds, label, plan, firstMatch) =>
-      _runPreparedEditCommandMany(host, sourceIds, label, plan, firstMatch),
+    runPreparedEditCommandMany: (sourceIds, label, plan, search) =>
+      _runPreparedEditCommandMany(host, sourceIds, label, plan, search),
   };
   return { ctx, dataset: () => dataset, entries };
 }
@@ -93,7 +93,7 @@ function integrationHarness(
   dataset: MapshaperDataset,
   selectionRefs: FeatureRef[] = [{ source: 'source', layer: 'parts', id: 0 }],
 ) {
-  const source = new TopologySource('source');
+  const source = asMutableTopologySource(new TopologySource('source'));
   source.setDataset(dataset, false);
   const sources = new Map([['source', source]]);
   const selection = new Selection();
@@ -142,6 +142,48 @@ const square: Position[] = [
 ];
 
 describe('addPart', () => {
+  it.each([0, 1, 3])('rejects a sparse part with a missing coordinate at %i', async (index) => {
+    const fixture = await createFixture({ type: 'Polygon', coordinates: [square] });
+    const dataset = fixture.dataset();
+    const before = exported(dataset);
+    const arcCount = dataset.arcs!.size();
+    const selection = fixture.ctx.host._selection.getAll();
+    const coordinates = square.slice(0, 4).map(([x, y]): Position => [x + 20, y]);
+    Reflect.deleteProperty(coordinates, index);
+
+    await expect(addPart(fixture.ctx, { coordinates })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'validation', field: 'part' },
+    });
+    expect(exported(dataset)).toEqual(before);
+    expect(dataset.arcs!.size()).toBe(arcCount);
+    expect(fixture.ctx.host._selection.getAll()).toEqual(selection);
+    expect(fixture.entries).toHaveLength(0);
+  });
+
+  it.each<MapshaperLayer>([
+    { name: 'parts', geometry_type: 'point', shapes: [[[2, 2]]] },
+    { name: 'parts', geometry_type: 'polyline', shapes: null },
+  ])('rejects a selected $geometry_type layer without path shapes', async (layer) => {
+    const fixture = integrationHarness({ layers: [layer] });
+    await expect(
+      fixture.ops.addPart({
+        coordinates: [
+          [20, 0],
+          [30, 0],
+        ],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        kind: 'validation',
+        field: 'layer',
+        reason: 'selected layer must have polyline or polygon geometry',
+      },
+    });
+    expect(fixture.history.entries).toHaveLength(0);
+  });
+
   it('adds an independent polygon exterior with the existing exterior orientation', async () => {
     const fixture = await createFixture({ type: 'Polygon', coordinates: [square] });
     await expect(
@@ -666,6 +708,49 @@ describe('deletePart', () => {
       ok: false,
       error: { kind: 'host-removed' },
     });
+  });
+
+  it('reports an invalid matched exterior and prefers a later valid source', async () => {
+    const geometry: GeoJSON.Polygon = { type: 'Polygon', coordinates: [square] };
+    const fixture = await createFixture(geometry);
+    const layer = fixture.dataset().layers[0]!;
+    if (!isPathLayer(layer) || !layer.shapes?.[0]) throw new Error('Expected path fixture shape');
+    layer.shapes[0][0] = layer.shapes[0]
+      [0]!.slice()
+      .reverse()
+      .map((arcId) => ~arcId);
+    const before = structuredClone(layer.shapes);
+    const beforeRecords = structuredClone(layer.data?.getRecords?.());
+    const beforeSelection = fixture.ctx.host._selection.getAll();
+    const arcCount = fixture.dataset().arcs!.size();
+
+    await expect(deletePart(fixture.ctx, { point: [5, 5] })).resolves.toEqual({
+      ok: false,
+      error: {
+        kind: 'validation',
+        field: 'geometry',
+        reason: 'selected polygon geometry is invalid',
+      },
+    });
+    await expect(deletePart(fixture.ctx, { point: [15, 15] })).resolves.toEqual({
+      ok: false,
+      error: { kind: 'validation', field: 'part', reason: 'no part contains the point' },
+    });
+    expect(layer.shapes).toEqual(before);
+    expect(layer.data?.getRecords?.()).toEqual(beforeRecords);
+    expect(fixture.dataset().arcs!.size()).toBe(arcCount);
+    expect(fixture.ctx.host._selection.getAll()).toEqual(beforeSelection);
+    expect(fixture.entries).toHaveLength(0);
+
+    const validDataset = await importDataset(geometry);
+    const nextSource = asMutableTopologySource(new TopologySource('valid'));
+    nextSource.setDataset(validDataset, false);
+    fixture.ctx.host._sources.set('valid', nextSource);
+    await expect(deletePart(fixture.ctx, { point: [5, 5] })).resolves.toEqual(okValue(undefined));
+    expect(layer.shapes).toEqual(before);
+    expect(validDataset.layers[0]!.shapes).toHaveLength(0);
+    expect(fixture.ctx.host._selection.getAll()).toEqual(beforeSelection);
+    expect(fixture.entries).toHaveLength(1);
   });
 
   it('rejects a line point outside tolerance', async () => {

@@ -6,11 +6,13 @@ describe('createEditHandlerFixture', () => {
     const host = createEditHandlerFixture();
     const listener = vi.fn();
     const ref = { source: 's', layer: 'l', id: 0 };
-    host.on('change', listener);
-    host.fire('change', { value: 1 });
-    host.off('change', listener);
-    host.fire('change', { value: 2 });
-    expect(listener).toHaveBeenCalledTimes(1);
+    const type = 'vertex_contextmenu';
+    const point = { clientX: 10, clientY: 20 };
+    host.on(type, listener);
+    host.fire(type, point);
+    host.off(type, listener);
+    host.fire(type, { clientX: 30, clientY: 40 });
+    expect(listener).toHaveBeenCalledExactlyOnceWith({ type, ...point });
     host.select([ref]);
     expect(host.isSelected(ref)).toBe(true);
     expect(host.getSelection()).toEqual([ref]);

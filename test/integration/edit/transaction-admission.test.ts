@@ -63,6 +63,51 @@ it('admits edits until commit and drains only operations accepted before close',
   }
 });
 
+it('preserves the transaction admission error when reshaping during commit', async () => {
+  const map = await Emap.create({ preset: 'headless' });
+  try {
+    const source = await TopologySource.fromBytes(
+      'paths',
+      new TextEncoder().encode(
+        JSON.stringify({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [10, 0],
+          ],
+        }),
+      ),
+      { filename: 'paths.geojson' },
+    );
+    await map.addSource('paths', source);
+    const before = structuredClone(source.getLayers()[0]!.shapes);
+    const tx = map.beginTransaction();
+    const queued = map.ops.renameLayer({ source: 'paths', target: 'paths', name: 'renamed' });
+    const committed = tx.commit('Rename');
+    const reshape = map.ops.reshapeSelected({
+      line: [
+        [3, 0],
+        [5, 2],
+        [7, 0],
+      ],
+    });
+
+    const [edit, commit, result] = await Promise.all([queued, committed, reshape]);
+    expect(edit.ok).toBe(true);
+    expect(commit.ok).toBe(true);
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'validation', field: 'transaction', reason: 'commit is in progress' },
+    });
+    expect(map.layers.resolve('paths', 'renamed')?.shapes).toEqual(before);
+    expect(map.undo()).toBe(true);
+    expect(map.layers.resolve('paths', 'paths')?.shapes).toEqual(before);
+    expect(map.canUndo()).toBe(false);
+  } finally {
+    await map.dispose();
+  }
+});
+
 it('reverts unpublished geometry and retires drag handles when the transaction changes', async () => {
   const map = await Emap.create({ preset: 'headless' });
   try {

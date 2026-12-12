@@ -7,6 +7,7 @@ import type { MapshaperDataset, PathLayer, PathShape } from '../../../shared/typ
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
 import { Err, type OpResult } from '../../../shared/op-result';
 import { resolveLayerInList } from '../../../domain/source/layer-utils';
+import { LayerRegistry } from '../layer-registry';
 import type { FeatureRef, SplitCutter, SplitSelectedOptions, SplitSelectedResult } from '../types';
 import { buildMiniDataset, materializeRetainedMiniArcs } from './_mini-dataset';
 import { translateMiniDataset, translateShapeFromMini } from './_mini-translate';
@@ -111,7 +112,7 @@ async function splitSourceSelection(
   cutter: SplitCutter,
 ): Promise<OpResult<SplitSelectedResult>> {
   const { source: sourceId, layer: layerId } = refs[0];
-  const layer = ctx.host.layers.resolve(sourceId, layerId);
+  const layer = LayerRegistry.resolveMutable(ctx.host.layers, sourceId, layerId);
   if (!layer) return Err.notFound('layer', layerId);
   if (!isPathLayer(layer))
     return Err.validation('layer', 'selected layer has no splittable path geometry');
@@ -177,17 +178,13 @@ async function splitSourceSelection(
             adapter,
           );
         } else {
-          const outcome = splitSelectedPolylines(
+          pieces = splitSelectedPolylines(
             mini.dataset,
             liveLayerIndex,
             selectedIds,
             cutter,
             adapter,
           );
-          if (cutter.type === 'point' && !outcome.pointOnSelectedPath) {
-            throw new SplitGeometryValidationError('cutter', 'point is not on any selected line');
-          }
-          pieces = outcome.pieces;
         }
         if (pieces.length === 0)
           return Err.validation('cutter', 'did not split any selected feature');

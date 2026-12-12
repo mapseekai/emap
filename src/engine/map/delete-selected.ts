@@ -2,12 +2,17 @@ import { Bounds } from '../../domain/geo/bounds';
 import { normalizePointShape, resolveLayerInList } from '../../domain/source/layer-utils';
 import type { MutableTopologySource } from '../../domain/source/source';
 import type { EditCommand } from '../../domain/edit/edit-command';
-import { CompositeCommand } from '../../domain/edit/commands/composite';
+import { AtomicCompositeCommand } from '../../domain/edit/commands/composite';
 import {
   BulkFeatureDeleteCommand,
   type BulkFeatureDeleteCommandOptions,
+  UnsupportedFeatureDeleteTableError,
 } from '../../domain/edit/commands/feature-delete';
-import type { DataTableRow, MapshaperLayer, PathShape } from '../../shared/types/mapshaper-types';
+import {
+  createTableFromRows,
+  getDefaultMapshaperAdapter,
+} from '../../integrations/mapshaper/adapter';
+import type { MapshaperLayer, PathShape } from '../../shared/types/mapshaper-types';
 import type { FeatureRef } from './types';
 
 export interface SelectedFeatureDeletion {
@@ -32,10 +37,15 @@ export function deleteSelectedFeatures(
     const source = sources.get(sourceId);
     if (!source) continue;
     const layers = source.getLayers();
+    const targets = new Map<MapshaperLayer, number[]>();
     for (const [layerId, ids] of byLayer) {
-      const target = resolveLayerInList(layers, layerId);
-      if (!target?.shapes) continue;
+      const layer = resolveLayerInList(layers, layerId);
+      if (!layer?.shapes) continue;
+      const selected = targets.get(layer);
+      targets.set(layer, selected ? selected.concat(ids) : ids);
+    }
 
+    for (const [target, ids] of targets) {
       const snapshots = collectDeleteSnapshots(target, ids);
       if (snapshots.length === 0) continue;
 
@@ -63,20 +73,32 @@ export function deleteSelectedFeatures(
         dirty.merge(bounds);
       }
 
-      const bulk = new BulkFeatureDeleteCommand({ layer: target, snapshots, source });
-      bulk.do();
-      children.push(bulk);
+      try {
+        children.push(
+          new BulkFeatureDeleteCommand({
+            layer: target,
+            snapshots,
+            source,
+            createTable: (rows) => createTableFromRows(getDefaultMapshaperAdapter(), rows),
+          }),
+        );
+      } catch (error) {
+        if (error instanceof UnsupportedFeatureDeleteTableError) return null;
+        throw error;
+      }
       totalDeleted += snapshots.length;
     }
   }
 
   if (children.length === 0) return null;
 
+  const command = new AtomicCompositeCommand(
+    children,
+    `Delete ${totalDeleted} feature${totalDeleted > 1 ? 's' : ''}`,
+  );
+  command.do();
   return {
-    command: new CompositeCommand(
-      children,
-      `Delete ${totalDeleted} feature${totalDeleted > 1 ? 's' : ''}`,
-    ),
+    command,
     sourceIds: [...grouped.keys()],
     dirtyBounds:
       bounded && dirty.hasBounds() ? [dirty.xmin, dirty.ymin, dirty.xmax, dirty.ymax] : null,
@@ -107,7 +129,6 @@ function collectDeleteSnapshots(
   layer: MapshaperLayer,
   ids: readonly number[],
 ): BulkFeatureDeleteCommandOptions['snapshots'] {
-  const records: readonly DataTableRow[] | undefined = layer.data?.getRecords?.();
   const snapshots: BulkFeatureDeleteCommandOptions['snapshots'] = [];
   const seen = new Set<number>();
   for (const featureId of ids) {
@@ -115,7 +136,7 @@ function collectDeleteSnapshots(
     seen.add(featureId);
     const shape = layer.shapes?.[featureId];
     if (shape === undefined) continue;
-    snapshots.push({ id: featureId, shape, record: records?.[featureId] ?? null });
+    snapshots.push({ id: featureId, shape });
   }
   return snapshots;
 }

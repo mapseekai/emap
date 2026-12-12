@@ -12,6 +12,14 @@ import type { SelectionHandlerHost } from './selection-handler-host';
 
 export type VertexContextMenuRequest = EmapEventMap['vertex_contextmenu'];
 
+type EditHandlerEvents = Pick<
+  EmapEventMap,
+  'feature_created' | 'vertex_moved' | 'vertex_contextmenu'
+> & {
+  error: { error: unknown };
+  rendercacheclear: { sourceId: string };
+};
+
 export interface EditHandlerHost extends SelectionHandlerHost {
   _previewVertexDrag?(
     region: import('../../rendering/vertex-drag-region').VertexDragRegion,
@@ -34,7 +42,10 @@ export interface EditHandlerHost extends SelectionHandlerHost {
   >;
   readonly on: EventDispatcher['on'];
   readonly off: EventDispatcher['off'];
-  readonly fire: EventDispatcher['fire'];
+  readonly fire: <Name extends keyof EditHandlerEvents>(
+    type: Name,
+    data: EditHandlerEvents[Name],
+  ) => void;
   canRedo(): boolean;
   clearEditDrawState(): void;
   clearEditMeasurementState(): void;

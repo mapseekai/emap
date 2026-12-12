@@ -1,6 +1,7 @@
 import {
   getDefaultMapshaperAdapter,
   createWgs84CoordinateTransformer,
+  projectCrsEqual,
   resolveProjectCrsDefinition,
   normalizeProjectCrsMetadata,
 } from '../mapshaper/adapter';
@@ -104,7 +105,7 @@ async function resolveProjectors(
       continue;
     }
     const source = await resolveProjectCrsDefinition(table.crs);
-    if (source.signature === target.signature) continue;
+    if (projectCrsEqual(source.definition, target.definition)) continue;
     const input = createWgs84CoordinateTransformer(source.definition);
     const output = createWgs84CoordinateTransformer(target.definition);
     projectors.set(table.name, (x, y) => {

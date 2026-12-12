@@ -10,6 +10,7 @@ import { prepareDisplayLod as buildDisplayLod } from './display-lod';
 import { createCrsResolver } from '../../domain/geo/crs-resolver';
 import type { GeographicCoordinateTransformer } from '../../domain/geo/coordinate-transformer';
 import { bindLayerFields, copyTableFieldOrder } from '../../domain/source/layer-fields';
+import { registerNativeTableRecordStorage } from '../../domain/source/table-storage';
 import { yieldToHost } from '../../shared/yield-to-host';
 import type {
   PackedSession,
@@ -474,6 +475,7 @@ interface MprojProjection {
   is_latlong?: boolean;
   a?: number;
   es?: number;
+  from_greenwich?: number;
 }
 interface MprojCoordinateApi {
   pj_inv(
@@ -629,13 +631,17 @@ function createCoordinateTransformer(
   };
 }
 
-export function resolveMapshaperCrsSignature(crs: string): string {
+function normalizeMapshaperCrs(crs: string): { baseDefinition: string; primeMeridian: number } {
   const mprojApi = mproj as unknown as { internal: MprojInternals };
-  const projection = parseMapshaperCrs(crs);
+  const projection = parseMapshaperCrs(crs) as MprojProjection;
+  const primeMeridian = projection.from_greenwich ?? 0;
+  if (!Number.isFinite(primeMeridian)) {
+    throw new Error('Invalid CRS with a non-finite prime meridian');
+  }
   const tokens = mprojApi.internal
     .get_normalized_proj_defn(projection)
     .split(/\s+/)
-    .filter(Boolean)
+    .filter((token) => token && !token.startsWith('+pm='))
     .map((token) => {
       const separator = token.indexOf('=');
       if (separator === -1) return token;
@@ -648,10 +654,33 @@ export function resolveMapshaperCrsSignature(crs: string): string {
       (token.startsWith('+k=') && token !== '+k=1') ||
       (token.startsWith('+k_0=') && token !== '+k_0=1'),
   );
-  if (tokens.includes('+proj=merc') && !hasDifferentScale) {
-    return tokens.filter((token) => token !== '+lat_ts=0').join(' ');
-  }
-  return tokens.join(' ');
+  const baseTokens =
+    tokens.includes('+proj=merc') && !hasDifferentScale
+      ? tokens.filter((token) => token !== '+lat_ts=0')
+      : tokens;
+  return { baseDefinition: baseTokens.join(' '), primeMeridian };
+}
+
+export function resolveMapshaperCrsSignature(crs: string): string {
+  const { baseDefinition, primeMeridian } = normalizeMapshaperCrs(crs);
+  if (!primeMeridian) return baseDefinition;
+
+  // mproj can omit +pm and its parser expects degrees without an exponent.
+  const degrees = (primeMeridian / (Math.PI / 180)).toLocaleString('en-US', {
+    useGrouping: false,
+    maximumSignificantDigits: 17,
+  });
+  return `${baseDefinition} +pm=${degrees}`;
+}
+
+function mapshaperCrsEqual(left: string, right: string): boolean {
+  const a = normalizeMapshaperCrs(left);
+  const b = normalizeMapshaperCrs(right);
+  if (a.baseDefinition !== b.baseDefinition) return false;
+
+  // Decimal and DMS input can differ by roundoff when converted to radians.
+  const maxOffset = Math.max(Math.abs(a.primeMeridian), Math.abs(b.primeMeridian));
+  return Math.abs(a.primeMeridian - b.primeMeridian) <= 2 * Number.EPSILON * maxOffset;
 }
 
 function prepareBrowserEpsgAliases(): void {
@@ -1403,6 +1432,7 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     dataset: MapshaperDataset,
     inputFiles?: RunnerInputFiles,
   ): Promise<MapshaperDataset> {
+    prepareBrowserEpsgAliases();
     return runDatasetCommands(mapshaper.internal, dataset, commands, inputFiles, (records) =>
       this.createDataTable(records),
     );
@@ -1425,6 +1455,15 @@ export function createTableFromRows(
     ? adapter.createDataTable(rows)
     : new mapshaper.internal.DataTable(rows);
 }
+
+registerNativeTableRecordStorage((table) => {
+  const prototype = mapshaper.internal.DataTable.prototype as DataTable<DataTableRow>;
+  // The native indexed reader calls this.getRecords(). Lazy DBF stores its own size reader.
+  return (
+    table.getRecordAt === prototype.getRecordAt &&
+    (table.size === prototype.size || table instanceof mapshaper.internal.ShapefileTable)
+  );
+});
 
 let _default: MapshaperAdapter | null = null;
 
@@ -1518,6 +1557,7 @@ export const {
   isGeographicCrsString,
   isGeographicCrs,
   resolveProjectCrs,
+  projectCrsEqual,
   resolveProjectCrsDefinition,
   resolveShapefilePrj,
   /**
@@ -1539,4 +1579,5 @@ export const {
   proj4FromWkt2,
   wkt1FromProj4,
   resolveCrsSignature: resolveMapshaperCrsSignature,
+  crsEqual: mapshaperCrsEqual,
 });

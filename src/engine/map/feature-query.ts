@@ -45,6 +45,7 @@ interface IndexedLayerCacheEntry {
   value: Exclude<IndexedLayer, null>;
 }
 
+/** @inline */
 export interface PointLodPick {
   selections: PointLodSelection[];
   fullDetailMasks: (Uint8Array | null)[];

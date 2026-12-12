@@ -4,6 +4,7 @@ import { normalizePointShape } from '../../domain/source/layer-utils';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import type { CircleLayerSpecification } from '../map/layer';
 
+/** @inline */
 export interface PointLodSelection {
   featureIds: Uint32Array;
   componentIds: Uint32Array;

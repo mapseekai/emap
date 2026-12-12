@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WorkspaceDocument } from './document';
 import { ViewServiceImpl } from './view';
 import { EventDispatcher } from '../../core/events';
 
 function setup() {
   const requestRender = vi.fn();
   const view = new ViewServiceImpl({
-    document: { _sources: new Map() },
+    document: new WorkspaceDocument(),
     events: new EventDispatcher(),
     signals: { requestRender } as any,
   });
@@ -79,6 +80,23 @@ describe('independent screen path filtering', () => {
     expect(() => view.setScreenPathFiltering(value as any)).toThrow(/screenPathFiltering/);
     expect(requestRender).not.toHaveBeenCalled();
     expect(view._viewport.screenPathFiltering).toBe(false);
+    view.dispose();
+  });
+});
+
+describe('camera center', () => {
+  it('returns the geographic center of the translated and rescaled viewport after resizing', () => {
+    const { view } = setup();
+    const viewport = view._viewport;
+    viewport.updateSize(800, 600);
+    viewport.applyCameraState([111319.490793, 222684.208506], 2);
+    viewport.updateSize(1200, 1000);
+    expect(view.getCenter()).toEqual([111419.490793, 222584.208506]);
+
+    view._projection.setCRS('EPSG:3857');
+    const [longitude, latitude] = view.getCenter();
+    expect(longitude).toBeCloseTo(1.0008983, 6);
+    expect(latitude).toBeCloseTo(1.9991022, 6);
     view.dispose();
   });
 });

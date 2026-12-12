@@ -23,7 +23,6 @@ import {
   isStyleExpression,
   type StyleExpression,
 } from '../../map/style-expression';
-import { StyleResolver } from '../../map/style-resolver';
 import { getLayerId, isLayerUuid } from '../../../domain/source/layer-utils';
 import type { MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
@@ -95,10 +94,6 @@ export class LayerServiceImpl {
   _layers: LayerSpecification[] = [];
 
   private readonly sourceLayerNames = new WeakMap<LayerSpecification, string>();
-
-  _styleResolver = new StyleResolver({
-    onWarn: (w) => this.deps.events.fire('warning', w),
-  });
 
   _filterResolver = new FilterResolver({
     onError: (e) =>

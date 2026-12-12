@@ -17,8 +17,9 @@ import { AffineTransform } from '../../domain/geo/transform';
 import {
   RasterError,
   assertRasterPyramid,
+  decodedRasterBlockBytes,
   isRasterOverview,
-  RASTER_MAX_WINDOW_PIXELS,
+  rowStripedChunkLimits,
   validateRasterRead,
 } from '../../domain/raster/policy';
 import type {
@@ -48,15 +49,6 @@ const ROW_STRIPED_READ_BUDGET_MIN_BYTES = 128 * MIB;
 const ROW_STRIPED_READ_BUDGET_MAX_BYTES = 256 * MIB;
 const ROW_STRIPED_READ_HEADROOM = 1.5;
 const ROW_STRIPED_CHUNK_PHYSICAL_BYTES = 96 * MIB;
-const ROW_STRIPED_CHUNK_DECODED_BYTES = 64 * MIB;
-
-function decodedBlockBytes(level: RasterLevel): number {
-  const bytesPerPixel = level.bits.reduce((sum, bits, band) => {
-    const bytes = level.formats[band] === 3 && bits === 16 ? 4 : Math.max(1, Math.ceil(bits / 8));
-    return sum + bytes;
-  }, 0);
-  return level.tileWidth * level.tileHeight * bytesPerPixel;
-}
 
 export function readBudgetForRequest(level: RasterLevel, request: RasterReadRequest): number {
   const rowStriped = level.tileWidth >= level.width && level.tileHeight < level.height;
@@ -64,7 +56,8 @@ export function readBudgetForRequest(level: RasterLevel, request: RasterReadRequ
   const blockRows =
     Math.ceil(request.window[3] / level.tileHeight) -
     Math.floor(request.window[1] / level.tileHeight);
-  const estimatedPhysicalBytes = blockRows * decodedBlockBytes(level) * ROW_STRIPED_READ_HEADROOM;
+  const estimatedPhysicalBytes =
+    blockRows * decodedRasterBlockBytes(level) * ROW_STRIPED_READ_HEADROOM;
   const workingSetBudget = Math.ceil(estimatedPhysicalBytes / MIB) * MIB;
   return Math.min(
     ROW_STRIPED_READ_BUDGET_MAX_BYTES,
@@ -516,12 +509,7 @@ export class GeoTIFFReader implements RasterSource {
     if (width <= 0) return [request];
     const firstBlock = Math.floor(request.window[1] / level.tileHeight);
     const lastBlock = Math.ceil(request.window[3] / level.tileHeight);
-    const decodedBytes = decodedBlockBytes(level);
-    const maxDecodedBlocks = Math.max(
-      1,
-      Math.floor(ROW_STRIPED_CHUNK_DECODED_BYTES / Math.max(1, decodedBytes)),
-    );
-    const maxRowsByPixels = Math.max(1, Math.floor(RASTER_MAX_WINDOW_PIXELS / width));
+    const { decodedBytes, maxBlocks, maxRows } = rowStripedChunkLimits(level, width);
     const counts = this.physicalBlockBytes.get(level.id);
     const chunks: RasterReadRequest[] = [];
     let startBlock = firstBlock,
@@ -556,8 +544,8 @@ export class GeoTIFFReader implements RasterSource {
       const physicalLimit = counts ? ROW_STRIPED_CHUNK_PHYSICAL_BYTES : Infinity;
       if (
         block > startBlock &&
-        (prospectiveBlocks > maxDecodedBlocks ||
-          prospectiveRows > maxRowsByPixels ||
+        (prospectiveBlocks > maxBlocks ||
+          prospectiveRows > maxRows ||
           physicalBytes + blockBytes > physicalLimit)
       )
         push(block);

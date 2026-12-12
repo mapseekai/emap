@@ -1,5 +1,6 @@
 import { EventDispatcher } from '../../core/events';
 import type { EditCommand } from '../../../domain/edit/edit-command';
+import { ReprojectMapCommand } from '../../../domain/edit/commands/reproject-map';
 import type { HistoryStateSnapshot } from '../../../domain/edit/edit-history';
 import {
   beginEditTransaction,
@@ -62,6 +63,10 @@ export class HistoryServiceImpl {
   }
 
   _publishCommand(command: EditCommand): void {
+    if (command instanceof ReprojectMapCommand) {
+      this.deps.events.fire('crschange');
+      this.deps.events.fire('move');
+    }
     command.publish?.();
   }
 

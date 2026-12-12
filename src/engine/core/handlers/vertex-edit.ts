@@ -22,8 +22,12 @@ import {
   type PathLayer,
 } from '../../../shared/types/mapshaper-types';
 import type { TopologySource } from '../../../domain/source/source';
-import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import {
+  createTableFromRows,
+  getDefaultMapshaperAdapter,
+} from '../../../integrations/mapshaper/adapter';
 import { getLayerId } from '../../../domain/source/layer-utils';
+import { LayerRegistry } from '../../map/layer-registry';
 import { isSharedNode } from '../../../domain/edit/commands/split-shared-node';
 import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit } from './modal-edit';
@@ -328,7 +332,9 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       : null;
     const vertexIds = this._hoverVertexIds.slice();
     const source = this._map.getSource?.(hoveredFeature.source);
-    const layer = this._map.layers?.resolve(hoveredFeature.source, hoveredFeature.layer);
+    const layers = this._map.layers;
+    const layer =
+      layers && LayerRegistry.resolveMutable(layers, hoveredFeature.source, hoveredFeature.layer);
     const vertexId = source && layer ? this._findHoveredFeatureVertexId() : null;
     const isShared =
       !this._matchesDetachedNode(hoveredFeature) &&
@@ -416,7 +422,11 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       vertexId,
     );
     if (!detachedVertexIds || detachedVertexIds.length === 0) return;
-    const layer = this._map.layers.resolve(hoveredFeature.source, hoveredFeature.layer);
+    const layer = LayerRegistry.resolveMutable(
+      this._map.layers,
+      hoveredFeature.source,
+      hoveredFeature.layer,
+    );
     const shape = layer?.shapes?.[hoveredFeature.id];
     if (!shape || !capturedCoords) return;
 
@@ -474,6 +484,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
           vertexIds,
           source.getLayers(),
           (options) => new SplitSharedArcsCommand(options),
+          (rows) => createTableFromRows(getDefaultMapshaperAdapter(), rows),
         );
         if (!plan) {
           if (reportInvalid) {
@@ -499,7 +510,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
         const afterSelection = selection.getAll().flatMap((ref) => {
           const plan = plans.get(ref.source);
           if (!plan?.deletedFeatureCount) return [ref];
-          const layer = this._map.layers.resolve(ref.source, ref.layer);
+          const layer = LayerRegistry.resolveMutable(this._map.layers, ref.source, ref.layer);
           const ids = layer && plan.deletedFeatures.get(layer);
           if (!ids) return [ref];
           let shift = 0;
@@ -570,7 +581,11 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
       const dy = detachedPoint[1] - py;
       if (dx * dx + dy * dy <= VERTEX_HIT_THRESHOLD * VERTEX_HIT_THRESHOLD) {
         const source = this._map.getSource(detached.source);
-        const layer = this._map.layers.resolve(detached.source, detached.layer);
+        const layer = LayerRegistry.resolveMutable(
+          this._map.layers,
+          detached.source,
+          detached.layer,
+        );
         const shape =
           layer && isPathLayer(layer) && layer.shapes?.[detached.id]
             ? (layer.shapes[detached.id] as EditVertexShape)
@@ -623,7 +638,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     const arcs = source.getArcs();
     if (!isEditableArcs(arcs)) return;
 
-    const resolvedLayer = this._map.layers.resolve(hit.source, hit.layer);
+    const resolvedLayer = LayerRegistry.resolveMutable(this._map.layers, hit.source, hit.layer);
     const shape =
       resolvedLayer && isPathLayer(resolvedLayer) && resolvedLayer.shapes?.[hit.id]
         ? (resolvedLayer.shapes[hit.id] as EditVertexShape)
@@ -1062,7 +1077,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     for (const hit of hits) {
       if (hit.geometryType === 'point') continue;
       const source = this._map.getSource(hit.source);
-      const layer = this._map.layers.resolve(hit.source, hit.layer);
+      const layer = LayerRegistry.resolveMutable(this._map.layers, hit.source, hit.layer);
       const arcs = source?.getArcs();
       const shape =
         layer && isPathLayer(layer) && layer.shapes?.[hit.id]
@@ -1530,7 +1545,7 @@ export class VertexEditHandler implements Handler<VertexEditOptions> {
     }
 
     if (finishingDetachedNode && this._detachedNode && source && this._hoveredFeature === feature) {
-      const layer = this._map.layers.resolve(sourceId, feature.layer);
+      const layer = LayerRegistry.resolveMutable(this._map.layers, sourceId, feature.layer);
       const featureVertexId = this._findHoveredFeatureVertexId();
       if (
         layer &&

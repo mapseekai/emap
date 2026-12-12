@@ -143,11 +143,12 @@ export class GpuRenderer {
       : g.vertices.byteLength + Math.ceil((g.indices?.byteLength ?? 0) / 4) * 4;
   }
   private query: QuerySet | null = null;
-  private queryBusy = false;
+  private timingRead: Promise<void> | null = null;
   private timing = false;
   private timedFrame = false;
   private timingEpoch = 0;
   readonly gpuTimings: number[] = [];
+  readonly gpuTimingFailures: { reason: 'disjoint' | 'read-error'; message: string }[] = [];
   private fullScissor = true;
   get backend(): 'webgl' | 'webgpu' {
     return this.device.type as 'webgl' | 'webgpu';
@@ -157,11 +158,8 @@ export class GpuRenderer {
   }
   get memoryStats() {
     const geometryBufferBytes = this.stats.liveBufferBytes ?? 0;
-    const styleUniformBytes = (this.styles?.size ?? 0) * 240;
-    const dashTextureBytes = [...(this.dashes?.values() ?? [])].reduce(
-      (n, e) => n + e.texture.width * 4,
-      0,
-    );
+    const styleUniformBytes = this.styles.size * 240;
+    const dashTextureBytes = [...this.dashes.values()].reduce((n, e) => n + e.texture.width * 4, 0);
     const sharedBufferBytes = this.disposed
       ? 0
       : [this.quad, this.circleQuad, this.pathCorners, this.pathIndices].reduce(
@@ -185,9 +183,9 @@ export class GpuRenderer {
       textTextureBytes,
       attachmentNominalBytes,
       imageTextureBytes,
-      styles: this.styles?.size ?? 0,
-      dashTextures: this.dashes?.size ?? 0,
-      pipelines: this.pipelines?.size ?? 0,
+      styles: this.styles.size,
+      dashTextures: this.dashes.size,
+      pipelines: this.pipelines.size,
       nominalKnownGpuBytes:
         geometryBufferBytes +
         styleUniformBytes +
@@ -779,7 +777,7 @@ export class GpuRenderer {
     if (this.backend === 'webgpu' && !this.msaaFramebuffer)
       this.resize(this.width, this.height, this.pixelRatio);
     this.frameData.set([this.canvas.width, this.canvas.height], 50);
-    this.timedFrame = this.timing && !this.queryBusy && Boolean(this.query);
+    this.timedFrame = this.timing && !this.timingRead && Boolean(this.query);
     this.pass = this.device.beginRenderPass({
       framebuffer: this.msaaFramebuffer ?? canvasFramebuffer,
       ...(this.msaaFramebuffer ? { resolveTargets: [canvasFramebuffer.colorAttachments[0]] } : {}),
@@ -1232,8 +1230,24 @@ export class GpuRenderer {
     this.timing = enabled;
     this.timingEpoch++;
     this.gpuTimings.length = 0;
+    this.gpuTimingFailures.length = 0;
     if (enabled && this.timestampSupported && !this.query)
       this.query = this.device.createQuerySet({ type: 'timestamp', count: 2 });
+  }
+  async waitForTimestamp(timeoutMs: number): Promise<'settled' | 'timeout'> {
+    const read = this.timingRead;
+    if (!read) return 'settled';
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        read.then(() => 'settled' as const),
+        new Promise<'timeout'>((resolve) => {
+          timeout = setTimeout(() => resolve('timeout'), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
   probeCompletion(): { poll(): 'pending' | 'complete' | 'unavailable'; dispose(): void } {
     const device = this.device;
@@ -1513,17 +1527,29 @@ export class GpuRenderer {
       const query = this.query;
       const epoch = this.timingEpoch;
       this.timedFrame = false;
-      this.queryBusy = true;
-      void query
+      const read: Promise<void> = query
         .readTimestampDuration(0, 1)
-        .then((ms) => {
-          if (!this.disposed && epoch === this.timingEpoch && Number.isFinite(ms) && ms >= 0)
-            this.gpuTimings.push(ms);
-        })
-        .catch(() => {})
+        .then(
+          (ms) => {
+            if (!this.disposed && epoch === this.timingEpoch && Number.isFinite(ms) && ms >= 0)
+              this.gpuTimings.push(ms);
+          },
+          (error: unknown) => {
+            if (this.disposed || epoch !== this.timingEpoch) return;
+            const message = error instanceof Error ? error.message : String(error);
+            this.gpuTimingFailures.push({
+              reason:
+                message === 'GPU timestamp query was invalidated by a disjoint event'
+                  ? 'disjoint'
+                  : 'read-error',
+              message,
+            });
+          },
+        )
         .finally(() => {
-          if (this.query === query) this.queryBusy = false;
+          if (this.timingRead === read) this.timingRead = null;
         });
+      this.timingRead = read;
     }
     for (const [image, entry] of this.images)
       if (
@@ -1609,7 +1635,8 @@ export class GpuRenderer {
       this.pages = undefined;
       this.commandCache = undefined;
       this.timingEpoch++;
-      this.queryBusy = this.timedFrame = false;
+      this.timingRead = null;
+      this.timedFrame = false;
       this.images.clear();
       this.dashes.clear();
       this.pipelines.clear();

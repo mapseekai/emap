@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-13
+
+### Changed
+
+- TypeScript now treats layers returned by `LayerRegistry.resolve()` as
+  read-only views. Apply edits through the map's editing APIs so they can be
+  undone and redone.
+- Map and control events now check payloads against the event name. Remove
+  explicit `fire<Payload>()` type arguments and let the event name select the
+  payload. Register custom events in `EmapEventMap` for typed listeners.
+- Custom cache providers must implement the query and invalidation operations
+  required by the built-in services. Custom Mapshaper adapters should handle
+  `proj` in the existing `runOnDatasetParsed` entry point.
+
+### Fixed
+
+- Preserve source ownership, transaction limits, projection and undo history
+  when workspace services restart. Reject writes if the active view and
+  workspace disagree about the coordinate system.
+- Keep geometry and attributes aligned when deleting features from indexed
+  or copy-on-read tables. Reject unsupported edits before changing any layer.
+- Preserve coordinates for equivalent prime meridians and handle quoted
+  degree-minute-second targets. Reject invalid offsets and blank targets.
+- Report geometry and transaction errors consistently when editing rings,
+  parts and lines. Keep EPSG labels intact during worker transforms.
+- Clean up control subscriptions and interaction state on removal or restart.
+  Avoid reentrant rendering when a filter fails.
+- Apply consistent raster budgets across tile sizes, use indexed attribute
+  tables in DuckDB overlays and retain GPU timing failure details.
+
 ## [0.16.5] - 2026-12-09
 
 ### Fixed
@@ -1796,7 +1826,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.16.5...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/mapseekai/emap/compare/v0.16.5...v0.17.0
 [0.16.5]: https://github.com/mapseekai/emap/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/mapseekai/emap/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/mapseekai/emap/compare/v0.16.2...v0.16.3

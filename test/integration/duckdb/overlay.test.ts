@@ -290,9 +290,10 @@ async function integrationMaskDataset(crs = 'EPSG:3857'): Promise<MapshaperDatas
   return dataset;
 }
 
-async function emptyMaskDataset(): Promise<MapshaperDataset> {
+async function emptyMaskDataset(indexed: boolean): Promise<MapshaperDataset> {
   const dataset = await datasetFromGeoJSON(EMPTY_INTEGRATION_MASK_FC);
   dataset.info = { ...dataset.info, crs_string: 'EPSG:3857' };
+  if (indexed) dataset.layers[0]!.data = { size: () => 0, getRecordAt: () => ({}) };
   return dataset;
 }
 
@@ -406,9 +407,12 @@ describeDuckDbIntegration('DuckDB-Wasm overlay integration', () => {
     expect(firstRingCoordinateKeys(result)).toHaveLength(5);
   }, 60_000);
 
-  it('returns zero rows with the requested layer name for intersection with an empty mask', async () => {
+  it.each([
+    false,
+    true,
+  ])('returns zero rows with the requested layer name for intersection with an empty mask (indexed=%s)', async (indexed) => {
     const input = await polygonDataset();
-    const mask = await emptyMaskDataset();
+    const mask = await emptyMaskDataset(indexed);
 
     const result = await bound.intersect(input, mask, {
       outputLayer: 'empty_intersection',
@@ -419,9 +423,12 @@ describeDuckDbIntegration('DuckDB-Wasm overlay integration', () => {
     expect(records(result)).toEqual([]);
   }, 60_000);
 
-  it('keeps non-null input rows with the requested layer name for difference with an empty mask', async () => {
+  it.each([
+    false,
+    true,
+  ])('keeps non-null input rows with the requested layer name for difference with an empty mask (indexed=%s)', async (indexed) => {
     const input = await polygonDataset();
-    const mask = await emptyMaskDataset();
+    const mask = await emptyMaskDataset(indexed);
 
     const result = await bound.difference(input, mask, {
       outputLayer: 'empty_difference',

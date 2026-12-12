@@ -68,7 +68,8 @@ export type PlanDirectEdit<T> = (
   source: MutableTopologySource,
 ) => PreparedDirectEdit<T> | OpResult<T> | null;
 
-export interface FirstMatch {
+export interface PreparedEditSearch {
+  firstMatch?: boolean;
   noMatch(): OpResult<never>;
 }
 
@@ -76,7 +77,7 @@ export type RunPreparedEditCommandMany = <T>(
   sourceIds: readonly string[],
   label: string | ((values: readonly T[]) => string),
   plan: PlanDirectEdit<T>,
-  firstMatch?: FirstMatch,
+  search?: PreparedEditSearch,
 ) => Promise<OpResult<T[]>>;
 
 export interface OpContext {

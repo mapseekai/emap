@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Emap } from '../../../src/engine/map/map';
+import { LayerRegistry } from '../../../src/engine/map/layer-registry';
 import { TopologySource } from '../../../src/engine/map/topology-source';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { renderLayers } from '../../../src/engine/map/layer-renderer';
@@ -80,7 +81,8 @@ describe('geometry LOD public configuration', () => {
             layers: map.getRenderedLayers(),
             viewport,
             painter,
-            resolveSourceLayer: (id, layer) => map.ctx.document.layers.resolve(id, layer),
+            resolveSourceLayer: (id, layer) =>
+              LayerRegistry.resolveMutable(map.ctx.document.layers, id, layer),
             getLayerArcIds: () => new Uint32Array([0]),
           },
           1 / Math.abs(map.getTransform().mx),
@@ -176,7 +178,8 @@ describe('geometry LOD public configuration', () => {
             layers: map.getRenderedLayers(),
             viewport,
             painter: { drawArcs: vi.fn() } as unknown as CorePainter,
-            resolveSourceLayer: (id, layer) => map.ctx.document.layers.resolve(id, layer),
+            resolveSourceLayer: (id, layer) =>
+              LayerRegistry.resolveMutable(map.ctx.document.layers, id, layer),
             getLayerArcIds: () => Uint32Array.of(0),
           },
           1 / Math.abs(map.getTransform().mx),

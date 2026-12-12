@@ -1,5 +1,6 @@
 import type { Context, Fiber } from 'cordis';
 import type { EventDispatcher } from '../../core/events';
+import type { FeatureEventFilter } from '../../core/feature-event-dispatcher';
 import type { ControlContext } from '../../../runtime/services/controls';
 import type { Control, ControlPosition } from '../../../ui/control';
 import type { SurfaceContract } from '../../../runtime/services/contracts/surface';
@@ -10,74 +11,105 @@ interface Dependencies {
   surface: Pick<SurfaceContract, '_controlContainers'>;
   controlContext: ControlContext;
 }
+interface ControlFactory {
+  create(options?: unknown): Control;
+}
+
 interface ControlEntry {
-  fiber: Fiber;
-  element?: HTMLElement;
+  fiber?: Fiber;
+  factory?: ControlFactory;
+  disposal?: Promise<void>;
+}
+
+interface ControlSubscription {
+  type: string;
+  listener: unknown;
+  wrapped: (event: unknown) => void;
 }
 
 export class ControlServiceImpl {
   private readonly entries = new Map<Control, ControlEntry>();
-  private readonly factories = new Map<
-    string,
-    { create: (options?: unknown) => Control; owned: Set<Control> }
-  >();
+  private readonly factories = new Map<string, ControlFactory>();
+
   constructor(private readonly deps: Dependencies) {}
 
-  async addControl(control: Control, position: ControlPosition = 'top-left'): Promise<void> {
+  addControl(control: Control, position?: ControlPosition): Promise<void> {
+    return this.mountControl(control, position);
+  }
+
+  private async mountControl(
+    control: Control,
+    position: ControlPosition = 'top-left',
+    factory?: ControlFactory,
+  ): Promise<void> {
     if (this.entries.has(control)) throw new Error('Control is already mounted');
     const container = this.deps.surface._controlContainers.get(position);
     if (!container) throw new Error(`Unknown control position: ${position}`);
-    const entry = {} as ControlEntry;
+    const entry: ControlEntry = { factory };
     this.entries.set(control, entry);
     const owner = this;
     try {
-      entry.fiber = this.deps.ctx.plugin({
+      const fiber = this.deps.ctx.plugin({
         name: `control.${control.constructor.name}`,
         inject: control.inject,
         apply(ctx) {
-          const context = owner.scopedContext(ctx);
+          const { context, unsubscribe } = owner.scopedContext(ctx);
           ctx.effect(function* () {
+            let element: HTMLElement | undefined = undefined;
             yield () => {
               try {
-                control.onRemove(context);
-              } catch (error) {
-                owner.deps.events.fire('error', { error });
+                unsubscribe();
               } finally {
-                entry.element?.remove();
-                if (ctx.fiber.uid === null) owner.entries.delete(control);
-                if (ctx.fiber.uid === null) {
-                  for (const factory of owner.factories.values()) factory.owned.delete(control);
+                try {
+                  control.onRemove(context);
+                } catch (error) {
+                  owner.deps.events.fire('error', { error });
+                } finally {
+                  element?.remove();
+                  if (ctx.fiber.uid === null && !entry.disposal)
+                    owner.forgetControl(control, entry);
                 }
               }
             };
-            const element = control.onAdd(context);
-            entry.element = element;
+            element = control.onAdd(context);
             element.style.pointerEvents = 'auto';
             container.appendChild(element);
           });
         },
       });
-      await entry.fiber.await();
+      entry.fiber = fiber;
+      await fiber.await();
     } catch (error) {
-      if (entry.fiber) await entry.fiber.dispose();
-      this.entries.delete(control);
+      await this.unmountControl(control, entry);
       throw error;
     }
   }
 
   async removeControl(control: Control): Promise<void> {
-    await this.entries.get(control)?.fiber.dispose();
+    const entry = this.entries.get(control);
+    if (entry) await this.unmountControl(control, entry);
+  }
+
+  private unmountControl(control: Control, entry: ControlEntry): Promise<void> {
+    entry.disposal ??= Promise.resolve()
+      .then(() => entry.fiber?.dispose())
+      .finally(() => this.forgetControl(control, entry));
+    return entry.disposal;
+  }
+
+  private forgetControl(control: Control, entry: ControlEntry): void {
+    if (this.entries.get(control) === entry) this.entries.delete(control);
   }
 
   registerFactory(id: string, create: (options?: unknown) => Control): () => Promise<void> {
     if (this.factories.has(id)) throw new Error(`Control factory already exists: ${id}`);
-    const record = { create, owned: new Set<Control>() };
-    this.factories.set(id, record);
+    const factory = { create };
+    this.factories.set(id, factory);
     return async () => {
-      if (this.factories.get(id) !== record) return;
+      if (this.factories.get(id) !== factory) return;
       this.factories.delete(id);
-      await Promise.all([...record.owned].map((control) => this.removeControl(control)));
-      record.owned.clear();
+      const owned = [...this.entries].filter(([, entry]) => entry.factory === factory);
+      await Promise.all(owned.map(([control, entry]) => this.unmountControl(control, entry)));
     };
   }
 
@@ -85,13 +117,7 @@ export class ControlServiceImpl {
     const factory = this.factories.get(id);
     if (!factory) throw new Error(`Unknown control factory: ${id}`);
     const control = factory.create(options);
-    factory.owned.add(control);
-    try {
-      await this.addControl(control, position);
-    } catch (error) {
-      factory.owned.delete(control);
-      throw error;
-    }
+    await this.mountControl(control, position, factory);
     return control;
   }
 
@@ -104,23 +130,35 @@ export class ControlServiceImpl {
     this.factories.clear();
   }
 
-  private scopedContext(ctx: Context): ControlContext {
+  private scopedContext(ctx: Context) {
     const base = this.deps.controlContext;
     const context = Object.create(base) as ControlContext;
-    context.on = (...args: unknown[]) => {
-      ctx.effect(() => {
-        // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
-        Reflect.apply(base.on, base, args);
-        return () => {
-          // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
-          Reflect.apply(base.off, base, [args[0], args[args.length - 1]]);
-        };
-      }, 'control event subscription');
+    const subscriptions = new Set<ControlSubscription>();
+    let active = true;
+
+    const removeSubscription = (subscription: ControlSubscription) => {
+      subscriptions.delete(subscription);
+      base.off(subscription.type, subscription.wrapped);
+    };
+    context.on = (type: string, filterOrListener: unknown, listener?: unknown) => {
+      if (!active) throw new Error('Control is not mounted');
+      const callback = (listener ?? filterOrListener) as (event: unknown) => void;
+      const wrapped = (event: unknown) => callback(event);
+      if (listener === undefined) base.on(type, wrapped);
+      else base.on(type, filterOrListener as FeatureEventFilter, wrapped);
+      subscriptions.add({ type, listener: callback, wrapped });
       return context;
     };
-    context.off = (...args: unknown[]) => {
-      // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the owning receiver.
-      Reflect.apply(base.off, base, args);
+    context.off = (type: string, listener: unknown) => {
+      for (const subscription of subscriptions) {
+        if (subscription.type === type && subscription.listener === listener) {
+          removeSubscription(subscription);
+        }
+      }
+      return context;
+    };
+    context.fire = (type: string, data?: unknown) => {
+      base.fire(type, data);
       return context;
     };
     context.watchMapLibreServices = (listener) => {
@@ -144,6 +182,12 @@ export class ControlServiceImpl {
         void fiber.dispose();
       };
     };
-    return context;
+    return {
+      context,
+      unsubscribe: () => {
+        active = false;
+        for (const subscription of subscriptions) removeSubscription(subscription);
+      },
+    };
   }
 }

@@ -9,6 +9,7 @@ import type { EmapHostInternal } from './emap-host';
 import { Err, OK, type OpResult } from '../../shared/op-result';
 import { AmbiguousLayerNameError } from '../../domain/source/layer-utils';
 import type { MapshaperLayer } from '../../shared/types/mapshaper-types';
+import { LayerRegistry } from './layer-registry';
 
 /**
  * Attribute-editing manager. Owned by Emap and exposed as `emap.attributes`.
@@ -77,8 +78,7 @@ export class AttributeOps {
   /**
    * Add a new column to a layer's data table. Records that already carry the
    * key are skipped (and not rolled back by undo). `defaultValue` defaults to
-   * `null`. Returns a `not-found` error when the source / target / data table
-   * cannot be resolved.
+   * `null`. Returns a validation error if the table has no writable records.
    */
   addField(opts: {
     source: string;
@@ -89,6 +89,8 @@ export class AttributeOps {
     const layer = this._resolveLayer(opts.source, opts.target);
     if ('ok' in layer) return layer;
     if (!layer.data) return Err.validation('target', 'layer has no data table');
+    if (typeof layer.data.getRecords !== 'function')
+      return Err.validation('target', 'data table has no writable records');
     if (
       layer.fields &&
       (!opts.field.trim() ||
@@ -117,6 +119,8 @@ export class AttributeOps {
     const layer = this._resolveLayer(opts.source, opts.target);
     if ('ok' in layer) return layer;
     if (!layer.data) return Err.validation('target', 'layer has no data table');
+    if (typeof layer.data.getRecords !== 'function')
+      return Err.validation('target', 'data table has no writable records');
     const dataset = this._emap._sources.get(opts.source)?.getDataset();
     if (!dataset) return Err.notFound('source', opts.source);
     const cmd = new FieldRemoveCommand({ layer, field: opts.field, dataset });
@@ -152,7 +156,10 @@ export class AttributeOps {
 
   private _resolveLayer(source: string, selector: string): MapshaperLayer | OpResult<never> {
     try {
-      return this._emap.layers.resolve(source, selector) ?? Err.notFound('layer', selector);
+      return (
+        LayerRegistry.resolveMutable(this._emap.layers, source, selector) ??
+        Err.notFound('layer', selector)
+      );
     } catch (error) {
       if (error instanceof AmbiguousLayerNameError) return Err.validation('layer', error.message);
       throw error;

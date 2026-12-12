@@ -74,8 +74,7 @@ export function copyTableFieldOrder(
   else setTableFieldOrder(target, fields);
 }
 
-export function bindLayerFields(layer: MapshaperLayer<DataTableRow>): void {
-  const table = layer.data;
+export function bindLayerFields(layer: MapshaperLayer<DataTableRow>, table = layer.data): void {
   if (!table) return;
   const renamed = renamedFieldLayers.get(table);
   if (renamed) {

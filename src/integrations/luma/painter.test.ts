@@ -12,7 +12,7 @@ import { Bounds } from '../../domain/geo/bounds';
 import { PerspectiveTransform } from '../../domain/geo/perspective-transform';
 import { AffineTransform } from '../../domain/geo/transform';
 import type { ArcCollection, MapshaperLayer } from '../../shared/types/mapshaper-types';
-vi.mock('./gpu-renderer', () => ({ GpuRenderer: { create: vi.fn() } }));
+import type { GeometryBuffer } from './types';
 vi.mock('./colors', () => ({
   GpuColors: class {
     reset() {}
@@ -24,7 +24,9 @@ vi.mock('./colors', () => ({
 }));
 afterEach(() => vi.clearAllMocks());
 async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgl2', screenPathFiltering?: boolean) {
+  const meshByteSize = GpuRenderer.prototype.meshByteSize.bind({ meshPagesEnabled: false });
   const gpu = {
+    meshByteSize,
     pathMode: 'auto',
     pathRendering: { samples: 4 },
     strokeBatchingEnabled: true,
@@ -32,7 +34,11 @@ async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgl2', screenPathFilte
     begin: vi.fn(() => true),
     end: vi.fn(),
     dispose: vi.fn(),
-    createMesh: vi.fn((g) => ({ kind: g.kind, count: g.count, bytes: g.vertices.byteLength })),
+    createMesh: vi.fn((g: GeometryBuffer) => ({
+      kind: g.kind,
+      count: g.count,
+      bytes: meshByteSize(g),
+    })),
     destroyMesh: vi.fn(),
     drawMesh: vi.fn<(...args: unknown[]) => void>(() => {
       gpu.stats.drawCalls++;
@@ -53,11 +59,13 @@ async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgl2', screenPathFilte
       dispose: vi.fn(),
     })),
   };
-  vi.mocked(GpuRenderer.create).mockResolvedValue(gpu as unknown as GpuRenderer);
+  const create = vi.spyOn(GpuRenderer, 'create').mockResolvedValue(gpu as unknown as GpuRenderer);
   const painter = await LumaPainter.create(document.createElement('canvas'), renderer, {
     screenPathFiltering,
     invalidate: vi.fn(),
     report: vi.fn(),
+  }).finally(() => {
+    create.mockRestore();
   });
   const view = new Viewport();
   view.updateSize(800, 600);

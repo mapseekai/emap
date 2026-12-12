@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanvasRenderService } from './render';
+import { FilterResolver } from '../../map/filter-resolver';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { RenderScheduler } from '../../rendering/render-scheduler';
 import { VertexDragRegion } from '../../rendering/vertex-drag-region';
@@ -459,7 +460,10 @@ describe('independent highlight painter', () => {
     const render = new CanvasRenderService({
       document: { _highlightManager: highlights, _sources: new Map() },
       editState: { _editState: editState },
-      layers: { _getVisibleLayerKeys: getVisibleLayerKeys },
+      layers: {
+        _getVisibleLayerKeys: getVisibleLayerKeys,
+        _filterResolver: new FilterResolver(),
+      },
       view: { _viewport: { transform, getLineScale: () => 1 } },
     } as never);
     render._overlayPainter = { clear, setTransform: vi.fn() } as never;
@@ -495,7 +499,11 @@ describe('independent highlight painter', () => {
     const sources = new Map();
     const render = new CanvasRenderService({
       document: { _highlightManager: { renderHighlights }, _sources: sources },
-      layers: { _getVisibleLayerKeys: () => visible, _featureMaskForPick: mask },
+      layers: {
+        _getVisibleLayerKeys: () => visible,
+        _featureMaskForPick: mask,
+        _filterResolver: new FilterResolver(),
+      },
       view: { _viewport: { geometryLodTolerance: 0 } },
     } as never);
     render._painter = { backend } as never;
@@ -507,9 +515,12 @@ describe('independent highlight painter', () => {
       transform,
       2,
       visible,
-      mask,
+      expect.any(Function),
       0,
     );
+    const resolveMask = renderHighlights.mock.calls[0][5];
+    resolveMask('points', 'layer');
+    expect(mask).toHaveBeenCalledWith('points', 'layer');
   });
 });
 

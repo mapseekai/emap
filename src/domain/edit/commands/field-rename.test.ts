@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { copyTableFieldOrder } from '../../source/layer-fields';
 import { FieldRenameCommand } from './field-rename';
 
 function makeLayer(records: Record<string, unknown>[]) {
@@ -31,5 +32,21 @@ describe('FieldRenameCommand', () => {
     cmd.do();
     cmd.undo();
     expect(records).toEqual(original);
+  });
+
+  it('keeps an existing destination in order when the source and destination occupy different rows', () => {
+    const records = [{ a: 1 }, { b: 2 }];
+    const data = { getRecords: () => records, getFields: () => ['a'] };
+    const layer = { shapes: [], data };
+    const order = ['a', 'virtual', 'b'];
+    copyTableFieldOrder({ getFields: () => order }, data);
+    const command = new FieldRenameCommand({ layer, from: 'a', to: 'b', dataset: { layers: [] } });
+
+    command.do();
+    expect(data.getFields()).toEqual(['virtual', 'b']);
+    expect(records).toEqual([{ b: 1 }, { b: 2 }]);
+    command.undo();
+    expect(data.getFields()).toEqual(order);
+    expect(records).toEqual([{ a: 1 }, { b: 2 }]);
   });
 });

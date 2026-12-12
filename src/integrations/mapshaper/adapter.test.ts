@@ -1,6 +1,7 @@
+import { createRequire } from 'node:module';
 import mapshaper from 'mapshaper';
 import mproj from 'mproj';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter, parseMapshaperCrs, snapshotDatasetForExport } from './adapter';
 import type {
   ArcCollection,
@@ -50,6 +51,55 @@ function makeArcs(options?: { withZz?: boolean }) {
 }
 
 const adapter = getDefaultMapshaperAdapter();
+
+describe('command CRS aliases on a cold browser runtime', () => {
+  const require = createRequire(import.meta.url);
+  const mapshaperRequire = createRequire(require.resolve('mapshaper'));
+  const runtimeMproj = mapshaperRequire('mproj') as {
+    internal: {
+      mproj_insert_libcache(name: string, definitions: string): void;
+      mproj_search_libcache(name: string): string | null;
+    };
+  };
+  let previousEpsg: string | null;
+
+  beforeEach(() => {
+    previousEpsg = runtimeMproj.internal.mproj_search_libcache('epsg');
+    // A placeholder epsg entry skips mproj's Node filesystem fallback.
+    runtimeMproj.internal.mproj_insert_libcache(
+      'epsg',
+      '<32631> +proj=utm +zone=31 +datum=WGS84 <>',
+    );
+    vi.stubGlobal('window', { modules: { mproj: runtimeMproj } });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    runtimeMproj.internal.mproj_insert_libcache('epsg', previousEpsg ?? '');
+  });
+
+  function datasetWithLabel(crs: string): MapshaperDataset {
+    return {
+      layers: [{ name: 'points', geometry_type: 'point', shapes: [[[1, 1]], [[2, 2]]] }],
+      info: { crs_string: crs },
+    };
+  }
+
+  it.each([
+    'EPSG:4326',
+    'EPSG:3857',
+  ])('shifts a source labelled %s on the first command', async (crs) => {
+    const shifted = await adapter.runOnDataset('-affine shift=1,2', datasetWithLabel(crs));
+    expect(shifted.info?.crs_string).toBe(crs);
+    expect(shifted.layers[0].shapes).toEqual([[[2, 3]], [[3, 4]]]);
+  });
+
+  it('reports an unknown projection during a shift', async () => {
+    await expect(
+      adapter.runOnDataset('-affine shift=1,2', datasetWithLabel('EPSG:999999')),
+    ).rejects.toThrow('Unable to use projection +init=epsg:999999');
+  });
+});
 
 describe('live projection state during export', () => {
   const coordinates = mproj as {

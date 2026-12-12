@@ -5,6 +5,7 @@ import type {
   MapshaperLayer,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
+import type { CacheContract } from '../../../runtime/services/contracts/cache';
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 import type { ViewContract as ViewServiceImpl } from '../../../runtime/services/contracts/view';
 
@@ -14,11 +15,10 @@ interface Dependencies {
   view: Pick<ViewServiceImpl, '_viewport'>;
 }
 
-export class WorkspaceCache {
-  _layerArcIdsCache: globalThis.Map<string, globalThis.Map<MapshaperLayer, Uint32Array>> =
-    new globalThis.Map<string, Map<MapshaperLayer, Uint32Array<ArrayBufferLike>>>();
+export class WorkspaceCache implements CacheContract {
+  private readonly _layerArcIdsCache = new Map<string, Map<MapshaperLayer, Uint32Array>>();
 
-  _featureQuery!: FeatureQuery;
+  readonly _featureQuery: FeatureQuery;
 
   _getLayerArcIds(sourceId: string, ml: MapshaperLayer, arcs: ArcCollection): Uint32Array | null {
     if (!ml.shapes) return null;
@@ -59,20 +59,20 @@ export class WorkspaceCache {
 
   _clearSpatialIndexesForSources(sourceIds: Iterable<string>): void {
     for (const sourceId of sourceIds) {
-      this._featureQuery?.clear(sourceId);
+      this._featureQuery.clear(sourceId);
     }
   }
 
   _invalidateShapeCachesForSources(sourceIds: Iterable<string>): void {
     for (const sourceId of sourceIds) {
       this._layerArcIdsCache.delete(sourceId);
-      this._featureQuery?.clear(sourceId);
+      this._featureQuery.clear(sourceId);
     }
   }
 
   _invalidateAllShapeCaches(): void {
     this._layerArcIdsCache.clear();
-    for (const id of this.deps.document._sources.keys()) this._featureQuery?.clear(id);
+    this._featureQuery.clear();
   }
 
   dispose(): void {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { Camera } from './camera';
+import { Camera, type FlyToOptions } from './camera';
 import { Bounds } from './bounds';
 
 function hostStub() {
@@ -200,6 +200,50 @@ describe('Camera wrappers / fitBounds / flyTo', () => {
     expect(state().center[0]).toBeCloseTo(4000, 3);
     expect(state().scale).toBeCloseTo(8, 6);
     vi.useRealTimers();
+  });
+
+  it.each<FlyToOptions>([
+    { speed: 1 },
+    { center: [3, 5], duration: 0 },
+  ])('completes a zero-duration flight synchronously (%j)', (options) => {
+    vi.useFakeTimers();
+    const { host, fired, state } = hostStub();
+    host.getViewportSize = () => ({ width: 800, height: 600 });
+    const cam = new Camera(host);
+    try {
+      cam.flyTo(options);
+      expect(state()).toEqual({ center: options.center ?? [0, 0], scale: 1 });
+      expect(fired.map(({ type }) => type)).toEqual(['movestart', 'move', 'moveend']);
+      expect(cam.isMoving()).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      cam.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('animates a speed-based flight that changes only scale', () => {
+    vi.useFakeTimers();
+    const { host, fired, state } = hostStub();
+    host.getViewportSize = () => ({ width: 800, height: 600 });
+    const cam = new Camera(host);
+    try {
+      cam.flyTo({ scale: 4, speed: 10 });
+      expect(cam.isMoving()).toBe(true);
+      expect(fired.map(({ type }) => type)).toEqual(['movestart', 'zoomstart']);
+      vi.advanceTimersByTime(500);
+      expect(state()).toEqual({ center: [0, 0], scale: 4 });
+      expect(fired.map(({ type }) => type).slice(-4)).toEqual([
+        'move',
+        'zoom',
+        'moveend',
+        'zoomend',
+      ]);
+      expect(cam.isMoving()).toBe(false);
+    } finally {
+      cam.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('flyTo throws on non-positive / non-finite speed', () => {

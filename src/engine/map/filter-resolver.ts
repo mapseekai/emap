@@ -21,6 +21,8 @@ export interface FilterError {
   expression: StyleExpression;
 }
 
+type DeferFilterError = (notify: () => void, onCancel: () => void) => void;
+
 interface CacheEntry {
   fingerprint: string;
   dataset: MapshaperDataset;
@@ -31,8 +33,19 @@ interface CacheEntry {
 
 export class FilterResolver {
   private _cache = new Map<string, CacheEntry>();
+  private _deferError?: DeferFilterError;
 
   constructor(private readonly _opts: { onError?: (e: FilterError) => void } = {}) {}
+
+  withDeferredErrors(deferError: DeferFilterError, draw: () => void): void {
+    const previous = this._deferError;
+    this._deferError = deferError;
+    try {
+      draw();
+    } finally {
+      this._deferError = previous;
+    }
+  }
 
   mask(args: {
     layerId: string;
@@ -40,38 +53,42 @@ export class FilterResolver {
     dataset: MapshaperDataset;
     layer: MapshaperLayer;
   }): Uint8Array | null {
-    if (!args.filter) return null;
-    const fingerprint = JSON.stringify(args.filter);
-    const attributeVersion = args.dataset.attributeVersion ?? 0;
-    const editVersion = args.dataset.editVersion ?? 0;
-    const hit = this._cache.get(args.layerId);
+    const { layerId, filter, dataset, layer } = args;
+    if (!filter) return null;
+    const fingerprint = JSON.stringify(filter);
+    const attributeVersion = dataset.attributeVersion ?? 0;
+    const editVersion = dataset.editVersion ?? 0;
+    const hit = this._cache.get(layerId);
     if (
       hit &&
-      hit.dataset === args.dataset &&
+      hit.dataset === dataset &&
       hit.fingerprint === fingerprint &&
       hit.attributeVersion === attributeVersion &&
       hit.editVersion === editVersion
     ) {
       return hit.mask;
     }
-    let mask: Uint8Array | null;
+    let mask: Uint8Array | null = null;
+    let failure: FilterError | undefined;
     try {
-      mask = this._evaluate(args.filter, args.layer);
+      mask = this._evaluate(filter, layer);
     } catch (error) {
-      this._opts.onError?.({
-        layerId: args.layerId,
-        error: error as Error,
-        expression: args.filter,
-      });
-      mask = null;
+      failure = { layerId, error: error as Error, expression: filter };
     }
-    this._cache.set(args.layerId, {
-      fingerprint,
-      dataset: args.dataset,
-      attributeVersion,
-      editVersion,
-      mask,
-    });
+    const entry = { fingerprint, dataset, attributeVersion, editVersion, mask };
+    this._cache.set(layerId, entry);
+
+    const { onError } = this._opts;
+    if (failure && onError) {
+      if (this._deferError) {
+        this._deferError(
+          () => onError(failure),
+          () => {
+            if (this._cache.get(layerId) === entry) this._cache.delete(layerId);
+          },
+        );
+      } else onError(failure);
+    }
     return mask;
   }
 

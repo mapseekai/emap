@@ -37,12 +37,12 @@ import {
 import { shouldUseWorkerForHeads } from '../worker-routing';
 import type {
   DatasetEditScope,
-  FirstMatch,
   OpContext,
   PlanDirectEdit,
   PrepareDatasetCommand,
   PreparedDatasetMutationResult,
   PreparedDirectEdit,
+  PreparedEditSearch,
 } from './_context';
 import type { FeatureRef } from '../types';
 import { mapshaperLayerTarget, resolveOperationLayer } from './_targets';
@@ -166,7 +166,7 @@ export function enqueueMultiSourceOperation<T>(
   });
   for (const sourceId of ids) sourceQueues.set(sourceId, gate);
 
-  return Promise.all(predecessors.map((predecessor) => predecessor.catch(() => undefined)))
+  return Promise.all(predecessors)
     .then(run)
     .finally(() => {
       release();
@@ -410,10 +410,13 @@ export async function runFirstPreparedEditCommand<T>(
   ctx: OpContext,
   label: string,
   plan: PlanDirectEdit<T>,
-  noMatch: FirstMatch['noMatch'],
+  noMatch: PreparedEditSearch['noMatch'],
 ): Promise<OpResult<T>> {
   const ids = [...ctx.host._sources.keys()];
-  const result = await ctx.runPreparedEditCommandMany(ids, label, plan, { noMatch });
+  const result = await ctx.runPreparedEditCommandMany(ids, label, plan, {
+    firstMatch: true,
+    noMatch,
+  });
   return result.ok ? okValue(result.value[0]!) : result;
 }
 
@@ -422,7 +425,7 @@ export function _runPreparedEditCommandMany<T>(
   sourceIds: readonly string[],
   label: string | ((values: readonly T[]) => string),
   plan: PlanDirectEdit<T>,
-  firstMatch?: FirstMatch,
+  search?: PreparedEditSearch,
 ): Promise<OpResult<T[]>> {
   const operationLabel = typeof label === 'string' ? label : 'prepared multi-source edit';
   return runLockedSources(
@@ -443,7 +446,7 @@ export function _runPreparedEditCommandMany<T>(
             continue;
           }
           edits.push(outcome);
-          if (firstMatch) break;
+          if (search?.firstMatch) break;
         }
       } catch (error) {
         return reportEditError(host, operationLabel, error);
@@ -452,7 +455,7 @@ export function _runPreparedEditCommandMany<T>(
       if (edits.length === 0) {
         return (
           firstValidation ??
-          firstMatch?.noMatch() ??
+          search?.noMatch() ??
           Err.validation('operation', 'did not prepare any edit')
         );
       }
@@ -484,7 +487,7 @@ export function _runPreparedEditCommandMany<T>(
       if (!host._history.isCapturing()) host._fireHistoryChange();
       return okValue(values);
     },
-    firstMatch !== undefined,
+    search?.firstMatch,
   );
 }
 
@@ -768,8 +771,12 @@ async function _runViaWorker(
         throw new Error('worker: no dataset in response');
       }
       result = restored.datasets[0];
-      const effect = inferEffectForHeads(request.heads);
-      if (crsLabel !== undefined && effect !== 'crs-only' && effect !== 'unknown') {
+      const changesCrs = request.heads.some((head) => head === 'proj' || head === 'project');
+      if (
+        crsLabel !== undefined &&
+        !changesCrs &&
+        inferEffectForHeads(request.heads) !== 'unknown'
+      ) {
         const info = (result.info ??= {});
         info.crs_string = crsLabel;
       }

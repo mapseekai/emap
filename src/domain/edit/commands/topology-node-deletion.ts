@@ -9,7 +9,11 @@ import {
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
 import { asMutableTopologySource, type TopologySource } from '../../source/source';
-import { BulkFeatureDeleteCommand } from './feature-delete';
+import {
+  BulkFeatureDeleteCommand,
+  type FeatureDeleteTableFactory,
+  UnsupportedFeatureDeleteTableError,
+} from './feature-delete';
 import { AtomicCompositeCommand } from './composite';
 import type { SplitSharedArcsCommandOptions, SplitSharedArcsRemap } from './split-shared-arcs';
 import { findArcIdForVertex, markSourceChanged } from './_shared';
@@ -34,6 +38,7 @@ export function planTopologyNodeDeletion(
   vertexIds: readonly number[],
   allLayers: readonly MapshaperLayer[],
   createBridgeCommand: (options: SplitSharedArcsCommandOptions) => EditCommand,
+  createTable?: FeatureDeleteTableFactory,
 ): TopologyNodeDeletion | null {
   const mutableSource = asMutableTopologySource(source);
   const arcs = mutableSource.getArcs();
@@ -81,12 +86,7 @@ export function planTopologyNodeDeletion(
 
   for (const layer of allLayers) {
     if (!layer.shapes || !isPathLayer(layer)) continue;
-    const snapshots: Array<{
-      id: number;
-      shape: PathShape;
-      record: Record<string, unknown> | null;
-    }> = [];
-    const records = layer.data?.getRecords?.();
+    const snapshots: Array<{ id: number; shape: PathShape }> = [];
     const minimumVertexCount = layer.geometry_type === 'polygon' ? 3 : 2;
 
     for (let featureId = 0; featureId < layer.shapes.length; featureId++) {
@@ -104,15 +104,16 @@ export function planTopologyNodeDeletion(
         }
       }
       if (!invalid) continue;
-      snapshots.push({
-        id: featureId,
-        shape,
-        record: records?.[featureId] ?? null,
-      });
+      snapshots.push({ id: featureId, shape });
     }
 
     if (snapshots.length > 0) {
-      children.push(new BulkFeatureDeleteCommand({ layer, snapshots, source }));
+      try {
+        children.push(new BulkFeatureDeleteCommand({ layer, snapshots, source, createTable }));
+      } catch (error) {
+        if (error instanceof UnsupportedFeatureDeleteTableError) return null;
+        throw error;
+      }
       deletedFeatureCount += snapshots.length;
       deletedFeatures.set(
         layer,

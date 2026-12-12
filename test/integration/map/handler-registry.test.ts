@@ -252,8 +252,8 @@ describe('Emap handler registry (Phase 1)', () => {
     const map = await createBrowserTestMap({ container: container() });
     const cb = vi.fn();
     map.on('move', cb);
-    map.fire('move', { foo: 1 });
-    expect(cb).toHaveBeenCalled();
+    map.fire('move', { center: [1, 2] });
+    expect(cb).toHaveBeenCalledExactlyOnceWith({ type: 'move', center: [1, 2] });
   });
   it('no feature:* listener ⇒ no pointer sink installed (zero cost)', async () => {
     const map = await createBrowserTestMap({ container: container() });

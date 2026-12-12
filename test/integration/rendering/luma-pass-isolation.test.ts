@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LumaPainter } from '../../../src/integrations/luma/painter';
 import { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
 import { CanvasRenderService } from '../../../src/engine/providers/workspace/render';
+import { FilterResolver } from '../../../src/engine/map/filter-resolver';
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import type { RenderPass } from '../../../src/runtime/services/contracts/render-pass';
 import type { RenderPassStage } from '../../../src/engine/rendering/source-order';
@@ -10,9 +11,6 @@ import type { ArcCollection } from '../../../src/shared/types/mapshaper-types';
 import type { GeometryChunkCache } from '../../../src/integrations/luma/geometry-cache';
 import type { GeometryBuffer } from '../../../src/integrations/luma/types';
 
-vi.mock('../../../src/integrations/luma/gpu-renderer', () => ({
-  GpuRenderer: { create: vi.fn() },
-}));
 vi.mock('../../../src/integrations/luma/colors', () => ({
   GpuColors: class {
     reset() {}
@@ -35,7 +33,9 @@ afterEach(() => {
 });
 
 async function fixture() {
+  const meshByteSize = GpuRenderer.prototype.meshByteSize.bind({ meshPagesEnabled: false });
   const gpu = {
+    meshByteSize,
     pathMode: 'auto',
     pathRendering: { samples: 4 },
     strokeBatchingEnabled: true,
@@ -46,7 +46,7 @@ async function fixture() {
     createMesh: vi.fn((g: GeometryBuffer) => ({
       kind: g.kind,
       count: g.count,
-      bytes: g.vertices.byteLength,
+      bytes: meshByteSize(g),
       x: g.vertices[0],
     })),
     destroyMesh: vi.fn(),
@@ -61,7 +61,7 @@ async function fixture() {
     forgetImage: vi.fn(),
     probeCompletion: vi.fn(() => ({ poll: () => 'complete', dispose: vi.fn() })),
   };
-  vi.mocked(GpuRenderer.create).mockResolvedValue(gpu as unknown as GpuRenderer);
+  vi.spyOn(GpuRenderer, 'create').mockResolvedValue(gpu as unknown as GpuRenderer);
   const painter = await LumaPainter.create(document.createElement('canvas'), 'webgl2', {
     invalidate: vi.fn(),
     report: vi.fn(),
@@ -77,7 +77,10 @@ async function fixture() {
         getLineScale: () => 1,
       },
     },
-    layers: { _getEffectiveLayers: () => [{ id: 'normal', source: 'normal' }] },
+    layers: {
+      _getEffectiveLayers: () => [{ id: 'normal', source: 'normal' }],
+      _filterResolver: new FilterResolver(),
+    },
     document: { _sources: new Map() },
     cache: {},
     events: { fire },

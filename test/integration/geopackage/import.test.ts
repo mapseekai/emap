@@ -201,6 +201,20 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
     expect(data.layers[0].shapes).toEqual([[[120.5, 30.25]]]);
   });
 
+  it('preserves coordinates for equivalent decimal and DMS prime meridians', async () => {
+    const point = [501100, 5000];
+    const bytes = await fixtureGeoPackage([
+      { name: 'points', type: 'POINT', rows: [row(gpkg(wkb(1, point)))] },
+    ]);
+    const utm = '+proj=utm +zone=33 +datum=WGS84 +units=m';
+    const data = await importGeoPackage(bytes, {
+      ...(await options()),
+      sourceCrs: { points: `${utm} +pm=2d20'15"E` },
+      targetCrs: `${utm} +pm=2.3375`,
+    });
+    expect(data.layers[0].shapes).toEqual([[point]]);
+  });
+
   it('normalizes mixed CRS instead of relabeling coordinates', async () => {
     const bytes = await fixtureGeoPackage([
       { name: 'geographic', type: 'POINT', rows: [row(gpkg(wkb(1, [1, 1])))] },

@@ -125,9 +125,13 @@ export class Camera {
 
   jumpTo(o: CameraOptions): void {
     const target = this._resolve(o);
-    const from = this._host.getCameraState();
-    const zoomChanged = target.scale !== from.scale;
+    const { scale } = this._host.getCameraState();
     if (this._cancel() !== this._revision) return;
+    this._jump(target, scale);
+  }
+
+  private _jump(target: CameraState, previousScale: number): void {
+    const zoomChanged = target.scale !== previousScale;
     const p = this._payload(target);
     this._host.fire('movestart', p);
     if (zoomChanged) this._host.fire('zoomstart', p);
@@ -208,16 +212,16 @@ export class Camera {
       const u1 =
         Math.hypot(target.center[0] - from.center[0], target.center[1] - from.center[1]) *
         Math.max(from.scale, 1e-9);
-      const w0 = width / from.scale;
-      const w1 = width / target.scale;
       if (u1 < FLY_DEGENERATE_U) {
-        const length = Math.abs(Math.log(w1 / w0)) / rho;
+        const length = Math.abs(Math.log(from.scale / target.scale)) / rho;
         return {
           duration: o.speed == null ? duration : (1000 * length) / o.speed,
           sample: interpolateCamera(from, target),
         };
       }
 
+      const w0 = width / from.scale;
+      const w1 = width / target.scale;
       const rho2 = rho * rho;
       const rCoeff = (wk: number, sign: number) => {
         const b = (w1 * w1 - w0 * w0 + sign * rho2 * rho2 * u1 * u1) / (2 * wk * rho2 * u1);
@@ -244,6 +248,11 @@ export class Camera {
     if (this._cancel() !== this._revision) return;
     const from = this._host.getCameraState();
     const { duration, sample } = plan(from);
+    if (duration === 0) {
+      this._jump(target, from.scale);
+      return;
+    }
+
     const tween = new Tween(easing ?? Tween.sineInOut);
     let lastState = from;
     let zoomStarted = false;

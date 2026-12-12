@@ -1,6 +1,7 @@
 import type { EditCompensation } from '../../../domain/edit/edit-command';
 import { describe, expect, it, vi } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { PackedSession, ParsedCommand } from '../../../shared/types/mapshaper-commands';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { DatasetReplaceSelectionCommand } from '../../../domain/edit/commands/dataset-replace-selection';
 import { EditHistory } from '../../../domain/edit/edit-history';
@@ -9,6 +10,7 @@ import { Err } from '../../../shared/op-result';
 import { TopologySource } from '../topology-source';
 import { beginEditTransaction } from '../../../domain/edit/transaction';
 import { LayerRegistry } from '../layer-registry';
+import { asMutableTopologySource } from '../../../domain/source/source';
 import { MapshaperOps } from '../mapshaper-ops';
 import { scopedOperationHost } from '../operation-scope';
 import type { EmapHostInternal } from '../emap-host';
@@ -25,9 +27,10 @@ import { MapshaperWorkerPool } from '../../core/mapshaper-worker-pool';
 import { TasklaneTestWorker, flushTasks } from '../../../../test/utils/tasklane-worker';
 
 describe('dataset command selection history', () => {
-  function setup() {
+  function setup(crs?: string) {
     const source = new TopologySource('s');
     source.setDataset({
+      info: crs ? { crs_string: crs } : undefined,
       layers: [
         {
           name: 'points',
@@ -37,7 +40,7 @@ describe('dataset command selection history', () => {
         },
       ],
     });
-    const sources = new Map([['s', source]]);
+    const sources = new Map([['s', asMutableTopologySource(source)]]);
     const selection = new Selection();
     const history = new EditHistory();
     const host = {
@@ -59,6 +62,70 @@ describe('dataset command selection history', () => {
   }
 
   const ref = { source: 's', layer: 'points', id: 0 };
+
+  function usePackedWorker(host: EmapHostInternal): void {
+    const adapter = getDefaultMapshaperAdapter();
+    Object.assign(host, {
+      _workerMode: true,
+      _workerPool: {
+        reserveId: () => 1,
+        async dispatchPreparedWithId(
+          _id: number,
+          commands: ParsedCommand[],
+          prepare: () => Promise<PackedSession>,
+        ) {
+          const { datasets } = await adapter.restoreSessionData(await prepare());
+          const result = await adapter.runOnDatasetParsed(commands, datasets[0]);
+          return adapter.exportDatasetsToPack([result], { compact: false });
+        },
+      },
+    });
+  }
+
+  it.each([
+    ['EPSG:4326', false],
+    ['EPSG:3857', false],
+    ['EPSG:4326', true],
+    ['EPSG:3857', true],
+  ] as const)('shifts %s coordinates while preserving the CRS label and selection (Worker: %s)', async (crs, worker) => {
+    const { source, host, selection, ops } = setup(crs);
+    selection.apply([ref], 'replace');
+    if (worker) usePackedWorker(host);
+
+    await expect(
+      ops.affineLayer({ source: 's', target: 'points', shift: [1, 2] }),
+    ).resolves.toMatchObject({ ok: true });
+
+    expect(source.getLayers()[0].shapes).toEqual([[[2, 3]], [[3, 4]]]);
+    expect(source.getDataset()!.info!.crs_string).toBe(crs);
+    expect(source.getCRS()).toBe(crs);
+    expect(selection.getAll()).toEqual([ref]);
+  });
+
+  it('keeps the new CRS when a Worker command sequence also shifts and filters shapes', async () => {
+    const { source, host, selection } = setup('EPSG:4326');
+    selection.apply([ref], 'replace');
+    usePackedWorker(host);
+
+    const result = await _runDatasetCommandParsed(
+      host,
+      's',
+      [
+        { name: 'affine', options: { shift: ['1', '2'] } },
+        { name: 'proj', options: { crs: 'webmercator' } },
+        { name: 'filter', options: { expression: 'rank === 2' } },
+      ],
+      'Shift, project and filter points',
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(source.getLayers()[0].shapes).toHaveLength(1);
+    expect(source.getLayers()[0].shapes?.[0]).toEqual([
+      [expect.closeTo(222638.98159), expect.closeTo(334111.1714)],
+    ]);
+    expect(source.getCRS()).toBe('EPSG:3857');
+    expect(selection.getAll()).toEqual([]);
+  });
 
   it('commits already queued edits and rejects edits submitted while committing', async () => {
     const { source, history, host, ops } = setup();
@@ -771,6 +838,24 @@ describe('multi-source direct edit runner', () => {
     await Promise.all([first, second]);
 
     expect(events).toEqual(['first:start', 'first:end', 'second:start']);
+  });
+
+  it('releases overlapping sources after reporting an operation failure', async () => {
+    const host = makeHost(new Map());
+    const started = Promise.withResolvers<void>();
+    const run = Promise.withResolvers<void>();
+    const error = new Error('write failed');
+    const first = enqueueMultiSourceOperation(host, ['a', 'b'], async () => {
+      started.resolve();
+      await run.promise;
+    });
+    const failure = expect(first).rejects.toBe(error);
+    await started.promise;
+    const next = enqueueMultiSourceOperation(host, ['b', 'c'], async () => 'written');
+    run.reject(error);
+
+    await failure;
+    await expect(next).resolves.toBe('written');
   });
 
   it('leaves all sources unchanged when one queued registration is replaced', async () => {

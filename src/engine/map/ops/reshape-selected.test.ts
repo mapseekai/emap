@@ -178,8 +178,8 @@ async function createFixture(
     },
     runPreparedEditCommand: (sourceId, label, plan) =>
       _runPreparedEditCommand(host, sourceId, label, plan),
-    runPreparedEditCommandMany: (sourceIds, label, plan) =>
-      _runPreparedEditCommandMany(host, sourceIds, label, plan),
+    runPreparedEditCommandMany: (sourceIds, label, plan, search) =>
+      _runPreparedEditCommandMany(host, sourceIds, label, plan, search),
   };
   return {
     ctx,
@@ -271,8 +271,8 @@ async function createMultiSourceFixture(aOffset = 0, bOffset = 0) {
     },
     runPreparedEditCommand: (sourceId, label, plan) =>
       _runPreparedEditCommand(host, sourceId, label, plan),
-    runPreparedEditCommandMany: (sourceIds, label, plan) =>
-      _runPreparedEditCommandMany(host, sourceIds, label, plan),
+    runPreparedEditCommandMany: (sourceIds, label, plan, search) =>
+      _runPreparedEditCommandMany(host, sourceIds, label, plan, search),
   };
   return {
     ctx,
@@ -490,7 +490,7 @@ describe('reshapeSelected', () => {
       }),
     ).resolves.toMatchObject({
       ok: false,
-      error: { kind: 'validation', field: 'line' },
+      error: { kind: 'validation', field: 'line', reason: 'did not reshape any feature' },
     });
     expect(fixture.historyEntries()).toBe(0);
     expect(fixture.historyChanges()).toBe(0);
@@ -561,12 +561,18 @@ describe('reshapeSelected', () => {
   it('rejects a reshape whose prepared edit version becomes stale', async () => {
     const fixture = await createFixture();
     const before = exportCoordinates(fixture.dataset());
-    fixture.ctx.runPreparedEditCommandMany = (sourceIds, label, plan) =>
-      _runPreparedEditCommandMany(fixture.host, sourceIds, label, (sourceId, planned, source) => {
-        const outcome = plan(sourceId, planned, source);
-        planned.editVersion = (planned.editVersion ?? 0) + 1;
-        return outcome;
-      });
+    fixture.ctx.runPreparedEditCommandMany = (sourceIds, label, plan, search) =>
+      _runPreparedEditCommandMany(
+        fixture.host,
+        sourceIds,
+        label,
+        (sourceId, planned, source) => {
+          const outcome = plan(sourceId, planned, source);
+          planned.editVersion = (planned.editVersion ?? 0) + 1;
+          return outcome;
+        },
+        search,
+      );
     await expect(
       reshapeSelected(fixture.ctx, {
         line: [

@@ -55,6 +55,23 @@ describe('native layer identity', () => {
     expect(layerId(first.getLayers()[0])).not.toBe(layerId(second.getLayers()[0]));
   });
 
+  it('resolves the live read view by UUID, name, or index through an edit and undo', async () => {
+    const source = await addPoints('towns', ['roads', 'points']);
+    const layer = source.getLayers()[1];
+    const id = layerId(layer);
+
+    expect(map.layers.resolve('towns', id)).toBe(layer);
+    expect(map.layers.resolve('towns', 'points')).toBe(layer);
+    expect(map.layers.resolve('towns', 1)).toBe(layer);
+    expect(map.ctx.document.layers.resolve('towns', { name: 'points' })).toBe(layer);
+
+    const ref = { source: 'towns', layer: id, id: 0 };
+    expect(map.attributes.setFeatureProperty(ref, 'key', 'B').ok).toBe(true);
+    expect(map.layers.resolve('towns', 1)?.data?.getRecordAt?.(0)).toEqual({ key: 'B' });
+    expect(map.undo()).toBe(true);
+    expect(map.layers.resolve('towns', id)?.data?.getRecordAt?.(0)).toEqual({ key: 'A' });
+  });
+
   it('rebinds a named style after source refresh while an explicit UUID stays pinned', async () => {
     const filename = 'roads.geojson';
     function feature(coordinate: [number, number]) {

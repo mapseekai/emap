@@ -22,10 +22,10 @@ export interface Source {
 }
 
 /**
- * File formats emap can serialize a dataset to. KML is import-only and is
- * therefore absent from this union. `geoparquet` / `geoarrow` require the
- * optional Arrow module (`@mapseekai/emap/arrow`) to be imported first;
- * `flatgeobuf` requires a registered format plugin.
+ * File formats emap can serialize a dataset to. KML is import-only.
+ * `geoparquet` and `geoarrow` require the codecs from `@mapseekai/emap/arrow`
+ * in the registry the source uses. `flatgeobuf` requires a registered format
+ * plugin. See {@link TopologySource.export}.
  */
 export type ExportFormat =
   | 'geojson'
@@ -88,6 +88,13 @@ export interface TopologySource<Row extends DataTableRow = Record<string, unknow
    * Data attributes must be snapshot-compatible. Opaque application handles and callbacks
    * cause export to reject before a formatter receives the dataset.
    *
+   * To export `geoparquet` or `geoarrow`, use `@mapseekai/emap/arrow`.
+   * For a standalone source, call `registerArrowFormats(formats)` and pass
+   * that registry to the constructor as `{ formats }`. An attached source uses
+   * `map.formats`. Mount `arrowFormatsPlugin` on that map or call
+   * `registerArrowFormats(map.formats)`.
+   * See the {@link https://github.com/mapseekai/emap#arrow-and-geoparquet | Arrow setup example}.
+   *
    * Supported `format` values:
    *
    * - `geojson` — single-file `application/geo+json`
@@ -95,10 +102,8 @@ export interface TopologySource<Row extends DataTableRow = Record<string, unknow
    * - `shapefile` — `.shp`, `.shx`, `.dbf`, and optional `.prj` files packed
    *   into one `application/zip` Blob
    * - `msx` — compact mapshaper snapshot as `application/octet-stream`
-   * - `geoparquet` — requires importing `@mapseekai/emap/arrow`; returns
-   *   `application/vnd.apache.parquet`
-   * - `geoarrow` — requires importing `@mapseekai/emap/arrow`; returns
-   *   `application/vnd.apache.arrow.file`
+   * - `geoparquet` — `application/vnd.apache.parquet`
+   * - `geoarrow` — `application/vnd.apache.arrow.file`
    * - `flatgeobuf` — requires a registered FlatGeobuf format plugin; returns
    *   `application/x-flatgeobuf`
    *

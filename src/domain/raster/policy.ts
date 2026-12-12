@@ -3,6 +3,7 @@ import type { RasterLevel, RasterReadRequest, RasterWindow } from './types';
 export const RASTER_PYRAMID_THRESHOLD = 2 * 1024 ** 3;
 export const RASTER_MAX_WINDOW_PIXELS = 4 * 1024 ** 2;
 export const RASTER_MAX_DECODE_BYTES = 64 * 1024 ** 2;
+const ROW_STRIPED_CHUNK_DECODED_BYTES = 64 * 1024 ** 2;
 
 export class RasterError extends Error {
   constructor(
@@ -74,6 +75,43 @@ export function assertRasterPyramid(fileSize: number, levels: readonly RasterLev
   }
 }
 
+function rasterSampleBytes(level: RasterLevel, band: number): number {
+  const bits = level.bits[band];
+  return level.formats[band] === 3 && bits === 16 ? 4 : Math.max(1, Math.ceil(bits / 8));
+}
+
+export function decodedRasterBlockBytes(level: RasterLevel): number {
+  const pixelBytes = level.bits.reduce(
+    (sum, _bits, band) => sum + rasterSampleBytes(level, band),
+    0,
+  );
+  return level.tileWidth * level.tileHeight * pixelBytes;
+}
+
+export function rowStripedChunkLimits(level: RasterLevel, width: number) {
+  const decodedBytes = decodedRasterBlockBytes(level);
+  return {
+    decodedBytes,
+    maxBlocks: Math.max(1, Math.floor(ROW_STRIPED_CHUNK_DECODED_BYTES / decodedBytes)),
+    maxRows: Math.max(1, Math.floor(RASTER_MAX_WINDOW_PIXELS / width)),
+  };
+}
+
+export function estimateRasterReadBytes(
+  level: RasterLevel,
+  samples: readonly number[],
+  pixels: number,
+  touchedBlocks: number,
+): number {
+  const concurrency = level.decodedBlockConcurrency;
+  const residentBlocks =
+    typeof concurrency === 'number' && Number.isSafeInteger(concurrency) && concurrency > 0
+      ? Math.min(touchedBlocks, concurrency)
+      : touchedBlocks;
+  const pixelBytes = samples.reduce((sum, band) => sum + rasterSampleBytes(level, band), 0);
+  return 2 * residentBlocks * decodedRasterBlockBytes(level) + pixels * pixelBytes;
+}
+
 export function validateRasterWindow(
   level: RasterLevel,
   window: RasterWindow,
@@ -105,22 +143,9 @@ export function validateRasterWindow(
     );
   }
   const pixels = (right - left) * (bottom - top);
-  const sampleBytes = (band: number) =>
-    level.formats[band] === 3 && level.bits[band] === 16
-      ? 4
-      : Math.max(1, Math.ceil(level.bits[band] / 8));
-  const bytesPerPixel = level.bits.reduce((sum, _bits, band) => sum + sampleBytes(band), 0);
   const blockColumns = Math.ceil(right / level.tileWidth) - Math.floor(left / level.tileWidth);
   const blockRows = Math.ceil(bottom / level.tileHeight) - Math.floor(top / level.tileHeight);
-  const touchedBlocks = blockColumns * blockRows;
-  const concurrency = level.decodedBlockConcurrency;
-  const residentBlocks =
-    typeof concurrency === 'number' && Number.isSafeInteger(concurrency) && concurrency > 0
-      ? Math.min(touchedBlocks, concurrency)
-      : touchedBlocks;
-  const decodedBlocks = residentBlocks * level.tileWidth * level.tileHeight * bytesPerPixel;
-  const budget =
-    2 * decodedBlocks + pixels * samples.reduce((sum, band) => sum + sampleBytes(band), 0);
+  const budget = estimateRasterReadBytes(level, samples, pixels, blockColumns * blockRows);
   if (
     !Number.isSafeInteger(budget) ||
     pixels > RASTER_MAX_WINDOW_PIXELS ||

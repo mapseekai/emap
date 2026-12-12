@@ -47,7 +47,7 @@ export const controlContextPlugin: Plugin.Object = {
         get drawFeature() {
           return interaction.require('drawFeature', DrawFeatureHandler);
         },
-        fire(type, data) {
+        fire(type: string, data?: unknown) {
           events.fire(type, data);
           return context;
         },

@@ -1,4 +1,5 @@
 import type { Plugin } from 'cordis';
+import { documentSeesProvider } from './document-plugin';
 import { ViewServiceImpl } from './view';
 export const viewPlugin: Plugin.Object = {
   name: 'provider.view',
@@ -14,6 +15,8 @@ export const viewPlugin: Plugin.Object = {
       });
       yield ctx.effect(() => () => value.dispose());
       yield ctx.provide('view', value);
+      if (!documentSeesProvider(ctx, 'view', value)) return;
+
       const events = ctx.mapEvents;
       const onReset = () => value.reset();
       events.on('reset', onReset);

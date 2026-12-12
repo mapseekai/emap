@@ -87,9 +87,8 @@ export class Viewport {
    */
   getCameraState(): { center: [number, number]; scale: number } {
     const t = this._transform;
-    const cx = (this._width / 2 - t.bx) / t.mx;
-    const cy = (this._height / 2 - t.by) / t.my;
-    return { center: [cx, cy], scale: Math.abs(t.mx) };
+    const center = t.unproject(this._width / 2, this._height / 2);
+    return { center, scale: Math.abs(t.mx) };
   }
 
   /**
@@ -112,6 +111,24 @@ export class Viewport {
   clearInitialState(): void {
     this._initialExtent = null;
     this._initialMX = 0;
+  }
+
+  /** @internal Restore an unfitted viewport without reusing a fitted extent. */
+  static restoreUnfittedView(view: Viewport, transform: AffineTransform): void {
+    view.clearInitialState();
+    view._extent = new Bounds();
+    view._transform = transform.clone();
+  }
+
+  /** @internal Transfer camera state while the destination keeps its own rendering settings and animation. */
+  static copyViewState(from: Viewport, to: Viewport): void {
+    to._crs = from._crs;
+    to._width = from._width;
+    to._height = from._height;
+    to._extent = from._extent.clone();
+    to._transform = from._transform.clone();
+    to._initialExtent = from._initialExtent?.clone() ?? null;
+    to._initialMX = from._initialMX;
   }
 
   private _updateTransform(): void {
@@ -248,8 +265,8 @@ export class Viewport {
     const my = t.my > 0 ? mx : -mx;
 
     const strictBounds = this._getStrictBounds();
-    const cx = (this._width / 2 - t.bx) / t.mx;
-    let cy = (this._height / 2 - t.by) / t.my;
+    const [cx, centerY] = t.unproject(this._width / 2, this._height / 2);
+    let cy = centerY;
 
     if (strictBounds) {
       const dist = this._height / (2 * mx);

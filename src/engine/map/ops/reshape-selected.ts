@@ -40,14 +40,9 @@ export async function reshapeSelected(
         command: plan.command,
       };
     },
+    { noMatch: () => Err.validation('line', 'did not reshape any feature') },
   );
-  if (!result.ok) {
-    return result.error.kind === 'validation'
-      ? Err.validation('line', 'did not reshape any feature')
-      : result;
-  }
+  if (!result.ok) return result;
   const reshapedCount = result.value.reduce((total, value) => total + value.reshapedCount, 0);
-  return reshapedCount === 0
-    ? Err.validation('line', 'did not reshape any feature')
-    : okValue({ reshapedCount });
+  return okValue({ reshapedCount });
 }

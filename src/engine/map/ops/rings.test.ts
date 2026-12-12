@@ -112,8 +112,8 @@ async function createFixture(
       entries.push(outcome.command);
       return okValue(outcome.value);
     },
-    runPreparedEditCommandMany: (sourceIds, label, plan, firstMatch) =>
-      _runPreparedEditCommandMany(host, sourceIds, label, plan, firstMatch),
+    runPreparedEditCommandMany: (sourceIds, label, plan, search) =>
+      _runPreparedEditCommandMany(host, sourceIds, label, plan, search),
   };
   return {
     ctx,
@@ -176,6 +176,29 @@ function integrationHarness(dataset: MapshaperDataset) {
 }
 
 describe('addRing', () => {
+  it.each([0, 1, 3])('rejects a sparse ring with a missing coordinate at %i', async (index) => {
+    const fixture = await createFixture();
+    const dataset = fixture.dataset();
+    const before = exported(dataset);
+    const arcCount = dataset.arcs!.size();
+    const ring: Position[] = [
+      [3, 3],
+      [7, 3],
+      [7, 7],
+      [3, 7],
+    ];
+    Reflect.deleteProperty(ring, index);
+
+    await expect(addRing(fixture.ctx, { ring })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'validation', field: 'ring', reason: 'ring coordinates are invalid' },
+    });
+    expect(exported(dataset)).toEqual(before);
+    expect(dataset.arcs!.size()).toBe(arcCount);
+    expect(fixture.ctx.host._selection.getAll()).toEqual(fixture.refs);
+    expect(fixture.entries).toHaveLength(0);
+  });
+
   it('accepts a target polygon whose existing hole touches the shell at one point', async () => {
     // GEOS-valid tangent contact (a simplified hole vertex snapped onto the
     // shell edge) must not block adding another hole.
@@ -279,7 +302,7 @@ describe('addRing', () => {
     const fixture = await createFixture();
     const before = exported(fixture.dataset());
     const run = fixture.ctx.runPreparedEditCommandMany;
-    fixture.ctx.runPreparedEditCommandMany = (ids, label, plan, firstMatch) =>
+    fixture.ctx.runPreparedEditCommandMany = (ids, label, plan, search) =>
       run(
         ids,
         label,
@@ -288,7 +311,7 @@ describe('addRing', () => {
           dataset.editVersion = (dataset.editVersion ?? 0) + 1;
           return edit;
         },
-        firstMatch,
+        search,
       );
 
     await expect(
@@ -529,6 +552,71 @@ describe('addRing', () => {
 });
 
 describe('source-scan error flow', () => {
+  it.each([
+    { name: 'deleteRing', edit: deleteRing, remainingParts: [1] },
+    { name: 'fillRing', edit: fillRing, remainingParts: [2, 1] },
+  ])('$name reports an invalid matched hole and prefers a later valid source', async ({
+    edit,
+    remainingParts,
+  }) => {
+    const rings: Position[][] = [
+      [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+        [0, 0],
+      ],
+      [
+        [2, 2],
+        [8, 2],
+        [8, 8],
+        [2, 8],
+        [2, 2],
+      ],
+    ];
+    const fixture = await createFixture(rings);
+    const layer = fixture.dataset().layers[0]!;
+    if (!isPathLayer(layer) || !layer.shapes?.[0]) throw new Error('Expected path fixture shape');
+    layer.shapes[0] = layer.shapes[0].map((part) =>
+      part
+        .slice()
+        .reverse()
+        .map((arcId) => ~arcId),
+    );
+    const before = structuredClone(layer.shapes);
+    const beforeRecords = structuredClone(layer.data?.getRecords?.());
+    const arcCount = fixture.dataset().arcs!.size();
+
+    await expect(edit(fixture.ctx, { point: [5, 5] })).resolves.toEqual({
+      ok: false,
+      error: {
+        kind: 'validation',
+        field: 'geometry',
+        reason: 'selected polygon geometry is invalid',
+      },
+    });
+    await expect(edit(fixture.ctx, { point: [1, 1] })).resolves.toEqual({
+      ok: false,
+      error: { kind: 'validation', field: 'ring', reason: 'no ring contains the point' },
+    });
+    expect(layer.shapes).toEqual(before);
+    expect(layer.data?.getRecords?.()).toEqual(beforeRecords);
+    expect(fixture.dataset().arcs!.size()).toBe(arcCount);
+    expect(fixture.ctx.host._selection.getAll()).toEqual(fixture.refs);
+    expect(fixture.entries).toHaveLength(0);
+
+    const validDataset = await importDataset({ type: 'Polygon', coordinates: rings });
+    const nextSource = asMutableTopologySource(new TopologySource('valid'));
+    nextSource.setDataset(validDataset, false);
+    fixture.ctx.host._sources.set('valid', nextSource);
+    await expect(edit(fixture.ctx, { point: [5, 5] })).resolves.toEqual(okValue(undefined));
+    expect(layer.shapes).toEqual(before);
+    expect(validDataset.layers[0]!.shapes?.map((shape) => shape?.length)).toEqual(remainingParts);
+    expect(fixture.ctx.host._selection.getAll()).toEqual(fixture.refs);
+    expect(fixture.entries).toHaveLength(1);
+  });
+
   it('waits for the full lookup scope and edits only the first match', async () => {
     const geometry: GeoJSON.Polygon = {
       type: 'Polygon',

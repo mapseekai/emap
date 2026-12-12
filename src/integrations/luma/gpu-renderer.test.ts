@@ -119,22 +119,22 @@ describe('nonblocking navigation completion probes', () => {
   });
 });
 
-it.each([
-  'resolved',
-  'rejected',
-])('resumes timestamp sampling after a %s read from the previous timing session', async (outcome) => {
-  const pending = Promise.withResolvers<number>();
-  const readTimestampDuration = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(2);
+function timingFixture(supported = true) {
+  const readTimestampDuration = vi.fn<() => Promise<number>>().mockResolvedValue(2);
+  const query = { readTimestampDuration, destroy: vi.fn() };
+  const createQuerySet = vi.fn(() => query);
   const renderer: GpuRenderer = Object.assign(Object.create(GpuRenderer.prototype), {
     device: {
       type: 'webgl',
-      features: new Set(['timestamp-query']),
-      createQuerySet: () => ({ readTimestampDuration }),
-      canvasContext: { getCurrentFramebuffer: () => ({}) },
+      features: new Set(supported ? ['timestamp-query'] : []),
+      createQuerySet,
+      canvasContext: { getCurrentFramebuffer: () => ({}), destroy: vi.fn() },
       beginRenderPass: () => ({ end: vi.fn() }),
       submit: vi.fn(),
+      destroy: vi.fn(),
+      gl: { getExtension: () => null },
     },
-    canvas: { width: 16, height: 16 },
+    canvas: { width: 16, height: 16, removeEventListener: vi.fn() },
     width: 16,
     height: 16,
     pixelRatio: 1,
@@ -142,35 +142,163 @@ it.each([
     frame: 0,
     stats: { frames: 0 },
     timingEpoch: 0,
-    queryBusy: false,
+    timingRead: null,
     gpuTimings: [],
+    gpuTimingFailures: [],
     circleQueue: [],
     styles: new Map(),
     dashes: new Map(),
     images: new Map(),
+    pipelines: new Map(),
+    meshes: new Set(),
   });
   const transform = new AffineTransform(1, -1, 0, 16);
   const drawFrame = () => {
     expect(renderer.begin(transform)).toBe(true);
     renderer.end();
   };
-  const settleReads = () => new Promise<void>((resolve) => setImmediate(resolve));
+  return { renderer, drawFrame, readTimestampDuration, query, createQuerySet };
+}
 
-  renderer.enableTiming(true);
-  drawFrame();
-  renderer.enableTiming(false);
-  renderer.enableTiming(true);
-  drawFrame();
-  expect(readTimestampDuration).toHaveBeenCalledOnce();
+const settleReads = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-  if (outcome === 'resolved') pending.resolve(1);
-  else pending.reject(new Error('timestamp unavailable'));
-  await settleReads();
-  expect(renderer.gpuTimings).toEqual([]);
+describe('GPU timestamp sampling', () => {
+  it('waits for a delayed timestamp and cancels the deadline when it settles', async () => {
+    const { renderer, drawFrame, readTimestampDuration } = timingFixture();
+    const pending = Promise.withResolvers<number>();
+    readTimestampDuration.mockReturnValueOnce(pending.promise);
+    vi.useFakeTimers();
+    try {
+      renderer.enableTiming(true);
+      drawFrame();
+      setTimeout(() => pending.resolve(3), 150);
+      const report = renderer.waitForTimestamp(500).then((status) => ({
+        status,
+        samplesMs: [...renderer.gpuTimings],
+      }));
+      await vi.advanceTimersByTimeAsync(150);
 
-  drawFrame();
-  await settleReads();
-  expect(renderer.gpuTimings).toEqual([2]);
+      expect(await report).toEqual({ status: 'settled', samplesMs: [3] });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      renderer.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports when a timestamp exceeds the wait and drops its rejection after timing ends', async () => {
+    const { renderer, drawFrame, readTimestampDuration } = timingFixture();
+    const pending = Promise.withResolvers<number>();
+    readTimestampDuration.mockReturnValueOnce(pending.promise);
+    vi.useFakeTimers();
+    try {
+      renderer.enableTiming(true);
+      drawFrame();
+      setTimeout(() => pending.reject(new Error('late read error')), 600);
+      const read = renderer.waitForTimestamp(500);
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(await read).toBe('timeout');
+      expect(renderer.gpuTimings).toEqual([]);
+      expect(renderer.gpuTimingFailures).toEqual([]);
+
+      renderer.enableTiming(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(renderer.gpuTimingFailures).toEqual([]);
+    } finally {
+      renderer.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves samples and failures empty when timestamps are unsupported', async () => {
+    const { renderer, drawFrame, createQuerySet } = timingFixture(false);
+    renderer.enableTiming(true);
+    drawFrame();
+    expect(renderer.timestampSupported).toBe(false);
+    expect(await renderer.waitForTimestamp(500)).toBe('settled');
+    expect(renderer.gpuTimings).toEqual([]);
+    expect(renderer.gpuTimingFailures).toEqual([]);
+    expect(createQuerySet).not.toHaveBeenCalled();
+    renderer.dispose();
+  });
+
+  it.each([
+    ['disjoint', 'GPU timestamp query was invalidated by a disjoint event'],
+    ['read-error', 'GPU timestamp read failed'],
+  ])('reports a current %s and keeps measuring subsequent frames', async (reason, message) => {
+    const { renderer, drawFrame, readTimestampDuration } = timingFixture();
+    readTimestampDuration.mockRejectedValueOnce(new Error(message));
+    try {
+      renderer.enableTiming(true);
+      expect(renderer.timestampSupported).toBe(true);
+      expect(renderer.gpuTimingFailures).toEqual([]);
+      drawFrame();
+      await settleReads();
+      expect(renderer.gpuTimings).toEqual([]);
+      expect(renderer.gpuTimingFailures).toEqual([{ reason, message }]);
+
+      drawFrame();
+      await settleReads();
+      expect(renderer.gpuTimings).toEqual([2]);
+      expect(renderer.gpuTimingFailures).toEqual([{ reason, message }]);
+
+      renderer.enableTiming(true);
+      expect(renderer.gpuTimings).toEqual([]);
+      expect(renderer.gpuTimingFailures).toEqual([]);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it.each([
+    'resolved',
+    'rejected',
+  ])('resumes timestamp sampling after a %s read from the previous timing session', async (outcome) => {
+    const pending = Promise.withResolvers<number>();
+    const { renderer, drawFrame, readTimestampDuration } = timingFixture();
+    readTimestampDuration.mockReturnValueOnce(pending.promise);
+    try {
+      renderer.enableTiming(true);
+      drawFrame();
+      renderer.enableTiming(false);
+      renderer.enableTiming(true);
+      drawFrame();
+      expect(readTimestampDuration).toHaveBeenCalledOnce();
+
+      if (outcome === 'resolved') pending.resolve(1);
+      else pending.reject(new Error('timestamp unavailable'));
+      await settleReads();
+      expect(renderer.gpuTimings).toEqual([]);
+      expect(renderer.gpuTimingFailures).toEqual([]);
+
+      drawFrame();
+      await settleReads();
+      expect(renderer.gpuTimings).toEqual([2]);
+      expect(renderer.gpuTimingFailures).toEqual([]);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it.each([
+    'resolved',
+    'rejected',
+  ])('releases the query and ignores %s reads after disposal', async (outcome) => {
+    const pending = Promise.withResolvers<number>();
+    const { renderer, drawFrame, readTimestampDuration, query } = timingFixture();
+    readTimestampDuration.mockReturnValueOnce(pending.promise);
+    renderer.enableTiming(true);
+    drawFrame();
+
+    renderer.dispose();
+    expect(query.destroy).toHaveBeenCalledOnce();
+    if (outcome === 'resolved') pending.resolve(1);
+    else pending.reject(new Error('timestamp unavailable'));
+    await settleReads();
+    expect(renderer.gpuTimings).toEqual([]);
+    expect(renderer.gpuTimingFailures).toEqual([]);
+  });
 });
 
 describe('GPU allocation failure cleanup', () => {
@@ -1070,8 +1198,10 @@ describe('bounded GPU style and image lifetimes', () => {
         createBuffer,
         createTexture,
         submit: vi.fn(),
+        destroy: vi.fn(),
         limits: { maxTextureDimension2D: 4096 },
       },
+      canvas: { removeEventListener: vi.fn() },
       styles: new Map(),
       images: new Map(),
       dashes: new Map(),
@@ -1081,8 +1211,8 @@ describe('bounded GPU style and image lifetimes', () => {
       frame: 0,
       width: 800,
       height: 600,
-      nearest: {},
-      linear: {},
+      nearest: { destroy: vi.fn() },
+      linear: { destroy: vi.fn() },
       circleQueue: [],
       stats: { uniformWrites: 0, liveBufferBytes: 0, liveTextureBytes: 0, liveTextures: 0 },
     });
@@ -1152,14 +1282,27 @@ describe('bounded GPU style and image lifetimes', () => {
     expect(uniform.destroy).toHaveBeenCalledOnce();
     expect(g.styles.size).toBe(0);
   });
-  it('accounts style buffers and framebuffer attachments separately from geometry', () => {
+  it('accounts for active GPU resources and clears memory stats after disposal', () => {
     const { g } = lifetime('webgpu');
-    g.style('fill', { color: [1, 0, 0, 1] });
-    g.msaaTexture = { width: 800, height: 600, samples: 4 };
-    g.pointDepthTexture = { width: 800, height: 600, samples: 4 };
-    expect(g.memoryStats.styleUniformBytes).toBe(240);
-    expect(g.memoryStats.attachmentNominalBytes).toBe(800 * 600 * 4 * 4 * 2);
-    expect(g.memoryStats.geometryBufferBytes).toBe(0);
+    const empty = { styles: 0, dashTextures: 0, pipelines: 0, nominalKnownGpuBytes: 0 };
+    expect(g.memoryStats).toMatchObject(empty);
+
+    g.style('path', { color: [1, 0, 0, 1], dash: [2, 3] });
+    g.pipelines.set('path', { pipeline: { destroy: vi.fn() }, shaders: [] });
+    g.msaaTexture = { width: 800, height: 600, samples: 4, destroy: vi.fn() };
+    g.pointDepthTexture = { width: 800, height: 600, samples: 4, destroy: vi.fn() };
+    expect(g.memoryStats).toMatchObject({
+      styles: 1,
+      dashTextures: 1,
+      pipelines: 1,
+      styleUniformBytes: 240,
+      dashTextureBytes: 8,
+      attachmentNominalBytes: 800 * 600 * 4 * 4 * 2,
+      geometryBufferBytes: 0,
+    });
+
+    g.dispose();
+    expect(g.memoryStats).toMatchObject(empty);
   });
 });
 

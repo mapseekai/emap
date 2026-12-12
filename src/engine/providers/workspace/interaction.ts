@@ -53,7 +53,9 @@ export class InteractionServiceImpl {
       blocks?: readonly string[];
     } = {},
   ): () => void {
+    const previous = this.registrations.get(handler.name);
     const release = this._handlers.register(handler, options);
+    if (previous && previous.handler !== handler) this.suspended.delete(previous.handler);
     const record = { handler, options, release };
     this.registrations.set(handler.name, record);
     this.syncMode(this.mode);

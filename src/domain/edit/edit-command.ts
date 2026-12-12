@@ -2,25 +2,19 @@
 export type EditCompensation = (restore: () => void) => void;
 
 /**
- * An undoable edit memento. NOT to be confused with a mapshaper
- * "operation" (`emap.ops.*`) — those wrap a CLI / parsed-command run
- * against a dataset and internally push a `DatasetReplaceCommand` to
- * history. `EditCommand` is the lower-level abstraction that lives on
- * the undo / redo stack.
+ * A reversible edit recorded in the undo and redo history.
  *
- * Lifecycle (memento pattern):
- * - The caller mutates the data, then constructs the command and calls
- *   `Emap.pushCommand(cmd)`. The command stores any state needed to
- *   reverse the change. `pushCommand` does NOT call `do()`.
- * - On undo, `EditHistory` invokes `cmd.undo()` to restore the prior state.
- * - On redo, `EditHistory` invokes `cmd.do()` to re-apply the change.
+ * Capture the state needed for undo before the first change, either during
+ * construction or in the first `do()` call. For an edit applied outside the
+ * command, capture the prior state before editing and pass it to the command.
  *
- * Implementations must capture enough state in their constructor that
- * both `do()` and `undo()` can run multiple times without diverging.
+ * Call `Emap.pushCommand(cmd)` after the edit has been applied. Pushing records
+ * the command in history. History calls `undo()` to restore the prior state
+ * and `do()` to reapply the edit.
  */
 export interface EditCommand {
   /**
-   * Re-apply the operation. Register a compensation before any change that
+   * Apply or reapply the operation. Register a compensation before any change that
    * may be followed by an exception. History runs compensations in reverse
    * order on failure.
    */

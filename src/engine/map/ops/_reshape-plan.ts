@@ -139,15 +139,9 @@ export function planReshapeSource(opts: {
 
   for (let layerIndex = 0; layerIndex < dataset.layers.length; layerIndex++) {
     const layer = dataset.layers[layerIndex];
-    if (
-      !isPathLayer(layer) ||
-      !layer.shapes ||
-      (layer.geometry_type !== 'polygon' && layer.geometry_type !== 'polyline')
-    ) {
-      continue;
-    }
+    if (!isPathLayer(layer) || !layer.shapes) continue;
     for (let featureId = 0; featureId < layer.shapes.length; featureId++) {
-      const shape = layer.shapes[featureId] as PathShape | null;
+      const shape = layer.shapes[featureId];
       if (!shape || !shapeIntersectsBounds(shape, arcs, bounds)) continue;
       if (layer.geometry_type === 'polyline') {
         try {

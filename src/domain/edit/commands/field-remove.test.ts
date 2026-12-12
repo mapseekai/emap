@@ -38,4 +38,17 @@ describe('FieldRemoveCommand', () => {
     cmd.undo();
     expect(records).toEqual(original);
   });
+
+  it('rejects a read-only table without recording an undoable schema change', () => {
+    const record = { name: 'A' };
+    const fields = [{ name: 'name', type: 'string' }] as const;
+    const layer = { shapes: [], fields, data: { size: () => 1, getRecordAt: () => record } };
+    const dataset = { layers: [layer], attributeVersion: 0 };
+    const cmd = new FieldRemoveCommand({ layer, field: 'name', dataset });
+    expect(() => cmd.do()).toThrow(/no writable records/i);
+    cmd.undo();
+    expect(layer.fields).toBe(fields);
+    expect(record).toEqual({ name: 'A' });
+    expect(dataset.attributeVersion).toBe(0);
+  });
 });

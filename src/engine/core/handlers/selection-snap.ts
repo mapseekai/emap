@@ -2,6 +2,7 @@ import type { EditHandlerHost } from './edit-handler-host';
 import type { FeatureRef } from '../../map/types';
 import type { ArcCollection, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
+import { LayerRegistry } from '../../map/layer-registry';
 import type { SketchSnapTarget } from './sketch-session';
 import { findPathVertexSnapTarget } from './path-snap';
 
@@ -35,7 +36,7 @@ export function resolvePathSelectionContext(
     ref.id < 0
   )
     return null;
-  const layer = map.layers.resolve(ref.source, ref.layer);
+  const layer = LayerRegistry.resolveMutable(map.layers, ref.source, ref.layer);
   if (
     !layer ||
     !isPathLayer(layer) ||

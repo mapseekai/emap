@@ -6,13 +6,10 @@ import type { FilterResolver } from '../../../engine/map/filter-resolver';
 import type { LayerSpecification } from '../../../engine/map/layer';
 import type { MutableLayerKeyIndex } from '../../../engine/map/structured-keys';
 import type { StyleExpression } from '../../../engine/map/style-expression';
-import type { StyleResolver } from '../../../engine/map/style-resolver';
 
 export interface LayerContract {
   /** @internal */
   _layers: LayerSpecification[];
-  /** @internal */
-  _styleResolver: StyleResolver;
   /** @internal */
   _filterResolver: FilterResolver;
   /** @internal */
