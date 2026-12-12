@@ -1,7 +1,9 @@
 import { EventDispatcher } from '../../core/events';
-import { ReprojectMapCommand } from '../../../domain/edit/commands/reproject-map';
+import {
+  ReprojectMapCommand,
+  type ReprojectedView,
+} from '../../../domain/edit/commands/reproject-map';
 import { suspendSourcePreviews } from '../../../domain/edit/edit-previews';
-import { Bounds } from '../../../domain/geo/bounds';
 import { EpsgProjectionError } from '../../../domain/geo/crs-resolver';
 import {
   normalizeProjectCrs,
@@ -12,35 +14,43 @@ import type { CacheContract as WorkspaceCache } from '../../../runtime/services/
 import type { DocumentContract as WorkspaceDocument } from '../../../runtime/services/contracts/document';
 import type { HistoryContract as HistoryServiceImpl } from '../../../runtime/services/contracts/history';
 import type { RenderSignalsContract as RenderSignals } from '../../../runtime/services/contracts/signals';
-import type { ViewContract as ViewServiceImpl } from '../../../runtime/services/contracts/view';
+import { assertViewSupportsProjection } from './document';
 
 interface Dependencies {
-  cache: Pick<WorkspaceCache, '_clearSpatialIndexesForSources' | '_invalidateAllShapeCaches'>;
+  cache: Pick<WorkspaceCache, '_invalidateAllShapeCaches'>;
   document: Pick<
     WorkspaceDocument,
-    '_activeTransaction' | '_crsEstablished' | '_history' | '_removed' | '_sources'
+    | '_activeTransaction'
+    | '_applyReprojectedView'
+    | '_history'
+    | '_projection'
+    | '_removed'
+    | '_setCRS'
+    | '_sources'
+    | '_viewSupportsProjection'
+    | '_viewport'
   >;
   events: EventDispatcher;
-  history: Pick<HistoryServiceImpl, '_fireHistoryChange'>;
+  history: Pick<HistoryServiceImpl, '_fireHistoryChange' | '_publishCommand'>;
   signal: AbortSignal;
   signals: RenderSignals;
-  view: Pick<ViewServiceImpl, '_projection' | '_viewport'>;
 }
 
 export class ProjectionServiceImpl {
   public setCRS(crs: string): void {
-    if (this.deps.document._sources.size > 0) {
+    const { document } = this.deps;
+    assertViewSupportsProjection(document);
+    if (document._sources.size > 0) {
       throw new Error(
         'Cannot change the map CRS while sources are registered; use map.reproject()',
       );
     }
-    this.deps.view._projection.setCRS(crs);
-    this.deps.view._viewport.setCRS(crs);
-    this.deps.document._crsEstablished = true;
+    document._setCRS(crs);
     this.deps.events.fire('crschange');
   }
 
   public async reproject(targetCrs: string): Promise<void> {
+    assertViewSupportsProjection(this.deps.document);
     if (this.deps.document._activeTransaction) {
       throw new Error('Cannot reproject during an active transaction');
     }
@@ -56,7 +66,8 @@ export class ProjectionServiceImpl {
   }
 
   private async reprojectSources(targetCrs: string): Promise<void> {
-    const startCrs = this.deps.view._projection.crs;
+    const { document } = this.deps;
+    const startCrs = document._projection.crs;
     const sourceStates = new Map(
       Array.from(this.deps.document._sources, ([id, source]) => {
         const dataset = source.getDataset();
@@ -72,11 +83,12 @@ export class ProjectionServiceImpl {
       }),
     );
     const assertCurrent = () => {
+      assertViewSupportsProjection(document);
       if (this.deps.document._removed || this.deps.signal.aborted)
         throw new Error('Map was removed during reprojection');
       if (this.deps.document._activeTransaction)
         throw new Error('Cannot reproject during an active transaction');
-      if (this.deps.view._projection.crs !== startCrs)
+      if (document._projection.crs !== startCrs)
         throw new Error('Map CRS changed during reprojection');
       if (this.deps.document._sources.size !== sourceStates.size)
         throw new Error('Map sources changed during reprojection');
@@ -95,19 +107,21 @@ export class ProjectionServiceImpl {
     const normalizedTarget = await resolveProjectCrs(targetCrs);
     let normalizedCurrent: string;
     try {
-      normalizedCurrent = await resolveProjectCrs(this.deps.view._projection.crs);
+      normalizedCurrent = await resolveProjectCrs(document._projection.crs);
     } catch (err) {
       if (!(err instanceof EpsgProjectionError)) throw err;
-      normalizedCurrent = normalizeProjectCrs(this.deps.view._projection.crs);
+      normalizedCurrent = normalizeProjectCrs(document._projection.crs);
     }
     assertCurrent();
     if (normalizedCurrent === normalizedTarget) return;
 
-    const beforeView = {
-      crs: this.deps.view._projection.crs,
-      extent: this.deps.view._viewport.extent.clone(),
-    };
-    const prepared = await this.deps.view._projection.prepareReproject(
+    const viewport = document._viewport;
+    const captureView = (crs: string, extent = viewport.extent): ReprojectedView =>
+      extent.hasBounds()
+        ? { crs, extent: extent.clone() }
+        : { crs, transform: viewport.transform.clone() };
+    const beforeView = captureView(startCrs);
+    const prepared = await document._projection.prepareReproject(
       normalizedTarget,
       this.deps.document._sources,
       targetCrsMetadata,
@@ -124,34 +138,23 @@ export class ProjectionServiceImpl {
       }
     }
 
-    const afterExtent = prepared.extent.hasBounds()
-      ? prepared.extent
-      : this.deps.view._viewport.extent.clone();
+    const afterView = captureView(
+      normalizedTarget,
+      prepared.extent.hasBounds() ? prepared.extent : viewport.extent,
+    );
     const command = new ReprojectMapCommand({
       replacements: prepared.replacements,
       before: beforeView,
-      after: { crs: normalizedTarget, extent: afterExtent },
-      applyViewState: (state) => this._applyReprojectedView(state.crs, state.extent),
-      publishViewState: () => {
-        this.deps.events.fire('crschange');
-        this.deps.events.fire('move');
-      },
+      after: afterView,
+      assertViewReady: () => assertViewSupportsProjection(document),
+      applyViewState: (state) => document._applyReprojectedView(state),
     });
     command.do();
     this.deps.document._history.push(command);
     this.deps.cache._invalidateAllShapeCaches();
     this.deps.signals.requestRender();
-    command.publish();
+    this.deps.history._publishCommand(command);
     this.deps.history._fireHistoryChange();
-  }
-
-  _applyReprojectedView(crs: string, extent: Bounds): void {
-    this.deps.view._projection.setCRS(crs);
-    this.deps.view._viewport.setCRS(crs);
-    this.deps.document._crsEstablished = true;
-    this.deps.view._viewport.clearInitialState();
-    this.deps.cache._clearSpatialIndexesForSources(this.deps.document._sources.keys());
-    if (extent.hasBounds()) this.deps.view._viewport.setExtent(extent);
   }
 
   constructor(private readonly deps: Dependencies) {}

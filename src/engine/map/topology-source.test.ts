@@ -703,6 +703,41 @@ describe('TopologySource.setData', () => {
 });
 
 describe('TopologySource.reproject', () => {
+  it('preserves degree-minute-second quotes when reprojecting to another prime meridian', async () => {
+    const utm = '+proj=utm +zone=33 +datum=WGS84 +units=m';
+    const target = `${utm} +pm=2d20'15"E`;
+    const source = new TopologySource('meridian');
+    await source.replaceDataset({
+      info: { crs_string: `${utm} +pm=paris` },
+      layers: [{ name: 'points', geometry_type: 'point', shapes: [[[501100, 5000]]] }],
+    });
+
+    await source.reproject(target);
+
+    expect(source.getCRS()).toBe(target);
+    expect(source.getExtent().xmin).toBeCloseTo(501069.86304, 5);
+    expect(source.getExtent().ymin).toBeCloseTo(4999.999996, 5);
+  });
+
+  it('rejects a blank target CRS without changing the source', async () => {
+    const crs = '+proj=utm +zone=33 +datum=WGS84 +units=m +pm=paris';
+    const source = new TopologySource('blank-target');
+    const dataset: MapshaperDataset = {
+      info: { crs_string: crs },
+      layers: [{ name: 'points', geometry_type: 'point', shapes: [[[501100, 5000]]] }],
+    };
+    await source.replaceDataset(dataset);
+    const onData = vi.fn();
+    source.on('data', onData);
+
+    await expect(source.reproject('   ')).rejects.toThrow();
+
+    expect(source.getDataset()).toBe(dataset);
+    expect(source.getCRS()).toBe(crs);
+    expect(source.getLayers()[0].shapes).toEqual([[[501100, 5000]]]);
+    expect(onData).not.toHaveBeenCalled();
+  });
+
   it('keeps the source CRS available while real mapshaper projects GeoJSON coordinates', async () => {
     const source = new TopologySource('test');
     const content = new TextEncoder().encode(
@@ -772,16 +807,19 @@ describe('TopologySource.reproject', () => {
     setPrivate(source, '_dataset', dataset);
 
     const adapter = getDefaultMapshaperAdapter();
-    const runOnDatasetSpy = vi.spyOn(adapter, 'runOnDataset').mockResolvedValue(resultDataset);
+    const runOnDatasetSpy = vi
+      .spyOn(adapter, 'runOnDatasetParsed')
+      .mockResolvedValue(resultDataset);
 
     try {
       await source.reproject('EPSG:4490');
 
       expect(runOnDatasetSpy).toHaveBeenCalledTimes(1);
-      const cmd = runOnDatasetSpy.mock.calls[0][0];
-      expect(cmd).toContain('-proj ');
-      expect(cmd).toContain('+ellps=GRS80');
-      expect(cmd).not.toContain('EPSG:4490');
+      const commands = runOnDatasetSpy.mock.calls[0][0];
+      expect(commands).toHaveLength(1);
+      expect(commands[0].name).toBe('proj');
+      expect(commands[0].options.crs).toContain('+ellps=GRS80');
+      expect(commands[0].options.crs).not.toContain('EPSG:4490');
       expect(source.getDataset()?.info?.crs_string).toBe('EPSG:4490');
     } finally {
       runOnDatasetSpy.mockRestore();
@@ -792,9 +830,9 @@ describe('TopologySource.reproject', () => {
       ...FAKE_DATASET,
       info: { crs_string: 'EPSG:3857' },
     };
-    const runOnDataset = vi.fn(async () => dataset);
+    const runOnDatasetParsed = vi.fn(async () => dataset);
     const source = new TopologySource('managed', {
-      adapter: createTestAdapter({ runOnDataset }),
+      adapter: createTestAdapter({ runOnDatasetParsed }),
     });
     source.setDataset(dataset);
     source.setManagedCRS(() => 'EPSG:3857');
@@ -802,17 +840,17 @@ describe('TopologySource.reproject', () => {
     await expect(source.reproject('EPSG:4326')).rejects.toThrow(
       'use map.reproject() to change its CRS',
     );
-    expect(runOnDataset).not.toHaveBeenCalled();
+    expect(runOnDatasetParsed).not.toHaveBeenCalled();
   });
 
   it('reprojects a managed source to the current map CRS', async () => {
     const dataset = { ...FAKE_DATASET, info: { crs_string: 'EPSG:3857' } };
     const projected = { ...FAKE_DATASET, info: {} };
-    const runOnDataset = vi.fn(async () => projected);
+    const runOnDatasetParsed = vi.fn(async () => projected);
     const source = new TopologySource('managed', {
       adapter: createTestAdapter({
         copyDataset: (value: MapshaperDataset) => ({ ...value }),
-        runOnDataset,
+        runOnDatasetParsed,
       }),
     });
     source.setDataset(dataset);
@@ -820,7 +858,7 @@ describe('TopologySource.reproject', () => {
 
     await source.reproject('EPSG:3857');
 
-    expect(runOnDataset).toHaveBeenCalledTimes(1);
+    expect(runOnDatasetParsed).toHaveBeenCalledTimes(1);
     expect(source.getDataset()).toBe(projected);
     expect(source.getDataset()?.info?.crs_string).toBe('EPSG:3857');
   });
@@ -828,11 +866,11 @@ describe('TopologySource.reproject', () => {
   it('rejects a managed reprojection when the owning map CRS changes mid-flight', async () => {
     const dataset = { ...FAKE_DATASET, info: { crs_string: 'EPSG:3857' } };
     const { promise, resolve } = Promise.withResolvers<MapshaperDataset>();
-    const runOnDataset = vi.fn(() => promise);
+    const runOnDatasetParsed = vi.fn(() => promise);
     const source = new TopologySource('managed', {
       adapter: createTestAdapter({
         copyDataset: (value: MapshaperDataset) => ({ ...value }),
-        runOnDataset,
+        runOnDatasetParsed,
       }),
     });
     source.setDataset(dataset);
@@ -840,7 +878,7 @@ describe('TopologySource.reproject', () => {
     source.setManagedCRS(() => managedCrs);
 
     const reprojection = source.reproject('EPSG:3857');
-    await vi.waitFor(() => expect(runOnDataset).toHaveBeenCalled());
+    await vi.waitFor(() => expect(runOnDatasetParsed).toHaveBeenCalled());
     managedCrs = 'EPSG:4490';
     resolve({ ...FAKE_DATASET, info: {} });
 
@@ -851,18 +889,18 @@ describe('TopologySource.reproject', () => {
   it('rejects a managed reprojection when the dataset is replaced mid-flight', async () => {
     const dataset = { ...FAKE_DATASET, info: { crs_string: 'EPSG:3857' } };
     const { promise, resolve } = Promise.withResolvers<MapshaperDataset>();
-    const runOnDataset = vi.fn(() => promise);
+    const runOnDatasetParsed = vi.fn(() => promise);
     const source = new TopologySource('managed', {
       adapter: createTestAdapter({
         copyDataset: (value: MapshaperDataset) => ({ ...value }),
-        runOnDataset,
+        runOnDatasetParsed,
       }),
     });
     source.setDataset(dataset);
     source.setManagedCRS(() => 'EPSG:3857');
 
     const reprojection = source.reproject('EPSG:3857');
-    await vi.waitFor(() => expect(runOnDataset).toHaveBeenCalled());
+    await vi.waitFor(() => expect(runOnDatasetParsed).toHaveBeenCalled());
     source.setDataset({ ...FAKE_DATASET, info: { crs_string: 'EPSG:3857' } }, false);
     resolve({ ...FAKE_DATASET, info: {} });
 
@@ -877,7 +915,7 @@ describe('TopologySource.reproject', () => {
 
     const adapter = getDefaultMapshaperAdapter();
     const runOnDatasetSpy = vi
-      .spyOn(adapter, 'runOnDataset')
+      .spyOn(adapter, 'runOnDatasetParsed')
       .mockImplementation(async (_cmd, input) => {
         expect(input.info?.crs_string).toBe('EPSG:4326');
         return resultDataset;

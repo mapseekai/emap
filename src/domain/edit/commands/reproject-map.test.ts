@@ -26,7 +26,6 @@ it('restores the applied datasets and view when undoing a reprojection fails', (
         crs = state.crs;
         if (fail && state.crs === 'EPSG:4326') throw new Error('View restoration failed');
       },
-      publishViewState() {},
     }),
   );
 

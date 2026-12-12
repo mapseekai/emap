@@ -162,7 +162,11 @@ describe('published plugin architecture subpaths', () => {
         TopologySource,
       } from '@mapseekai/emap';
       import type { Context } from '@mapseekai/emap/context';
-      import type { EditableTopologySource, SourceFactoryContract } from '@mapseekai/emap/services';
+      import type {
+        CacheContract,
+        EditableTopologySource,
+        SourceFactoryContract,
+      } from '@mapseekai/emap/services';
       import {
         createMapLibreServiceManager,
         type MapLibreServiceHost,
@@ -209,6 +213,28 @@ describe('published plugin architecture subpaths', () => {
         // @ts-expect-error the published contract must retain the workspace's editing hooks
         fromDataset: () => incomplete,
       };
+
+      const cache: CacheContract = {
+        _featureQuery: {
+          setFeatureMaskProvider() {},
+          setPointLodProvider() {},
+          prebuildForRendering() {},
+          getRenderCandidates: () => null,
+          query: () => [],
+          clear() {},
+        },
+        _getLayerArcIds: () => null,
+        prebuildSpatialIndex() {},
+        clearSpatialIndex() {},
+        _clearSpatialIndexesForSources() {},
+        _invalidateShapeCachesForSources() {},
+        _invalidateAllShapeCaches() {},
+        dispose() {},
+      };
+      const replacementCache: Context['cache'] = cache;
+      const narrowCache: Pick<CacheContract, 'prebuildSpatialIndex' | 'clearSpatialIndex' | 'dispose'> = cache;
+      // @ts-expect-error a replacement must also support the workspace's query and render services
+      const incompleteCache: Context['cache'] = narrowCache;
     `,
       ),
     ).toEqual([]);

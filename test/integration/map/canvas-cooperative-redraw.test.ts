@@ -6,6 +6,8 @@ import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/
 import { Bounds } from '../../../src/domain/geo/bounds';
 import type { Emap } from '../../../src/engine/map/map';
 import type { CanvasRenderService } from '../../../src/engine/providers/workspace/render';
+import { renderPlugin } from '../../../src/engine/providers/workspace/render-plugin';
+import { settleContext } from '../../../src/runtime/context/settle';
 
 const contexts = new Map<HTMLCanvasElement, Record<string, unknown>>();
 let frames: Map<number, FrameRequestCallback>;
@@ -251,6 +253,157 @@ describe('Canvas provider cooperative publication and deletion', () => {
     expect(frames.size).toBe(0);
     flushFrame();
     expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('finishes a frame before notifying a filter error listener that redraws', async () => {
+    await addPolygons();
+    const errors = vi.fn();
+    map.on('error', (event) => {
+      errors(event);
+      if (errors.mock.calls.length === 1) map.render();
+    });
+    map.setFilter('polygons', ['get', 'id']);
+
+    flushFrame();
+
+    expect(errors).not.toHaveBeenCalled();
+    expect(render._painter.framePresented).toBe(true);
+    flushAll();
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        layerId: 'polygons',
+        filterExpression: ['get', 'id'],
+        valueType: 'null',
+      }),
+    );
+  });
+
+  it('reports a pending filter error once after restarting the render provider', async () => {
+    await addPolygons();
+    const errors = vi.fn();
+    map.on('error', errors);
+    map.setFilter('polygons', ['get', 'id']);
+    map.render();
+    expect(errors).not.toHaveBeenCalled();
+
+    const [fiber] = map.ctx.registry.get(renderPlugin)!.fibers;
+    await fiber.restart();
+    await settleContext(map.ctx);
+    map.render();
+
+    expect(errors).not.toHaveBeenCalled();
+    flushAll();
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        layerId: 'polygons',
+        filterExpression: ['get', 'id'],
+        valueType: 'null',
+      }),
+    );
+
+    await fiber.restart();
+    await settleContext(map.ctx);
+    map.render();
+    flushAll();
+    expect(errors).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a pending filter error on map disposal', async () => {
+    await addPolygons();
+    const errors = vi.fn();
+    map.on('error', errors);
+    map.setFilter('polygons', ['get', 'id']);
+    map.render();
+
+    await map.dispose();
+    flushAll();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('defers a filter error from a render-pass query until the frame finishes', async () => {
+    await addPolygons();
+    const errors = vi.fn();
+    const observations: [number, number][] = [];
+    map.on('error', (event) => {
+      errors(event);
+      if (errors.mock.calls.length === 1) map.render();
+    });
+    map.setFilter('polygons', ['get', 'id']);
+    map.ctx.render.registerPass(() => {
+      observations.push([map.features.countFiltered('polygons'), errors.mock.calls.length]);
+    });
+
+    flushFrame();
+
+    expect(observations).toEqual([[2, 0]]);
+    expect(errors).not.toHaveBeenCalled();
+    expect(render._painter.framePresented).toBe(true);
+    flushAll();
+    expect(observations).toEqual([
+      [2, 0],
+      [2, 1],
+    ]);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ layerId: 'polygons', valueType: 'null' }),
+    );
+  });
+
+  it('reports a query filter error synchronously outside drawing even if the listener redraws', async () => {
+    await addPolygons();
+    const errors = vi.fn();
+    map.on('error', (event) => {
+      errors(event);
+      if (errors.mock.calls.length === 1) map.render();
+    });
+    map.setFilter('polygons', ['get', 'id']);
+
+    expect(map.features.countFiltered('polygons')).toBe(2);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ layerId: 'polygons', valueType: 'null' }),
+    );
+    flushAll();
+    expect(errors).toHaveBeenCalledOnce();
+  });
+
+  it.each(['deliver', 'dispose'])('can %s a deferred style warning', async (action) => {
+    const source = await TopologySource.fromBytes(
+      'palette',
+      new TextEncoder().encode(
+        JSON.stringify({
+          type: 'FeatureCollection',
+          features: Array.from({ length: 257 }, (_, i) => ({
+            type: 'Feature',
+            properties: { color: `#${i.toString(16).padStart(6, '0')}` },
+            geometry: { type: 'Point', coordinates: [i % 30, Math.floor(i / 30)] },
+          })),
+        }),
+      ),
+    );
+    await map.addSource('palette', source);
+    map.addLayer({
+      id: 'palette',
+      source: 'palette',
+      type: 'circle',
+      paint: { 'circle-color': ['get', 'color'] },
+    });
+    const warn = vi.fn();
+    map.on('warning', warn);
+
+    flushFrame();
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(frames.size).toBeGreaterThan(0);
+    if (action === 'dispose') {
+      await map.dispose();
+      expect(frames.size).toBe(0);
+      flushFrame();
+      expect(warn).not.toHaveBeenCalled();
+    } else {
+      flushAll();
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ layerId: 'palette', buckets: 257 }),
+      );
+    }
   });
 
   it('preserves existing Error identity and the rest of the map event payload', () => {

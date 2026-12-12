@@ -5,6 +5,7 @@ import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { FeatureRef, SplitFeatureOptions } from '../../map/types';
 import type { ArcCollection, PathLayer } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
+import { LayerRegistry } from '../../map/layer-registry';
 import {
   collectPathShapeArcIds,
   findPathSnapTarget,
@@ -212,7 +213,7 @@ export class SplitFeatureHandler implements Handler<SplitFeatureOptions> {
         return null;
       }
     }
-    const layer = this._map.layers.resolve(sourceId!, layerId!);
+    const layer = LayerRegistry.resolveMutable(this._map.layers, sourceId!, layerId!);
     if (!layer || !isPathLayer(layer) || !layer.shapes) return null;
     const source = this._map.getSource(sourceId!);
     const arcs = source?.getArcs() as ArcCollection | undefined;

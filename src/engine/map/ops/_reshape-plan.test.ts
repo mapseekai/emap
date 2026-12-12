@@ -170,16 +170,23 @@ describe('planReshapeSource', () => {
     expect(layer.shapes).toEqual([[[0]], [[-1], []]]);
   });
 
-  it('returns null when nothing contacts the source', () => {
+  it('ignores point and shapeless layers when no path contacts the source', () => {
     const arcs = arcsFrom([
       [
         [0, 0],
         [10, 0],
       ],
     ]);
-    const layer = { geometry_type: 'polyline', shapes: [[[0]]] as PathShape[] } as PathLayer;
+    const dataset: MapshaperDataset = {
+      arcs,
+      layers: [
+        { geometry_type: 'point', shapes: [[[20, 0]]] },
+        { geometry_type: 'polygon', shapes: null },
+        { geometry_type: 'polyline', shapes: [[[0]]] },
+      ],
+    };
     expect(
-      plan({ arcs, layers: [layer] } as MapshaperDataset, [
+      plan(dataset, [
         [20, 0],
         [30, 0],
       ]),

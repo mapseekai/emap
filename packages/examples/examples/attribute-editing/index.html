@@ -203,7 +203,7 @@ document.getElementById('add-field-btn').addEventListener('click', () => {
     const field = document.getElementById('add-field').value.trim();
     if (!field || !activeTarget)
         return;
-    const ok = map.attributes.addField({ source: SOURCE_ID, target: activeTarget, field });
+    const { ok } = map.attributes.addField({ source: SOURCE_ID, target: activeTarget, field });
     status.textContent = ok ? `已新增字段 "${field}",Ctrl+Z 撤销。` : '新增失败。';
     refreshActiveDisplay();
 });
@@ -211,7 +211,7 @@ document.getElementById('remove-btn').addEventListener('click', () => {
     const field = document.getElementById('remove-field').value.trim();
     if (!field || !activeTarget)
         return;
-    const ok = map.attributes.removeField({ source: SOURCE_ID, target: activeTarget, field });
+    const { ok } = map.attributes.removeField({ source: SOURCE_ID, target: activeTarget, field });
     status.textContent = ok ? `已删除字段 "${field}",Ctrl+Z 撤销。` : '删除失败。';
     refreshActiveDisplay();
 });
@@ -220,8 +220,8 @@ document.getElementById('rename-btn').addEventListener('click', () => {
     const to = document.getElementById('rename-to').value.trim();
     if (!from || !to || !activeTarget)
         return;
-    const ok = map.attributes.renameField({ source: SOURCE_ID, target: activeTarget, from, to });
-    status.textContent = ok ? `已重命名 ${from} → ${to},Ctrl+Z 撤销。` : '重命名失败 (字段冲突)。';
+    const { ok } = map.attributes.renameField({ source: SOURCE_ID, target: activeTarget, from, to });
+    status.textContent = ok ? `已重命名 ${from} → ${to},Ctrl+Z 撤销。` : '重命名失败。';
     refreshActiveDisplay();
 });
 await autoLoadExampleFixtures('attribute-editing');

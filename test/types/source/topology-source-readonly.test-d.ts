@@ -1,16 +1,44 @@
 import type {
   DataTable,
   DataTableRow,
+  Emap,
   ITopologySource,
   MapshaperAdapter,
   MapshaperDataset,
   ReadonlyDataTable,
   ReadonlyMapshaperDataset,
+  ReadonlyMapshaperLayer,
   ReplaceableTopologySource,
   TopologySource,
 } from '../../../src/index';
 
 declare const source: TopologySource;
+declare const map: Emap;
+
+const view: ReadonlyMapshaperLayer | null = map.layers.resolve('towns', { name: 'points' });
+void view;
+const resolved = map.layers.resolve('towns', 0);
+if (resolved) {
+  // @ts-expect-error the resolved native ID is read-only
+  resolved.id = 'mutated';
+  const part = resolved.shapes?.[0]?.[0];
+  if (part && typeof part !== 'number') {
+    const x: number = part[0];
+    void x;
+    // @ts-expect-error resolved layer coordinates are read-only
+    part[0] = 42;
+  }
+}
+const documentLayer = map.ctx.document.layers.resolve('towns', 0);
+if (documentLayer) {
+  // @ts-expect-error accessing the public Cordis document does not grant write access
+  documentLayer.id = 'mutated';
+  const part = documentLayer.shapes?.[0]?.[0];
+  if (part && typeof part !== 'number') {
+    // @ts-expect-error coordinates are read-only through the document as well
+    part[0] = 42;
+  }
+}
 
 const dataset = source.getDataset();
 if (dataset) {

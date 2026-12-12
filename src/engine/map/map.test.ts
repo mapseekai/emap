@@ -7696,7 +7696,7 @@ describe('Emap.remove() teardown', () => {
     expect(sourceOff).toHaveBeenCalledWith('display', expect.any(Function));
   });
   it('releases map-owned source hooks without deleting retained source data', async () => {
-    const { map } = await buildStubMap();
+    const map = await Emap.create({ preset: 'headless' });
     const initialDataset = {
       layers: [{ geometry_type: 'point' as const, shapes: [[[0, 0]]] }],
       info: { crs_string: 'EPSG:3857' },
@@ -7710,32 +7710,26 @@ describe('Emap.remove() teardown', () => {
       info: {},
     };
     const runImport = vi.fn(async () => importedDataset);
-    const runOnDataset = vi.fn(async () => projectedDataset);
+    const runOnDatasetParsed = vi.fn(async () => projectedDataset);
     const source = new TopologySource('retained', {
       adapter: createTestAdapter({
         copyDataset: (dataset) => ({ ...dataset, layers: [...dataset.layers] }),
         runImport,
-        runOnDataset,
+        runOnDatasetParsed,
       }),
     });
-    const staleNormalizer = vi.fn(async () => {
-      throw new Error('destroyed map normalizer ran');
-    });
-    const staleDataListener = vi.fn();
     source.setDataset(initialDataset);
-    source.setDatasetNormalizer(staleNormalizer);
-    source.setManagedCRS(() => 'EPSG:3857');
-    source.on('data', staleDataListener);
-    setPrivate(map, '_sources', new globalThis.Map([['retained', source]]));
-    setPrivate(map, '_sourceListeners', new globalThis.Map([['retained', staleDataListener]]));
+    await map.addSource('retained', source);
+    const registeredDataset = source.getDataset();
+    const staleDataListener = vi.fn();
+    map.on('data', staleDataListener);
     await map.dispose();
-    expect(source.getDataset()).toBe(initialDataset);
+    expect(source.getDataset()).toBe(registeredDataset);
     await source.setData({ filename: 'next.geojson', content: new Uint8Array([1]) });
     await source.reproject('EPSG:4326');
-    expect(staleNormalizer).not.toHaveBeenCalled();
     expect(staleDataListener).not.toHaveBeenCalled();
     expect(runImport).toHaveBeenCalledTimes(1);
-    expect(runOnDataset).toHaveBeenCalledTimes(1);
+    expect(runOnDatasetParsed).toHaveBeenCalledTimes(1);
     expect(source.getDataset()).toBe(projectedDataset);
     expect(source.getDataset()?.info?.crs_string).toBe('EPSG:4326');
   });

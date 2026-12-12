@@ -4,19 +4,22 @@ import { GeometryChunkCache, type GeometryEntry, type GeometryRequest } from './
 import { buildGeometryPacket } from '../../engine/rendering/luma/geometry-packet';
 import { FeatureGeometryCache } from '../../engine/rendering/luma/feature-geometry-cache';
 import type { GeometryInput } from '../../engine/rendering/luma/geometry-jobs';
-import type { GpuRenderer } from './gpu-renderer';
+import { GpuRenderer } from './gpu-renderer';
 import { getDefaultMapshaperAdapter } from '../mapshaper/adapter';
-import type { Rect } from './types';
+import type { GeometryBuffer, Rect } from './types';
 function fixture(
   cacheBytes = 1024 ** 2,
   partitionCacheBytes?: number,
   retainPresentation?: () => boolean,
+  meshPagesEnabled = true,
 ) {
+  const meshByteSize = GpuRenderer.prototype.meshByteSize.bind({ meshPagesEnabled });
   const gpu = {
-    createMesh: vi.fn((g) => ({
+    meshByteSize,
+    createMesh: vi.fn((g: GeometryBuffer) => ({
       kind: g.kind,
       count: g.count,
-      bytes: g.vertices.byteLength + (g.indices?.byteLength ?? 0),
+      bytes: meshByteSize(g),
       ...(g.compactStroke ? { compactStroke: true, compactStrokeXY: g.compactStrokeXY } : {}),
       ...(g.solidPath ? { solidPath: g.solidPath } : {}),
     })),
@@ -221,6 +224,54 @@ describe('formal asynchronous chunk ownership', () => {
     expect(f.cache.stats.entries).toBe(3);
     f.cache.dispose();
   });
+});
+
+it.each([
+  { pages: false, available: 55, bytes: 56 },
+  { pages: false, available: 56, bytes: 56 },
+  { pages: true, available: 59, bytes: 60 },
+  { pages: true, available: 60, bytes: 60 },
+])('charges $bytes bytes for a triangle mesh with $available bytes available (pages: $pages)', async ({
+  pages,
+  available,
+  bytes,
+}) => {
+  const { cache, gpu, transport } = fixture(32, undefined, undefined, pages);
+  const arcs = getDefaultMapshaperAdapter().createArcCollection([
+    { xx: Float64Array.of(1, 1, 4, 1), yy: Float64Array.of(1, 4, 1, 1) },
+  ]);
+  transport.build.mockResolvedValueOnce({
+    geometries: [
+      {
+        kind: 'fill',
+        vertices: new Float32Array(12),
+        indices: Uint16Array.of(0, 1, 2),
+        count: 3,
+      },
+    ],
+    screenSpace: false,
+  });
+  try {
+    // A single-member job reserves four bytes within the 64-byte hard limit.
+    cache.begin(64 - 4 - available);
+    const request = cache.request(
+      { kind: 'fill', arcs, shapes: [[[0]]], interval: 0, bounds: [0, 0, 8, 8] },
+      { id: 'layer', sourceId: 'source', revision: 0 },
+    );
+    cache.finish();
+    await vi.waitFor(() => expect(cache.complete(request) || cache.failed(request)).toBe(true));
+    if (available < bytes) {
+      expect(cache.failed(request)).toBe(true);
+      expect(gpu.createMesh).not.toHaveBeenCalled();
+    } else {
+      expect(
+        cache.drawable(request).flatMap((entry) => entry.meshes.map((mesh) => mesh.bytes)),
+      ).toEqual([bytes]);
+      expect(cache.stats.bytes).toBe(4 + bytes);
+    }
+  } finally {
+    cache.dispose();
+  }
 });
 
 it('recovers a budget-rejected chunk after another owner releases memory, without repeated retries', async () => {
@@ -4487,7 +4538,12 @@ function admissionFixture(jobs = 5, retain = false, payloadBytes = 16) {
     entry('ready-target', 0, 80, 'ready'),
     ...Array.from({ length: jobs }, (_, i) => entry('target-' + i, i + 1, 4, 'queued')),
   ];
-  const gpu = { createMesh: vi.fn(() => ({ bytes: payloadBytes })), destroyMesh: vi.fn() };
+  const meshByteSize = GpuRenderer.prototype.meshByteSize.bind({ meshPagesEnabled: true });
+  const gpu = {
+    meshByteSize,
+    createMesh: vi.fn((geometry: GeometryBuffer) => ({ bytes: meshByteSize(geometry) })),
+    destroyMesh: vi.fn(),
+  };
   const report = vi.fn(),
     retainPresentation = vi.fn(() => retain);
   let admissionWakes = 0;

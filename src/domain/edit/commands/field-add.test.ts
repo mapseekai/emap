@@ -47,4 +47,17 @@ describe('FieldAddCommand', () => {
     cmd.do();
     expect(records[0].tmp).toBeNull();
   });
+
+  it('rejects a read-only table without recording an undoable schema change', () => {
+    const record = { name: 'A' };
+    const fields = [{ name: 'name', type: 'string' }] as const;
+    const layer = { shapes: [], fields, data: { size: () => 1, getRecordAt: () => record } };
+    const dataset = { layers: [layer], attributeVersion: 0 };
+    const cmd = new FieldAddCommand({ layer, field: 'flag', dataset });
+    expect(() => cmd.do()).toThrow(/no writable records/i);
+    cmd.undo();
+    expect(layer.fields).toBe(fields);
+    expect(record).toEqual({ name: 'A' });
+    expect(dataset.attributeVersion).toBe(0);
+  });
 });

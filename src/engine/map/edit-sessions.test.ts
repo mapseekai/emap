@@ -5,7 +5,7 @@ import { EditHistory } from '../../domain/edit/edit-history';
 import { CompositeCommand } from '../../domain/edit/commands/composite';
 import { LayerRegistry } from './layer-registry';
 import type { EmapHostInternal } from './emap-host';
-import type { TopologySource } from '../../domain/source/source';
+import type { MutableTopologySource } from '../../domain/source/source';
 import type { ArcCollection, MapshaperLayer } from '../../shared/types/mapshaper-types';
 
 function makeArcs(arcCount: number) {
@@ -22,7 +22,11 @@ function makeArcs(arcCount: number) {
   } as unknown as ArcCollection & { _xx: Float64Array; _yy: Float64Array };
 }
 
-function makeSource(id: string, layers: MapshaperLayer[], arcs: ArcCollection): TopologySource {
+function makeSource(
+  id: string,
+  layers: MapshaperLayer[],
+  arcs: ArcCollection,
+): MutableTopologySource {
   const dataset = { layers, arcs, info: {} } as any;
   return {
     id,
@@ -32,20 +36,20 @@ function makeSource(id: string, layers: MapshaperLayer[], arcs: ArcCollection): 
     setDataset: vi.fn(),
     refreshDisplayArcs: vi.fn(),
     markDisplayArcsDirty: vi.fn(),
-  } as unknown as TopologySource;
+  } as unknown as MutableTopologySource;
 }
 
 function makeHost(): {
   host: EmapHostInternal;
   selection: Selection;
   history: EditHistory;
-  sources: globalThis.Map<string, TopologySource>;
+  sources: globalThis.Map<string, MutableTopologySource>;
   scheduleRender: ReturnType<typeof vi.fn>;
   fireHistoryChange: ReturnType<typeof vi.fn>;
   invalidateShapeCaches: ReturnType<typeof vi.fn>;
   clearSpatialIndexes: ReturnType<typeof vi.fn>;
 } {
-  const sources = new globalThis.Map<string, TopologySource>();
+  const sources = new globalThis.Map<string, MutableTopologySource>();
   const selection = new Selection();
   const history = new EditHistory();
   const scheduleRender = vi.fn();

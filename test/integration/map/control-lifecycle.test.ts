@@ -9,6 +9,8 @@ import type { EditMode } from '../../../src/engine/map/edit-state-store';
 import { createEditHandlerFixture } from '../../utils/edit-handler-host';
 import type { NormalizedPointerEvent } from '../../../src/engine/core/handler';
 import { Emap } from '../../../src/engine/map/map';
+import { settleContext } from '../../../src/runtime/context/settle';
+import type { ControlContext } from '../../../src/runtime/services/controls';
 import type { CanvasRenderService } from '../../../src/engine/providers/workspace/render';
 import { mapLibrePlugin } from '../../../src/integrations/maplibre/plugin';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
@@ -80,6 +82,117 @@ function drawButton(title: string): HTMLButtonElement {
 }
 
 describe('controls mounted through the workspace', () => {
+  it.each([
+    'explicit removal',
+    'factory disposal',
+  ] as const)('releases a pending control and its factory ownership after %s', async (method) => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const viewer = map;
+    const onAdd = vi.fn(() => document.createElement('div'));
+    const onRemove = vi.fn();
+    const control = { inject: ['testControlDependency'], onAdd, onRemove };
+    const release = viewer.controls.registerFactory('test-pending', () => control);
+    expect(await viewer.controls.add('test-pending')).toBe(control);
+    expect(onAdd).not.toHaveBeenCalled();
+
+    if (method === 'factory disposal') {
+      await release();
+    } else {
+      await Promise.all([viewer.removeControl(control), viewer.removeControl(control)]);
+    }
+    expect(onRemove).not.toHaveBeenCalled();
+    await viewer.addControl(control);
+    await release();
+
+    viewer.ctx.plugin({
+      name: 'test.control-dependency',
+      apply(ctx) {
+        ctx.provide('testControlDependency', true);
+      },
+    });
+    await settleContext(viewer.ctx);
+    expect(onAdd).toHaveBeenCalledOnce();
+    await viewer.removeControl(control);
+    await viewer.removeControl(control);
+    expect(onRemove).toHaveBeenCalledOnce();
+  });
+
+  it('keeps chained fire and on subscriptions scoped across removal and remount', async () => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const direct = vi.fn();
+    const chained = vi.fn();
+    const control = {
+      onAdd(context: ControlContext) {
+        context.on('control-marker', direct);
+        context.fire('control-ready').on('control-marker', chained);
+        return document.createElement('div');
+      },
+      onRemove() {},
+    };
+
+    await map.addControl(control);
+    map.fire('control-marker');
+    expect(direct).toHaveBeenCalledOnce();
+    expect(chained).toHaveBeenCalledOnce();
+    await map.removeControl(control);
+    map.fire('control-marker');
+    expect(direct).toHaveBeenCalledOnce();
+    expect(chained).toHaveBeenCalledOnce();
+
+    await map.addControl(control);
+    map.fire('control-marker');
+    expect(direct).toHaveBeenCalledTimes(2);
+    expect(chained).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    'control-marker',
+    'feature:click',
+  ] as const)('keeps each owner of the same %s callback subscribed independently', async (type) => {
+    map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
+    const viewer = map;
+    if (type === 'feature:click') await addRoads(viewer);
+    const listener = vi.fn();
+    const notify = () => {
+      if (type === 'feature:click') drawAt(viewer, 'click', 5, 5);
+      else viewer.fire(type);
+    };
+    const makeControl = () => {
+      let context: ControlContext;
+      return {
+        onAdd(scoped: ControlContext) {
+          context = scoped;
+          if (type === 'feature:click') {
+            context.on(type, { source: 'roads' }, listener);
+            context.on(type, { source: 'unmatched' }, listener);
+          } else {
+            context.on(type, listener);
+          }
+          return document.createElement('div');
+        },
+        onRemove() {},
+        unsubscribe() {
+          context.off(type, listener);
+        },
+      };
+    };
+    const first = makeControl();
+    const second = makeControl();
+    viewer.on(type, listener);
+    await viewer.addControl(first);
+    await viewer.addControl(second);
+    notify();
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    first.unsubscribe();
+    notify();
+    expect(listener).toHaveBeenCalledTimes(5);
+    await viewer.removeControl(first);
+    await viewer.removeControl(second);
+    notify();
+    expect(listener).toHaveBeenCalledTimes(6);
+  });
+
   it('checks the registered handler before exposing its built-in control API', async () => {
     map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
     const { controlContext, interaction } = map.ctx;

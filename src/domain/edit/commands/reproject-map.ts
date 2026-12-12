@@ -1,5 +1,6 @@
 import { attemptEdit, type EditCommand } from '../edit-command';
 import type { Bounds } from '../../geo/bounds';
+import type { AffineTransform } from '../../geo/transform';
 import type { MutableTopologySource } from '../../source/source';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 
@@ -9,12 +10,16 @@ export interface ReprojectedDataset {
   after: MapshaperDataset;
 }
 
+export type ReprojectedView = {
+  readonly crs: string;
+} & ({ readonly extent: Bounds } | { readonly transform: AffineTransform });
+
 export interface ReprojectMapCommandOptions {
   replacements: ReadonlyArray<ReprojectedDataset>;
-  before: { crs: string; extent: Bounds };
-  after: { crs: string; extent: Bounds };
-  applyViewState(state: { crs: string; extent: Bounds }): void;
-  publishViewState(): void;
+  before: ReprojectedView;
+  after: ReprojectedView;
+  assertViewReady?(): void;
+  applyViewState(state: ReprojectedView): void;
 }
 
 export class ReprojectMapCommand implements EditCommand {
@@ -34,13 +39,13 @@ export class ReprojectMapCommand implements EditCommand {
   }
 
   publish(): void {
-    this.opts.publishViewState();
     for (const replacement of this.opts.replacements) {
       replacement.source.fire('data', { reason: 'reproject' });
     }
   }
 
-  private apply(datasetKey: 'before' | 'after', state: { crs: string; extent: Bounds }): void {
+  private apply(datasetKey: 'before' | 'after', state: ReprojectedView): void {
+    this.opts.assertViewReady?.();
     const prior = datasetKey === 'before' ? 'after' : 'before';
     const previousView = this.opts[prior];
     attemptEdit((onFailure) => {
@@ -49,13 +54,8 @@ export class ReprojectMapCommand implements EditCommand {
         onFailure(() => source.setDataset(previous, false));
         source.setDataset(datasets[datasetKey], false);
       }
-      onFailure(() =>
-        this.opts.applyViewState({
-          crs: previousView.crs,
-          extent: previousView.extent.clone(),
-        }),
-      );
-      this.opts.applyViewState({ crs: state.crs, extent: state.extent.clone() });
+      onFailure(() => this.opts.applyViewState(previousView));
+      this.opts.applyViewState(state);
     });
   }
 }

@@ -12,6 +12,7 @@ import { relativeAffineDelta, type AffineTransform } from '../../../domain/geo/t
 import type { PointLodPick } from '../../map/feature-query';
 import { resolveStyleLayer } from '../../map/layer-registry';
 import { renderLayers } from '../../map/layer-renderer';
+import { StyleResolver } from '../../map/style-resolver';
 import { type AffineDelta, type RenderAction, type RenderRequest } from '../../map/types';
 import { planCanvasDirtyRegion, type CanvasDirtyRegion } from '../../rendering/canvas-dirty-region';
 import {
@@ -60,11 +61,7 @@ interface Dependencies {
   events: EventDispatcher;
   layers: Pick<
     LayerServiceImpl,
-    | '_featureMaskForPick'
-    | '_filterResolver'
-    | '_getEffectiveLayers'
-    | '_getVisibleLayerKeys'
-    | '_styleResolver'
+    '_featureMaskForPick' | '_filterResolver' | '_getEffectiveLayers' | '_getVisibleLayerKeys'
   >;
   painterFactory: Pick<PainterFactory, 'create'>;
   signal: AbortSignal;
@@ -115,7 +112,10 @@ export class CanvasRenderService {
   private _initialRenderRequested = false;
   private _icons: PointIconImages | null = null;
   private readonly _passes = new Map<RenderPass, RenderPassStage>();
-  private readonly _passErrorFrames = new Set<number>();
+  private readonly _diagnosticFrames = new Map<number, (() => void) | undefined>();
+  private readonly _styleResolver = new StyleResolver({
+    onWarn: (warn) => this._deferDiagnostic(() => this.deps.events.fire('warning', warn)),
+  });
   private _sourceOrder: string[] = [];
 
   setSourceOrder(order: readonly string[]): void {
@@ -160,18 +160,22 @@ export class CanvasRenderService {
     }
   }
 
+  private _deferDiagnostic = (notify: () => void, onCancel?: () => void): void => {
+    if (this._disposed || this.deps.signal.aborted) {
+      onCancel?.();
+      return;
+    }
+    const id = requestAnimationFrame(() => {
+      if (!this._diagnosticFrames.delete(id)) return;
+      if (this._disposed || this.deps.signal.aborted) onCancel?.();
+      else notify();
+    });
+    this._diagnosticFrames.set(id, onCancel);
+  };
+
   private _renderPass(pass: RenderPass, frame: RenderFrame): void {
-    const report = (error: unknown) => {
-      if (this._disposed || this.deps.signal.aborted) return;
-      // Error listeners may redraw, so wait until the current frame has finished.
-      const id = requestAnimationFrame(() => {
-        this._passErrorFrames.delete(id);
-        if (!this._disposed && !this.deps.signal.aborted) {
-          this.deps.events.fire('error', { error });
-        }
-      });
-      this._passErrorFrames.add(id);
-    };
+    const report = (error: unknown) =>
+      this._deferDiagnostic(() => this.deps.events.fire('error', { error }));
     this._painter.setRenderPassErrorHandler?.(report);
     try {
       pass(frame);
@@ -714,25 +718,27 @@ export class CanvasRenderService {
       );
     };
     this._painter.setScreenPathFiltering?.(this.deps.view._viewport.screenPathFiltering ?? false);
-    const region = this._deletionRegion(this._dirtyBounds);
-    this._dirtyBounds = null;
-    this._painter.setTransform(transform);
+    this.deps.layers._filterResolver.withDeferredErrors(this._deferDiagnostic, () => {
+      const region = this._deletionRegion(this._dirtyBounds);
+      this._dirtyBounds = null;
+      this._painter.setTransform(transform);
 
-    if (region) this._painter.clearRegion!(region.clipRect);
-    else this._painter.clear();
+      if (region) this._painter.clearRegion!(region.clipRect);
+      else this._painter.clear();
 
-    const lineScale = this.deps.view._viewport.getLineScale();
-    const pixelSize = 1 / Math.abs(transform.mx);
-    try {
-      this._renderPasses('before-layers');
-      this._renderLayers(pixelSize, lineScale, undefined, undefined, region?.queryBounds);
-      this._painter.setLayerContext?.(null);
-      this._renderPasses('after-layers');
-      this._renderBoundLabels();
-    } finally {
-      this._painter.setLayerContext?.(null);
-      this._painter.finishFrame?.();
-    }
+      const lineScale = this.deps.view._viewport.getLineScale();
+      const pixelSize = 1 / Math.abs(transform.mx);
+      try {
+        this._renderPasses('before-layers');
+        this._renderLayers(pixelSize, lineScale, undefined, undefined, region?.queryBounds);
+        this._painter.setLayerContext?.(null);
+        this._renderPasses('after-layers');
+        this._renderBoundLabels();
+      } finally {
+        this._painter.setLayerContext?.(null);
+        this._painter.finishFrame?.();
+      }
+    });
     if (this._vertexRegion?.phase === 'committed' && this._painter.frameComplete !== false)
       this._clearVertexPatch();
     this._renderEditOverlay();
@@ -863,7 +869,7 @@ export class CanvasRenderService {
         viewport: this.deps.view._viewport,
         painter: this._painter,
         iconImages: this._icons,
-        styleResolver: this.deps.layers._styleResolver,
+        styleResolver: this._styleResolver,
         filterResolver: this.deps.layers._filterResolver,
         resolveSourceLayer: (sourceId, sourceLayerName) =>
           resolveStyleLayer(this.deps.document.layers, sourceId, sourceLayerName),
@@ -936,15 +942,17 @@ export class CanvasRenderService {
 
   _renderHighlight(transform: AffineTransform, lineScale: number): void {
     const visibleKeys = this.deps.layers._getVisibleLayerKeys();
-    this.deps.document._highlightManager.renderHighlights(
-      this._overlayPainter,
-      this.deps.document._sources,
-      transform,
-      lineScale,
-      visibleKeys,
-      this.deps.layers._featureMaskForPick,
-      this.deps.view._viewport.geometryLodTolerance,
-    );
+    this.deps.layers._filterResolver.withDeferredErrors(this._deferDiagnostic, () => {
+      this.deps.document._highlightManager.renderHighlights(
+        this._overlayPainter,
+        this.deps.document._sources,
+        transform,
+        lineScale,
+        visibleKeys,
+        this.deps.layers._featureMaskForPick,
+        this.deps.view._viewport.geometryLodTolerance,
+      );
+    });
   }
 
   public resize(): void {
@@ -1092,8 +1100,11 @@ export class CanvasRenderService {
 
     if (firstDisposal) {
       if (this._rafId !== 0) cancelAnimationFrame(this._rafId);
-      for (const id of this._passErrorFrames) cancelAnimationFrame(id);
-      this._passErrorFrames.clear();
+      for (const [id, onCancel] of this._diagnosticFrames) {
+        cancelAnimationFrame(id);
+        onCancel?.();
+      }
+      this._diagnosticFrames.clear();
       this._rafId = 0;
       this._pendingRender = 0;
       this._overlayPending = false;

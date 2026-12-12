@@ -1,7 +1,7 @@
 import { normalizePointShape, resolveLayerInList } from '../../../domain/source/layer-utils';
 import type {
   ArcCollection,
-  MapshaperLayer,
+  ReadonlyMapshaperLayer,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
 import type { FeatureRef } from '../../map/types';
@@ -72,7 +72,7 @@ export function featureMatchesLasso(
 function resolveFeatureShape(
   map: SelectionHandlerHost,
   ref: { source: string; layer: string; id: number },
-): { layer: MapshaperLayer; shape: unknown; arcs?: ArcCollection } | null {
+): { layer: ReadonlyMapshaperLayer; shape: unknown; arcs?: ArcCollection } | null {
   const source = map.getSource(ref.source);
   if (!source) return null;
 

@@ -1434,13 +1434,7 @@ export class GeometryChunkCache {
     const ranges = result.geometries.map((g) =>
       g.pathRanges ? new PathRangeIndex(g.pathRanges, g.count) : undefined,
     );
-    const payload = result.geometries.reduce(
-      (n, g) =>
-        n +
-        (this.gpu.meshByteSize?.(g) ??
-          g.vertices.byteLength + Math.ceil((g.indices?.byteLength ?? 0) / 4) * 4),
-      0,
-    );
+    const payload = result.geometries.reduce((n, g) => n + this.gpu.meshByteSize(g), 0);
     const cost =
       payload +
       ranges.reduce((n, r) => n + (r?.bytes ?? 0), 0) +

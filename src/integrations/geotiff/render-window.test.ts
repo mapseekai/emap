@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { GeoTIFFReader } from './reader';
 import { renderRasterBatch } from './render-window';
 import { planRasterTile, colorizeRasterTile } from '../../engine/rendering/raster/tile';
+import type { RasterRenderRequest } from '../../domain/raster/types';
 import { makeRasterFixture } from '../../../test/utils/raster-fixture';
 
 describe('off-thread raster pipeline', () => {
@@ -218,6 +219,51 @@ describe('off-thread raster pipeline', () => {
       expect(results[0].rgba).toEqual(results[1].rgba);
       expect(results[0].diagnostics).toBeDefined();
       expect(results[1].diagnostics).toBeUndefined();
+    } finally {
+      reader.dispose();
+    }
+  });
+
+  it('rejects when the worker union and retained tile buffers exceed the decode budget', async () => {
+    const reader = await GeoTIFFReader.open(
+      new File([makeRasterFixture({ bands: 1 })], 'image.tif'),
+    );
+    Object.assign(reader.metadata.levels[0], {
+      width: 6144,
+      height: 8192,
+      tileWidth: 3072,
+      tileHeight: 4096,
+    });
+    const request: RasterRenderRequest = {
+      read: { level: 0, window: [0, 0, 1, 1], samples: [0] },
+      warp: { mode: 'grid', step: 16, columns: 65, points: new Float64Array(65 * 65 * 2) },
+      width: 1024,
+      height: 1024,
+      style: { bands: [0] },
+    };
+    const other: RasterRenderRequest = {
+      ...request,
+      warp: { ...request.warp, points: request.warp.points.slice() },
+      read: { ...request.read, window: [3072, 0, 3073, 1] },
+    };
+    const read = vi.spyOn(reader, 'readWindow').mockResolvedValue({
+      width: 3073,
+      height: 1,
+      data: [new Uint8Array(3073)],
+    });
+    try {
+      const result = await renderRasterBatch(reader, [
+        request,
+        request,
+        request,
+        request,
+        other,
+      ]).then(
+        () => 'rendered',
+        (error: unknown) => error,
+      );
+      expect(result).toMatchObject({ code: 'RASTER_READ_BUDGET' });
+      expect(read).not.toHaveBeenCalled();
     } finally {
       reader.dispose();
     }

@@ -1,4 +1,8 @@
-import type { EmapEventMap } from '../../engine/core/event-map';
+import type {
+  EmapEventMap,
+  MapBusEventArgs,
+  ReservedMapEventName,
+} from '../../engine/core/event-map';
 import { type EventListener } from '../../engine/core/events';
 import {
   type FeatureEvent,
@@ -30,7 +34,12 @@ export interface ControlContext {
   canRedo(): boolean;
   canUndo(): boolean;
   readonly drawFeature: Handler<DrawFeatureOptions>;
-  fire<T = Record<string, unknown>>(type: string, data?: T): this;
+  /** Emit a map bus event and retain the current control context. */
+  fire(...args: MapBusEventArgs): this;
+  fire<Name extends string, Payload = unknown>(
+    type: Name & Exclude<NoInfer<Name>, ReservedMapEventName>,
+    data?: Payload,
+  ): this;
   getCRS(): string;
   getEditMode?(): EditMode;
   getRenderedLayers(): readonly LayerSpecification[];

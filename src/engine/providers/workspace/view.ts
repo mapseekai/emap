@@ -22,11 +22,11 @@ interface Dependencies {
 }
 
 export class ViewServiceImpl {
-  _viewport: Viewport = new Viewport();
+  readonly _viewport = new Viewport();
 
-  _projection: Projection = new Projection();
+  readonly _projection = new Projection();
 
-  _camera!: Camera;
+  readonly _camera: Camera;
 
   public getCRS(): string {
     return this._projection.crs;
@@ -60,9 +60,8 @@ export class ViewServiceImpl {
   }
 
   public getCenter(): [number, number] {
-    const t = this._viewport.transform;
-    const cx = (this._viewport.width / 2 - t.bx) / t.mx;
-    const cy = (this._viewport.height / 2 - t.by) / t.my;
+    const viewport = this._viewport;
+    const [cx, cy] = viewport.unproject(viewport.width / 2, viewport.height / 2);
     return this._projection.getCenter(cx, cy);
   }
 
@@ -166,8 +165,7 @@ export class ViewServiceImpl {
 
   dispose(): void {
     this._camera.stop();
-    this._viewport.cancelZoomAnimation();
-    this._viewport.onViewChange = () => {};
+    this._viewport.onViewChange = null;
   }
 
   constructor(private readonly deps: Dependencies) {

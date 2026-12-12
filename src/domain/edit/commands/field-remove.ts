@@ -4,6 +4,12 @@ import {
   type MapshaperDataset,
   type MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
+import {
+  applyLayerFieldEntries,
+  getLayerFieldEntries,
+  hasLayerFieldSchema,
+  type LayerFieldEntry,
+} from '../../source/layer-fields';
 
 export interface FieldRemoveCommandOptions {
   layer: MapshaperLayer;
@@ -19,47 +25,64 @@ export interface FieldRemoveCommandOptions {
  */
 export class FieldRemoveCommand implements EditCommand {
   readonly label: string;
-  private _snapshot: globalThis.Map<number, unknown> = new globalThis.Map<number, unknown>();
-  private _previousFields: MapshaperLayer['fields'];
+  private _snapshot?: {
+    fields: MapshaperLayer['fields'];
+    order?: LayerFieldEntry[];
+    values: Map<number, unknown>;
+  };
 
   constructor(private readonly opts: FieldRemoveCommandOptions) {
     this.label = `Remove field ${opts.field}`;
   }
 
   do(): void {
-    const records = this.opts.layer.data?.getRecords?.();
-    if (!records) return;
-    this._snapshot.clear();
-    this._previousFields = this.opts.layer.fields;
-    if (this._previousFields) {
-      this.opts.layer.fields = this._previousFields.filter(
-        (field) => field.name !== this.opts.field,
-      );
+    if (this._snapshot) return;
+    const { layer, field, dataset } = this.opts;
+    const records = layer.data?.getRecords?.();
+    if (!records) throw new Error('Data table has no writable records');
+    const fields = layer.fields;
+    const order = !fields && hasLayerFieldSchema(layer) ? getLayerFieldEntries(layer) : undefined;
+    if (fields) {
+      layer.fields = fields.filter((entry) => entry.name !== field);
     }
+    const values = new Map<number, unknown>();
     for (let i = 0; i < records.length; i++) {
       const r = records[i];
-      if (r && Object.hasOwn(r, this.opts.field)) {
-        this._snapshot.set(i, r[this.opts.field]);
-        delete r[this.opts.field];
+      if (r && Object.hasOwn(r, field)) {
+        values.set(i, r[field]);
+        delete r[field];
       }
     }
-    bumpAttributeVersion(this.opts.dataset);
+    const previousOrder = order?.some(([name]) => name === field) ? order : undefined;
+    if (previousOrder) {
+      applyLayerFieldEntries(
+        layer,
+        previousOrder.filter(([name]) => name !== field),
+      );
+    }
+    this._snapshot = { fields, order: previousOrder, values };
+    bumpAttributeVersion(dataset);
   }
 
   undo(): void {
-    this.opts.layer.fields = this._previousFields;
-    const records = this.opts.layer.data?.getRecords?.();
-    if (!records) return;
-    for (const [i, value] of this._snapshot) {
+    const snapshot = this._snapshot;
+    if (!snapshot) return;
+    const { layer, field, dataset } = this.opts;
+    const records = layer.data?.getRecords?.();
+    if (!records) throw new Error('Data table has no writable records');
+    layer.fields = snapshot.fields;
+    for (const [i, value] of snapshot.values) {
       const r = records[i];
       if (r)
-        Object.defineProperty(r, this.opts.field, {
+        Object.defineProperty(r, field, {
           value,
           writable: true,
           enumerable: true,
           configurable: true,
         });
     }
-    bumpAttributeVersion(this.opts.dataset);
+    if (snapshot.order) applyLayerFieldEntries(layer, snapshot.order);
+    this._snapshot = undefined;
+    bumpAttributeVersion(dataset);
   }
 }

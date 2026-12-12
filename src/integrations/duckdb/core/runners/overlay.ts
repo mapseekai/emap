@@ -34,20 +34,33 @@ function getSelectedLayer(
   return resolveLayerInList(dataset.layers ?? [], selector ?? 0) ?? undefined;
 }
 
+function isEmptyLayer({ data, shapes }: MapshaperLayer): boolean {
+  return !shapes?.length && (!data || (data.getRecords?.().length ?? data.size?.()) === 0);
+}
+
 function datasetWithEmptyMaskGeometry(
   inputDataset: MapshaperDataset,
   maskDataset: MapshaperDataset,
+  alignedMaskDataset: MapshaperDataset,
   opts: OverlayRunnerOptions,
 ): MapshaperDataset | null {
   const inputLayer = getSelectedLayer(inputDataset, opts.inputLayer);
-  const maskLayer = getSelectedLayer(maskDataset, opts.maskLayer);
-  if (!inputLayer?.geometry_type || !maskLayer || maskLayer.geometry_type) return null;
-  if ((maskLayer.shapes?.length ?? 0) !== 0) return null;
-  if ((maskLayer.data?.getRecords?.().length ?? 0) !== 0) return null;
+  const maskLayer = getSelectedLayer(alignedMaskDataset, opts.maskLayer);
+  if (
+    !inputLayer?.geometry_type ||
+    !maskLayer ||
+    maskLayer.geometry_type ||
+    !isEmptyLayer(maskLayer)
+  )
+    return null;
+  if (alignedMaskDataset !== maskDataset) {
+    const originalLayer = getSelectedLayer(maskDataset, opts.maskLayer);
+    if (!originalLayer || !isEmptyLayer(originalLayer)) return null;
+  }
 
   return {
-    ...maskDataset,
-    layers: (maskDataset.layers ?? []).map((layer) =>
+    ...alignedMaskDataset,
+    layers: (alignedMaskDataset.layers ?? []).map((layer) =>
       layer === maskLayer
         ? { ...layer, geometry_type: inputLayer.geometry_type, shapes: [] }
         : layer,
@@ -85,7 +98,12 @@ export async function runOverlayTool(
         operation.id,
       );
     } catch (err) {
-      const emptyMaskDataset = datasetWithEmptyMaskGeometry(inputDataset, alignedMaskDataset, opts);
+      const emptyMaskDataset = datasetWithEmptyMaskGeometry(
+        inputDataset,
+        maskDataset,
+        alignedMaskDataset,
+        opts,
+      );
       if (!emptyMaskDataset) throw err;
       mask = datasetToArrowInput(
         emptyMaskDataset,

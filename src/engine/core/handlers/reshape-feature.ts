@@ -4,6 +4,7 @@ import type { EditHandlerHost } from './edit-handler-host';
 import { bindModalEdit, SketchSubmission } from './modal-edit';
 import type { ArcCollection } from '../../../shared/types/mapshaper-types';
 import { isPathLayer } from '../../../shared/types/mapshaper-types';
+import { LayerRegistry } from '../../map/layer-registry';
 import {
   collectPathShapeArcIds,
   findPathSnapTarget,
@@ -145,7 +146,7 @@ export class ReshapeFeatureHandler implements Handler<ReshapeFeatureOptions> {
         layerId = ref.layer;
       } else if (ref.source !== sourceId || ref.layer !== layerId) return null;
     }
-    const layer = this.map.layers.resolve(sourceId!, layerId!);
+    const layer = LayerRegistry.resolveMutable(this.map.layers, sourceId!, layerId!);
     if (!layer || !isPathLayer(layer) || !layer.shapes) return null;
     const source = this.map.getSource(sourceId!);
     const arcs = source?.getArcs() as ArcCollection | undefined;

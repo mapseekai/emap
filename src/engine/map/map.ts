@@ -10,7 +10,7 @@ import { contextFibers } from '../../runtime/context/inspection';
 import { settleContext } from '../../runtime/context/settle';
 import { nativeFiberStates } from '../../runtime/context/state';
 import { SourceLoadError } from './source-loading';
-import type { EmapEventMap } from '../core/event-map';
+import type { EmapEventMap, MapBusEventArgs, ReservedMapEventName } from '../core/event-map';
 import { EventDispatcher } from '../core/events';
 import type { FeatureEventFilter, FeatureEventName } from '../core/feature-event-dispatcher';
 import type { Handler } from '../core/handler';
@@ -183,7 +183,13 @@ export class Emap extends EventDispatcher {
       ? this.ctx.routing
       : this.ctx.mapEvents;
   }
-  override fire<T = Record<string, unknown>>(type: string, data?: T): this {
+  /** Emit a map bus event. Pointer and feature events are emitted by the interaction handlers. */
+  override fire(...args: MapBusEventArgs): this;
+  override fire<Name extends string, Payload = unknown>(
+    type: Name & Exclude<NoInfer<Name>, ReservedMapEventName>,
+    data?: Payload,
+  ): this;
+  override fire(type: string, data?: unknown): this {
     if (!this._closed && !!this.ctx.get('mapEvents')) this.ctx.mapEvents.fire(type, data);
     return this;
   }

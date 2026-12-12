@@ -7,7 +7,12 @@ import { openGeoTIFF, openGeoTIFFHandle, type OpenGeoTIFFOptions } from './sourc
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from './worker-protocol';
 import type { GeoTIFFWorkerCommand, GeoTIFFWorkerResponse } from './worker-protocol';
 import { RasterError } from '../../domain/raster/policy';
-import type { RasterTaskDiagnostics, RasterMetadata } from '../../domain/raster/types';
+import type {
+  RasterTaskDiagnostics,
+  RasterMetadata,
+  RasterRenderRequest,
+  RasterWindow,
+} from '../../domain/raster/types';
 const metadata: RasterMetadata = {
   filename: 'image.tif',
   fileSize: 8,
@@ -58,6 +63,20 @@ class FakeWorker extends TasklaneTestWorker {
   }
 }
 const file = () => new File([new Uint8Array(8)], 'image.tif', { lastModified: 12 });
+function renderRequest(
+  size: number,
+  step = 16,
+  window: RasterWindow = [0, 0, 1, 1],
+): RasterRenderRequest {
+  const columns = Math.ceil(size / step) + 1;
+  return {
+    width: size,
+    height: size,
+    style: {},
+    read: { level: 0, window, samples: [0] },
+    warp: { mode: 'grid', step, columns, points: new Float64Array(columns * columns * 2) },
+  };
+}
 async function opened(
   workerCount = 1,
   directoryBytes?: number,
@@ -362,10 +381,14 @@ describe('Worker-backed external raster sources', () => {
       expect(remove.mock.calls.length).toBe(add.mock.calls.length);
       await flushTasks();
       expect(vi.getTimerCount()).toBe(0);
+      expect(source.getProcessingStats?.()).toMatchObject({
+        busyWorkers: 0,
+        queuedTasks: 0,
+        reservedBytes: 0,
+      });
     }
-    expect(Reflect.get(source, 'pending').size).toBe(0);
     source.dispose();
-    await flushTasks();
+    await source.settled;
   });
   it('settles cancelled callers even when sending the cancellation message fails', async () => {
     const { worker, source } = await opened(),
@@ -382,9 +405,153 @@ describe('Worker-backed external raster sources', () => {
     await flushTasks();
     controller.abort();
     await failure;
-    await flushTasks();
+    await source.settled;
     expect(worker.terminate).toHaveBeenCalledOnce();
-    expect(Reflect.get(source, 'pending').size).toBe(0);
+    expect(source.getProcessingStats?.()).toMatchObject({
+      busyWorkers: 0,
+      queuedTasks: 0,
+      reservedBytes: 0,
+    });
+  });
+});
+
+describe('GeoTIFF render batch budgets', () => {
+  it.each([
+    true,
+    false,
+  ])('admits 15 large tiles and one small tile (small first: %s)', async (smallFirst) => {
+    const { source, worker } = await opened();
+    const large = renderRequest(1024);
+    const small = renderRequest(8);
+    const largeTiles = Array.from({ length: 15 }, () => large);
+    const requests = smallFirst ? [small, ...largeTiles] : [...largeTiles, small];
+    const result = Promise.allSettled([source.renderTiles!(requests)]);
+    try {
+      await flushTasks();
+      expect(worker.messages.at(-1)).toMatchObject({
+        type: 'render-batch',
+        requests: requests.map(({ width }) => ({ width })),
+      });
+      // One 1-byte source sample, two copies of its 1-byte decode block, plus all meshes and RGBA.
+      expect(source.getProcessingStats?.().reservedBytes).toBe(
+        3 + 15 * (65 * 65 * 16 + 1024 ** 2 * 4) + 2 * 2 * 16 + 8 ** 2 * 4,
+      );
+    } finally {
+      source.dispose();
+      await source.settled;
+      await result;
+    }
+  });
+
+  it.each([
+    [16, 16],
+    [13, 4],
+  ])('rejects %i tiles with step %i when their meshes and outputs exceed the decode budget', async (count, step) => {
+    const { source, worker } = await opened();
+    const tile = renderRequest(1024, step);
+    const result = source.renderTiles!(Array.from({ length: count }, () => tile)).catch(
+      (error: unknown) => error,
+    );
+    try {
+      await flushTasks();
+      expect(worker.messages.some((message) => message.type === 'render-batch')).toBe(false);
+      expect(await result).toMatchObject({ code: 'RASTER_READ_BUDGET' });
+    } finally {
+      source.dispose();
+      await source.settled;
+      await result;
+    }
+  });
+
+  it('charges one combined read and rejects an over-budget union before dispatch', async () => {
+    const { source, worker } = await opened(1, 1000, {
+      ...metadata,
+      levels: [
+        { ...metadata.levels[0], width: 4096, height: 4096, tileWidth: 512, tileHeight: 512 },
+      ],
+    });
+    const tile = renderRequest(8);
+    const distant = renderRequest(8, 16, [4095, 4095, 4096, 4096]);
+    const invalid = source.renderTiles!([tile, distant]).catch((error: unknown) => error);
+    try {
+      await flushTasks();
+      expect(worker.messages.some((message) => message.type === 'render-batch')).toBe(false);
+      expect(await invalid).toMatchObject({ code: 'RASTER_READ_BUDGET' });
+      const sibling = renderRequest(8, 16, [1024, 0, 1025, 1]);
+      const result = source.renderTiles!([tile, sibling]);
+      void result.catch(() => {});
+      await flushTasks();
+      expect(source.getProcessingStats?.().reservedBytes).toBe(
+        2 * 3 * 512 ** 2 + 1025 + 2 * (2 * 2 * 16 + 8 ** 2 * 4),
+      );
+      worker.reply(worker.requests.length, {
+        type: 'rendered-batch',
+        results: [tile, sibling].map(({ width, height }) => ({
+          width,
+          height,
+          rgba: new Uint8ClampedArray(width * height * 4),
+        })),
+      });
+      await expect(result).resolves.toHaveLength(2);
+    } finally {
+      source.dispose();
+      await source.settled;
+      await invalid;
+    }
+  });
+
+  it('reserves one chunk of a row-striped read whose full union exceeds the window limit', async () => {
+    const { source, worker } = await opened(1, 1000, {
+      ...metadata,
+      levels: [
+        {
+          ...metadata.levels[0],
+          width: 4096,
+          height: 4096,
+          tileWidth: 4096,
+          decodedBlockConcurrency: 4,
+        },
+      ],
+    });
+    const requests = [
+      renderRequest(8, 16, [0, 0, 4096, 1]),
+      renderRequest(8, 16, [0, 2048, 4096, 2049]),
+    ];
+    const result = Promise.allSettled([source.renderTiles!(requests)]);
+    try {
+      await flushTasks();
+      expect(worker.messages.at(-1)).toMatchObject({ type: 'render-batch' });
+      expect(source.getProcessingStats?.().reservedBytes).toBe(
+        2 * 4 * 4096 + 4096 * 1024 + 2 * (2 * 2 * 16 + 8 ** 2 * 4),
+      );
+    } finally {
+      source.dispose();
+      await source.settled;
+      await result;
+    }
+  });
+
+  it('rejects meshes over 32MiB even when the render batch fits the decode budget', async () => {
+    const { source, worker } = await opened();
+    const tile = renderRequest(1024);
+    const fullGrid: RasterRenderRequest = {
+      ...tile,
+      warp: {
+        mode: 'pixels',
+        step: 1,
+        columns: 1024,
+        points: new Float64Array(1024 * 1024 * 2),
+      },
+    };
+    try {
+      await expect(
+        source.renderTiles!([fullGrid, fullGrid, renderRequest(8)]),
+      ).rejects.toMatchObject({ code: 'RASTER_QUEUE_BUDGET' });
+      expect(worker.messages.some((message) => message.type === 'render-batch')).toBe(false);
+    } finally {
+      source.dispose();
+      await source.settled;
+    }
   });
 });
 

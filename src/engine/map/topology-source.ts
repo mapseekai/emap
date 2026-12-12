@@ -579,6 +579,9 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       }
     };
     const resolvedTargetCrs = await resolveProjectCrs(targetCrs);
+    if (!resolvedTargetCrs) {
+      throw new Error(`TopologySource "${this.id}" requires a target CRS for reprojection`);
+    }
     const metadataCrs = targetCrsMetadata ?? normalizeProjectCrsMetadata(targetCrs);
     // GeoParquet carries a serializable CRS label in `crs_string`, while
     // Mapshaper's `-proj` reads the source CRS from this runtime object.
@@ -604,7 +607,10 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
       const working = this._adapter.copyDataset(input);
       working.info = { ...working.info };
       working.arcs?.setRetainedInterval?.(0);
-      result = await this._adapter.runOnDataset(`-proj ${resolvedTargetCrs}`, working);
+      result = await this._adapter.runOnDatasetParsed(
+        [{ name: 'proj', options: { crs: resolvedTargetCrs } }],
+        working,
+      );
     }
     assertCurrent();
     if (result.info) {
@@ -769,10 +775,15 @@ export class TopologySource extends EventDispatcher implements ITopologySource {
    * Serialize the current dataset to one browser `Blob`.
    *
    * Mapshaper handles `geojson`, `topojson`, `shapefile`, and `msx`.
-   * Registered format plugins handle `geoparquet`, `geoarrow`, and
-   * `flatgeobuf`; import `@mapseekai/emap/arrow` for the Arrow formats and
-   * register a FlatGeobuf plugin before exporting that format. Multi-file
-   * shapefile output is packed into one ZIP Blob using fflate.
+   * To export `geoparquet` or `geoarrow`, use `@mapseekai/emap/arrow`.
+   * For a standalone source, call `registerArrowFormats(formats)` and pass
+   * that registry to the constructor as `{ formats }`. An attached source uses
+   * `map.formats`. Mount `arrowFormatsPlugin` on that map or call
+   * `registerArrowFormats(map.formats)`.
+   * See the {@link https://github.com/mapseekai/emap#arrow-and-geoparquet | Arrow setup example}.
+   *
+   * Register a FlatGeobuf plugin before exporting `flatgeobuf`.
+   * Multi-file shapefile output is packed into one ZIP Blob using fflate.
    * TopoJSON preserves coordinates by default; `quantization: true` opts
    * into a smaller but lossy automatic coordinate grid.
    *

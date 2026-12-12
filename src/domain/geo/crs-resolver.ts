@@ -147,6 +147,7 @@ interface CrsCodec {
   proj4FromWkt2(wkt: string): string | null;
   wkt1FromProj4(definition: string): string;
   resolveCrsSignature(definition: string): string;
+  crsEqual(left: string, right: string): boolean;
 }
 
 /** Bind CRS resolution to a projection codec. */
@@ -273,7 +274,7 @@ export function createCrsResolver(codec: CrsCodec) {
     return info.crs?.is_latlong === true;
   }
 
-  async function resolveProjectCrs(crs: string): Promise<string> {
+  function resolveLocalProjectCrs(crs: string): string {
     const normalized = normalizeCrsString(crs.trim());
     const code = parseEpsgCode(normalized);
     if (!code) return normalizeProjectCrs(normalized);
@@ -294,6 +295,14 @@ export function createCrsResolver(codec: CrsCodec) {
       `${formatEpsgCode(code)} does not include a Proj.4 definition`,
       formatEpsgCode(code),
     );
+  }
+
+  async function resolveProjectCrs(crs: string): Promise<string> {
+    return resolveLocalProjectCrs(crs);
+  }
+
+  function projectCrsEqual(left: string, right: string): boolean {
+    return codec.crsEqual(resolveLocalProjectCrs(left), resolveLocalProjectCrs(right));
   }
 
   async function resolveProjectCrsDefinition(crs: string): Promise<ResolvedProjectCrs> {
@@ -365,6 +374,7 @@ export function createCrsResolver(codec: CrsCodec) {
     isGeographicCrsString,
     isGeographicCrs,
     resolveProjectCrs,
+    projectCrsEqual,
     resolveProjectCrsDefinition,
     resolveShapefilePrj,
     inferFromPrj,

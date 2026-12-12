@@ -48,4 +48,29 @@ describe('selected deletion repaint bounds', () => {
     )!;
     expect(result.dirtyBounds).toBeNull();
   });
+
+  it('compacts an indexed layer once when selection uses both its name and legacy ID', () => {
+    const rows = [{ name: 'A' }, { name: 'B' }, { name: 'C' }];
+    const data = { size: () => rows.length, getRecordAt: (id: number) => rows[id]! };
+    const layer: MapshaperLayer = {
+      id: 'legacy-points',
+      name: 'points',
+      geometry_type: 'point',
+      shapes: [[[0, 0]], [[1, 1]], [[2, 2]]],
+      data,
+    };
+    const result = deleteSelectedFeatures(
+      [
+        { source: 'data', layer: 'points', id: 0 },
+        { source: 'data', layer: 'legacy-points', id: 1 },
+      ],
+      new Map([['data', source(layer)]]),
+    )!;
+
+    expect(layer.shapes).toEqual([[[2, 2]]]);
+    expect(layer.data?.getRecords?.()).toEqual([{ name: 'C' }]);
+    result.command.undo();
+    expect(layer.shapes).toEqual([[[0, 0]], [[1, 1]], [[2, 2]]]);
+    expect(layer.data).toBe(data);
+  });
 });

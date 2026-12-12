@@ -1,8 +1,10 @@
 import {
+  createTableFromRows,
   getDefaultMapshaperAdapter,
   type MapshaperAdapter,
 } from '../../../integrations/mapshaper/adapter';
 import { PathGeometryPatchCommand } from '../edit-commands/path-geometry-patch';
+import { LayerRegistry } from '../layer-registry';
 import { FeatureDeleteWithSelectionCommand } from '../../../domain/edit/commands/feature-delete';
 import {
   isPathLayer,
@@ -19,6 +21,8 @@ import {
   coordinateScale,
   coordinatesToArcSnapshot,
   type Coordinate,
+  isFiniteCoordinate,
+  isFiniteCoordinateList,
   normalizeConsecutiveCoordinates,
   pathCoordinates,
   SegmentConflictIndex,
@@ -44,17 +48,6 @@ type SelectedPath = {
   dataset: MapshaperDataset;
 };
 
-function isCoordinate(value: unknown): value is [number, number] {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === 'number' &&
-    Number.isFinite(value[0]) &&
-    typeof value[1] === 'number' &&
-    Number.isFinite(value[1])
-  );
-}
-
 function isFailure(result: unknown): result is OpResult<void> {
   return typeof result === 'object' && result !== null && 'ok' in result && result.ok === false;
 }
@@ -64,7 +57,7 @@ function lineSegments(part: readonly Coordinate[]): Array<[Coordinate, Coordinat
 }
 
 function normalizePart(value: unknown, polygon: boolean): Part | null {
-  if (!Array.isArray(value) || !value.every(isCoordinate)) return null;
+  if (!isFiniteCoordinateList(value)) return null;
   const part = normalizeConsecutiveCoordinates(value);
   if (polygon) {
     const first = part[0];
@@ -81,13 +74,9 @@ function selectPath(ctx: OpContext, refs: FeatureRef[]): SelectedPath | OpResult
   const { source: sourceId, layer: layerId, id: featureId } = refs[0]!;
   const source = ctx.host._sources.get(sourceId);
   if (!source) return Err.notFound('source', sourceId);
-  const layer = ctx.host.layers.resolve(sourceId, layerId);
+  const layer = LayerRegistry.resolveMutable(ctx.host.layers, sourceId, layerId);
   if (!layer) return Err.notFound('layer', layerId);
-  if (
-    !isPathLayer(layer) ||
-    (layer.geometry_type !== 'polygon' && layer.geometry_type !== 'polyline') ||
-    !layer.shapes
-  )
+  if (!isPathLayer(layer) || !layer.shapes)
     return Err.validation('layer', 'selected layer must have polyline or polygon geometry');
   if (
     !Number.isInteger(featureId) ||
@@ -105,7 +94,7 @@ function validatePolygonShape(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
   adapter: MapshaperAdapter,
-): OpResult<void> | null {
+): OpResult<never> | null {
   try {
     validatePolygonArcReferences(shape, arcs);
     validatePolygon(shape, arcs, adapter);
@@ -310,7 +299,8 @@ export async function deletePart(
   ctx: OpContext,
   options: DeletePartOptions,
 ): Promise<OpResult<void>> {
-  if (!isCoordinate(options.point)) return Err.validation('part', 'point coordinates are invalid');
+  if (!isFiniteCoordinate(options.point))
+    return Err.validation('part', 'point coordinates are invalid');
   const adapter = getDefaultMapshaperAdapter();
   const tolerance = options.tolerance ?? 0;
   let searchedPolygon = false;
@@ -325,12 +315,7 @@ export async function deletePart(
       if (!arcs) return null;
       for (let layerIndex = 0; layerIndex < planned.layers.length; layerIndex++) {
         const layer = planned.layers[layerIndex]!;
-        if (
-          !isPathLayer(layer) ||
-          (layer.geometry_type !== 'polygon' && layer.geometry_type !== 'polyline') ||
-          !layer.shapes
-        )
-          continue;
+        if (!isPathLayer(layer) || !layer.shapes) continue;
         const polygon = layer.geometry_type === 'polygon';
         if (polygon) searchedPolygon = true;
         for (let featureId = 0; featureId < layer.shapes.length; featureId++) {
@@ -345,7 +330,7 @@ export async function deletePart(
           if (index === -1) continue;
           if (polygon) {
             const shapeError = validatePolygonShape(shape, arcs, adapter);
-            if (shapeError) return null;
+            if (shapeError) return shapeError;
           }
           const beforeSelection = ctx.host._selection.snapshot();
           const currentRefs = ctx.host._selection.getAll();
@@ -383,7 +368,7 @@ export async function deletePart(
               layer,
               featureId,
               shape,
-              record: layer.data?.getRecords?.()[featureId] ?? null,
+              createTable: (rows) => createTableFromRows(adapter, rows),
               source,
               selection: ctx.host._selection,
               beforeSelection,

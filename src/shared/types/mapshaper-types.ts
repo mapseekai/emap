@@ -196,6 +196,20 @@ export interface ShapefileDataTable<Row extends DataTableRow = Record<string, un
   exportAsDbf(options: object): ArrayBuffer | Uint8Array;
 }
 
+export function isShapefileTable(
+  data: DataTable<DataTableRow>,
+): data is ShapefileDataTable<DataTableRow> {
+  return (
+    'getReadOnlyRecordAt' in data &&
+    typeof data.getReadOnlyRecordAt === 'function' &&
+    'exportAsDbf' in data &&
+    typeof data.exportAsDbf === 'function' &&
+    'isEmpty' in data &&
+    typeof data.isEmpty === 'function' &&
+    typeof data.size === 'function'
+  );
+}
+
 /** Query-only view of a mapshaper attribute table. */
 export interface ReadonlyDataTable<Row extends DataTableRow = Record<string, unknown>> {
   getRecordAt?(id: number): Readonly<Row>;

@@ -13,9 +13,9 @@ import type { MapOptions } from '../../../engine/map/types';
 
 export interface ViewContract {
   /** @internal */
-  _viewport: Viewport;
+  readonly _viewport: Viewport;
   /** @internal */
-  _projection: Projection;
+  readonly _projection: Projection;
   /** @internal */
   _camera: Camera;
   getCRS(): string;

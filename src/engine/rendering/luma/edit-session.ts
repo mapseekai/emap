@@ -79,7 +79,7 @@ export class LumaEditSession extends EventDispatcher {
   }
   get layer(): MapshaperLayer | null {
     const ref = this.selected;
-    return ref ? this.layers.resolve(ref.source, ref.layer) : null;
+    return ref ? LayerRegistry.resolveMutable(this.layers, ref.source, ref.layer) : null;
   }
   get vertexHandles(): readonly VertexHandle[] {
     return this.handles;

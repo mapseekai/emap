@@ -1,6 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventDispatcher } from './events';
 
+it('delivers a custom payload type to the listeners registered for the dispatched name', () => {
+  const dispatcher = new EventDispatcher();
+  const job = vi.fn<(event: { type: 'finished'; count: number }) => void>();
+  const finished = vi.fn();
+  dispatcher.on('job', job).on('finished', finished);
+
+  dispatcher.fire('job', { type: 'finished', count: 1 });
+
+  expect(job).toHaveBeenCalledExactlyOnceWith({ type: 'finished', count: 1 });
+  expect(finished).not.toHaveBeenCalled();
+});
+
 describe('EventDispatcher once subscriptions', () => {
   it('delivers a one-time registration once even when an earlier listener reenters', () => {
     const dispatcher = new EventDispatcher();

@@ -39,6 +39,7 @@ export class EventDispatcher {
 
   fire<T = Record<string, unknown>>(type: string, data?: T): this {
     if (!this._listeners[type]) return this;
+    // The name selects listeners, while generic payloads may supply their own type.
     const event = { type, ...data } as { type: string } & T;
     const failures: Error[] = [];
     for (const listener of this._listeners[type].slice()) {

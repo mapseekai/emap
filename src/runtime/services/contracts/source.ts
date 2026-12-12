@@ -2,7 +2,6 @@ import type { EventListener } from '../../../engine/core/events';
 import type { UnpackedSnapshot } from '../../../engine/map/snapshot';
 import type { LayerSpecification } from '../../../engine/map/layer';
 import type {
-  PreparedDatasetCommit,
   ReadySourceLoadPlan,
   ReadySourceLoadState,
   SourceLoadAnswers,
@@ -61,14 +60,6 @@ export interface SourceContract {
     renderedLayersBefore?: readonly LayerSpecification[],
     crsChanged?: boolean,
   ): void;
-  /** @internal */
-  _normalizeSourceDataset(
-    id: string,
-    source: MutableTopologySource,
-    dataset: MapshaperDataset,
-  ): Promise<MapshaperDataset | PreparedDatasetCommit>;
-  /** @internal */
-  _assertNormalizationCommit(id: string, source: MutableTopologySource, crs: string): void;
   removeSource(id: string): void;
   getSource(id: string): TopologySource | undefined;
   dispose(): void;

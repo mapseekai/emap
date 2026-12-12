@@ -1,4 +1,9 @@
 import type { FormatRegistryContract } from '../../domain/source/format-registry';
+import {
+  normalizeProjectCrsMetadata,
+  projectCrsEqual,
+  resolveDatasetCRSMetadata,
+} from '../../integrations/mapshaper/adapter';
 import { releaseSourcePreviewSuspensions } from '../../domain/edit/edit-previews';
 import type {
   NormalizedDatasetCommit,
@@ -249,24 +254,44 @@ export function consumeReadySourceLoadPlan(
 const sourceOwners = new WeakMap<MutableTopologySource, symbol>();
 
 /** @internal Register the single workspace owner for the lifetime of this binding. */
-export function acquireSource(
-  source: MutableTopologySource,
-  formats: FormatRegistryContract,
-): () => void {
+export function acquireSource(source: MutableTopologySource, formats: FormatRegistryContract) {
   if (sourceOwners.has(source))
     throw new Error(`TopologySource "${source.id}" already belongs to a workspace`);
   const owner = Symbol(source.id);
   sourceOwners.set(source, owner);
+  const bindFormats = (registry: FormatRegistryContract) => source.bindFormatRegistry?.(registry);
   try {
-    const release = source.bindFormatRegistry?.(formats);
-    return () => {
-      if (sourceOwners.get(source) !== owner) return;
-      try {
-        release?.();
-      } finally {
+    let releaseFormat = bindFormats(formats);
+    let registeredFormats = formats;
+    return {
+      releaseOwner: () => {
+        if (sourceOwners.get(source) !== owner) return;
         sourceOwners.delete(source);
         releaseSourcePreviewSuspensions(source);
-      }
+      },
+      releaseFormats: () => releaseFormat?.(),
+      rebindFormats(
+        next: FormatRegistryContract,
+        reportCleanup: (release: () => void) => void,
+      ): void {
+        if (next === registeredFormats) return;
+        if (releaseFormat) reportCleanup(releaseFormat);
+        try {
+          releaseFormat = bindFormats(next);
+          registeredFormats = next;
+        } catch (error) {
+          try {
+            releaseFormat = bindFormats(registeredFormats);
+          } catch (rollbackError) {
+            throw new AggregateError(
+              [error, rollbackError],
+              'Failed to restore source format binding',
+              { cause: error },
+            );
+          }
+          throw error;
+        }
+      },
     };
   } catch (error) {
     sourceOwners.delete(source);
@@ -277,4 +302,49 @@ export function acquireSource(
 /** @internal Read the registration identity independently of dataset edits. */
 export function sourceRegistration(source: MutableTopologySource | undefined): symbol | undefined {
   return source && sourceOwners.get(source);
+}
+
+/** @internal */
+export async function normalizeSourceDataset(
+  id: string,
+  source: MutableTopologySource,
+  dataset: MapshaperDataset,
+  targetCrs: string,
+  assertOwner: () => void,
+): Promise<PreparedDatasetCommit> {
+  assertOwner();
+  const installed = datasetRevision(source.getDataset());
+  const incoming = datasetRevision(dataset);
+  const assertCurrent = () => {
+    assertOwner();
+    if (
+      !matchesDatasetRevision(installed, source.getDataset()) ||
+      !matchesDatasetRevision(incoming, dataset)
+    )
+      throw new Error(`Source "${id}" changed during source normalization`);
+  };
+  const sourceCrs = resolveDatasetCRSMetadata(dataset);
+  if (!sourceCrs) {
+    throw new Error(`Dataset for source "${id}" has no explicit CRS metadata`);
+  }
+
+  const needsReprojection = !projectCrsEqual(sourceCrs, targetCrs);
+  assertCurrent();
+  let prepared = dataset;
+  if (needsReprojection) {
+    const targetMetadata = normalizeProjectCrsMetadata(targetCrs) ?? targetCrs;
+    prepared = await source.prepareReprojectDataset(dataset, targetCrs, targetMetadata);
+    assertCurrent();
+  }
+  const candidate = datasetRevision(prepared);
+  const commit: PreparedDatasetCommit = {
+    dataset: prepared,
+    intendedMapCrs: targetCrs,
+    assertCommittable: () => {
+      assertCurrent();
+      if (!matchesDatasetRevision(candidate, commit.dataset))
+        throw new Error(`Prepared dataset for source "${id}" changed before replacement`);
+    },
+  };
+  return commit;
 }

@@ -965,20 +965,23 @@ async function start() {
       async profileGpu(frames = 8) {
         const gpu = renderers.gpu;
         if (!gpu) return null;
-        gpu.enableTiming(true);
-        for (let i = 0; i < frames; i++) {
-          renderers.draw('luma', transform);
-          await animationTick(new AbortController().signal);
+        try {
+          gpu.enableTiming(true);
+          for (let i = 0; i < frames; i++) {
+            renderers.draw('luma', transform);
+            await animationTick(new AbortController().signal);
+          }
+          const timedOut = (await gpu.waitForTimestamp(500)) === 'timeout';
+          return {
+            supported: gpu.timestampSupported,
+            samplesMs: [...gpu.gpuTimings],
+            failures: [...gpu.gpuTimingFailures],
+            timedOut,
+            pass: renderers.passMode,
+          };
+        } finally {
+          gpu.enableTiming(false);
         }
-        await gpu.waitForIdle();
-        await new Promise((r) => setTimeout(r, 100));
-        const result = {
-          supported: gpu.timestampSupported,
-          samplesMs: [...gpu.gpuTimings],
-          pass: renderers.passMode,
-        };
-        gpu.enableTiming(false);
-        return result;
       },
       draw(name: Backend) {
         if (renderers.navigation.stats.ready || renderers.navigation.stats.pending)

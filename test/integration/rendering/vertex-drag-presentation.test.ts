@@ -10,16 +10,13 @@ import type { LayerSpecification } from '../../../src/engine/map/layer';
 import { renderLayers } from '../../../src/engine/map/layer-renderer';
 import { TopologySource } from '../../../src/engine/map/topology-source';
 import { buildGeometryPacket } from '../../../src/engine/rendering/luma/geometry-packet';
+import { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
 import { LumaPainter } from '../../../src/integrations/luma/painter';
 import type { GeometryBuffer } from '../../../src/integrations/luma/types';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { bumpEditVersion, type MapshaperDataset } from '../../../src/shared/types/mapshaper-types';
 import { createEditHandlerFixture } from '../../utils/edit-handler-host';
 
-const { createGpu } = vi.hoisted(() => ({ createGpu: vi.fn() }));
-vi.mock('../../../src/integrations/luma/gpu-renderer', () => ({
-  GpuRenderer: { create: createGpu },
-}));
 vi.mock('../../../src/integrations/luma/colors', () => ({
   GpuColors: class {
     reset() {}
@@ -50,7 +47,9 @@ it.each([
     [2, 0],
     [2, 2],
   ];
+  const meshByteSize = GpuRenderer.prototype.meshByteSize.bind({ meshPagesEnabled: false });
   const gpu = {
+    meshByteSize,
     pathMode: 'auto',
     pathRendering: { samples: 4 },
     strokeBatchingEnabled: true,
@@ -60,7 +59,7 @@ it.each([
     createMesh: vi.fn((geometry: GeometryBuffer) => ({
       kind: geometry.kind,
       count: geometry.count,
-      bytes: geometry.vertices.byteLength,
+      bytes: meshByteSize(geometry),
     })),
     destroyMesh: vi.fn(),
     dispose: vi.fn(),
@@ -70,10 +69,12 @@ it.each([
     stats: { drawCalls: 0 },
     probeCompletion: () => ({ poll: () => 'complete', dispose() {} }),
   };
-  createGpu.mockResolvedValue(gpu);
+  const create = vi.spyOn(GpuRenderer, 'create').mockResolvedValue(gpu as unknown as GpuRenderer);
   const painter = await LumaPainter.create(document.createElement('canvas'), 'webgl2', {
     invalidate: vi.fn(),
     report: vi.fn(),
+  }).finally(() => {
+    create.mockRestore();
   });
   const view = new Viewport();
   view.updateSize(800, 600);

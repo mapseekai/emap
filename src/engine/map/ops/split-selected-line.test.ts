@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  getDefaultMapshaperAdapter,
+  type MapshaperAdapter,
+} from '../../../integrations/mapshaper/adapter';
 import type { MapshaperDataset, PathShape } from '../../../shared/types/mapshaper-types';
 import { SplitGeometryValidationError } from './split-selected-error';
 import { splitSelectedPolylines } from './split-selected-line';
@@ -60,10 +63,9 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pointOnSelectedPath).toBe(true);
-    expect(result.pieces).toHaveLength(1);
-    expect(result.pieces[0]!.pieces).toHaveLength(2);
-    replaceFixtureShapeWithPieces(dataset.layers[0]!, result.pieces[0]!.pieces);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.pieces).toHaveLength(2);
+    replaceFixtureShapeWithPieces(dataset.layers[0]!, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [0, 0],
@@ -94,8 +96,8 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(2);
-    replaceFixtureShapeWithPieces(dataset.layers[0]!, result.pieces[0]!.pieces);
+    expect(result[0]!.pieces).toHaveLength(2);
+    replaceFixtureShapeWithPieces(dataset.layers[0]!, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [0, 0],
@@ -128,19 +130,24 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result).toEqual({ pieces: [], pointOnSelectedPath: true });
+    expect(result).toEqual([]);
   });
 
-  it('rejects a visibly off-path point', async () => {
-    const adapter = getDefaultMapshaperAdapter();
+  it('rejects a visibly off-path point after one projection per segment', async () => {
+    const baseAdapter = getDefaultMapshaperAdapter();
+    const adapter = Object.create(baseAdapter) as MapshaperAdapter;
+    const project = vi.fn(baseAdapter.findClosestPointOnSeg);
+    adapter.findClosestPointOnSeg = project;
     const dataset = await importLines([
       [
         [0, 0],
+        [5, 0],
         [10, 0],
       ],
     ]);
 
-    const action = () =>
+    let failure: unknown;
+    try {
       splitSelectedPolylines(
         dataset,
         0,
@@ -148,12 +155,15 @@ describe('splitSelectedPolylines', () => {
         { type: 'point', coordinates: [5, 0.001] },
         adapter,
       );
-    expect(action).toThrow(SplitGeometryValidationError);
-    try {
-      action();
     } catch (error) {
-      expect(error).toMatchObject({ field: 'cutter', reason: expect.any(String) });
+      failure = error;
     }
+    expect(failure).toBeInstanceOf(SplitGeometryValidationError);
+    expect(failure).toMatchObject({
+      field: 'cutter',
+      reason: 'Point cutter is not on a selected path',
+    });
+    expect(project).toHaveBeenCalledTimes(2);
   });
 
   it('accepts arithmetic epsilon but rejects a visible offset', async () => {
@@ -175,7 +185,7 @@ describe('splitSelectedPolylines', () => {
       },
       adapter,
     );
-    expect(accepted.pieces[0]!.pieces).toHaveLength(2);
+    expect(accepted[0]!.pieces).toHaveLength(2);
 
     expect(() =>
       splitSelectedPolylines(
@@ -216,8 +226,8 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(3);
-    replaceFixtureShapeWithPieces(layer, result.pieces[0]!.pieces);
+    expect(result[0]!.pieces).toHaveLength(3);
+    replaceFixtureShapeWithPieces(layer, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [0, 0],
@@ -263,8 +273,8 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(4);
-    replaceFixtureShapeWithPieces(dataset.layers[0]!, result.pieces[0]!.pieces);
+    expect(result[0]!.pieces).toHaveLength(4);
+    replaceFixtureShapeWithPieces(dataset.layers[0]!, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [0, 0],
@@ -311,8 +321,8 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(2);
-    replaceFixtureShapeWithPieces(dataset.layers[0]!, result.pieces[0]!.pieces);
+    expect(result[0]!.pieces).toHaveLength(2);
+    replaceFixtureShapeWithPieces(dataset.layers[0]!, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [0, 0],
@@ -363,7 +373,7 @@ describe('splitSelectedPolylines', () => {
         new Set([0]),
         { type: 'polyline', coordinates: coordinates.map(([x, y]): [number, number] => [x, y]) },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
 
@@ -415,7 +425,7 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(2);
+    expect(result[0]!.pieces).toHaveLength(2);
   });
   it.each([
     [
@@ -450,7 +460,7 @@ describe('splitSelectedPolylines', () => {
         new Set([0]),
         { type: 'polyline', coordinates: coordinates.map(([x, y]): [number, number] => [x, y]) },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
 
@@ -480,7 +490,7 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(2);
+    expect(result[0]!.pieces).toHaveLength(2);
   });
 
   it('preserves reversed path orientation when splitting a point', async () => {
@@ -502,7 +512,7 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    replaceFixtureShapeWithPieces(dataset.layers[0]!, result.pieces[0]!.pieces);
+    replaceFixtureShapeWithPieces(dataset.layers[0]!, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [10, 0],
@@ -537,7 +547,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
 
@@ -565,7 +575,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces[0]!.pieces,
+      )[0]!.pieces,
     ).toHaveLength(2);
   });
   it('ignores a T-junction sharing a target ray with the cutter', async () => {
@@ -592,7 +602,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
 
@@ -620,7 +630,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
 
@@ -648,7 +658,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces[0]!.pieces,
+      )[0]!.pieces,
     ).toHaveLength(2);
   });
 
@@ -676,7 +686,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces[0]!.pieces,
+      )[0]!.pieces,
     ).toHaveLength(2);
   });
 
@@ -704,7 +714,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
 
@@ -732,7 +742,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces,
+      ),
     ).toEqual([]);
   });
   it('treats a point cutter endpoint as a no-op only for that multipart part', async () => {
@@ -763,7 +773,7 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces[0]!.pieces).toHaveLength(3);
+    expect(result[0]!.pieces).toHaveLength(3);
   });
 
   it('rejects a preceding degenerate selected part before cutter noding can drift part indices', async () => {
@@ -825,7 +835,7 @@ describe('splitSelectedPolylines', () => {
           ],
         },
         adapter,
-      ).pieces[0]!.pieces,
+      )[0]!.pieces,
     ).toHaveLength(2);
   });
 
@@ -895,9 +905,9 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pieces).toHaveLength(1);
-    expect(result.pieces[0]!.pieces).toHaveLength(2);
-    replaceFixtureShapeWithPieces(dataset.layers[0]!, result.pieces[0]!.pieces);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.pieces).toHaveLength(2);
+    replaceFixtureShapeWithPieces(dataset.layers[0]!, result[0]!.pieces);
     expect(exportLineCoordinates(dataset)).toEqual([
       [
         [0, 5],
@@ -934,7 +944,6 @@ describe('splitSelectedPolylines', () => {
       adapter,
     );
 
-    expect(result.pointOnSelectedPath).toBe(true);
-    expect(result.pieces).toHaveLength(0);
+    expect(result).toHaveLength(0);
   });
 });

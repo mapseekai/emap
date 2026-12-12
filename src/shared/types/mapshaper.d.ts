@@ -163,7 +163,6 @@ declare module 'mapshaper' {
     internal: MapshaperInternal;
     geom: MapshaperGeom;
     utils: { trimQuotes(value: string): string };
-    applyCommands: (cmd: string, input: any, callback: (err: any, output: any) => void) => void;
   };
   export default mapshaper;
 }

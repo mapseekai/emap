@@ -18,10 +18,6 @@ export interface SplitPieces {
   featureId: number;
   pieces: PathShape[];
 }
-export interface PolylineSplitOutcome {
-  pieces: SplitPieces[];
-  pointOnSelectedPath: boolean;
-}
 type ArcCutPoint = { x: number; y: number; i: number };
 const INTERSECTION_EPSILON = Number.EPSILON * 64;
 function partEndpoints(
@@ -71,9 +67,10 @@ function collectPointCutPoints(
   arcs: NonNullable<MapshaperDataset['arcs']>,
   point: Coordinate,
   adapter: MapshaperAdapter,
-): ArcCutPoint[] {
+): { cutPoints: ArcCutPoint[]; matched: boolean } {
   const cutPoints: ArcCutPoint[] = [];
   const seen = new Set<string>();
+  let matched = false;
   for (const part of shape) {
     const endpointKeys = partEndpoints(part, arcs);
     adapter.forEachSegmentInShape([part], arcs, (i, j, xx, yy) => {
@@ -90,11 +87,9 @@ function collectPointCutPoints(
         Math.abs(b[1]),
       );
       const tolerance = scale * INTERSECTION_EPSILON;
-      if (
-        (point[0] - closest[0]) ** 2 + (point[1] - closest[1]) ** 2 > tolerance ** 2 ||
-        endpointKeys.has(coordinateKey(closest))
-      )
-        return;
+      if ((point[0] - closest[0]) ** 2 + (point[1] - closest[1]) ** 2 > tolerance ** 2) return;
+      matched = true;
+      if (endpointKeys.has(coordinateKey(closest))) return;
       const cutIndex = Math.min(i, j);
       const key = `${closest[0]},${closest[1]},${cutIndex}`;
       if (!seen.has(key)) {
@@ -103,7 +98,7 @@ function collectPointCutPoints(
       }
     });
   }
-  return cutPoints;
+  return { cutPoints, matched };
 }
 function directionsAtPartVertices(
   shape: PathShape,
@@ -334,64 +329,44 @@ export function splitSelectedPolylines(
   selectedIds: ReadonlySet<number>,
   cutter: SplitCutter,
   adapter: MapshaperAdapter,
-): PolylineSplitOutcome {
+): SplitPieces[] {
   const arcs = dataset.arcs,
     layer = dataset.layers[layerIndex];
   if (!arcs || !layer?.shapes)
     throw new SplitGeometryValidationError('geometry', 'Selected layer has no path geometry');
   validateSelectedPolylines(layer, selectedIds, arcs);
   if (cutter.type === 'point') {
-    const allCuts: ArcCutPoint[] = [],
-      cutsByFeature = new Map<number, Set<string>>();
+    const allCuts: ArcCutPoint[] = [];
+    const featuresWithCuts: number[] = [];
     let pointOnSelectedPath = false;
     for (const featureId of selectedIds) {
       const shape = layer.shapes[featureId] as PathShape | null;
       if (!shape) continue;
-      const cuts = collectPointCutPoints(shape, arcs, cutter.coordinates, adapter);
-      if (cuts.length) {
-        pointOnSelectedPath = true;
-        allCuts.push(...cuts);
-        cutsByFeature.set(featureId, new Set(cuts.map(({ x, y }) => coordinateKey([x, y]))));
-      } else {
-        let matched = false;
-        adapter.forEachSegmentInShape(shape, arcs, (i, j, xx, yy) => {
-          const closest = adapter.findClosestPointOnSeg(
-            cutter.coordinates[0],
-            cutter.coordinates[1],
-            xx[i]!,
-            yy[i]!,
-            xx[j]!,
-            yy[j]!,
-            0,
-          );
-          const scale = Math.max(
-            1,
-            ...cutter.coordinates.map(Math.abs),
-            Math.abs(xx[i]!),
-            Math.abs(yy[i]!),
-            Math.abs(xx[j]!),
-            Math.abs(yy[j]!),
-          );
-          matched ||=
-            (cutter.coordinates[0] - closest[0]) ** 2 + (cutter.coordinates[1] - closest[1]) ** 2 <=
-            (scale * INTERSECTION_EPSILON) ** 2;
-        });
-        pointOnSelectedPath ||= matched;
+      const { cutPoints, matched } = collectPointCutPoints(
+        shape,
+        arcs,
+        cutter.coordinates,
+        adapter,
+      );
+      pointOnSelectedPath ||= matched;
+      if (cutPoints.length > 0) {
+        allCuts.push(...cutPoints);
+        featuresWithCuts.push(featureId);
       }
     }
     if (!pointOnSelectedPath)
       throw new SplitGeometryValidationError('cutter', 'Point cutter is not on a selected path');
-    if (!allCuts.length) return { pieces: [], pointOnSelectedPath };
+    if (!allCuts.length) return [];
     adapter.insertCutPoints(dataset, allCuts);
     const cutCoordinates = new Set(allCuts.map(({ x, y }) => coordinateKey([x, y]))),
       pieces: SplitPieces[] = [];
-    for (const featureId of selectedIds) {
+    for (const featureId of featuresWithCuts) {
       const shape = layer.shapes[featureId] as PathShape | null;
-      if (!shape || !cutsByFeature.get(featureId)?.size) continue;
+      if (!shape) continue;
       const partitioned = partitionShape(shape, cutCoordinates, arcs, adapter);
       if (partitioned.length >= 2) pieces.push({ featureId, pieces: partitioned });
     }
-    return { pieces, pointOnSelectedPath };
+    return pieces;
   }
   const cutterCoordinates = normalizeConsecutiveCoordinates(cutter.coordinates);
   if (cutterCoordinates.length < 2)
@@ -443,5 +418,5 @@ export function splitSelectedPolylines(
     if ([...cutsByPart.values()].some((cuts) => cuts.size) && partitioned.length >= 2)
       pieces.push({ featureId, pieces: partitioned });
   }
-  return { pieces, pointOnSelectedPath: false };
+  return pieces;
 }

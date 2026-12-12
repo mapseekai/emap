@@ -15,6 +15,8 @@ import {
   CONTACT_EPSILON,
   coordinateScale,
   coordinatesToArcSnapshot,
+  isFiniteCoordinate,
+  isFiniteCoordinateList,
   normalizeConsecutiveCoordinates,
   SegmentConflictIndex,
   shapeSegments,
@@ -27,19 +29,8 @@ import { SplitGeometryValidationError } from './split-selected-error';
 
 type Ring = Coordinate[];
 
-function isCoordinate(value: unknown): value is [number, number] {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === 'number' &&
-    Number.isFinite(value[0]) &&
-    typeof value[1] === 'number' &&
-    Number.isFinite(value[1])
-  );
-}
-
 function normalizeRing(value: unknown): Ring | null {
-  if (!Array.isArray(value) || !value.every(isCoordinate)) return null;
+  if (!isFiniteCoordinateList(value)) return null;
   const ring = normalizeConsecutiveCoordinates(value);
   if (ring.length === 0) return null;
   const first = ring[0]!;
@@ -70,7 +61,7 @@ function validateTargetShape(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
   adapter: MapshaperAdapter,
-): OpResult<void> | null {
+): OpResult<never> | null {
   try {
     validatePolygonArcReferences(shape, arcs);
     validatePolygon(shape, arcs, adapter);
@@ -210,7 +201,7 @@ async function editHole(
   point: Coordinate,
   label: 'Delete ring' | 'Fill ring',
 ): Promise<OpResult<void>> {
-  if (!isCoordinate(point)) return Err.validation('ring', 'point coordinates are invalid');
+  if (!isFiniteCoordinate(point)) return Err.validation('ring', 'point coordinates are invalid');
   const adapter = getDefaultMapshaperAdapter();
   return runFirstPreparedEditCommand(
     ctx,
@@ -219,7 +210,9 @@ async function editHole(
       const arcs = dataset.arcs;
       if (!arcs) return null;
       const hole = locateHoleAtPoint(point, dataset, arcs, adapter);
-      if (!hole || validateTargetShape(hole.shape, arcs, adapter)) return null;
+      if (!hole) return null;
+      const shapeError = validateTargetShape(hole.shape, arcs, adapter);
+      if (shapeError) return shapeError;
       const { layer, featureId, shape, ringIndex } = hole;
       const command =
         label === 'Delete ring'

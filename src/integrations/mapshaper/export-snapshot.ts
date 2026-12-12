@@ -1,5 +1,5 @@
 import { bindLayerFields, copyTableFieldOrder } from '../../domain/source/layer-fields';
-import { readDataTableRows } from '../../shared/types/mapshaper-types';
+import { isShapefileTable, readDataTableRows } from '../../shared/types/mapshaper-types';
 import type {
   ArcCollection,
   DataTable,
@@ -193,18 +193,6 @@ function copyExportValue<T>(value: T, copies: ExportValueCopies): T {
   }
   copies.set(value, copy);
   return copy as T;
-}
-
-function isShapefileTable(data: DataTable<DataTableRow>): data is ShapefileDataTable<DataTableRow> {
-  return (
-    'getReadOnlyRecordAt' in data &&
-    typeof data.getReadOnlyRecordAt === 'function' &&
-    'exportAsDbf' in data &&
-    typeof data.exportAsDbf === 'function' &&
-    'isEmpty' in data &&
-    typeof data.isEmpty === 'function' &&
-    typeof data.size === 'function'
-  );
 }
 
 function hasOnlyRecords(rows: DataTableRow[]): rows is Record<string, unknown>[] {

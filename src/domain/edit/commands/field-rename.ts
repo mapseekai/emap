@@ -4,6 +4,12 @@ import {
   type MapshaperDataset,
   type MapshaperLayer,
 } from '../../../shared/types/mapshaper-types';
+import {
+  applyLayerFieldEntries,
+  getLayerFieldEntries,
+  hasLayerFieldSchema,
+  type LayerFieldEntry,
+} from '../../source/layer-fields';
 
 export interface FieldRenameCommandOptions {
   layer: MapshaperLayer;
@@ -21,26 +27,38 @@ export class FieldRenameCommand implements EditCommand {
   readonly label: string;
   private _renamedIndices: number[] = [];
   private _previousFields: MapshaperLayer['fields'];
+  private _previousOrder?: LayerFieldEntry[];
 
   constructor(private readonly opts: FieldRenameCommandOptions) {
     this.label = `Rename field ${opts.from} → ${opts.to}`;
   }
 
   do(): void {
-    this._previousFields = this.opts.layer.fields;
-    if (this._previousFields) {
-      this.opts.layer.fields = this._previousFields.map((field) =>
-        field.name === this.opts.from ? { ...field, name: this.opts.to } : field,
-      );
+    const { layer, from, to, dataset } = this.opts;
+    const fields = layer.fields;
+    const order = !fields && hasLayerFieldSchema(layer) ? getLayerFieldEntries(layer) : undefined;
+    this._previousFields = fields;
+    if (fields) {
+      layer.fields = fields.map((field) => (field.name === from ? { ...field, name: to } : field));
     }
-    this._renamedIndices = rename(this.opts.layer, this.opts.from, this.opts.to);
-    bumpAttributeVersion(this.opts.dataset);
+    this._renamedIndices = rename(layer, from, to);
+    const previousOrder = from !== to && order?.some(([name]) => name === from) ? order : undefined;
+    this._previousOrder = previousOrder;
+    if (previousOrder) {
+      const entries = previousOrder.some(([name]) => name === to)
+        ? previousOrder.filter(([name]) => name !== from)
+        : previousOrder.map<LayerFieldEntry>(([name, field]) => [name === from ? to : name, field]);
+      applyLayerFieldEntries(layer, entries);
+    }
+    bumpAttributeVersion(dataset);
   }
 
   undo(): void {
-    this.opts.layer.fields = this._previousFields;
-    rename(this.opts.layer, this.opts.to, this.opts.from, this._renamedIndices);
-    bumpAttributeVersion(this.opts.dataset);
+    const { layer, from, to, dataset } = this.opts;
+    layer.fields = this._previousFields;
+    rename(layer, to, from, this._renamedIndices);
+    if (this._previousOrder) applyLayerFieldEntries(layer, this._previousOrder);
+    bumpAttributeVersion(dataset);
   }
 }
 

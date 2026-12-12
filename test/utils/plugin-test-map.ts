@@ -42,6 +42,18 @@ export function fixtureGet(target: object, key: string): unknown {
   return Reflect.get(owner, key);
 }
 export function fixtureSet(target: object, key: string, value: unknown): void {
+  if (key === '_viewport' || key === '_projection') {
+    const map = targets.get(target) ?? target;
+    if (map instanceof Emap && map.ctx) {
+      const view = map.ctx.get('view');
+      const document = map.ctx.get('document');
+      if (view && document && view[key] === document[key]) {
+        Reflect.set(view, key, value);
+        Reflect.set(document, key, value);
+        return;
+      }
+    }
+  }
   const owner = fixtureOwner(target, key);
   if (key === '_sources' && Reflect.get(owner, key) instanceof Map && value instanceof Map) {
     const sources = Reflect.get(owner, key) as Map<unknown, unknown>;

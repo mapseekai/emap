@@ -3,7 +3,7 @@ import type { Plugin } from 'cordis';
 import { ProjectionServiceImpl } from './projection';
 export const projectionPlugin: Plugin.Object = {
   name: 'provider.projection',
-  inject: ['cache', 'document', 'mapEvents', 'history', 'signals', 'view'],
+  inject: ['cache', 'document', 'mapEvents', 'history', 'signals'],
   provide: ['projection'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
@@ -15,7 +15,6 @@ export const projectionPlugin: Plugin.Object = {
         history: ctx.history,
         signal: signal,
         signals: ctx.signals,
-        view: ctx.view,
       });
       yield ctx.provide('projection', value);
     });

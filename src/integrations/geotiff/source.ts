@@ -25,8 +25,6 @@ import type {
   RasterNativeDeflateStatus,
   RasterTaskDiagnostics,
 } from '../../domain/raster/types';
-import { validateRasterRender } from '../../engine/rendering/raster/warp';
-import { validateRasterStyle } from '../../engine/rendering/raster/tile';
 import type { GeoTIFFOpenOptions } from './reader';
 import { GEOTIFF_READER_BYTES, GEOTIFF_WORKER_PROTOCOL_VERSION } from './worker-protocol';
 import type {
@@ -55,6 +53,11 @@ import {
   affinitySlotIndex,
 } from './worker-routing';
 import { addRenderCounters, createRenderCounters } from './render-counters';
+import {
+  estimateRasterRenderReadBytes,
+  planRasterRenderBatch,
+  validateRasterRenderBytes,
+} from './render-budget';
 
 export interface OpenGeoTIFFOptions extends GeoTIFFOpenOptions {
   /** Validate the original file and any referenced overview before reading. */
@@ -111,7 +114,6 @@ class WorkerRasterSource implements RasterSource {
   private readonly slots: Slot[] = [];
   private readonly retiringSlots = new Set<Slot>();
   private queue: Job[] = [];
-  private readonly pending = new Set<Job>();
   private readonly lifetime = new AbortController();
   private closed = false;
   private cleanupResources?: () => Promise<void>;
@@ -350,7 +352,6 @@ class WorkerRasterSource implements RasterSource {
         if (index < 0) return;
         this.queue.splice(index, 1);
         this.queuedMeshBytes -= meshBytes;
-        this.pending.delete(job);
         const level = commandLevel(command);
         if (level !== null && renderRequests.length)
           this.levelStats(level).cancelled += renderRequests.length;
@@ -359,7 +360,6 @@ class WorkerRasterSource implements RasterSource {
         this.pump();
       };
       signal?.addEventListener('abort', abort, { once: true });
-      this.pending.add(job);
       this.queuedMeshBytes += meshBytes;
       this.queue.push(job);
       this.pump();
@@ -473,7 +473,6 @@ class WorkerRasterSource implements RasterSource {
           const executedSlot = response.sessionId
             ? this.slots.find((member) => member.session.id === response.sessionId)
             : slot;
-          this.pending.delete(job);
           if (
             response.type === 'rendered-batch' ||
             response.type === 'result' ||
@@ -506,7 +505,6 @@ class WorkerRasterSource implements RasterSource {
           job.resolve(response);
         },
         (error) => {
-          this.pending.delete(job);
           const renderRequests = commandRenderRequests(job.command);
           const level = commandLevel(job.command);
           if (
@@ -570,37 +568,10 @@ class WorkerRasterSource implements RasterSource {
     signal?: AbortSignal,
   ): Promise<readonly RasterRenderResult[]> {
     signal?.throwIfAborted();
-    if (!requests.length || requests.length > 16)
-      throw new RasterError(
-        'INVALID_RASTER_BATCH',
-        'Raster render batches must contain 1–16 tiles.',
-      );
     if (this.closed) throw new RasterError('SOURCE_CLOSED', 'Raster source has been disposed.');
-    const reservations = requests.map((request) => {
-      validateRasterStyle(this.metadata, request.style);
-      return validateRasterRender(this.metadata, request);
-    });
-    const first = requests[0].read;
-    if (
-      requests.some(
-        (request) =>
-          request.read.level !== first.level ||
-          request.read.samples.length !== first.samples.length ||
-          request.read.samples.some((sample, index) => sample !== first.samples[index]),
-      )
-    )
-      throw new RasterError(
-        'INVALID_RASTER_BATCH',
-        'Batched raster tiles must use one level and sample set.',
-      );
-    const extraOutputs = requests
-      .slice(1)
-      .reduce((sum, request) => sum + request.width * request.height * 4, 0);
-    const bytes = Math.max(...reservations) + extraOutputs;
-    if (bytes > RASTER_MAX_DECODE_BYTES)
-      throw new RasterError('RASTER_READ_BUDGET', 'Batched raster output exceeds 64MiB.');
-    const meshBytes = requests.reduce((sum, request) => sum + request.warp.points.byteLength, 0);
-    if (this.queuedMeshBytes + meshBytes > 32 * 1024 ** 2)
+    const plan = planRasterRenderBatch(this.metadata, requests);
+    const bytes = validateRasterRenderBytes(plan, estimateRasterRenderReadBytes(plan));
+    if (this.queuedMeshBytes + plan.meshBytes > 32 * 1024 ** 2)
       throw new RasterError('RASTER_QUEUE_BUDGET', 'Queued warp meshes exceed 32MiB.');
     const messages = requests.map((request) => ({
       ...request,
@@ -718,7 +689,6 @@ class WorkerRasterSource implements RasterSource {
       job.reject(error);
     }
     this.queue = [];
-    this.pending.clear();
     this.reservedBytes = 0;
     this.coldGroups = 0;
     this.queuedMeshBytes = 0;

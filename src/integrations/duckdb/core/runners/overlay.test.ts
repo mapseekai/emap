@@ -62,6 +62,11 @@ const INTERSECTION_SPEC = {
   duckDbFunction: 'ST_Intersection',
 } as const satisfies OverlayOperation;
 
+const DIFFERENCE_SPEC = {
+  id: 'difference',
+  duckDbFunction: 'ST_Difference',
+} as const satisfies OverlayOperation;
+
 async function inputDataset(crs = 'EPSG:3857'): Promise<MapshaperDataset> {
   const dataset = await datasetFromGeoJSON(INPUT_FC);
   dataset.info = { ...dataset.info, crs_string: crs };
@@ -241,17 +246,80 @@ describe('runOverlayTool', () => {
     expect(runtime.events).toEqual([]);
   });
 
-  it('converts an empty no-geometry mask as an empty mask table', async () => {
-    const input = await inputDataset();
-    const mask = await emptyMaskDataset();
-    delete mask.layers[0]!.name;
-    const resultTable = toArrowTable(input, { encoding: 'wkb' });
-    const runtime = new FakeRuntime(resultTable);
+  describe.each([INTERSECTION_SPEC, DIFFERENCE_SPEC])('$id mask', (operation) => {
+    it.each([
+      'no table',
+      'bulk',
+      'indexed',
+    ] as const)('converts a proven empty mask without geometry (%s)', async (kind) => {
+      const input = await inputDataset('EPSG:4326');
+      const mask = await emptyMaskDataset();
+      const layer = mask.layers[0]!;
+      delete layer.name;
+      if (kind === 'bulk') layer.data = { getRecords: () => [] };
+      if (kind === 'indexed') layer.data = { size: () => 0, getRecordAt: () => ({}) };
+      const runtime = new FakeRuntime(toArrowTable(input, { encoding: 'wkb' }));
 
-    await runOverlayTool(input, mask, { maskLayer: 'layer-0' }, INTERSECTION_SPEC, runtime);
+      await runOverlayTool(input, mask, { maskLayer: 'layer-0' }, operation, runtime);
 
-    expect(runtime.connection.inserted[1]?.table.numRows).toBe(0);
-    expect(runtime.connection.queries[0]).toContain('ST_Intersection');
+      expect(runtime.connection.inserted[1]?.table.numRows).toBe(0);
+      expect(runtime.connection.queries[0]).toContain(operation.duckDbFunction);
+    });
+
+    it.each([
+      'bulk',
+      'indexed',
+      'unknown count',
+    ] as const)('rejects a mask without geometry if it can have rows (%s)', async (kind) => {
+      const input = await inputDataset('EPSG:4326');
+      const mask = await emptyMaskDataset();
+      const row = { id: 'mask-a' };
+      const data =
+        kind === 'bulk'
+          ? { getRecords: () => [row] }
+          : {
+              getRecordAt: () => row,
+              ...(kind === 'indexed' && { size: () => 1 }),
+            };
+      mask.layers[0]!.data = data;
+      const runtime = new FakeRuntime(toArrowTable(input, { encoding: 'wkb' }));
+
+      await expect(runOverlayTool(input, mask, {}, operation, runtime)).rejects.toMatchObject({
+        kind: 'conversion-failed',
+        cause: { cause: { message: expect.stringMatching(/geometry/i) } },
+      });
+      expect(runtime.events).toEqual([]);
+    });
+
+    it.each([
+      'bulk',
+      'indexed',
+    ] as const)('passes a mask with geometry and a row to DuckDB (%s)', async (kind) => {
+      const input = await inputDataset('EPSG:4326');
+      const mask = await maskDataset();
+      if (kind === 'indexed') {
+        const rows = mask.layers[0]!.data!.getRecords!();
+        mask.layers[0]!.data = { size: () => rows.length, getRecordAt: (id) => rows[id]! };
+      }
+      const runtime = new FakeRuntime(toArrowTable(input, { encoding: 'wkb' }));
+
+      await runOverlayTool(input, mask, {}, operation, runtime);
+
+      expect(runtime.connection.inserted[1]?.table.numRows).toBe(1);
+      expect(runtime.connection.queries[0]).toContain(operation.duckDbFunction);
+    });
+
+    it('rejects a mask whose row count is unknown before CRS alignment', async () => {
+      const input = await inputDataset('EPSG:3857');
+      const mask = await emptyMaskDataset();
+      mask.layers[0]!.data = { getRecordAt: () => ({ id: 'mask-a' }) };
+      const runtime = new FakeRuntime(toArrowTable(input, { encoding: 'wkb' }));
+
+      await expect(runOverlayTool(input, mask, {}, operation, runtime)).rejects.toMatchObject({
+        kind: 'conversion-failed',
+      });
+      expect(runtime.events).toEqual([]);
+    });
   });
 
   it('preserves the primary query error when close also fails', async () => {

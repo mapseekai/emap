@@ -1,5 +1,6 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
 import type { Plugin } from 'cordis';
+import { documentSeesProvider } from './document-plugin';
 import { SourceServiceImpl } from './source';
 export const sourcePlugin: Plugin.Object = {
   name: 'provider.source',
@@ -13,7 +14,6 @@ export const sourcePlugin: Plugin.Object = {
     'selection',
     'signals',
     'sourceFactory',
-    'view',
   ],
   provide: ['source'],
   apply(ctx) {
@@ -27,13 +27,13 @@ export const sourcePlugin: Plugin.Object = {
         history: ctx.history,
         layers: ctx.layers,
         selection: ctx.selection,
-        signal: signal,
+        signal,
         signals: ctx.signals,
         sourceFactory: ctx.sourceFactory,
-        view: ctx.view,
       });
       yield ctx.effect(() => () => value.dispose());
       yield ctx.provide('source', value);
+      if (documentSeesProvider(ctx, 'source', value)) value.initialize();
     });
   },
 };

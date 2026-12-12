@@ -1,5 +1,6 @@
 import type { EditMode } from '../map/edit-state-store';
 import type { HistoryStateSnapshot } from '../../domain/edit/edit-history';
+import type { Coord2, GeometryType } from '../../shared/types/mapshaper-types';
 import type { FeatureRef } from '../map/types';
 import type { LayerSpecification } from '../map/layer';
 import type { ValidatorResult } from '../map/validation/validator';
@@ -27,12 +28,7 @@ export interface LayerChangeEvent {
 }
 
 /**
- * Typed payloads for every event emitted ON the `Emap` instance (P10).
- * Scoped to `this.fire(…)` in `src/engine/map/map.ts` + the camera lifecycle
- * wired through the camera host. Handler-internal events (`pan`,
- * `panstart`, `mousewheel*`) and sub-dispatcher events (`tick`, `change`,
- * `workerjob*`, source `dataloading`) are intentionally excluded — they
- * are not delivered via `map.on`.
+ * Payloads for the supported public `Emap` events.
  *
  * Consumers can augment this interface with custom events. The `feature:`
  * namespace is reserved for built-in feature events.
@@ -52,6 +48,7 @@ export interface EmapEventMap {
   move: Partial<CameraEvent>;
 
   crschange: Record<never, never>;
+  reset: Record<never, never>;
   resize: Record<never, never>;
   data: {
     sourceId?: string;
@@ -61,6 +58,8 @@ export interface EmapEventMap {
   };
   layerchange: LayerChangeEvent;
   editmodechange: { mode: EditMode };
+  feature_created: FeatureRef & { geometryType: GeometryType; properties: Record<string, unknown> };
+  vertex_moved: FeatureRef & { vertexIndex: number | null; vertexIds: number[]; coords: Coord2 };
   /** A standalone vertex editor requested actions at these client coordinates. */
   vertex_contextmenu: {
     clientX: number;
@@ -80,3 +79,19 @@ export interface EmapEventMap {
   'feature:enter': FeatureEvent;
   'feature:leave': FeatureEvent;
 }
+
+type RoutedEventName = 'mousemove' | `feature:${string}`;
+type MapBusEventName = Exclude<keyof EmapEventMap, RoutedEventName>;
+
+/** @inline */
+type MapBusEventPayload<Name extends MapBusEventName> = EmapEventMap[Name] & { type?: Name };
+
+/** @inline */
+export type MapBusEventArgs = {
+  [Name in MapBusEventName]: Record<never, never> extends EmapEventMap[Name]
+    ? [type: Name, data?: MapBusEventPayload<Name>]
+    : [type: Name, data: MapBusEventPayload<Name>];
+}[MapBusEventName];
+
+/** @inline */
+export type ReservedMapEventName = keyof EmapEventMap | RoutedEventName;

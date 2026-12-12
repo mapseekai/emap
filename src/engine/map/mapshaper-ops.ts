@@ -123,8 +123,8 @@ export class MapshaperOps {
         _runPreparedDatasetMutationShared(_emap, sourceId, label, mutate),
       runPreparedEditCommand: (sourceId, label, plan) =>
         _runPreparedEditCommandShared(_emap, sourceId, label, plan),
-      runPreparedEditCommandMany: (sourceIds, label, plan, firstMatch) =>
-        _runPreparedEditCommandManyShared(_emap, sourceIds, label, plan, firstMatch),
+      runPreparedEditCommandMany: (sourceIds, label, plan, search) =>
+        _runPreparedEditCommandManyShared(_emap, sourceIds, label, plan, search),
     };
   }
 

@@ -30,6 +30,7 @@ import type { EditCommand } from '../../domain/edit/edit-command';
 import type { MutableTopologySource } from '../../domain/source/source';
 import { absArcId, isPathLayer, type PathLayer } from '../../shared/types/mapshaper-types';
 import { normalizePointShape } from '../../domain/source/layer-utils';
+import { LayerRegistry } from './layer-registry';
 import type { EmapHostInternal } from './emap-host';
 import { Err, OK, type OpResult } from '../../shared/op-result';
 import type {
@@ -76,7 +77,7 @@ export class EditSessions {
     if (!source) return null;
     const resume = suspendSourcePreviews([source]);
     try {
-      const layer = this._emap.layers.resolve(ref.source, ref.layer);
+      const layer = LayerRegistry.resolveMutable(this._emap.layers, ref.source, ref.layer);
       if (!layer || this._emap._sources.get(ref.source) !== source) return null;
       const plan = planSharedNodeSplit(source, layer, ref.id, vertexId, source.getLayers());
       if (!plan) return null;
@@ -173,7 +174,7 @@ export class EditSessions {
 
     const bySource = new globalThis.Map<string, Bucket>();
     for (const ref of refs) {
-      const layer = this._emap.layers.resolve(ref.source, ref.layer);
+      const layer = LayerRegistry.resolveMutable(this._emap.layers, ref.source, ref.layer);
       if (!layer?.shapes) continue;
       const shape = layer.shapes[ref.id];
       if (!shape) continue;

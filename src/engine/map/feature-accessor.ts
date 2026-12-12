@@ -1,9 +1,7 @@
 import type {
   DataTableRow,
-  LegacyPointShape,
-  MapshaperLayer,
-  PathShape,
-  PointShape,
+  ReadonlyFeatureShape,
+  ReadonlyMapshaperLayer,
 } from '../../shared/types/mapshaper-types';
 import type { EmapHostInternal } from './emap-host';
 import type { FeatureRef } from './types';
@@ -28,13 +26,13 @@ export interface Feature {
    * exists but has no geometry attached (legal in mapshaper for
    * data-only layers and for explicit holes in some pipelines).
    */
-  geometry: PathShape | PointShape | LegacyPointShape | null;
+  readonly geometry: ReadonlyFeatureShape | null;
   /** Frozen view of the row's attribute record (or empty object). */
   properties: Readonly<Record<string, unknown>>;
 }
 
 function readFeatureProperties(
-  data: MapshaperLayer['data'],
+  data: ReadonlyMapshaperLayer['data'],
   records: readonly DataTableRow[] | undefined,
   id: number,
 ): Feature['properties'] {
@@ -62,7 +60,7 @@ export class FeatureAccessor {
     if (!Number.isInteger(ref.id) || ref.id < 0) return null;
     const shapes = layer.shapes ?? null;
     if (!shapes || ref.id >= shapes.length) return null;
-    const geometry = shapes[ref.id] as Feature['geometry'];
+    const geometry = shapes[ref.id];
     const data = layer.data;
     const properties = readFeatureProperties(data, data?.getRecords?.(), ref.id);
     const canonicalRef =
@@ -85,7 +83,7 @@ export class FeatureAccessor {
     for (let i = 0; i < shapes.length; i++) {
       yield {
         ref: { source: sourceId, layer: layerId, id: i },
-        geometry: shapes[i] as Feature['geometry'],
+        geometry: shapes[i],
         properties: readFeatureProperties(data, records, i),
       };
     }
@@ -110,7 +108,7 @@ export class FeatureAccessor {
       if (mask && mask[i] !== 1) continue;
       yield {
         ref: { source: target.sourceId, layer: target.layerId, id: i },
-        geometry: shapes[i] as Feature['geometry'],
+        geometry: shapes[i],
         properties: readFeatureProperties(data, records, i),
       };
     }
