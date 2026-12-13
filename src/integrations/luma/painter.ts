@@ -9,7 +9,11 @@ import { fillStorageBounds } from '../../engine/rendering/luma/fill-storage';
 import type { GeometryEntry } from './geometry-cache';
 import { GeometryChunkCache, type GeometryRequest } from './geometry-cache';
 import type { GeometryInput } from '../../engine/rendering/luma/geometry-jobs';
-import { cameraUniforms, groundBounds } from '../../domain/geo/perspective-transform';
+import {
+  cameraUniforms,
+  groundBounds,
+  perspectiveActive,
+} from '../../domain/geo/perspective-transform';
 import { arcVisibilityFilter, arcVisibilityKey } from '../../domain/geo/arc-visibility';
 import { GpuRenderer } from './gpu-renderer';
 import { GpuColors } from './colors';
@@ -25,6 +29,7 @@ import {
   polygonGeometry,
   lineGeometry,
   markerVertices,
+  sparsePolygonShapes,
   type Point,
   type Shapes,
 } from '../../engine/rendering/luma/geometry';
@@ -122,7 +127,20 @@ function sameVertexFrame(painted: readonly unknown[], next: readonly unknown[]):
     })
   );
 }
+const beginLayer = Symbol('beginLayer');
 const endNativeLayer = Symbol('endNativeLayer');
+
+function layerFrameKey(context: LayerPresentationContext): unknown[] {
+  const bitmap = context[LAYER_BITMAP_KEY];
+  return [
+    beginLayer,
+    context.sourceId,
+    context.id,
+    bitmap?.[2] ?? context.content,
+    bitmap === undefined ? context.bounds : bitmap[1],
+    context.geometryLod,
+  ];
+}
 
 function sameDeleteFrame(painted: readonly unknown[], next: readonly unknown[]): boolean {
   let p = 0,
@@ -262,7 +280,11 @@ export class LumaPainter implements EditPainter {
   private presentation = { presented: 0, partial: 0, complete: 0, replays: 0 };
   framePresented = false;
   private requests: GeometryRequest[] = [];
-  private polygonScope: { channels: PolygonChannel[]; order: number } | null = null;
+  private polygonScope: {
+    channels: PolygonChannel[];
+    order: number;
+    immediate: boolean;
+  } | null = null;
   private hasViewportPolygon = false;
   private polygons = new Map<
     string,
@@ -271,6 +293,22 @@ export class LumaPainter implements EditPainter {
   private polygonKeys = new Set<string>();
   private polygonSlots = new Map<string, number>();
   private polygonFrames: { presentation: PolygonPresentation; valid: () => boolean }[] = [];
+  private sparseDeleteSelections = new WeakMap<
+    LayerBitmapRevision,
+    Map<
+      string,
+      {
+        revision: number;
+        shapes: Shapes;
+        arcs: ArcCollection;
+        style: string;
+        scaleX: number;
+        scaleY: number;
+        coverage: Rect;
+        visible: Shapes | null;
+      }
+    >
+  >();
   private strokeScopes = new Map<
     string,
     { channels: (PolygonChannel & { valid: () => boolean })[]; presentation: PolygonPresentation }
@@ -436,15 +474,7 @@ export class LumaPainter implements EditPainter {
     this.cache.contextFor(context);
     if (this.active && context) {
       const bitmapKey = context[LAYER_BITMAP_KEY];
-      this.frameContent.push(
-        'layer',
-        context.sourceId,
-        context.id,
-        bitmapKey?.[2] ?? context.content,
-        bitmapKey === undefined ? context.bounds : bitmapKey[1],
-        context.geometryLod,
-        bitmapKey?.[0] ?? context.revision,
-      );
+      this.frameContent.push(...layerFrameKey(context), bitmapKey?.[0] ?? context.revision);
       this.frameVersioned = this.frameVersioned !== false && context.content !== undefined;
     }
   }
@@ -546,16 +576,7 @@ export class LumaPainter implements EditPainter {
                   compactStrokeCompatible(this.transform, entry.screenView)),
             )),
       );
-      const camera = [
-        this.width,
-        this.height,
-        this.pixelRatio,
-        this.transform.mx,
-        this.transform.my,
-        this.transform.bx,
-        this.transform.by,
-        ...cameraUniforms(this.transform),
-      ];
+      const camera = this.cameraState();
       const painted = this.paintedContent;
       const sameContent = pending && painted !== null && sameValues(painted, this.frameContent);
       const sameCamera =
@@ -660,6 +681,18 @@ export class LumaPainter implements EditPainter {
       for (const image of this.lastImages) if (!this.images.has(image)) this.gpu.forgetImage(image);
       this.lastImages = new Set(this.images);
     }
+  }
+  private cameraState(): number[] {
+    return [
+      this.width,
+      this.height,
+      this.pixelRatio,
+      this.transform.mx,
+      this.transform.my,
+      this.transform.bx,
+      this.transform.by,
+      ...cameraUniforms(this.transform),
+    ];
   }
   private canWaitForDelete(painted: readonly unknown[], camera: readonly number[]): boolean {
     if (
@@ -861,6 +894,7 @@ export class LumaPainter implements EditPainter {
     paint: MeshPaint,
     icon?: PointIcon,
   ): boolean {
+    if (this.polygonScope?.immediate) return false;
     paint = copyPaint(paint);
     if (icon) icon = copyIcon(icon);
     const owner = this.context;
@@ -1423,6 +1457,7 @@ export class LumaPainter implements EditPainter {
     };
   }
   private forgetPolygons(scope: { sourceId?: string; layerId?: string } = {}): void {
+    this.sparseDeleteSelections = new WeakMap();
     for (const [key, polygon] of this.polygons) {
       if (
         scope.layerId !== undefined
@@ -1434,17 +1469,114 @@ export class LumaPainter implements EditPainter {
       this.polygons.delete(key);
     }
   }
+  private sparseDeletePolygon(
+    shapes: Shapes,
+    arcs: ArcCollection,
+    options: PolygonDrawOptions,
+  ): Shapes | null {
+    const owner = this.context;
+    const bitmap = owner?.[LAYER_BITMAP_KEY];
+    const width = options.stroke?.width ?? 0;
+    if (
+      !owner?.sourceSelection ||
+      owner.geometryLod ||
+      !bitmap?.[0].followsFeatureDelete ||
+      bitmap[1]?.geometry_type !== 'polygon' ||
+      bitmap[1].shapes !== shapes ||
+      !options.viewBBox ||
+      options.shapeIndices ||
+      options.styleBuckets ||
+      (options.fill?.opacity ?? 1) <= 0 ||
+      (options.stroke && (!Number.isFinite(width) || width <= 0)) ||
+      options.stroke?.dash?.length ||
+      (options.stroke?.dashType && options.stroke.dashType !== 'solid') ||
+      perspectiveActive(this.transform) ||
+      (arcs.getRetainedInterval?.() ?? 0) !== 0
+    )
+      return null;
+    const filterKey = [0, ...options.viewBBox];
+    for (const filter of [options.fillFilter, options.strokeFilter]) {
+      const key = arcVisibilityKey(arcs, filter);
+      if (filter && (!key || !sameValues(key, filterKey))) return null;
+    }
+    const padding = Math.max(8, width * 4 + 2);
+    const bounds = groundBounds(this.transform, this.width, this.height, padding);
+    if (!bounds.every(Number.isFinite) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3])
+      return null;
+    const [revision, , style] = bitmap;
+    const { mx: scaleX, my: scaleY } = this.transform;
+    let selections = this.sparseDeleteSelections.get(revision);
+    const cached = selections?.get(owner.id);
+    if (
+      cached?.revision === owner.revision &&
+      cached.shapes === shapes &&
+      cached.arcs === arcs &&
+      cached.style === style
+    ) {
+      if (cached.visible === null || cached.scaleX !== scaleX || cached.scaleY !== scaleY)
+        return null;
+      const [xmin, ymin, xmax, ymax] = cached.coverage;
+      if (xmin <= bounds[0] && ymin <= bounds[1] && xmax >= bounds[2] && ymax >= bounds[3])
+        return cached.visible;
+    } else {
+      if (!this.paintedCamera || !sameValues(this.paintedCamera, this.cameraState())) return null;
+      const prefix = layerFrameKey(owner);
+      if (
+        !this.paintedContent?.some((value, i, previous) => {
+          if (value !== beginLayer) return false;
+          const old = previous[i + prefix.length];
+          return (
+            old instanceof LayerBitmapRevision &&
+            old !== revision &&
+            old.deleteSeries === revision.deleteSeries &&
+            prefix.every((part, j) => part === previous[i + j])
+          );
+        })
+      )
+        return null;
+    }
+    const coverage = groundBounds(
+      this.transform,
+      this.width,
+      this.height,
+      padding + Math.min(this.width, this.height) * 0.08,
+    );
+    if (!coverage.every(Number.isFinite)) return null;
+    const visible = sparsePolygonShapes(shapes, arcs, coverage);
+    if (!selections) {
+      selections = new Map();
+      this.sparseDeleteSelections.set(revision, selections);
+    }
+    selections.set(owner.id, {
+      revision: owner.revision,
+      shapes,
+      arcs,
+      style,
+      scaleX,
+      scaleY,
+      coverage,
+      visible,
+    });
+    return visible;
+  }
   drawPolygon(shapes: Shapes, arcs: ArcCollection, options: PolygonDrawOptions): void {
     if (!this.active) return;
     const valid = this.passGuard();
+    const sparse = options.fill ? this.sparseDeletePolygon(shapes, arcs, options) : null;
+    if (sparse) shapes = sparse;
+    const strokeFilter = sparse ? undefined : options.strokeFilter;
     const paired =
       !!options.fill && (options.fill.opacity ?? 1) > 0 && (options.stroke?.width ?? 0) > 0;
     const start = this.commands.length;
     const previousScope = this.polygonScope;
-    const scope = paired ? { channels: [] as PolygonChannel[], order: 0 } : null;
+    const scope =
+      paired || sparse
+        ? { channels: [] as PolygonChannel[], order: 0, immediate: sparse !== null }
+        : null;
     this.polygonScope = scope;
     try {
-      if (options.fill)
+      const hasGeometry = sparse?.length !== 0;
+      if (options.fill && hasGeometry)
         this.drawPolygonFill(
           shapes,
           arcs,
@@ -1454,10 +1586,10 @@ export class LumaPainter implements EditPainter {
           options,
         );
       const style = options.stroke;
-      if (style && (style.width ?? 0) > 0) {
+      if (style && (style.width ?? 0) > 0 && hasGeometry) {
         if (scope) scope.order = Number.MAX_SAFE_INTEGER;
         if (style.dashType === 'arrow-dot') {
-          this.drawArcs(arcs, style, options.strokeFilter, undefined, {
+          this.drawArcs(arcs, style, strokeFilter, undefined, {
             shapes: shapes as readonly (PathShape | null | undefined)[],
             shapeIndices: options.shapeIndices,
             cacheKey: JSON.stringify([this.context?.sourceId, this.context?.id]),
@@ -1468,7 +1600,7 @@ export class LumaPainter implements EditPainter {
             shapes,
             style,
             arcs,
-            options.strokeFilter,
+            strokeFilter,
             options.shapeIndices,
             options.geometryRevision,
           );
@@ -1478,7 +1610,13 @@ export class LumaPainter implements EditPainter {
     }
     if (!scope) return;
     const completeCall = this.passGuard();
-    if (options.strokeFilter || options.shapeIndices || options.viewBBox || scope.channels.length) {
+    if (
+      sparse ||
+      options.strokeFilter ||
+      options.shapeIndices ||
+      options.viewBBox ||
+      scope.channels.length
+    ) {
       this.preparations.push(() => {
         if (completeCall()) this.hasViewportPolygon = true;
       });

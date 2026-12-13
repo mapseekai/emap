@@ -107,6 +107,55 @@ export function arcIdsFromShapes(shapes: Shapes, ids?: Uint32Array): Int32Array 
   }
   return Int32Array.from(ordered);
 }
+
+export function sparsePolygonShapes(
+  shapes: Shapes,
+  arcs: ArcCollection,
+  view: readonly [number, number, number, number],
+): Shapes | null {
+  if (shapes.length > 500_000) return null;
+  const data = arcs.getVertexData?.();
+  if (!data?.bb || data.bb.length !== data.nn.length * 4) return null;
+  const { bb, nn } = data;
+  const visible: PathShape[] = [];
+  let visitedArcs = 0,
+    visibleVertices = 0;
+  for (const shape of shapes as readonly (PathShape | null | undefined)[]) {
+    if (!shape?.length) continue;
+    let xmin = Infinity,
+      ymin = Infinity,
+      xmax = -Infinity,
+      ymax = -Infinity,
+      vertices = 0;
+    for (const part of shape) {
+      for (const signed of part) {
+        if (++visitedArcs > 1_000_000) return null;
+        const id = absArcId(signed),
+          at = id * 4;
+        const left = bb[at],
+          bottom = bb[at + 1],
+          right = bb[at + 2],
+          top = bb[at + 3];
+        const count = nn[id];
+        if (
+          !(left <= right && bottom <= top && count > 0) ||
+          !Number.isFinite(left + bottom + right + top)
+        )
+          return null;
+        xmin = Math.min(xmin, left);
+        ymin = Math.min(ymin, bottom);
+        xmax = Math.max(xmax, right);
+        ymax = Math.max(ymax, top);
+        vertices += count;
+      }
+    }
+    if (xmin > view[2] || ymin > view[3] || xmax < view[0] || ymax < view[1]) continue;
+    visibleVertices += vertices;
+    if (vertices > 256 || visibleVertices > 8192 || visible.length >= 1536) return null;
+    visible.push(shape);
+  }
+  return visible;
+}
 interface Ring {
   points: readonly Point[];
   area: number;

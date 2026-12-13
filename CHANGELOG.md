@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-13
+
+### Fixed
+
+- Redraw visible polygon fills and outlines together after deleting features
+  in large layers. Zoomed-in views with few visible polygons skip the full
+  layer rebuild on delete, undo and redo. Small pans reuse the same geometry.
+
 ## [0.17.0] - 2026-12-13
 
 ### Changed
@@ -1826,7 +1834,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/mapseekai/emap/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/mapseekai/emap/compare/v0.16.5...v0.17.0
 [0.16.5]: https://github.com/mapseekai/emap/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/mapseekai/emap/compare/v0.16.3...v0.16.4

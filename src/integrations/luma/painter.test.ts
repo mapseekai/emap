@@ -759,6 +759,289 @@ it('retains a proven complete frame before the first partial replacement can ove
   f.painter.dispose();
 });
 
+describe('sparse polygon deletion', () => {
+  async function deletionFixture() {
+    const f = await fixture();
+    f.view.transform.mx = 10;
+    f.view.transform.my = -10;
+    f.view.transform.bx = 0;
+    f.view.transform.by = 600;
+    const square = (x: number, y: number) => [
+      [x, y],
+      [x + 2, y],
+      [x + 2, y + 2],
+      [x, y + 2],
+      [x, y],
+    ];
+    const coordinates = [
+      square(10, 10),
+      square(20, 10),
+      square(500, 500),
+      square(-2.25, 10),
+      [
+        [-100, -100],
+        [200, -100],
+      ],
+      [
+        [200, -100],
+        [200, 200],
+      ],
+      [
+        [200, 200],
+        [-100, 200],
+      ],
+      [
+        [-100, 200],
+        [-100, -100],
+      ],
+    ];
+    const bounds = Float64Array.from(
+      coordinates.flatMap((arc) => {
+        const x = arc.map((p) => p[0]),
+          y = arc.map((p) => p[1]);
+        return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+      }),
+    );
+    const counts = Uint32Array.from(coordinates, (arc) => arc.length);
+    f.arcs.size = () => coordinates.length;
+    f.arcs.getVertexData = vi.fn(() => ({
+      bb: bounds,
+      nn: counts,
+      ii: new Uint32Array(),
+      xx: new Float64Array(),
+      yy: new Float64Array(),
+      zz: null,
+    }));
+    vi.mocked(f.arcs.getArcIter).mockImplementation((id) => {
+      const points = id < 0 ? coordinates[~id].slice().reverse() : coordinates[id];
+      let i = 0;
+      return {
+        x: 0,
+        y: 0,
+        hasNext() {
+          if (i === points.length) return false;
+          [this.x, this.y] = points[i++];
+          return true;
+        },
+      };
+    });
+    f.arcs.arcIntersectsBBox = (id, view) => {
+      const i = id * 4;
+      return (
+        bounds[i] <= view[2] &&
+        bounds[i + 1] <= view[3] &&
+        bounds[i + 2] >= view[0] &&
+        bounds[i + 3] >= view[1]
+      );
+    };
+    const initial = [[[0]], [[~1]], [[2]], [[3]], [[4, 5, 6, 7]]];
+    const layer: MapshaperLayer = { geometry_type: 'polygon', shapes: initial.slice() };
+    const request = vi.spyOn(Reflect.get(f.painter, 'chunks'), 'request');
+    const first = new LayerBitmapRevision();
+    const run = (
+      revision: number,
+      bitmap = new LayerBitmapRevision(undefined, first.deleteSeries),
+      polygon: Parameters<LumaPainter['drawPolygon']>[2] = {},
+    ) => {
+      f.frame(() => {
+        f.painter.setLayerContext({
+          id: 'buildings',
+          sourceId: 's',
+          revision,
+          content: 'style:' + revision,
+          sourceSelection: true,
+          [LAYER_BITMAP_KEY]: [bitmap, layer, 'style'],
+        });
+        const filter = f.view.getArcFilter(f.arcs);
+        f.painter.drawPolygon(layer.shapes!, f.arcs, {
+          fill: { color: 'red' },
+          stroke: { width: 1 },
+          viewBBox: f.view.getViewBounds(),
+          fillFilter: filter,
+          strokeFilter: filter,
+          ...polygon,
+        });
+      });
+    };
+    f.arcs.getPointCount = () => 5;
+    run(0, first);
+    f.arcs.getPointCount = () => 100_000;
+    vi.mocked(f.arcs.getArcIter).mockClear();
+    f.gpu.createMesh.mockClear();
+    f.gpu.drawMesh.mockClear();
+    return { ...f, bounds, counts, initial, layer, request, first, run };
+  }
+
+  it('publishes surviving fill and outlines immediately through delete, undo, and redo', async () => {
+    const f = await deletionFixture();
+    try {
+      f.layer.shapes!.splice(0, 1);
+      const deleted = new LayerBitmapRevision(undefined, f.first.deleteSeries);
+      f.run(1, deleted);
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.gpu.drawMesh.mock.calls.map(([mesh]) => (mesh as { kind: string }).kind)).toEqual([
+        'fill',
+        'path',
+      ]);
+      const reads = vi.mocked(f.arcs.getArcIter).mock.calls.map(([id]) => id);
+      expect(reads.slice(0, 6)).toEqual([~1, 3, 4, 5, 6, 7]);
+      expect(reads).toContain(1);
+      expect(reads).not.toContain(0);
+      expect(reads).not.toContain(2);
+
+      f.gpu.createMesh.mockClear();
+      f.run(1, deleted);
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.gpu.createMesh).not.toHaveBeenCalled();
+
+      vi.mocked(f.arcs.getArcIter).mockClear();
+      f.layer.shapes!.unshift(f.initial[0]);
+      f.run(2);
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.arcs.getArcIter).toHaveBeenCalledWith(0);
+
+      vi.mocked(f.arcs.getArcIter).mockClear();
+      f.layer.shapes!.splice(0, 1);
+      const redone = new LayerBitmapRevision(undefined, f.first.deleteSeries);
+      f.run(3, redone);
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.arcs.getArcIter).not.toHaveBeenCalledWith(0);
+      expect(f.request).not.toHaveBeenCalled();
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it('reuses the sparse meshes during small pans and draws newly visible polygons after a jump', async () => {
+    const f = await deletionFixture();
+    try {
+      f.layer.shapes!.splice(0, 1);
+      const deleted = new LayerBitmapRevision(undefined, f.first.deleteSeries);
+      f.run(1, deleted);
+      expect(f.painter.frameComplete).toBe(true);
+      f.gpu.drawMesh.mockClear();
+      f.gpu.createMesh.mockClear();
+      vi.mocked(f.arcs.getVertexData!).mockClear();
+
+      f.view.pan(-20, 10);
+      expect(f.painter.renderNavigation(f.view.transform)).toBe(false);
+      f.run(1, deleted);
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.arcs.getVertexData).not.toHaveBeenCalled();
+      expect(f.gpu.createMesh).not.toHaveBeenCalled();
+      expect(f.gpu.drawMesh).toHaveBeenCalledTimes(2);
+
+      vi.mocked(f.arcs.getArcIter).mockClear();
+      f.view.pan(-4980, 4990);
+      f.run(1, deleted);
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.arcs.getVertexData).toHaveBeenCalledOnce();
+      expect(vi.mocked(f.arcs.getArcIter).mock.calls).toEqual([[2], [2]]);
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it('uses retained preparation after a sparse view pans to a dense region', async () => {
+    const f = await deletionFixture();
+    try {
+      f.layer.shapes = [f.initial[1], ...Array.from({ length: 1537 }, () => f.initial[2])];
+      const deleted = new LayerBitmapRevision(undefined, f.first.deleteSeries);
+      f.run(1, deleted);
+      expect(f.painter.frameComplete).toBe(true);
+      f.view.pan(-5000, 5000);
+      f.run(1, deleted);
+      expect(f.request).toHaveBeenCalledTimes(2);
+      expect(f.painter.frameComplete).toBe(false);
+
+      vi.mocked(f.arcs.getVertexData!).mockClear();
+      f.view.pan(-20, 10);
+      f.run(1, deleted);
+      expect(f.arcs.getVertexData).not.toHaveBeenCalled();
+      expect(f.request).toHaveBeenCalledTimes(4);
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it.each([true, false])('clears an empty view with outlines enabled %s', async (outline) => {
+    const f = await deletionFixture();
+    try {
+      f.layer.shapes = [f.initial[2]];
+      f.run(1, undefined, outline ? {} : { stroke: undefined });
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.painter.framePresented).toBe(true);
+      expect(f.gpu.begin).toHaveBeenCalledTimes(2);
+      expect(f.gpu.drawMesh).not.toHaveBeenCalled();
+      expect(f.request).not.toHaveBeenCalled();
+      f.view.pan(10, 0);
+      expect(f.painter.renderNavigation(f.view.transform)).toBe(false);
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it('presents more than a thousand small polygons with a bounded vertex count', async () => {
+    const f = await deletionFixture();
+    try {
+      f.layer.shapes = Array.from({ length: 1200 }, () => f.initial[1]);
+      f.run(1, undefined, { stroke: undefined });
+      expect(f.painter.frameComplete).toBe(true);
+      expect(f.gpu.drawMesh).toHaveBeenCalledOnce();
+      expect(f.request).not.toHaveBeenCalled();
+      f.view.pan(10, 0);
+      expect(f.painter.renderNavigation(f.view.transform)).toBe(false);
+    } finally {
+      f.painter.dispose();
+    }
+  });
+
+  it.each([
+    'dense',
+    'complex',
+    'invalid bounds',
+    'dashed',
+    'styled',
+    'masked',
+    'ordinary edit',
+    'changed camera',
+  ] as const)('retains normal polygon preparation with %s', async (condition) => {
+    const f = await deletionFixture();
+    try {
+      f.layer.shapes!.splice(0, 1);
+      if (condition === 'dense') f.layer.shapes = Array.from({ length: 1537 }, () => f.initial[1]);
+      if (condition === 'complex') f.counts[1] = 257;
+      if (condition === 'invalid bounds') f.bounds[4] = NaN;
+      if (condition === 'changed camera') f.view.pan(20, 0);
+      const bitmap = new LayerBitmapRevision(
+        undefined,
+        condition === 'ordinary edit' ? undefined : f.first.deleteSeries,
+      );
+      f.run(1, bitmap, {
+        ...(condition === 'dashed' ? { stroke: { width: 1, dash: [2, 3] } } : {}),
+        ...(condition === 'styled'
+          ? {
+              styleBuckets: { colors: ['red'], buckets: [new Uint32Array([1])] },
+            }
+          : {}),
+        ...(condition === 'masked' ? { shapeIndices: new Uint32Array([3]) } : {}),
+      });
+      expect(f.request).toHaveBeenCalledTimes(2);
+      expect(f.gpu.createMesh).not.toHaveBeenCalled();
+      expect(f.painter.frameComplete).toBe(false);
+      if (condition === 'dense') {
+        vi.mocked(f.arcs.getVertexData!).mockClear();
+        f.run(1, bitmap);
+        expect(f.arcs.getVertexData).not.toHaveBeenCalled();
+      }
+    } finally {
+      f.painter.dispose();
+    }
+  });
+});
+
 describe('vertex revision handoff', () => {
   const nativeLayer: MapshaperLayer = { geometry_type: 'polyline', shapes: [[[0]]] };
   const first = new LayerBitmapRevision();
