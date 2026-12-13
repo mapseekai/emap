@@ -13,10 +13,16 @@ export const LAYER_BITMAP_KEY = Symbol('layerBitmapKey');
 export const LAYER_VERTEX_EDITS = Symbol('layerVertexEdits');
 
 export class LayerBitmapRevision {
+  readonly deleteSeries: symbol;
+  readonly followsFeatureDelete: boolean;
+
   constructor(
     readonly vertexSeries = Symbol(),
-    readonly deleteSeries = Symbol(),
-  ) {}
+    deleteSeries?: symbol,
+  ) {
+    this.deleteSeries = deleteSeries ?? Symbol();
+    this.followsFeatureDelete = deleteSeries !== undefined;
+  }
 }
 
 export interface LayerPresentationContext extends PainterLayerContext {
