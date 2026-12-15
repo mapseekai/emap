@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { LayerServiceImpl } from './layers';
-export const layersPlugin: Plugin.Object = {
+export const layersPlugin: Component.Object = {
   name: 'provider.layers',
   inject: ['document', 'mapEvents', 'signals'],
-  provide: ['layers'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new LayerServiceImpl({

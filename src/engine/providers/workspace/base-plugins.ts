@@ -1,6 +1,6 @@
 import { createEmapWorkerRuntime } from '../../../integrations/tasklane/runtime';
 import { EventDispatcher } from '../../core/events';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { EmapOptions } from '../../../runtime/services/options';
 import { TopologySource } from '../../map/topology-source';
 import { RenderSignals } from './signals';
@@ -34,10 +34,9 @@ class MapEventDispatcher extends EventDispatcher {
   }
 }
 
-export function optionsPlugin(options: EmapOptions): Plugin.Object {
+export function optionsPlugin(options: EmapOptions): Component.Object {
   return {
     name: 'host.options',
-    provide: ['options'],
     apply(ctx) {
       ctx.effect(function* () {
         const workerRuntime =
@@ -55,29 +54,26 @@ export function optionsPlugin(options: EmapOptions): Plugin.Object {
     },
   };
 }
-export const eventsPlugin: Plugin.Object = {
+export const eventsPlugin: Component.Object = {
   name: 'provider.events',
-  provide: ['mapEvents'],
   apply(ctx) {
     ctx.effect(function* () {
       yield ctx.provide('mapEvents', new MapEventDispatcher());
     });
   },
 };
-export const renderSignalsPlugin: Plugin.Object = {
+export const renderSignalsPlugin: Component.Object = {
   name: 'provider.render-signals',
   inject: ['mapEvents', 'document'],
-  provide: ['signals'],
   apply(ctx) {
     ctx.effect(function* () {
       yield ctx.provide('signals', new RenderSignals(ctx.mapEvents, ctx.document));
     });
   },
 };
-export const topologySourceFactoryPlugin: Plugin.Object = {
+export const topologySourceFactoryPlugin: Component.Object = {
   name: 'provider.topology-source',
   inject: ['formats'],
-  provide: ['sourceFactory'],
   apply(ctx) {
     ctx.effect(function* () {
       const formats = ctx.formats;

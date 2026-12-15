@@ -319,7 +319,7 @@ for (const zone of Object.keys(zones)) {
 if (fs.existsSync('src/kernel')) violations.push('The custom kernel directory must be removed');
 
 const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-if (manifest.dependencies?.cordis !== '4.0.0-rc.10') violations.push('Cordis must remain pinned to the validated upstream version');
+if (manifest.dependencies?.cordis !== '4.0.0-rc.15') violations.push('Cordis must remain pinned to the validated upstream version');
 const formatSource = fs.readFileSync('src/domain/source/format-registry.ts', 'utf8');
 if (formatSource.includes("Symbol.for('emap.formatRegistry')")) violations.push('Format registry still has process-global mutable state');
 if (/\b(setDuckDbRuntime|getDuckDbRuntime|injectedRuntime)\b/.test(fs.readFileSync('src/integrations/duckdb/runtime.ts', 'utf8'))) {

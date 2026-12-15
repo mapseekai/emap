@@ -1,10 +1,9 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { documentSeesProvider } from './document-plugin';
 import { ViewServiceImpl } from './view';
-export const viewPlugin: Plugin.Object = {
+export const viewPlugin: Component.Object = {
   name: 'provider.view',
   inject: ['document', 'mapEvents', 'signals', 'options'],
-  provide: ['view'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new ViewServiceImpl({

@@ -1,10 +1,9 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { ValidationServiceImpl } from './validation';
-export const validationPlugin: Plugin.Object = {
+export const validationPlugin: Component.Object = {
   name: 'provider.validation',
   inject: ['document', 'mapEvents', 'host'],
-  provide: ['validation'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

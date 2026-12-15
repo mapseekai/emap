@@ -27,7 +27,7 @@ it.each([
 }) => {
   const map = await createTestMap();
   try {
-    map.ctx.plugin(drawFeaturePlugin);
+    map.ctx.use(drawFeaturePlugin);
     await settleContext(map.ctx);
     const source = await TopologySource.create('editable', {
       name: 'polygons',

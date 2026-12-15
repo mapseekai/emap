@@ -1,8 +1,7 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { CanvasPainter } from '../../rendering/canvas-painter';
-export const canvasPainterPlugin: Plugin.Object = {
+export const canvasPainterPlugin: Component.Object = {
   name: 'provider.canvas2d',
-  provide: ['painterFactory'],
   apply(ctx) {
     ctx.effect(function* () {
       yield ctx.provide('painterFactory', {

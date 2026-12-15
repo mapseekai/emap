@@ -289,7 +289,7 @@ describe('GIS capability integration', () => {
     await settleContext(map.ctx);
     expect(map.capabilities.get('mapshaper.bufferLayer')).toBeUndefined();
     expect(map.capabilities.get('view.getCRS')).toBeDefined();
-    await map.ctx.plugin(mapshaperProcessingPlugin);
+    await map.ctx.use(mapshaperProcessingPlugin);
     await settleContext(map.ctx);
     expect(map.capabilities.get('mapshaper.bufferLayer')).toBeDefined();
     await map.dispose();

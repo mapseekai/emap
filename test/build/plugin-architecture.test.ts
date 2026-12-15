@@ -15,7 +15,7 @@ it('checks authored boundaries without treating ordinary layer arrays as dataset
   const run = () => spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8' });
 
   try {
-    write('package.json', JSON.stringify({ dependencies: { cordis: '4.0.0-rc.10' } }));
+    write('package.json', JSON.stringify({ dependencies: { cordis: '4.0.0-rc.15' } }));
     write(
       'tsconfig.browser.json',
       JSON.stringify({

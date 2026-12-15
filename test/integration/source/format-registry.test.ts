@@ -53,8 +53,8 @@ describe('scoped format registry', () => {
   });
   it('participates in the normal plugin lifecycle', async () => {
     const runtime = new Context();
-    runtime.plugin(formatsPlugin);
-    const feature = runtime.plugin(formatPlugin(codec()));
+    runtime.use(formatsPlugin);
+    const feature = runtime.use(formatPlugin(codec()));
     await settleContext(runtime);
     expect(runtime.formats.list()).toHaveLength(1);
     await feature.dispose();

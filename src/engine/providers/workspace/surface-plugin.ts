@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { SurfaceServiceImpl } from './surface';
-export const surfacePlugin: Plugin.Object = {
+export const surfacePlugin: Component.Object = {
   name: 'provider.surface',
   inject: ['options'],
-  provide: ['surface'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new SurfaceServiceImpl();

@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { ExecutionServiceImpl } from './execution';
-export const executionPlugin: Plugin.Object = {
+export const executionPlugin: Component.Object = {
   name: 'provider.execution',
   inject: ['options'],
-  provide: ['execution'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new ExecutionServiceImpl();

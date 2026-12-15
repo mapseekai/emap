@@ -104,7 +104,7 @@ describe('controls mounted through the workspace', () => {
     await viewer.addControl(control);
     await release();
 
-    viewer.ctx.plugin({
+    viewer.ctx.use({
       name: 'test.control-dependency',
       apply(ctx) {
         ctx.provide('testControlDependency', true);
@@ -359,7 +359,7 @@ describe('controls mounted through the workspace', () => {
 
   it('reports an already mounted optional provider once and reports its removal once', async () => {
     map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
-    const provider = map.ctx.plugin(mapLibrePlugin);
+    const provider = map.ctx.use(mapLibrePlugin);
     await provider;
     const seen = vi.fn();
     let unsubscribe: (() => void) | undefined;
@@ -397,7 +397,7 @@ describe('controls mounted through the workspace', () => {
     const pointer = (target: EventTarget, type: string) => {
       target.dispatchEvent(new MouseEvent(type, { clientX: 30, clientY: 30, bubbles: true }));
     };
-    const fiber = map.ctx.plugin(dragPanPlugin);
+    const fiber = map.ctx.use(dragPanPlugin);
     await fiber;
     pointer(canvas, 'pointerdown');
     expect(render._navSnapshotTransform).not.toBeNull();
@@ -410,7 +410,7 @@ describe('controls mounted through the workspace', () => {
     expect(setInteracting.mock.calls).toEqual([[true], [false]]);
     expect(ended).toHaveBeenCalledTimes(1);
 
-    await map.ctx.plugin(dragPanPlugin);
+    await map.ctx.use(dragPanPlugin);
     pointer(canvas, 'pointerdown');
     pointer(window, 'pointerup');
     expect(render._navSnapshotTransform).toBeNull();
@@ -437,7 +437,7 @@ describe('controls mounted through the workspace', () => {
     map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
     const control = await map.controls.add('layers');
     const online = container.querySelector<HTMLElement>('.emap-layer-group--online')!;
-    const provider = map.ctx.plugin(mapLibrePlugin);
+    const provider = map.ctx.use(mapLibrePlugin);
     await provider;
     const manager = map.mapLibreServices;
     await manager.addService({
@@ -456,7 +456,7 @@ describe('controls mounted through the workspace', () => {
     expect(online.hidden).toBe(true);
     expect(online.querySelector('input')).toBeNull();
 
-    const next = map.ctx.plugin(mapLibrePlugin);
+    const next = map.ctx.use(mapLibrePlugin);
     await next;
     expect(online.hidden).toBe(false);
     await map.removeControl(control);
@@ -467,7 +467,7 @@ describe('controls mounted through the workspace', () => {
   it('remounts a legacy basemap through the map and rejects external registry conflicts', async () => {
     map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
     const viewer = map;
-    const provider = viewer.ctx.plugin(mapLibrePlugin);
+    const provider = viewer.ctx.use(mapLibrePlugin);
     await provider;
     const manager = viewer.mapLibreServices;
     const options = {
@@ -494,7 +494,7 @@ describe('controls mounted through the workspace', () => {
     expect(manager.getServices()[0]?.name).toBe('Externally edited');
 
     await provider.dispose();
-    await viewer.ctx.plugin(mapLibrePlugin);
+    await viewer.ctx.use(mapLibrePlugin);
     const replacement = viewer.mapLibreServices;
     expect(replacement).not.toBe(manager);
     await viewer.addControl(control);
@@ -687,7 +687,7 @@ it('releases direct handler subscriptions after mode switches, toggles and unreg
 
 it('releases active Cordis handlers and keeps cleanup bounded across tool toggles', async () => {
   map = await Emap.create({ container, preset: 'viewer', renderer: 'canvas2d' });
-  const fiber = map.ctx.plugin(drawFeaturePlugin);
+  const fiber = map.ctx.use(drawFeaturePlugin);
   await fiber;
   const handler = map.drawFeature;
   handler.setOptions({ source: 'roads', type: 'polyline' });

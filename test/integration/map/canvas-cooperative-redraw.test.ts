@@ -287,7 +287,7 @@ describe('Canvas provider cooperative publication and deletion', () => {
     expect(errors).not.toHaveBeenCalled();
 
     const [fiber] = map.ctx.registry.get(renderPlugin)!.fibers;
-    await fiber.restart();
+    fiber.restart();
     await settleContext(map.ctx);
     map.render();
 
@@ -301,7 +301,7 @@ describe('Canvas provider cooperative publication and deletion', () => {
       }),
     );
 
-    await fiber.restart();
+    fiber.restart();
     await settleContext(map.ctx);
     map.render();
     flushAll();

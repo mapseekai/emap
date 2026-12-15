@@ -1,11 +1,10 @@
 import { AutoCompletePolygonHandler } from '../../../engine/core/handlers/auto-complete-polygon';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const autoCompletePolygonPlugin: Plugin.Object = {
+export const autoCompletePolygonPlugin: Component.Object = {
   name: 'feature.interaction.auto-complete-polygon',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['autoCompletePolygon'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new AutoCompletePolygonHandler(createEditHandlerHost(ctx));

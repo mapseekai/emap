@@ -46,8 +46,8 @@ importers:
         specifier: 1.0.3
         version: 1.0.3
       cordis:
-        specifier: 4.0.0-rc.10
-        version: 4.0.0-rc.10
+        specifier: 4.0.0-rc.15
+        version: 4.0.0-rc.15
       earcut:
         specifier: 3.2.3
         version: 3.2.3
@@ -1688,16 +1688,22 @@ packages:
     resolution: {integrity: sha512-8aPsApQfebXnuI+537McwYsDtjVxGm8gTIzQI3FDW6t5t/DAhERxtnbEPN/8RX+uZthoz4eCOgloXaE5cYyNow==}
     engines: {node: '>= 0.8'}
 
-  cordis@4.0.0-rc.10:
-    resolution: {integrity: sha512-xG90nPNQxR272cC4lR/m5LHevegIJvdddQBlKdEAdGz3n+zgH5lsgkg8o9fc2P3T/f+pO5D7FN1HZvkNBiABnw==}
+  cordis@4.0.0-rc.15:
+    resolution: {integrity: sha512-D7pza5IUWDdwk5lPwCOm+xnd5HfDEDEfY8d58ap/bEG2+/FjeuvSa4+3yrLMPo3sJADGkNrEHvgq0sfsN/dnqg==}
     hasBin: true
     peerDependencies:
-      '@cordisjs/plugin-include': ^1.1.0
-      '@cordisjs/plugin-loader': ^1.0.0-rc.7
+      '@cordisjs/fs': ^2.0.0-rc.2
+      '@cordisjs/fs-node': ^1.0.0-rc.0
+      '@cordisjs/include': ^2.0.0-rc.2
+      '@cordisjs/spec': ^1.0.0-rc.0
     peerDependenciesMeta:
-      '@cordisjs/plugin-include':
+      '@cordisjs/fs':
         optional: true
-      '@cordisjs/plugin-loader':
+      '@cordisjs/fs-node':
+        optional: true
+      '@cordisjs/include':
+        optional: true
+      '@cordisjs/spec':
         optional: true
 
   core-util-is@1.0.3:
@@ -4517,7 +4523,7 @@ snapshots:
       depd: 2.0.0
       keygrip: 1.1.0
 
-  cordis@4.0.0-rc.10:
+  cordis@4.0.0-rc.15:
     dependencies:
       '@standard-schema/spec': 1.1.0
       cosmokit: 1.8.1

@@ -1,10 +1,9 @@
 import { ScrollZoomHandler } from '../../../engine/core/handlers/scroll-zoom';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
-export const scrollZoomPlugin: Plugin.Object = {
+export const scrollZoomPlugin: Component.Object = {
   name: 'feature.interaction.scroll-zoom',
   inject: ['interaction', 'view', 'surface', 'options', 'render', 'mapEvents'],
-  provide: ['scrollZoom'],
   apply(ctx) {
     ctx.effect(function* () {
       const events = ctx.mapEvents;

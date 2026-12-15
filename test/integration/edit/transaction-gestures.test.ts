@@ -21,8 +21,8 @@ function pointer(handler: Handler, kind: NormalizedPointerEvent['kind'], [x, y]:
 it('restores a vertex preview at commit and rejects late draw and vertex input', async () => {
   const map = await createTestMap();
   try {
-    map.ctx.plugin(drawFeaturePlugin);
-    map.ctx.plugin(vertexEditPlugin);
+    map.ctx.use(drawFeaturePlugin);
+    map.ctx.use(vertexEditPlugin);
     await settleContext(map.ctx);
     for (const id of ['queued', 'edited']) {
       const source = await TopologySource.fromBytes(
@@ -89,7 +89,7 @@ it('restores a vertex preview at commit and rejects late draw and vertex input',
 });
 
 async function startVertexPreview(map: Awaited<ReturnType<typeof createTestMap>>) {
-  map.ctx.plugin(vertexEditPlugin);
+  map.ctx.use(vertexEditPlugin);
   await settleContext(map.ctx);
   const source = await TopologySource.fromBytes(
     'edited',

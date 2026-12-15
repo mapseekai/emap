@@ -6,7 +6,7 @@ import type { IconOptions } from './icon';
 import type { LabelOptions } from './label';
 import { Context } from 'cordis';
 import '../../runtime/services/context';
-import { contextFibers } from '../../runtime/context/inspection';
+import { contextFibers, serviceOwner } from '../../runtime/context/inspection';
 import { settleContext } from '../../runtime/context/settle';
 import { nativeFiberStates } from '../../runtime/context/state';
 import { SourceLoadError } from './source-loading';
@@ -116,7 +116,7 @@ export class Emap extends EventDispatcher {
     });
     const plugins = [optionsPlugin(config), ...resolvePlugins(config)];
     try {
-      for (const plugin of plugins) this.ctx.plugin(plugin);
+      for (const plugin of plugins) this.ctx.use(plugin);
     } catch (error) {
       // A malformed native plugin can throw before its Fiber is created.
       // Release already-mounted siblings as well as asynchronously failing ones.
@@ -199,7 +199,7 @@ export class Emap extends EventDispatcher {
     this._closed = true;
     const events = !!this.ctx.get('mapEvents') ? this.ctx.mapEvents : undefined;
     if (!!this.ctx.get('document')) this.ctx.document._removed = true;
-    // Cordis owns teardown ordering. Keep asynchronous owners reachable for retry
+    // Keep asynchronous owners reachable for retry
     // after their providers have been unmounted, without disposing borrowed runtimes.
     const resources: Array<{
       dispose?: () => void | Promise<void>;
@@ -232,16 +232,21 @@ export class Emap extends EventDispatcher {
           ownedRuntime?.dispose(),
         ]),
       );
-    this._disposal = observe(
-      this.ctx.fiber
-        .dispose()
-        .then(() =>
-          settleDisposals([
-            ...resources.map((resource) => resource.closed),
-            ownedRuntime?.dispose(),
-          ]),
-        ),
-    );
+    const disposeMap = async () => {
+      // Controls can use MapLibre without declaring it as a hard dependency.
+      // Drain child fibers before Cordis unloads independent providers.
+      const controls = serviceOwner(this.ctx, 'controls');
+      try {
+        if (controls && controls !== this.ctx.fiber) await controls.dispose();
+      } finally {
+        await this.ctx.fiber.dispose();
+      }
+      await settleDisposals([
+        ...resources.map((resource) => resource.closed),
+        ownedRuntime?.dispose(),
+      ]);
+    };
+    this._disposal = observe(disposeMap());
   }
   async dispose(): Promise<void> {
     this.remove();

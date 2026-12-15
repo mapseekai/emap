@@ -6,7 +6,7 @@ import { contextFibers } from './inspection';
 export async function settleContext(ctx: Context): Promise<void> {
   while (true) {
     const fibers = contextFibers(ctx);
-    await Promise.all(fibers.map((fiber) => fiber.await()));
+    await Promise.all(fibers);
     const current = contextFibers(ctx);
     if (
       current.some(
@@ -15,7 +15,7 @@ export async function settleContext(ctx: Context): Promise<void> {
       )
     )
       continue;
-    await Promise.all(current.map((fiber) => fiber.await()));
+    await Promise.all(current);
     return;
   }
 }

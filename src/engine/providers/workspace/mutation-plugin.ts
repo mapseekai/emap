@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { FeatureMutationService } from './mutation';
-export const mutationPlugin: Plugin.Object = {
+export const mutationPlugin: Component.Object = {
   name: 'provider.mutation',
   inject: ['cache', 'document', 'history', 'selection', 'signals'],
-  provide: ['mutation'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new FeatureMutationService({

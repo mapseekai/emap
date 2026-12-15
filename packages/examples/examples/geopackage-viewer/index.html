@@ -125,13 +125,13 @@ async function load(bytes, filename, sourceCrs) {
   status.dataset.state = 'loading';
   document.getElementById('cancel').disabled = false;
   const started = performance.now();
-  const fiber = currentFiber = map.ctx.plugin(geoPackagePlugin({
+  const fiber = currentFiber = map.ctx.use(geoPackagePlugin({
     ...(inWorker ? { workerUrl: base + 'emap-geopackage-worker.js' } : {}),
     wasmUrl: base + 'sql-wasm.wasm', signal: abort.signal,
     onProgress: progress => { if (run === generation) status.textContent = `${inWorker ? 'Worker' : 'Main'} · ${progress.phase} · ${progress.table ?? ''} · ${progress.rows} 条`; },
   }));
   try {
-    await fiber.await();
+    await fiber;
     const source = new TopologySource('gpkg', { formats: map.formats });
     await source.setData({ filename, content: new Uint8Array(bytes) });
     if (run !== generation || abort.signal.aborted) return;

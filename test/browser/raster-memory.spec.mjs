@@ -120,7 +120,7 @@ test('restarting raster providers does not accumulate event listeners, render ho
       const baseline=counts();const cycles=[];window.rasterServiceRefs=[];
       for(let i=0;i<15;i++){
         window.rasterServiceRefs.push(new WeakRef(state.map.ctx.raster));
-        await state.rasterFiber.restart();await state.rasterFiber.await();await state.loaderFiber.await();
+        state.rasterFiber.restart();await state.rasterFiber;await state.loaderFiber;
         cycles.push(counts());
       }
       return {baseline,cycles};

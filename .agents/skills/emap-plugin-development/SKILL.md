@@ -1,19 +1,19 @@
 ---
 name: emap-plugin-development
-description: Guide for developing emap plugins on the native Cordis runtime. Use when writing a Provider/Service, feature plugin, format codec, control, interaction handler, or AI capability for @mapseekai/emap, or when wiring plugins into Emap.create presets. Triggers on emap plugin development, ctx.plugin, inject/provide, formatPlugin, addControl, capability registration.
+description: Guide for developing emap plugins on the native Cordis runtime. Use when writing a Provider/Service, feature plugin, format codec, control, interaction handler, or AI capability for @mapseekai/emap, or when wiring plugins into Emap.create presets. Triggers on emap plugin development, ctx.use, inject/provide, formatPlugin, addControl, capability registration.
 user-invocable: false
 ---
 
 # Developing emap Plugins
 
-emap plugins are native Cordis plugins (`cordis@4.0.0-rc.10`, pinned — never upgrade it). `map.ctx` is the Cordis `Context`; there is no emap-specific plugin wrapper. Full API tables: `packages/docs/docs/guides/plugins.md`; runtime proof: `packages/examples/examples/plugin-runtime/`.
+emap plugins are native Cordis plugins (`cordis@4.0.0-rc.15`, pinned — never upgrade it). `map.ctx` is the Cordis `Context`; there is no emap-specific plugin wrapper. Full API tables: `packages/docs/docs/guides/plugins.md`; runtime proof: `packages/examples/examples/plugin-runtime/`.
 
 ## Choose the plugin kind
 
 | Need | Kind |
 | --- | --- |
-| Publish a typed service others inject | Provider (`Plugin.Object` with `provide`) |
-| Add behavior on top of existing services | Feature (`Plugin.Object` with `inject`) |
+| Publish a typed service others inject | Provider (`Component.Object` with `ctx.provide()`) |
+| Add behavior on top of existing services | Feature (`Component.Object` with `inject`) |
 | New import/export format | Feature registering a `DatasetFormatPlugin` into `formats` |
 | Map UI widget | `Control` (onAdd/onRemove) via `map.addControl()` |
 | AI/UI-callable operation | Capability registered into `capabilities` |
@@ -23,7 +23,7 @@ Prefer `Emap.create({ preset, plugins, excludePlugins })` composition over new m
 ## Minimal Provider + consumer
 
 ```typescript
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 
 declare module 'cordis' { // typed ctx access — required
   interface Context {
@@ -31,9 +31,8 @@ declare module 'cordis' { // typed ctx access — required
   }
 }
 
-export const counterPlugin: Plugin.Object = {
+export const counterPlugin: Component.Object = {
   name: 'acme.counter', // namespaced; enables replacement/diagnostics
-  provide: ['counter'],
   apply(ctx) {
     ctx.effect(function* () {
       yield ctx.provide('counter', { value: 1 }); // revoked first on unload
@@ -41,7 +40,7 @@ export const counterPlugin: Plugin.Object = {
   },
 };
 
-export const readerPlugin: Plugin.Object = {
+export const readerPlugin: Component.Object = {
   name: 'acme.reader',
   inject: ['counter'], // hard dependency; apply runs once available
   apply(ctx) {
@@ -50,7 +49,7 @@ export const readerPlugin: Plugin.Object = {
 };
 ```
 
-`Plugin.Object` fields: `name`, `inject`, `provide`, `apply(ctx, config)`, optional `Config` (StandardSchemaV1). Function plugins and `Service` subclasses also work.
+`Component.Object` fields: `name`, `inject`, `apply(ctx, config)`, optional `Config` (StandardSchemaV1). Function plugins and `Service` subclasses also work.
 
 ## Resource lifecycle — always through ctx.effect
 
@@ -66,7 +65,7 @@ apply(ctx) {
 }
 ```
 
-Dynamic install: `const fiber = ctx.plugin(plugin, config)` returns `Fiber & PromiseLike<Fiber>`; manage with `fiber.await() / .dispose() / .restart() / .update(config)`. Disposing a Provider revokes its services and re-activates waiting consumers once they return.
+Dynamic install: `const fiber = ctx.use(plugin, config)` returns `Fiber`; keep the handle and use `await fiber` for readiness, `fiber.restart(); await fiber` for reload, and `await fiber.dispose()` for teardown. Disposing a Provider revokes its services and re-activates waiting consumers once they return.
 
 ## Injectable emap services
 
@@ -77,7 +76,7 @@ Declared in `src/runtime/services/context.ts`; inject what you use. Core groups:
 Formats are instance-local (no global registry). Use `inject: ['formats']` and register inside `ctx.effect` so unload aborts in-flight imports with `AbortError`:
 
 ```typescript
-const acmeFormatFeature: Plugin.Object = {
+const acmeFormatFeature: Component.Object = {
   name: 'feature.format.acme',
   inject: ['formats'],
   apply(ctx) {

@@ -230,7 +230,7 @@ pnpm add parquet-wasm # 仅 GeoParquet 需要
 ```ts
 import { arrowFormatsPlugin, fromArrowTable, toArrowTable } from '@mapseekai/emap/arrow';
 
-await map.ctx.plugin(arrowFormatsPlugin);
+await map.ctx.use(arrowFormatsPlugin);
 const optionalSource = new TopologySource('upload', { formats: map.formats });
 ```
 
@@ -243,7 +243,7 @@ const optionalSource = new TopologySource('upload', { formats: map.formats });
 ```ts
 import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
 
-await map.ctx.plugin(
+await map.ctx.use(
   geoPackagePlugin({
     workerUrl: '/assets/emap-geopackage-worker.js',
     wasmUrl: '/assets/sql-wasm.wasm',
@@ -339,7 +339,7 @@ src/
 └── index.ts         # 显式根公共 API
 ```
 
-运行时直接使用 `cordis@4.0.0-rc.10`：`map.ctx` 为原生 `Context`，服务通过声明合并与 `ctx.provide()` 注册，Feature/Provider 使用原生 `inject` / `apply` / `effect`，资源生命周期由 `Fiber` 管理。
+运行时直接使用 `cordis@4.0.0-rc.15`：`map.ctx` 为原生 `Context`，服务通过声明合并与 `ctx.provide()` 注册，Feature/Provider 使用原生 `inject` / `apply` / `effect`，资源生命周期由 `Fiber` 管理。
 
 主执行路径：
 
