@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { EventRoutingService } from './routing';
-export const routingPlugin: Plugin.Object = {
+export const routingPlugin: Component.Object = {
   name: 'provider.routing',
   inject: ['document', 'mapEvents', 'interaction', 'query', 'view'],
-  provide: ['routing'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new EventRoutingService({

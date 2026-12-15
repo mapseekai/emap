@@ -8,7 +8,7 @@ import {
 } from '../plugins/capabilities/operations';
 import { capabilitiesPlugin } from '../providers/capabilities/plugin';
 import { formatsPlugin } from '../providers/formats/plugin';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import {
   attributesPlugin,
   editSessionsPlugin,
@@ -60,7 +60,7 @@ import { validationPlugin } from '../../engine/providers/workspace/validation-pl
 import { viewPlugin } from '../../engine/providers/workspace/view-plugin';
 import type { EmapOptions } from '../services/options';
 /** A complete processing workspace with no DOM, pointer listeners or renderer. */
-export const headlessPreset: readonly Plugin[] = [
+export const headlessPreset: readonly Component[] = [
   ...workspaceCapabilityPlugins,
   ...mapshaperCapabilityPlugins,
   ...attributeCapabilityPlugins,
@@ -92,7 +92,7 @@ export const headlessPreset: readonly Plugin[] = [
   scalePlugin,
 ];
 /** The default viewer omits modal editing handlers but retains data processing. */
-export const viewerPreset: readonly Plugin[] = [
+export const viewerPreset: readonly Component[] = [
   ...viewerControlPlugins,
   ...headlessPreset,
   rendererPainterPlugin,
@@ -109,7 +109,7 @@ export const viewerPreset: readonly Plugin[] = [
   boxSelectPlugin,
   lassoSelectPlugin,
 ];
-export const editorPreset: readonly Plugin[] = [
+export const editorPreset: readonly Component[] = [
   ...editorControlPlugins,
   ...viewerPreset,
   vertexEditPlugin,
@@ -122,7 +122,7 @@ export const editorPreset: readonly Plugin[] = [
   measurePlugin,
   transformFeaturePlugin,
 ];
-export function resolvePlugins(options: EmapOptions): readonly Plugin[] {
+export function resolvePlugins(options: EmapOptions): readonly Component[] {
   const preset = options.preset ?? 'editor';
   const selected =
     preset === 'editor'

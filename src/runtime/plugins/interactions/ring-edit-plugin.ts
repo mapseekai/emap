@@ -1,11 +1,10 @@
 import { RingEditHandler } from '../../../engine/core/handlers/ring-edit';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const ringEditPlugin: Plugin.Object = {
+export const ringEditPlugin: Component.Object = {
   name: 'feature.interaction.ring-edit',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['ringEdit'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new RingEditHandler(createEditHandlerHost(ctx));

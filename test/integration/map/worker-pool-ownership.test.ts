@@ -81,16 +81,14 @@ it('map disposal waits for the painter physical cleanup barrier', async () => {
     release = resolve;
   });
   Object.defineProperty(painter, 'closed', { get: () => closed });
-  let disposed = false;
-  painter.dispose = () => {
-    disposed = true;
-  };
+  const disposalStarted = new Promise<void>((resolve) => {
+    painter.dispose = () => resolve();
+  });
   let finished = false;
   const closing = map.dispose().then(() => {
     finished = true;
   });
-  await flushTasks();
-  expect(disposed).toBe(true);
+  await disposalStarted;
   expect(finished).toBe(false);
   release();
   await closing;

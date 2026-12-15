@@ -1,11 +1,11 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { Validator } from '../../../engine/map/validation/validator';
 import {
   topologyValidator,
   type TopologyValidatorOptions,
 } from '../../../engine/map/validation/builtin/topology';
 /** Validators are opt-in so a viewer never pays for topology validation on every commit. */
-export function validatorPlugin(validator: Validator, id = validator.name): Plugin.Object {
+export function validatorPlugin(validator: Validator, id = validator.name): Component.Object {
   return {
     name: `feature.validation.${id}`,
     inject: ['validation'],
@@ -16,6 +16,6 @@ export function validatorPlugin(validator: Validator, id = validator.name): Plug
     },
   };
 }
-export function topologyValidationPlugin(options: TopologyValidatorOptions = {}): Plugin.Object {
+export function topologyValidationPlugin(options: TopologyValidatorOptions = {}): Component.Object {
   return validatorPlugin(topologyValidator(options));
 }

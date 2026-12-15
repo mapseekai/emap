@@ -1,11 +1,10 @@
 import { MeasureHandler } from '../../../engine/core/handlers/measure';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const measurePlugin: Plugin.Object = {
+export const measurePlugin: Component.Object = {
   name: 'feature.interaction.measure',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['measure'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new MeasureHandler(createEditHandlerHost(ctx));

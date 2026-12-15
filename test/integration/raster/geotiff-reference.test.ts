@@ -52,8 +52,8 @@ describe('GeoTIFF file reference restoration', () => {
   ] as const)('validates raster and overview references through %s', async (method) => {
     const map = await createTestMap();
     try {
-      map.ctx.plugin(rasterPlugin());
-      map.ctx.plugin(geoTIFFPlugin({ workerUrl: '/geotiff-worker.js', workerCount: 1 }));
+      map.ctx.use(rasterPlugin());
+      map.ctx.use(geoTIFFPlugin({ workerUrl: '/geotiff-worker.js', workerCount: 1 }));
       await settleContext(map.ctx);
       const add = (id: string, file: File, options?: GeoTIFFAddOptions) =>
         method === 'addFile'

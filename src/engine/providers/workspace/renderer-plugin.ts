@@ -1,11 +1,10 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { resolveRenderer } from '../../map/renderer';
 import { CanvasPainter } from '../../rendering/canvas-painter';
 
-export const rendererPainterPlugin: Plugin.Object = {
+export const rendererPainterPlugin: Component.Object = {
   name: 'provider.renderer',
   inject: ['options'],
-  provide: ['painterFactory'],
   apply(ctx) {
     const backend = resolveRenderer(ctx.options.renderer);
     ctx.effect(function* () {

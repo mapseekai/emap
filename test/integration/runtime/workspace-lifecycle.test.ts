@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { Bounds } from '../../../src/domain/geo/bounds';
 import { Viewport } from '../../../src/domain/geo/viewport';
 import { FormatRegistry } from '../../../src/domain/source/format-registry';
@@ -23,7 +23,7 @@ function points(x = 1, crs = 'EPSG:4326'): MapshaperDataset {
   };
 }
 
-function publicViewPlugin(view: ViewContract): Plugin.Object {
+function publicViewPlugin(view: ViewContract): Component.Object {
   const publicView = Object.fromEntries(
     Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(view)))
       .filter(
@@ -34,7 +34,6 @@ function publicViewPlugin(view: ViewContract): Plugin.Object {
   );
   return {
     name: 'provider.view',
-    provide: ['view'],
     apply(ctx) {
       ctx.effect(function* () {
         yield ctx.provide('view', publicView);
@@ -58,12 +57,12 @@ describe('workspace source registrations', () => {
       map.on('data', onData);
 
       const providerContext = registration === 'isolated' ? map.ctx.isolate('source') : map.ctx;
-      const fiber = providerContext.plugin(sourcePlugin);
+      const fiber = providerContext.use(sourcePlugin);
       try {
         if (registration === 'duplicate') {
-          await expect(fiber.await()).rejects.toThrow(/service "source" has been registered/);
+          await expect(fiber).rejects.toThrow(/service "source" has been registered/);
         } else {
-          await fiber.await();
+          await fiber;
           expect(providerContext.get('source')).not.toBe(original);
           await source.replaceDataset(points(4));
           expect(source.getExtent().xmin).toBe(4);
@@ -92,7 +91,8 @@ describe('workspace source registrations', () => {
     try {
       await source.replaceDataset(points());
       await map.addSource('points', source);
-      const restarting = [...map.ctx.registry.get(sourcePlugin)!.fibers][0].restart();
+      const [restarting] = map.ctx.registry.get(sourcePlugin)!.fibers;
+      restarting.restart();
       try {
         expect(map.ctx.get('source')).toBeUndefined();
         await expect(source.replaceDataset(points(4))).rejects.toThrow(
@@ -115,9 +115,9 @@ describe('workspace source registrations', () => {
   ] as const)('receives source data once after %s', async (action) => {
     const map = await Emap.create({ preset: 'headless' });
     const ctx = map.ctx.isolate('source');
-    const fiber = ctx.plugin(sourcePlugin);
+    const fiber = ctx.use(sourcePlugin);
     try {
-      await fiber.await();
+      await fiber;
       const source = new TopologySource('points');
       await source.replaceDataset(points());
       await ctx.source.addSource('points', source);
@@ -129,7 +129,8 @@ describe('workspace source registrations', () => {
       expect(onData).toHaveBeenCalledOnce();
 
       if (action === 'workspace source restart') {
-        await [...map.ctx.registry.get(sourcePlugin)!.fibers][0].restart();
+        [...map.ctx.registry.get(sourcePlugin)!.fibers][0].restart();
+        await settleContext(map.ctx);
       } else {
         await fiber.dispose();
       }
@@ -171,7 +172,7 @@ describe('workspace source registrations', () => {
         await expect(other.addSource('points', source)).rejects.toThrow(/belongs to a workspace/);
         expect(other.getSource('points')).toBeUndefined();
 
-        owner.ctx.plugin(sourcePlugin);
+        owner.ctx.use(sourcePlugin);
         await settleContext(owner.ctx);
         expect(owner.getSource('points')).toBe(source);
         expect(bind).toHaveBeenCalledTimes(2);
@@ -203,7 +204,7 @@ describe('workspace source registrations', () => {
       const bind = vi.spyOn(source, 'bindFormatRegistry').mockImplementationOnce(() => {
         throw failure;
       });
-      await [...map.ctx.registry.get(formatsPlugin)!.fibers][0].restart();
+      [...map.ctx.registry.get(formatsPlugin)!.fibers][0].restart();
       await expect(settleContext(map.ctx)).rejects.toThrow(failure);
       expect(bind).toHaveBeenNthCalledWith(1, map.formats);
       expect(bind).toHaveBeenNthCalledWith(2, previousFormats);
@@ -268,7 +269,7 @@ describe('workspace source registrations', () => {
         } else {
           const restart =
             lifecycle === 'restart' ? fiber : [...owner.ctx.registry.get(formatsPlugin)!.fibers][0];
-          await restart.restart();
+          restart.restart();
           await settleContext(owner.ctx);
         }
         await expect(source.replaceDataset(points(4))).rejects.toThrow(/active transaction/);
@@ -282,7 +283,7 @@ describe('workspace source registrations', () => {
         await expect(source.replaceDataset(points(4))).rejects.toThrow(
           /source service is unavailable/,
         );
-        owner.ctx.plugin(sourcePlugin);
+        owner.ctx.use(sourcePlugin);
         await settleContext(owner.ctx);
       }
       expect(owner.getSource('points')).toBe(source);
@@ -339,8 +340,8 @@ describe('workspace projection history', () => {
     try {
       map.setCRS('EPSG:3857');
       map.setExtent(extent);
-      const fiber = ctx.plugin(viewPlugin);
-      await fiber.await();
+      const fiber = ctx.use(viewPlugin);
+      await fiber;
 
       expect(ctx.view.getCRS()).toBe('EPSG:4326');
       expect(ctx.view.getExtent().hasBounds()).toBe(false);
@@ -367,12 +368,12 @@ describe('workspace projection history', () => {
       vi.useFakeTimers();
 
       const providerContext = registration === 'isolated' ? map.ctx.isolate('view') : map.ctx;
-      const fiber = providerContext.plugin(viewPlugin);
+      const fiber = providerContext.use(viewPlugin);
       try {
         if (registration === 'duplicate') {
-          await expect(fiber.await()).rejects.toThrow(/service "view" has been registered/);
+          await expect(fiber).rejects.toThrow(/service "view" has been registered/);
         } else {
-          await fiber.await();
+          await fiber;
           expect(providerContext.get('view')).not.toBe(original);
         }
         map.zoomIn();
@@ -412,7 +413,8 @@ describe('workspace projection history', () => {
           expect(onCrsChange).not.toHaveBeenCalled();
           expect(map.undo()).toBe(false);
         }
-        await [...map.ctx.registry.get(plugin)!.fibers][0].restart();
+        [...map.ctx.registry.get(plugin)!.fibers][0].restart();
+        await settleContext(map.ctx);
         expect(map.getCRS()).toBe('EPSG:4326');
         expect(map.ctx.document._projection.crs).toBe('EPSG:4326');
         expect(map.ctx.document._viewport.extent.hasBounds()).toBe(false);
@@ -436,7 +438,7 @@ describe('workspace projection history', () => {
       try {
         const fiber = [...map.ctx.registry.get(plugin)!.fibers][0];
         if (restart) {
-          await fiber.restart();
+          fiber.restart();
           await settleContext(map.ctx);
         }
         const source = new TopologySource('points');
@@ -455,7 +457,7 @@ describe('workspace projection history', () => {
 
         await fiber.dispose();
         expect(map.ctx.get('view')).toBeUndefined();
-        map.ctx.plugin(viewPlugin);
+        map.ctx.use(viewPlugin);
         await settleContext(map.ctx);
         await map.addSource('points', source);
         expect(map.getSource('points')).toBe(source);
@@ -532,7 +534,7 @@ describe('workspace projection history', () => {
       }[method];
 
       await [...map.ctx.registry.get(viewPlugin)!.fibers][0].dispose();
-      const replacement = map.ctx.plugin(publicViewPlugin(donor.ctx.view));
+      const replacement = map.ctx.use(publicViewPlugin(donor.ctx.view));
       await settleContext(map.ctx);
       expect(map.getCRS()).toBe('EPSG:4326');
       const register = vi.spyOn(map.ctx.document, '_registerSource');
@@ -554,7 +556,7 @@ describe('workspace projection history', () => {
       expect(onChange).not.toHaveBeenCalled();
 
       await replacement.dispose();
-      map.ctx.plugin(viewPlugin);
+      map.ctx.use(viewPlugin);
       await settleContext(map.ctx);
       expect(map.getCRS()).toBe('webmercator');
       expect(map.undo()).toBe(true);
@@ -583,7 +585,7 @@ describe('workspace projection history', () => {
       await source.replaceDataset(points(5, 'EPSG:3857'));
       donor.setCRS('EPSG:3857');
       await [...map.ctx.registry.get(viewPlugin)!.fibers][0].dispose();
-      map.ctx.plugin(publicViewPlugin(donor.ctx.view));
+      map.ctx.use(publicViewPlugin(donor.ctx.view));
       await settleContext(map.ctx);
       expect(map.getCRS()).toBe('EPSG:3857');
 
@@ -638,7 +640,7 @@ describe('workspace projection history', () => {
       await map.reproject(target);
       donor.setCRS(equivalent);
       await [...map.ctx.registry.get(viewPlugin)!.fibers][0].dispose();
-      map.ctx.plugin(publicViewPlugin(donor.ctx.view));
+      map.ctx.use(publicViewPlugin(donor.ctx.view));
       await settleContext(map.ctx);
 
       const preview = await map.preflightSource({ id: 'points', source });
@@ -676,7 +678,7 @@ describe('workspace projection history', () => {
       const original = source.getDataset();
       donor.setCRS('EPSG:3857');
       await [...map.ctx.registry.get(viewPlugin)!.fibers][0].dispose();
-      map.ctx.plugin(publicViewPlugin(donor.ctx.view));
+      map.ctx.use(publicViewPlugin(donor.ctx.view));
       await settleContext(map.ctx);
 
       const prepare = source.prepareReprojectDataset.bind(source);
@@ -711,7 +713,7 @@ describe('workspace projection history', () => {
       const dataset = source.getDataset();
       donor.setCRS(crs);
       await [...map.ctx.registry.get(viewPlugin)!.fibers][0].dispose();
-      const replacement = map.ctx.plugin(publicViewPlugin(donor.ctx.view));
+      const replacement = map.ctx.use(publicViewPlugin(donor.ctx.view));
       await settleContext(map.ctx);
       const onChange = vi.fn();
       map.on('crschange', onChange);
@@ -729,7 +731,7 @@ describe('workspace projection history', () => {
       expect(onChange).not.toHaveBeenCalled();
 
       await replacement.dispose();
-      map.ctx.plugin(viewPlugin);
+      map.ctx.use(viewPlugin);
       await settleContext(map.ctx);
       expect(map[action]()).toBe(true);
       expect(source.getCRS()).toBe(action === 'undo' ? 'EPSG:4326' : 'EPSG:3857');
@@ -752,9 +754,8 @@ describe('workspace projection history', () => {
   it('uses a replacement view’s own projection and viewport across restart and replay', async () => {
     const donor = await Emap.create({ preset: 'headless' });
     const initialExtent = new Bounds(0, 0, 4, 4);
-    const plugin: Plugin.Object = {
+    const plugin: Component.Object = {
       name: 'provider.view',
-      provide: ['view'],
       apply(ctx) {
         ctx.effect(function* () {
           const projection = new Projection();
@@ -797,7 +798,7 @@ describe('workspace projection history', () => {
         expect(source.getCRS()).toBe('EPSG:3857');
         expect(projectedExtent.xmin).toBeGreaterThan(100_000);
 
-        await [...map.ctx.registry.get(plugin)!.fibers][0].restart();
+        [...map.ctx.registry.get(plugin)!.fibers][0].restart();
         await settleContext(map.ctx);
         expect(map.ctx.view).not.toBe(firstView);
         expect(map.getCRS()).toBe('webmercator');
@@ -836,7 +837,7 @@ describe('workspace projection history', () => {
       await map.reproject('EPSG:3857');
       expect(map.getExtent().hasBounds()).toBe(true);
 
-      await [...map.ctx.registry.get(viewPlugin)!.fibers][0].restart();
+      [...map.ctx.registry.get(viewPlugin)!.fibers][0].restart();
       await settleContext(map.ctx);
       expect(map.undo()).toBe(true);
       expect(map.getExtent().hasBounds()).toBe(false);
@@ -855,7 +856,7 @@ describe('workspace projection history', () => {
       await map.reproject('EPSG:3857');
       expect(map.getTransform()).toEqual(initialTransform);
 
-      await [...map.ctx.registry.get(eventsPlugin)!.fibers][0].restart();
+      [...map.ctx.registry.get(eventsPlugin)!.fibers][0].restart();
       await settleContext(map.ctx);
 
       const onChange = vi.fn(() => map.getCRS());
@@ -894,7 +895,7 @@ describe('workspace projection history', () => {
         expect(projectedX).toBeCloseTo(111319.490793, 4);
       }
 
-      await [...map.ctx.registry.get(viewPlugin)!.fibers][0].restart();
+      [...map.ctx.registry.get(viewPlugin)!.fibers][0].restart();
       await settleContext(map.ctx);
       expect(map.getCRS()).toBe('webmercator');
       expect(map.getExtent()).toEqual(projectedExtent);

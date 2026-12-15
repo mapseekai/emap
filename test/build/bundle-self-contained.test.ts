@@ -188,9 +188,9 @@ d('shipped bundles are self-contained', () => {
       try {
         assert.ok(map.ctx instanceof Context && Context.is(map.ctx));
         for (const name of ['runtime', 'services', 'getService', 'use']) assert.ok(!(name in map));
-        const fiber = map.ctx.plugin(arrowFormatsPlugin);
+        const fiber = map.ctx.use(arrowFormatsPlugin);
         assert.ok(fiber instanceof Fiber);
-        await fiber.await();
+        await fiber;
         assert.equal(map.formats.list().length, 1);
         await fiber.dispose();
         assert.equal(map.formats.list().length, 0);

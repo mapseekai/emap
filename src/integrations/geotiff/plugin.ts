@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type {} from '../../runtime/plugins/raster/plugin';
 import { pluginSignal } from '../../runtime/context/cancellation';
 import { RasterError } from '../../domain/raster/policy';
@@ -28,11 +28,10 @@ declare module 'cordis' {
 }
 
 /** Local-file loading, not DatasetFormatPlugin.importBinary: input bytes never enter vector storage. */
-export function geoTIFFPlugin(options: GeoTIFFPluginOptions = {}): Plugin.Object {
+export function geoTIFFPlugin(options: GeoTIFFPluginOptions = {}): Component.Object {
   return {
     name: 'provider.geotiff',
     inject: ['raster'],
-    provide: ['geoTIFF'],
     apply(ctx) {
       const lifetime = pluginSignal(ctx),
         loading = new Set<string>(),

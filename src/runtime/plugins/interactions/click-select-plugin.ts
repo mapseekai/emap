@@ -1,11 +1,10 @@
 import { ClickSelectHandler } from '../../../engine/core/handlers/click-select';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createSelectionHandlerHost, selectionHandlerServices } from './host';
-export const clickSelectPlugin: Plugin.Object = {
+export const clickSelectPlugin: Component.Object = {
   name: 'feature.interaction.click-select',
   inject: ['interaction', ...selectionHandlerServices],
-  provide: ['clickSelect'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new ClickSelectHandler(createSelectionHandlerHost(ctx));

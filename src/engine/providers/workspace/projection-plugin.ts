@@ -1,10 +1,9 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { ProjectionServiceImpl } from './projection';
-export const projectionPlugin: Plugin.Object = {
+export const projectionPlugin: Component.Object = {
   name: 'provider.projection',
   inject: ['cache', 'document', 'mapEvents', 'history', 'signals'],
-  provide: ['projection'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

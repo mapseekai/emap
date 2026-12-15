@@ -1,8 +1,8 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { documentSeesProvider } from './document-plugin';
 import { SourceServiceImpl } from './source';
-export const sourcePlugin: Plugin.Object = {
+export const sourcePlugin: Component.Object = {
   name: 'provider.source',
   inject: [
     'formats',
@@ -15,7 +15,6 @@ export const sourcePlugin: Plugin.Object = {
     'signals',
     'sourceFactory',
   ],
-  provide: ['source'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

@@ -365,8 +365,8 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
   it('registers and revokes the format with a native Cordis Fiber and loads all source layers', async () => {
     const map = await Emap.create({ preset: 'headless' });
     try {
-      const fiber = map.ctx.plugin(geoPackagePlugin(await options()));
-      await fiber.await();
+      const fiber = map.ctx.use(geoPackagePlugin(await options()));
+      await fiber;
       const source = new TopologySource('gpkg', { formats: map.formats });
       await source.setData({ filename: 'multi.gpkg', content: await multiple() });
       await map.addSource('gpkg', source);
@@ -381,7 +381,7 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
   it('cancels an in-flight source import when the native format Fiber is disposed', async () => {
     const bytes = await multiple();
     const map = await Emap.create({ preset: 'headless' });
-    const fiber = map.ctx.plugin(
+    const fiber = map.ctx.use(
       geoPackagePlugin({
         ...(await options()),
         onProgress() {
@@ -390,7 +390,7 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
       }),
     );
     try {
-      await fiber.await();
+      await fiber;
       const source = new TopologySource('cancelled', { formats: map.formats });
       await expect(
         source.setData({ filename: 'multi.gpkg', content: bytes }),
@@ -408,14 +408,14 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
     const controller = new AbortController();
     const reason = new Error('Caller cancelled the import');
     try {
-      const fiber = map.ctx.plugin(
+      const fiber = map.ctx.use(
         geoPackagePlugin({
           ...(await options()),
           signal: controller.signal,
           onProgress: () => controller.abort(reason),
         }),
       );
-      await fiber.await();
+      await fiber;
       const source = new TopologySource('cancelled', { formats: map.formats });
       await expect(source.setData({ filename: 'multi.gpkg', content: bytes })).rejects.toBe(reason);
       expect(source.getDataset()).toBeUndefined();

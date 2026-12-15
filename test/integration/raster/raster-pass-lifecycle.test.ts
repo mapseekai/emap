@@ -21,7 +21,8 @@ it('keeps the raster planner registered only while the provider owns sources', a
       };
     });
     const stages = () => [...passes.values()];
-    const provider = await map.ctx.plugin(rasterPlugin());
+    const provider = map.ctx.use(rasterPlugin());
+    await provider;
     const raster = map.ctx.raster;
     const open = (id: string) => GeoTIFFReader.open(new File([makeRasterFixture()], `${id}.tif`));
 

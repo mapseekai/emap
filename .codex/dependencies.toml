@@ -113,7 +113,7 @@ lzw_source = "https://api.github.com/repos/developmentseed/lzw-tiff-decoder/cont
 "@zwishing/epsg-index" = { repository = "https://github.com/mapseekai/epsg-index", versions = ["3.0.0"], declared_in = ["package.json#devDependencies"], target = "epsg-index" }
 "apache-arrow" = { repository = "https://github.com/apache/arrow", versions = ["17.0.0"], declared_in = ["package.json#devDependencies", "package.json#peerDependencies"] }
 "bidi-js" = { repository = "https://github.com/lojjic/bidi-js", versions = ["1.0.3"], declared_in = ["package.json#dependencies"] }
-"cordis" = { repository = "https://github.com/cordiverse/cordis", versions = ["4.0.0-rc.10"], declared_in = ["package.json#dependencies"] }
+"cordis" = { repository = "https://github.com/cordiverse/cordis", versions = ["4.0.0-rc.15"], declared_in = ["package.json#dependencies"] }
 "earcut" = { repository = "https://github.com/mapbox/earcut", versions = ["3.2.3"], declared_in = ["package.json#dependencies"] }
 "esbuild" = { repository = "https://github.com/evanw/esbuild", versions = ["0.25.12", "0.28.1"], direct_version = "0.25.12", declared_in = ["package.json#devDependencies"] }
 "fflate" = { repository = "https://github.com/101arrowz/fflate", versions = ["0.8.3"], declared_in = ["package.json#dependencies"] }

@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { InteractionServiceImpl } from './interaction';
-export const interactionPlugin: Plugin.Object = {
+export const interactionPlugin: Component.Object = {
   name: 'provider.interaction',
   inject: ['editState', 'mapEvents', 'surface'],
-  provide: ['interaction'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new InteractionServiceImpl({ surface: ctx.surface });

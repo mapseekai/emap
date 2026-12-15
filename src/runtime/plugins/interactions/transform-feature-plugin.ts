@@ -1,11 +1,10 @@
 import { TransformFeatureHandler } from '../../../engine/core/handlers/transform-feature';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const transformFeaturePlugin: Plugin.Object = {
+export const transformFeaturePlugin: Component.Object = {
   name: 'feature.interaction.transform-feature',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['transformFeature'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new TransformFeatureHandler(createEditHandlerHost(ctx));

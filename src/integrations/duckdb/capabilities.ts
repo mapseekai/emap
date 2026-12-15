@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { InputSchema } from '../../runtime/services/capabilities';
 import { resolveDatasetCRSMetadata } from '../mapshaper/adapter';
 import type { DuckDbToolParameter, DuckDbToolObjectProperty } from './core/tool-definition';
@@ -30,7 +30,7 @@ function parameterSchema(parameter: DuckDbToolParameter | DuckDbToolObjectProper
     ...('exclusiveMinimum' in parameter ? { exclusiveMinimum: parameter.exclusiveMinimum } : {}),
   };
 }
-export const duckDbCapabilityPlugins: readonly Plugin.Object[] = duckDbToolbox
+export const duckDbCapabilityPlugins: readonly Component.Object[] = duckDbToolbox
   .list()
   .map((tool) => ({
     name: `capability.duckdb.${tool.id}`,

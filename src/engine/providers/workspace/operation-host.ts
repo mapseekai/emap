@@ -1,7 +1,7 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { EmapHostInternal } from '../../map/emap-host';
-export const operationHostPlugin: Plugin.Object = {
+export const operationHostPlugin: Component.Object = {
   name: 'provider.operation-host',
   inject: [
     'formats',
@@ -14,7 +14,6 @@ export const operationHostPlugin: Plugin.Object = {
     'mapEvents',
     'signals',
   ],
-  provide: ['host'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

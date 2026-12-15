@@ -44,7 +44,7 @@ class ExampleMapStub {
   private hasMapLibre = false;
   readonly ctx = {
     get: () => (this.hasMapLibre ? {} : undefined),
-    plugin: vi.fn(async () => {
+    use: vi.fn(async () => {
       this.hasMapLibre = true;
     }),
   };
@@ -224,7 +224,7 @@ describe('shared example map UI', () => {
     document.body.innerHTML = '<div id="header"><strong>Example</strong></div>';
     const map = new ExampleMapStub();
     await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
-    expect(map.ctx.plugin).not.toHaveBeenCalled();
+    expect(map.ctx.use).not.toHaveBeenCalled();
     expect(map.controls).toHaveLength(2);
     expect(document.querySelector('.emap-example-basemap-state')?.textContent).toBe('');
     const selector = document.querySelector<HTMLSelectElement>('.emap-example-crs-select')!;
@@ -232,14 +232,14 @@ describe('shared example map UI', () => {
     selector.dispatchEvent(new Event('change'));
     await settleDomEvents();
     expect(map.reprojectCalls).toEqual(['EPSG:3857']);
-    expect(map.ctx.plugin).not.toHaveBeenCalled();
+    expect(map.ctx.use).not.toHaveBeenCalled();
     expect(map.controls).toHaveLength(2);
     expect(document.querySelector('.emap-example-basemap-state')?.textContent).toBe('');
   });
   it('keeps the basemap unavailable in 4326 and enables it after switching to 3857', async () => {
     document.body.innerHTML = '<div id="header"><strong>Example</strong></div>';
     const map = new ExampleMapStub();
-    await map.ctx.plugin();
+    await map.ctx.use();
     await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
     expect(map.controls).toHaveLength(2);
     expect(map.controls[0]?.control).toBeInstanceOf(StatusControlStub);

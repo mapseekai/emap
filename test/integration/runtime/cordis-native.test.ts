@@ -20,7 +20,7 @@ describe('upstream Cordis integration', () => {
     const ctx = new Context();
     const observed: number[] = [];
     const stop = vi.fn();
-    const consumer = ctx.plugin({
+    const consumer = ctx.use({
       name: 'test.consumer',
       inject: ['testNumber'],
       apply(ctx) {
@@ -29,7 +29,7 @@ describe('upstream Cordis integration', () => {
       },
     });
     expect(consumer.state).toBe(nativeFiberStates.PENDING);
-    const provider = ctx.plugin({
+    const provider = ctx.use({
       name: 'test.provider',
       apply(ctx) {
         ctx.provide('testNumber', 3);
@@ -42,7 +42,7 @@ describe('upstream Cordis integration', () => {
     await provider.dispose();
     expect(consumer.state).toBe(nativeFiberStates.PENDING);
     expect(stop).toHaveBeenCalledOnce();
-    ctx.plugin({
+    ctx.use({
       name: 'test.replacement',
       apply(ctx) {
         ctx.provide('testNumber', 5);
@@ -61,7 +61,7 @@ describe('upstream Cordis integration', () => {
         super(ctx, 'testService');
       }
     }
-    const service = ctx.plugin(SampleService);
+    const service = ctx.use(SampleService);
     const value = vi.fn();
     const consumer = Object.assign(
       (ctx: Context) => {
@@ -69,7 +69,7 @@ describe('upstream Cordis integration', () => {
       },
       { inject: ['testService'] },
     );
-    ctx.plugin(consumer);
+    ctx.use(consumer);
     await settleContext(ctx);
     expect(value).toHaveBeenCalledWith(7);
     expect(ctx.get('testService')).toBeInstanceOf(SampleService);
@@ -80,7 +80,7 @@ describe('upstream Cordis integration', () => {
   it('uses the native effect ordering to stop consumers before closing resources', async () => {
     const ctx = new Context();
     const events: string[] = [];
-    ctx.plugin({
+    ctx.use({
       name: 'test.consumer',
       inject: ['testNumber'],
       apply(ctx) {
@@ -90,7 +90,7 @@ describe('upstream Cordis integration', () => {
         });
       },
     });
-    const provider = ctx.plugin({
+    const provider = ctx.use({
       name: 'test.provider',
       apply(ctx) {
         ctx.effect(function* () {
@@ -112,12 +112,12 @@ describe('upstream Cordis integration', () => {
     const ctx = new Context();
     const a = ctx.isolate('testNumber');
     const b = ctx.isolate('testNumber');
-    await a.plugin({
+    await a.use({
       apply(ctx) {
         ctx.provide('testNumber', 1);
       },
     });
-    await b.plugin({
+    await b.use({
       apply(ctx) {
         ctx.provide('testNumber', 2);
       },
@@ -130,14 +130,16 @@ describe('upstream Cordis integration', () => {
   it('aborts the old operation lifetime on native restart', async () => {
     const ctx = new Context();
     const signals: AbortSignal[] = [];
-    const fiber = ctx.plugin({
+    const fiber = ctx.use({
       name: 'test.lifetime',
       apply(ctx) {
         signals.push(pluginSignal(ctx));
       },
     });
     await fiber;
-    await fiber.restart();
+    await fiber;
+    fiber.restart();
+    await fiber;
     expect(signals).toHaveLength(2);
     expect(signals[0].aborted).toBe(true);
     expect(signals[1].aborted).toBe(false);
@@ -146,7 +148,7 @@ describe('upstream Cordis integration', () => {
   });
   it('reports real native fibers and service owners without shadow state', async () => {
     const ctx = new Context();
-    await ctx.plugin({
+    await ctx.use({
       name: 'test.provider',
       apply(ctx) {
         ctx.provide('testNumber', 4);
@@ -242,19 +244,19 @@ describe('native failure and resource contracts', () => {
 
   it('keeps the active provider when another native fiber collides', async () => {
     const ctx = new Context();
-    await ctx.plugin({
+    await ctx.use({
       name: 'test.first',
       apply(ctx) {
         ctx.provide('testNumber', 1);
       },
     });
-    const second = ctx.plugin({
+    const second = ctx.use({
       name: 'test.second',
       apply(ctx) {
         ctx.provide('testNumber', 2);
       },
     });
-    await expect(second.await()).rejects.toThrow('has been registered');
+    await expect(second).rejects.toThrow('has been registered');
     expect(ctx.get('testNumber')).toBe(1);
     await ctx.fiber.dispose();
   });
@@ -268,10 +270,13 @@ describe('native failure and resource contracts', () => {
         values.push(config.value);
       },
     };
-    const first = await ctx.plugin(plugin, { value: 1 });
-    const second = await ctx.plugin(plugin, { value: 2 });
+    const first = ctx.use(plugin, { value: 1 });
+    await first;
+    const second = ctx.use(plugin, { value: 2 });
+    await second;
     expect(first.uid).not.toBe(second.uid);
     await first.update({ value: 3 });
+    await first;
     expect(values).toEqual([1, 2, 3]);
     await first.dispose();
     expect(ctx.registry.get(plugin)?.fibers.length).toBe(1);
@@ -282,12 +287,13 @@ describe('native failure and resource contracts', () => {
     const ctx = new Context();
     const event = Symbol('event');
     const listener = vi.fn();
-    const fiber = await ctx.plugin({
+    const fiber = ctx.use({
       name: 'test.events',
       apply(ctx) {
         ctx.on(event, listener);
       },
     });
+    await fiber;
     ctx.emit(event, 1);
     expect(listener).toHaveBeenCalledWith(1);
     await fiber.dispose();
@@ -298,21 +304,21 @@ describe('native failure and resource contracts', () => {
 
   it('requires inject for hard service access and permits explicit optional lookup', async () => {
     const ctx = new Context();
-    await ctx.plugin({
+    await ctx.use({
       name: 'test.number',
       apply(ctx) {
         ctx.provide('testNumber', 4);
       },
     });
-    const denied = ctx.plugin({
+    const denied = ctx.use({
       name: 'test.undeclared',
       apply(ctx) {
         void ctx.testNumber;
       },
     });
-    await expect(denied.await()).rejects.toThrow('without inject');
+    await expect(denied).rejects.toThrow('without inject');
     let observed: number | undefined;
-    await ctx.plugin({
+    await ctx.use({
       name: 'test.optional',
       apply(ctx) {
         observed = ctx.get('testNumber');
@@ -325,7 +331,7 @@ describe('native failure and resource contracts', () => {
   it('waits for asynchronous effect acquisition and disposal', async () => {
     const ctx = new Context();
     const released = vi.fn();
-    const fiber = await ctx.plugin({
+    const fiber = ctx.use({
       name: 'test.async-resource',
       apply(ctx) {
         return ctx.effect(async () => {
@@ -337,6 +343,7 @@ describe('native failure and resource contracts', () => {
         });
       },
     });
+    await fiber;
     await fiber.dispose();
     expect(released).toHaveBeenCalledOnce();
     await ctx.fiber.dispose();
@@ -344,7 +351,8 @@ describe('native failure and resource contracts', () => {
 
   it('returns released native effects to the original effect count', async () => {
     const ctx = new Context();
-    const fiber = await ctx.plugin({ name: 'test.effects', apply() {} });
+    const fiber = ctx.use({ name: 'test.effects', apply() {} });
+    await fiber;
     const count = fiber.getEffects().length;
     for (let index = 0; index < 300; index++) {
       const release = fiber.ctx.effect(() => () => {});

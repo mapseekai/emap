@@ -1,4 +1,4 @@
-import type { Context, Plugin } from 'cordis';
+import { Context, type Component } from 'cordis';
 import type { EventDispatcher } from '../../core/events';
 import { WorkspaceDocument } from './document';
 
@@ -11,14 +11,13 @@ export function documentSeesProvider(
   const ownsProvider = document._ownsProvider?.(name, provider);
   if (ownsProvider !== undefined) return ownsProvider;
 
-  const scope = ctx.root.get('document') === document ? ctx.root : ctx;
+  const scope = ctx[Context.root].get('document') === document ? ctx[Context.root] : ctx;
   return scope.get(name, false) === provider;
 }
 
-export const documentPlugin: Plugin.Object = {
+export const documentPlugin: Component.Object = {
   name: 'provider.document',
   inject: [],
-  provide: ['document'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new WorkspaceDocument((name, provider) => ctx.get(name, false) === provider);

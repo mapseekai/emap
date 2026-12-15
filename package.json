@@ -235,7 +235,7 @@
     "@tmcw/togeojson": "^5.8.1",
     "@types/geojson": "7946.0.16",
     "bidi-js": "1.0.3",
-    "cordis": "4.0.0-rc.10",
+    "cordis": "4.0.0-rc.15",
     "earcut": "3.2.3",
     "fflate": "0.8.3",
     "flatbush": "^4.5.0",

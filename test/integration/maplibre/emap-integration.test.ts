@@ -145,6 +145,7 @@ describe('Emap MapLibre service ownership', () => {
       });
     const map = await createMap();
     void map.mapLibreServices;
+    const disposeControls = vi.spyOn(map.controls, 'dispose');
     const control: Control = {
       onAdd: () => document.createElement('div'),
       onRemove: () => {
@@ -156,6 +157,7 @@ describe('Emap MapLibre service ownership', () => {
     await map.dispose();
     expect(order).toEqual(['control', 'manager']);
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(disposeControls).toHaveBeenCalledOnce();
     expect(getOwnedManager(map)).toBeUndefined();
   });
   it('finishes teardown and reports cleanup errors through the native Cordis logger', async () => {
@@ -164,6 +166,14 @@ describe('Emap MapLibre service ownership', () => {
     const map = await createBrowserTestMap({ container });
     maps.push(map);
     const manager = map.mapLibreServices as MapLibreServiceManagerImpl;
+    const loggedErrors: unknown[] = [];
+    const stopLogging = map.ctx.logger.exporter({
+      export(message) {
+        if (message.type === 'error') loggedErrors.push(...message.args);
+      },
+    });
+    // The observer must outlive the root effects whose errors it records.
+    map.ctx.fiber.leak(stopLogging);
     const destroy = vi.spyOn(manager, 'destroy').mockImplementation(() => {
       order.push('manager');
       throw new Error('manager destroy failed');
@@ -174,16 +184,15 @@ describe('Emap MapLibre service ownership', () => {
         order.push('control');
       },
     };
-    await map.addControl(control);
-    await map.dispose();
-    const loggedErrors = map.ctx.logger.buffer
-      .filter((message) => message.type === 'error')
-      .flatMap((message) => message.args);
-    expect(
-      loggedErrors.some(
-        (error) => error instanceof Error && error.message.includes('manager destroy failed'),
-      ),
-    ).toBe(true);
+    try {
+      await map.addControl(control);
+      await map.dispose();
+    } finally {
+      stopLogging();
+    }
+    expect(loggedErrors).toContainEqual(
+      expect.objectContaining({ message: 'manager destroy failed' }),
+    );
     expect(order).toEqual(['control', 'manager']);
     expect(getOwnedManager(map)).toBeUndefined();
     expect(container.childElementCount).toBe(0);
