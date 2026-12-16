@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import {
   RasterRenderService,
   type RasterRenderOptions,
@@ -11,11 +11,10 @@ declare module 'cordis' {
   }
 }
 /** Optional raster rendering provider; no GeoTIFF dependency in the core map bundle. */
-export function rasterPlugin(options: RasterRenderOptions = {}): Plugin.Object {
+export function rasterPlugin(options: RasterRenderOptions = {}): Component.Object {
   return {
     name: 'provider.raster',
     inject: ['render', 'view', 'signals', 'mapEvents'],
-    provide: ['raster'],
     apply(ctx) {
       ctx.effect(function* () {
         const raster = new RasterRenderService(

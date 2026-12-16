@@ -188,9 +188,9 @@ d('shipped bundles are self-contained', () => {
       try {
         assert.ok(map.ctx instanceof Context && Context.is(map.ctx));
         for (const name of ['runtime', 'services', 'getService', 'use']) assert.ok(!(name in map));
-        const fiber = map.ctx.plugin(arrowFormatsPlugin);
+        const fiber = map.ctx.use(arrowFormatsPlugin);
         assert.ok(fiber instanceof Fiber);
-        await fiber.await();
+        await fiber;
         assert.equal(map.formats.list().length, 1);
         await fiber.dispose();
         assert.equal(map.formats.list().length, 0);
@@ -202,6 +202,40 @@ d('shipped bundles are self-contained', () => {
       { cwd: REPO, encoding: 'utf8', timeout: 30_000 },
     );
     expect(result).toContain('native Cordis identity and cross-entry lifecycle verified');
+  }, 35_000);
+
+  it.each([
+    '@mapseekai/emap',
+    '@mapseekai/emap/context',
+  ])('updates Cordis fibers through %s without a native Promise.withResolvers', (entry) => {
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          import assert from 'node:assert/strict';
+          delete Promise.withResolvers;
+          const { Context } = await import(process.argv[1]);
+          const ctx = new Context();
+          const applied = [];
+          const fiber = ctx.use({ apply(_ctx, config) { applied.push(config); } }, 1);
+          try {
+            await fiber;
+            await fiber.update(2);
+            await fiber;
+            assert.deepEqual(applied, [1, 2]);
+            class Subclass extends Promise {}
+            const { promise, resolve } = Subclass.withResolvers();
+            assert.ok(promise instanceof Subclass);
+            resolve(42);
+            assert.equal(await promise, 42);
+          } finally { await ctx.fiber.dispose(); }
+        `,
+        entry,
+      ],
+      { cwd: REPO, encoding: 'utf8', timeout: 30_000 },
+    );
   }, 35_000);
 
   it('does not embed full EPSG metadata in the browser ESM bundle', () => {

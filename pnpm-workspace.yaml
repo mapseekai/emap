@@ -19,7 +19,6 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - image-size@2.0.4
-  - '@mapseekai/tasklane@0.2.0-beta.2'
   # luma.gl 10.0.0 and its new math.gl dependencies were released within 24 hours.
   - '@luma.gl/core@10.0.0'
   - '@luma.gl/shaders@10.0.0'

@@ -399,7 +399,7 @@ export type { FeatureReadContext } from './engine/map/feature-accessor';
 export type { HandlerRegistration } from './engine/core/handler-manager';
 
 export { Context, Service, Fiber } from 'cordis';
-export type { Plugin } from 'cordis';
+export type { Component } from 'cordis';
 export { inspectContext, inspectServices } from './runtime/context/inspection';
 export { settleContext } from './runtime/context/settle';
 

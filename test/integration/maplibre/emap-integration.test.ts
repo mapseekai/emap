@@ -151,10 +151,17 @@ describe('Emap MapLibre service ownership', () => {
         order.push('control');
       },
     };
+    const controls = map.controls;
+    const disposeControls = vi.spyOn(controls, 'dispose');
     await map.addControl(control);
+    const disposal = map.dispose();
+    const lateControl = { ...control, onAdd: vi.fn(control.onAdd) };
+    await expect(controls.addControl(lateControl)).rejects.toThrow();
+    await disposal;
     await map.dispose();
-    await map.dispose();
+    expect(lateControl.onAdd).not.toHaveBeenCalled();
     expect(order).toEqual(['control', 'manager']);
+    expect(disposeControls).toHaveBeenCalledTimes(1);
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(getOwnedManager(map)).toBeUndefined();
   });
@@ -175,10 +182,18 @@ describe('Emap MapLibre service ownership', () => {
       },
     };
     await map.addControl(control);
-    await map.dispose();
-    const loggedErrors = map.ctx.logger.buffer
-      .filter((message) => message.type === 'error')
-      .flatMap((message) => message.args);
+    const loggedErrors: unknown[] = [];
+    const stopLogging = map.ctx.logger.exporter({
+      export(message) {
+        if (message.type === 'error') loggedErrors.push(...message.args);
+      },
+    });
+    map.ctx.fiber.leak(stopLogging);
+    try {
+      await map.dispose();
+    } finally {
+      stopLogging();
+    }
     expect(
       loggedErrors.some(
         (error) => error instanceof Error && error.message.includes('manager destroy failed'),

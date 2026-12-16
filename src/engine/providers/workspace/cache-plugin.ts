@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { WorkspaceCache } from './cache';
-export const cachePlugin: Plugin.Object = {
+export const cachePlugin: Component.Object = {
   name: 'provider.cache',
   inject: ['document', 'mapEvents', 'view'],
-  provide: ['cache'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new WorkspaceCache({

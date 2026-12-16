@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { CapabilityRegistry } from '../../ai/registry';
-export const capabilitiesPlugin: Plugin.Object = {
+export const capabilitiesPlugin: Component.Object = {
   name: 'provider.capabilities',
   inject: ['options'],
-  provide: ['capabilities'],
   apply(ctx) {
     ctx.effect(function* () {
       const registry = new CapabilityRegistry(ctx.options.authorizeCapability);

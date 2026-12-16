@@ -34,8 +34,8 @@ importers:
         specifier: 26.4.1
         version: 26.4.1
       '@mapseekai/tasklane':
-        specifier: 0.2.0-beta.2
-        version: 0.2.0-beta.2
+        specifier: 0.2.0
+        version: 0.2.0
       '@tmcw/togeojson':
         specifier: ^5.8.1
         version: 5.8.1(@types/geojson@7946.0.16)
@@ -46,8 +46,8 @@ importers:
         specifier: 1.0.3
         version: 1.0.3
       cordis:
-        specifier: 4.0.0-rc.10
-        version: 4.0.0-rc.10
+        specifier: 4.0.0-rc.15
+        version: 4.0.0-rc.15
       earcut:
         specifier: 3.2.3
         version: 3.2.3
@@ -821,8 +821,8 @@ packages:
   '@maplibre/vt-pbf@4.3.2':
     resolution: {integrity: sha512-j6p0AdjvAR19Z3XaCysle7A4ZSo08tYOzxD0Y9NQylwPAkwJJeYub5b2eVucdeDh7erhv69DahoLOevDRERRUw==}
 
-  '@mapseekai/tasklane@0.2.0-beta.2':
-    resolution: {integrity: sha512-Yku9yluatBC2m3eXUWMN3iU74+jFqfXePLqxrFSOJDELqg5xue/24OxOfaBPQaoT1k1Jh3SuWUouEvv8MsA4aA==}
+  '@mapseekai/tasklane@0.2.0':
+    resolution: {integrity: sha512-uHW+BR3R9FKXZcG0/Y7GSlbfKjTU2DlMz+vgMkwm0UqDLphHkiBrNRoNzSITGcRXphvz2uIFC+CiEt2lCdREmw==}
     engines: {node: '>=22'}
 
   '@math.gl/core@5.0.5':
@@ -1688,16 +1688,22 @@ packages:
     resolution: {integrity: sha512-8aPsApQfebXnuI+537McwYsDtjVxGm8gTIzQI3FDW6t5t/DAhERxtnbEPN/8RX+uZthoz4eCOgloXaE5cYyNow==}
     engines: {node: '>= 0.8'}
 
-  cordis@4.0.0-rc.10:
-    resolution: {integrity: sha512-xG90nPNQxR272cC4lR/m5LHevegIJvdddQBlKdEAdGz3n+zgH5lsgkg8o9fc2P3T/f+pO5D7FN1HZvkNBiABnw==}
+  cordis@4.0.0-rc.15:
+    resolution: {integrity: sha512-D7pza5IUWDdwk5lPwCOm+xnd5HfDEDEfY8d58ap/bEG2+/FjeuvSa4+3yrLMPo3sJADGkNrEHvgq0sfsN/dnqg==}
     hasBin: true
     peerDependencies:
-      '@cordisjs/plugin-include': ^1.1.0
-      '@cordisjs/plugin-loader': ^1.0.0-rc.7
+      '@cordisjs/fs': ^2.0.0-rc.2
+      '@cordisjs/fs-node': ^1.0.0-rc.0
+      '@cordisjs/include': ^2.0.0-rc.2
+      '@cordisjs/spec': ^1.0.0-rc.0
     peerDependenciesMeta:
-      '@cordisjs/plugin-include':
+      '@cordisjs/fs':
         optional: true
-      '@cordisjs/plugin-loader':
+      '@cordisjs/fs-node':
+        optional: true
+      '@cordisjs/include':
+        optional: true
+      '@cordisjs/spec':
         optional: true
 
   core-util-is@1.0.3:
@@ -3713,7 +3719,7 @@ snapshots:
       '@types/geojson': 7946.0.16
       pbf: 5.1.2
 
-  '@mapseekai/tasklane@0.2.0-beta.2': {}
+  '@mapseekai/tasklane@0.2.0': {}
 
   '@math.gl/core@5.0.5(apache-arrow@17.0.0(patch_hash=f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab))':
     dependencies:
@@ -4517,7 +4523,7 @@ snapshots:
       depd: 2.0.0
       keygrip: 1.1.0
 
-  cordis@4.0.0-rc.10:
+  cordis@4.0.0-rc.15:
     dependencies:
       '@standard-schema/spec': 1.1.0
       cosmokit: 1.8.1

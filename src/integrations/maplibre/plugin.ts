@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { createMapLibreServiceManager } from './maplibre-service-manager';
-export const mapLibrePlugin: Plugin.Object = {
+export const mapLibrePlugin: Component.Object = {
   name: 'provider.maplibre',
   inject: ['surface', 'view', 'projection', 'options', 'mapEvents', 'render'],
-  provide: ['mapLibre'],
   apply(ctx) {
     ctx.effect(function* () {
       const surface = ctx.surface;

@@ -15,7 +15,8 @@ it('suspends and restores a control through native inject without leaking owners
       ctx.provide('testControlDependency', {});
     },
   };
-  const fiber = await map.ctx.plugin(provider);
+  const fiber = map.ctx.use(provider);
+  await fiber;
   const onAdd = vi.fn(() => {
     const node = document.createElement('div');
     node.dataset.testControl = 'true';
@@ -28,7 +29,7 @@ it('suspends and restores a control through native inject without leaking owners
   await fiber.dispose();
   expect(onRemove).toHaveBeenCalledOnce();
   expect(container.querySelectorAll('[data-test-control]')).toHaveLength(0);
-  await map.ctx.plugin(provider);
+  map.ctx.use(provider);
   await settleContext(map.ctx);
   expect(onAdd).toHaveBeenCalledTimes(2);
   expect(container.querySelectorAll('[data-test-control]')).toHaveLength(1);

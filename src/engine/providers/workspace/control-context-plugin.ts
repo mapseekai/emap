@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { ControlContext } from '../../../runtime/services/controls';
 import { AutoCompletePolygonHandler } from '../../core/handlers/auto-complete-polygon';
 import { BoxSelectHandler } from '../../core/handlers/box-select';
@@ -10,7 +10,7 @@ import { ReshapeFeatureHandler } from '../../core/handlers/reshape-feature';
 import { RingEditHandler } from '../../core/handlers/ring-edit';
 import { VertexEditHandler } from '../../core/handlers/vertex-edit';
 
-export const controlContextPlugin: Plugin.Object = {
+export const controlContextPlugin: Component.Object = {
   name: 'provider.control-context',
   inject: [
     'routing',
@@ -23,7 +23,6 @@ export const controlContextPlugin: Plugin.Object = {
     'mapEvents',
     'editState',
   ],
-  provide: ['controlContext'],
   apply(ctx) {
     ctx.effect(function* () {
       const routing = ctx.routing;

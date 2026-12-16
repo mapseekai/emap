@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { CacheContract } from '../../../runtime/services/contracts/cache';
 import { QueryServiceImpl } from './query';
 
@@ -33,10 +33,9 @@ function validateCacheProvider(cache: CacheContract): void {
     throw new TypeError(`provider.cache is missing CacheContract methods ${missing.join(', ')}`);
 }
 
-export const queryPlugin: Plugin.Object = {
+export const queryPlugin: Component.Object = {
   name: 'provider.query',
   inject: ['cache', 'document', 'layers', 'selection'],
-  provide: ['query'],
   apply(ctx) {
     ctx.effect(function* () {
       const cache = ctx.cache;

@@ -49,7 +49,7 @@ export class ControlServiceImpl {
     this.entries.set(control, entry);
     const owner = this;
     try {
-      const fiber = this.deps.ctx.plugin({
+      const fiber = this.deps.ctx.use({
         name: `control.${control.constructor.name}`,
         inject: control.inject,
         apply(ctx) {
@@ -78,7 +78,7 @@ export class ControlServiceImpl {
         },
       });
       entry.fiber = fiber;
-      await fiber.await();
+      await fiber;
     } catch (error) {
       await this.unmountControl(control, entry);
       throw error;

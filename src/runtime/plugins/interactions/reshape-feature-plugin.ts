@@ -1,11 +1,10 @@
 import { ReshapeFeatureHandler } from '../../../engine/core/handlers/reshape-feature';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const reshapeFeaturePlugin: Plugin.Object = {
+export const reshapeFeaturePlugin: Component.Object = {
   name: 'feature.interaction.reshape-feature',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['reshapeFeature'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new ReshapeFeatureHandler(createEditHandlerHost(ctx));

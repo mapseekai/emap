@@ -257,6 +257,7 @@ export default [
     input: {
       emap: 'src/index.ts',
       'emap-context': 'src/runtime/context/index.ts',
+      'emap-promise-with-resolvers': 'src/runtime/context/promise-with-resolvers.ts',
       'emap-services': 'src/runtime/services/index.ts',
       'emap-providers': 'src/runtime/providers/index.ts',
       'emap-plugins': 'src/runtime/plugins/index.ts',

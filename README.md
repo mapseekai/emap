@@ -236,7 +236,7 @@ pnpm add parquet-wasm # GeoParquet only
 ```ts
 import { arrowFormatsPlugin, fromArrowTable, toArrowTable } from '@mapseekai/emap/arrow';
 
-await map.ctx.plugin(arrowFormatsPlugin);
+await map.ctx.use(arrowFormatsPlugin);
 const optionalSource = new TopologySource('upload', { formats: map.formats });
 ```
 
@@ -249,7 +249,7 @@ const optionalSource = new TopologySource('upload', { formats: map.formats });
 ```ts
 import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
 
-await map.ctx.plugin(
+await map.ctx.use(
   geoPackagePlugin({
     workerUrl: '/assets/emap-geopackage-worker.js',
     wasmUrl: '/assets/sql-wasm.wasm',
@@ -345,7 +345,9 @@ src/
 └── index.ts         # Explicit root public API
 ```
 
-The runtime uses upstream `cordis@4.0.0-rc.10` directly: `map.ctx` is the native `Context`, services register through declaration merging and `ctx.provide()`, providers/features use native `inject`/`apply`/`effect`, and disposal is owned by `Fiber`.
+The runtime uses upstream `cordis@4.0.0-rc.15` directly: `map.ctx` is the native `Context`, services register through declaration merging and `ctx.provide()`, providers/features use native `inject`/`apply`/`effect`, and disposal is owned by `Fiber`. Plugin definitions use the upstream `Component` type.
+
+Keep the fiber returned by `ctx.use()` before awaiting it. Awaiting a fiber waits for the component to settle and returns its class instance, if it has one. To reload a component, call `fiber.restart()` and then `await fiber`. Use `await settleContext(map.ctx)` when the operation also needs to wait for dependent components.
 
 Runtime execution path:
 

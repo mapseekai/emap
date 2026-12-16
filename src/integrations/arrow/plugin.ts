@@ -1,6 +1,6 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { registerArrowFormats } from './formats';
-export const arrowFormatsPlugin: Plugin.Object = {
+export const arrowFormatsPlugin: Component.Object = {
   name: 'feature.format.arrow',
   inject: ['formats'],
   apply(ctx) {

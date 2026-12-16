@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-16
+
+### Changed
+
+- Upgrade the native Cordis runtime to 4.0.0-rc.15. Register components with
+  `ctx.use()` and keep the returned fiber if you need to restart or dispose
+  it. Awaiting the fiber waits for the component to settle and returns its
+  class instance when it has one. After restarting a fiber, await it again.
+  Use `settleContext()` to wait for dependent components as well.
+- Update imports from eMAP to use `Component` in place of `Plugin`,
+  `FiberError` in place of `CordisError`, and `EffectMetadata` in place
+  of `EffectMeta`. The last two exports are available in
+  `@mapseekai/emap/context`.
+- Use Tasklane 0.2.0 for eMAP-managed Web Workers. The Worker wire protocol
+  remains version 7.
+
 ## [0.17.1] - 2026-12-13
 
 ### Fixed
@@ -1834,7 +1850,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/mapseekai/emap/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/mapseekai/emap/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/mapseekai/emap/compare/v0.16.5...v0.17.0
 [0.16.5]: https://github.com/mapseekai/emap/compare/v0.16.4...v0.16.5

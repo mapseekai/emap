@@ -5,7 +5,7 @@ import { inspectContext, inspectServices } from '../../../src/runtime/context/in
 import { describe, expect, it, vi } from 'vitest';
 import { Emap } from '../../../src/engine/map/map';
 import { TopologySource } from '../../../src/engine/map/topology-source';
-import type { Plugin } from '../../../src/runtime/context';
+import type { Component } from '../../../src/runtime/context';
 import type { CacheContract } from '../../../src/runtime/services';
 describe('headless composition', () => {
   it('mounts a complete document and processing workspace without DOM or Canvas', async () => {
@@ -40,9 +40,8 @@ describe('headless composition', () => {
   });
 
   it('diagnoses an incomplete cache replacement during headless startup', async () => {
-    const plugin: Plugin = {
+    const plugin: Component = {
       name: 'provider.cache',
-      provide: ['cache'],
       apply(ctx) {
         ctx.provide('cache', { prebuildSpatialIndex() {}, clearSpatialIndex() {}, dispose() {} });
       },
@@ -70,9 +69,8 @@ describe('headless composition', () => {
       _invalidateAllShapeCaches: vi.fn(),
       dispose: vi.fn(),
     } satisfies CacheContract;
-    const plugin: Plugin = {
+    const plugin: Component = {
       name: 'provider.cache',
-      provide: ['cache'],
       apply(ctx) {
         ctx.effect(function* () {
           yield ctx.effect(() => () => cache.dispose());

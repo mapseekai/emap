@@ -1,12 +1,11 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
 import { scopedOperationHost } from '../../map/operation-scope';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { AttributeOps } from '../../map/attribute-ops';
 import { EditSessions } from '../../map/edit-sessions';
-export const editSessionsPlugin: Plugin.Object = {
+export const editSessionsPlugin: Component.Object = {
   name: 'feature.edit-sessions',
   inject: ['host'],
-  provide: ['editSession'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {
@@ -16,10 +15,9 @@ export const editSessionsPlugin: Plugin.Object = {
     });
   },
 };
-export const attributesPlugin: Plugin.Object = {
+export const attributesPlugin: Component.Object = {
   name: 'feature.attributes',
   inject: ['host'],
-  provide: ['attributes'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

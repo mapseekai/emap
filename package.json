@@ -1,6 +1,6 @@
 {
   "name": "@mapseekai/emap",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "type": "module",
   "packageManager": "pnpm@11.15.1",
   "engines": {
@@ -93,9 +93,11 @@
   "sideEffects": [
     "*.css",
     "./src/integrations/mapshaper/browser-shim.ts",
+    "./src/runtime/context/promise-with-resolvers.ts",
     "./dist/mapshaper-vendor.js",
     "./dist/mapshaper-vendor.mjs",
-    "./dist/emap-arrow.js"
+    "./dist/emap-arrow.js",
+    "./dist/emap-promise-with-resolvers.mjs"
   ],
   "files": [
     "dist/emap.js",
@@ -231,11 +233,11 @@
     "@developmentseed/lzw-tiff-decoder": "0.2.2",
     "@luma.gl/core": "10.0.0",
     "@maplibre/maplibre-gl-style-spec": "26.4.1",
-    "@mapseekai/tasklane": "0.2.0-beta.2",
+    "@mapseekai/tasklane": "0.2.0",
     "@tmcw/togeojson": "^5.8.1",
     "@types/geojson": "7946.0.16",
     "bidi-js": "1.0.3",
-    "cordis": "4.0.0-rc.10",
+    "cordis": "4.0.0-rc.15",
     "earcut": "3.2.3",
     "fflate": "0.8.3",
     "flatbush": "^4.5.0",
