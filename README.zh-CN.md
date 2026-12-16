@@ -230,7 +230,7 @@ pnpm add parquet-wasm # 仅 GeoParquet 需要
 ```ts
 import { arrowFormatsPlugin, fromArrowTable, toArrowTable } from '@mapseekai/emap/arrow';
 
-await map.ctx.plugin(arrowFormatsPlugin);
+await map.ctx.use(arrowFormatsPlugin);
 const optionalSource = new TopologySource('upload', { formats: map.formats });
 ```
 
@@ -243,7 +243,7 @@ const optionalSource = new TopologySource('upload', { formats: map.formats });
 ```ts
 import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
 
-await map.ctx.plugin(
+await map.ctx.use(
   geoPackagePlugin({
     workerUrl: '/assets/emap-geopackage-worker.js',
     wasmUrl: '/assets/sql-wasm.wasm',
@@ -339,7 +339,9 @@ src/
 └── index.ts         # 显式根公共 API
 ```
 
-运行时直接使用 `cordis@4.0.0-rc.10`：`map.ctx` 为原生 `Context`，服务通过声明合并与 `ctx.provide()` 注册，Feature/Provider 使用原生 `inject` / `apply` / `effect`，资源生命周期由 `Fiber` 管理。
+运行时直接使用上游 `cordis@4.0.0-rc.15`。`map.ctx` 是原生 `Context`，服务通过声明合并与 `ctx.provide()` 注册，Feature 和 Provider 使用原生 `inject`、`apply` 和 `effect`，资源生命周期由 `Fiber` 管理。插件定义使用上游的 `Component` 类型。
+
+先保留 `ctx.use()` 返回的 Fiber，再等待它。等待 Fiber 会等组件就绪，并返回组件的类实例（如果有）。重载组件时，调用 `fiber.restart()`，然后再次 `await fiber`。如果还需要等待依赖该组件的其他组件，使用 `await settleContext(map.ctx)`。
 
 主执行路径：
 
