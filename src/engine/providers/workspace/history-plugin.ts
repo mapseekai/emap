@@ -1,10 +1,9 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { HistoryServiceImpl } from './history';
-export const historyPlugin: Plugin.Object = {
+export const historyPlugin: Component.Object = {
   name: 'provider.history',
   inject: ['cache', 'document', 'mapEvents', 'host', 'signals'],
-  provide: ['history'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

@@ -1,10 +1,9 @@
 import { pluginSignal } from '../../../runtime/context/cancellation';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { SnapshotServiceImpl } from './snapshot';
-export const snapshotPlugin: Plugin.Object = {
+export const snapshotPlugin: Component.Object = {
   name: 'provider.snapshot',
   inject: ['document', 'source'],
-  provide: ['snapshot'],
   apply(ctx) {
     const signal = pluginSignal(ctx);
     ctx.effect(function* () {

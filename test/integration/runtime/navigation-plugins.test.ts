@@ -12,10 +12,8 @@ describe('navigation interactions with minimal services', () => {
     const register = vi.fn();
     const unregister = vi.fn();
     const canvas = document.createElement('div');
-    const common = ['interaction', 'view', 'options', 'render', 'mapEvents'];
-    context.plugin({
+    context.use({
       name: 'test.navigation-dependencies',
-      provide: [...common, name === 'dragPan' ? 'query' : 'surface'],
       apply(ctx) {
         const interaction: Pick<Context['interaction'], 'register'> = {
           register(...args) {
@@ -40,7 +38,7 @@ describe('navigation interactions with minimal services', () => {
         }
       },
     });
-    const interaction = context.plugin(name === 'dragPan' ? dragPanPlugin : scrollZoomPlugin);
+    const interaction = context.use(name === 'dragPan' ? dragPanPlugin : scrollZoomPlugin);
     try {
       await settleContext(context);
       expect(context.get(name)?.name).toBe(name);

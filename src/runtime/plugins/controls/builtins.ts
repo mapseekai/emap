@@ -1,4 +1,4 @@
-import type { Context, Plugin } from 'cordis';
+import type { Context, Component } from 'cordis';
 import type { Control } from '../../../ui/control';
 import { controlPlugin } from './factory';
 import { NavigationControl } from '../../../ui/navigation-control';
@@ -19,7 +19,7 @@ function builtinControlPlugin<Options>(
   id: string,
   Constructor: new (options: Options) => Control,
   requires: readonly (keyof Context & string)[],
-): Plugin.Object {
+): Component.Object {
   return controlPlugin(id, (options) => new Constructor(options as Options), requires);
 }
 
@@ -54,7 +54,7 @@ export const editToolbarControlPlugin = builtinControlPlugin('edit-toolbar', Edi
   'autoCompletePolygon',
 ]);
 export const basemapControlPlugin = builtinControlPlugin('basemap', BasemapControl, ['mapLibre']);
-export const viewerControlPlugins: readonly Plugin.Object[] = [
+export const viewerControlPlugins: readonly Component.Object[] = [
   navigationControlPlugin,
   scaleControlPlugin,
   statusControlPlugin,
@@ -64,7 +64,7 @@ export const viewerControlPlugins: readonly Plugin.Object[] = [
   boxSelectControlPlugin,
   lassoSelectControlPlugin,
 ];
-export const editorControlPlugins: readonly Plugin.Object[] = [
+export const editorControlPlugins: readonly Component.Object[] = [
   vertexEditControlPlugin,
   drawControlPlugin,
   measureControlPlugin,

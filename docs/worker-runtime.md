@@ -1,6 +1,6 @@
 # Worker 运行时与资源预算
 
-`emap` 管理的全部 Web Worker 均基于 `@mapseekai/tasklane@0.2.0-beta.2`（Wire 协议 v7）调度。DuckDB-Wasm 保留其官方 Worker、协议与生命周期，不由 Tasklane 托管。
+`emap` 管理的全部 Web Worker 均基于 `@mapseekai/tasklane@0.2.0`（Wire 协议 v7）调度。DuckDB-Wasm 保留其官方 Worker、协议与生命周期，不由 Tasklane 托管。
 
 | 工作负载 | 所有权与取消语义 |
 | --- | --- |

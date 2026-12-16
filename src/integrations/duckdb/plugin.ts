@@ -1,6 +1,6 @@
 import { pluginSignal } from '../../runtime/context/cancellation';
 import { createAbortScope } from '../../shared/abort-scope';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { DuckDbToolExecutionContext } from './core/tool-definition';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { DuckDbRuntimeScope, type DuckDbRuntimeOptions } from './runtime-scope';
@@ -12,10 +12,9 @@ export interface DuckDbProcessing {
   ): Promise<MapshaperDataset>;
 }
 /** Supplies one lazy DuckDB runtime. No global setter or eager WASM initialization. */
-export function duckDbPlugin(options: DuckDbRuntimeOptions = {}): Plugin.Object {
+export function duckDbPlugin(options: DuckDbRuntimeOptions = {}): Component.Object {
   return {
     name: 'provider.duckdb',
-    provide: ['duckDb', 'duckDbProcessing'],
     apply(ctx) {
       const signal = pluginSignal(ctx);
       ctx.effect(function* () {

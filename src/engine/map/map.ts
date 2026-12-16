@@ -6,6 +6,7 @@ import type { IconOptions } from './icon';
 import type { LabelOptions } from './label';
 import { Context } from 'cordis';
 import '../../runtime/services/context';
+import '../../runtime/context/promise-with-resolvers';
 import { contextFibers } from '../../runtime/context/inspection';
 import { settleContext } from '../../runtime/context/settle';
 import { nativeFiberStates } from '../../runtime/context/state';
@@ -116,7 +117,7 @@ export class Emap extends EventDispatcher {
     });
     const plugins = [optionsPlugin(config), ...resolvePlugins(config)];
     try {
-      for (const plugin of plugins) this.ctx.plugin(plugin);
+      for (const plugin of plugins) ctx.use(plugin);
     } catch (error) {
       // A malformed native plugin can throw before its Fiber is created.
       // Release already-mounted siblings as well as asynchronously failing ones.
@@ -207,6 +208,8 @@ export class Emap extends EventDispatcher {
     }> = [this.ctx.get('render'), this.ctx.get('execution'), this.ctx.get('raster')]
       .filter((value): value is NonNullable<typeof value> => value !== undefined)
       .filter((value) => 'closed' in value);
+    const controlRealm = this.ctx[Context.isolate].controls;
+    const controlOwner = this.ctx.reflect.store[controlRealm]?.ctx.fiber;
     const ownedRuntime = this._ownsWorkerRuntime
       ? this.ctx.get('options')?.workerRuntime
       : undefined;
@@ -232,16 +235,17 @@ export class Emap extends EventDispatcher {
           ownedRuntime?.dispose(),
         ]),
       );
-    this._disposal = observe(
-      this.ctx.fiber
-        .dispose()
-        .then(() =>
-          settleDisposals([
-            ...resources.map((resource) => resource.closed),
-            ownedRuntime?.dispose(),
-          ]),
-        ),
-    );
+    const disposeContext = async () => {
+      // Controls can use optional services, including MapLibre, during onRemove.
+      if (controlOwner !== undefined && controlOwner !== this.ctx.fiber)
+        await controlOwner.dispose();
+      await this.ctx.fiber.dispose();
+      await settleDisposals([
+        ...resources.map((resource) => resource.closed),
+        ownedRuntime?.dispose(),
+      ]);
+    };
+    this._disposal = observe(disposeContext());
   }
   async dispose(): Promise<void> {
     this.remove();

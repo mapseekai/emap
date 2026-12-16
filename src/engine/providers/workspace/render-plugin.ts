@@ -1,6 +1,6 @@
-import type { Plugin } from 'cordis';
+import { Context, type Component } from 'cordis';
 import { CanvasRenderService } from './render';
-export const renderPlugin: Plugin.Object = {
+export const renderPlugin: Component.Object = {
   name: 'provider.render',
   inject: [
     'cache',
@@ -14,13 +14,14 @@ export const renderPlugin: Plugin.Object = {
     'surface',
     'view',
   ],
-  provide: ['render'],
   async apply(ctx) {
     const controller = new AbortController();
     // Root disposal must cancel an unfinished device request before Cordis waits for
     // this provider to finish loading. Both registrations remain native owned effects.
     ctx.effect(() =>
-      ctx.root.effect(() => () => controller.abort(new DOMException('Map disposed', 'AbortError'))),
+      ctx[Context.root].effect(
+        () => () => controller.abort(new DOMException('Map disposed', 'AbortError')),
+      ),
     );
     const signal = controller.signal;
     // Await the effect: fire-and-forget async effects do not keep the provider LOADING.

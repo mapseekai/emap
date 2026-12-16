@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { DatasetFormatPlugin } from '../../runtime/services/formats';
 import { createAbortScope } from '../../shared/abort-scope';
 import { importGeoPackage } from './import';
@@ -6,7 +6,7 @@ import { importGeoPackageInWorker } from './worker';
 import type { GeoPackagePluginOptions } from './types';
 
 /** Explicit vector format registration, owned by a native Cordis Fiber. */
-export function geoPackagePlugin(options: GeoPackagePluginOptions = {}): Plugin.Object {
+export function geoPackagePlugin(options: GeoPackagePluginOptions = {}): Component.Object {
   return {
     name: 'feature.format.geopackage',
     inject: ['formats'],

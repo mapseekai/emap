@@ -1,11 +1,10 @@
 import { PartEditHandler } from '../../../engine/core/handlers/part-edit';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const partEditPlugin: Plugin.Object = {
+export const partEditPlugin: Component.Object = {
   name: 'feature.interaction.part-edit',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['partEdit'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new PartEditHandler(createEditHandlerHost(ctx));

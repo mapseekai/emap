@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { SelectionServiceImpl } from './selection';
-export const selectionPlugin: Plugin.Object = {
+export const selectionPlugin: Component.Object = {
   name: 'provider.selection',
   inject: ['document', 'mapEvents', 'signals'],
-  provide: ['selection'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new SelectionServiceImpl({

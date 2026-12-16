@@ -14,7 +14,7 @@ export function inspectContext(ctx: Context) {
     name: fiber.runtime?.name ?? fiber.name,
     state: nativeFiberStates[fiber.state],
     inject: Object.keys(fiber.inject),
-    provides: implementations.filter((impl) => impl.fiber === fiber).map((impl) => impl.name),
+    provides: implementations.filter((impl) => impl.ctx.fiber === fiber).map((impl) => impl.name),
     effects: fiber.getEffects(),
   }));
 }
@@ -29,8 +29,8 @@ export function inspectServices(ctx: Context) {
       const impl = ctx.reflect.store[key as symbol];
       return {
         name: impl.name,
-        owner: impl.fiber.name,
-        state: nativeFiberStates[impl.fiber.state],
+        owner: impl.ctx.fiber.name,
+        state: nativeFiberStates[impl.ctx.fiber.state],
       };
     });
 }

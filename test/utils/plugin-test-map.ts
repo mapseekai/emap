@@ -1,4 +1,4 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { inspectServices } from '../../src/runtime/context/inspection';
 import { settleContext } from '../../src/runtime/context/settle';
 import { pluginSignal } from '../../src/runtime/context/cancellation';
@@ -119,11 +119,10 @@ export async function createTestMap(): Promise<Emap> {
     },
     dispose() {},
   };
-  const plugins: Plugin.Object[] = [
+  const plugins: Component.Object[] = [
     shortcutsPlugin,
     {
       name: 'test.surface',
-      provide: ['surface'],
       apply(ctx) {
         ctx.effect(function* () {
           yield ctx.provide('surface', surface as never);
@@ -133,7 +132,6 @@ export async function createTestMap(): Promise<Emap> {
     {
       name: 'test.interaction',
       inject: ['surface'],
-      provide: ['interaction'],
       apply(ctx) {
         ctx.effect(function* () {
           yield ctx.provide('interaction', new InteractionServiceImpl({ surface: ctx.surface }));
@@ -143,7 +141,6 @@ export async function createTestMap(): Promise<Emap> {
     {
       name: 'test.controls',
       inject: ['mapEvents', 'surface'],
-      provide: ['controls'],
       apply(ctx) {
         ctx.effect(function* () {
           const controls = new ControlServiceImpl({
@@ -160,7 +157,6 @@ export async function createTestMap(): Promise<Emap> {
     {
       name: 'test.render',
       inject: ['cache', 'document', 'editState', 'mapEvents', 'layers', 'query', 'surface', 'view'],
-      provide: ['render'],
       apply(ctx) {
         const signal = pluginSignal(ctx);
         ctx.effect(function* () {

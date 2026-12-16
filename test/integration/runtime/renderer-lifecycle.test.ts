@@ -5,7 +5,7 @@ import { resolvePlugins } from '../../../src/runtime/presets';
 import { Emap } from '../../../src/engine/map/map';
 import type { EditPainter } from '../../../src/engine/rendering/painter';
 import type { PainterFactoryContract } from '../../../src/runtime/services/contracts/painter-factory';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 function fakePainter(): EditPainter {
   return {
     backend: 'canvas2d',
@@ -25,10 +25,9 @@ function fakePainter(): EditPainter {
     dispose: vi.fn(),
   };
 }
-function provider(create: PainterFactoryContract['create']): Plugin.Object {
+function provider(create: PainterFactoryContract['create']): Component.Object {
   return {
     name: 'provider.renderer',
-    provide: ['painterFactory'],
     apply(ctx) {
       ctx.provide('painterFactory', { create });
     },

@@ -32,8 +32,8 @@ backendInput.value = initial === 'webgpu' ? 'webgpu' : initial === 'canvas2d' ? 
 const emap = await loadExampleRuntime({ mode: 'local' });
 const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: 'canvas2d' });
 monitorExampleMap(map, document);
-const fiber = map.ctx.plugin(rasterPlugin({ cacheBytes: 32 * 1024 ** 2, concurrency: 2 }));
-await fiber.await();
+const fiber = map.ctx.use(rasterPlugin({ cacheBytes: 32 * 1024 ** 2, concurrency: 2 }));
+await fiber;
 let file: File | undefined,
   overview: File | undefined,
   source: RasterSource | null = null,

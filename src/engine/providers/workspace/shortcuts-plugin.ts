@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { HistoryShortcutService } from './shortcuts';
-export const shortcutsPlugin: Plugin.Object = {
+export const shortcutsPlugin: Component.Object = {
   name: 'provider.shortcuts',
   inject: ['history', 'surface'],
-  provide: ['shortcuts'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new HistoryShortcutService({

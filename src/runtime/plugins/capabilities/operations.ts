@@ -1,5 +1,5 @@
 import type { Context } from 'cordis';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import type { CapabilityDescriptor, InputSchema } from '../../services/capabilities';
 import { operationSchemas } from './generated-schemas';
 type SchemaEntry = {
@@ -31,7 +31,7 @@ function operationPlugins<Name extends string>(
   schemas: Record<Name, SchemaEntry>,
   defaults: OperationMetadata,
   overrides: Partial<Record<NoInfer<Name>, OperationMetadata>> = {},
-): Plugin.Object[] {
+): Component.Object[] {
   return Object.entries<SchemaEntry>(schemas).map(([name, schema]) => ({
     name: `capability.${prefix}.${name}`,
     inject: ['capabilities', key],
@@ -110,7 +110,7 @@ export const editCapabilityPlugins = operationPlugins(
   operationSchemas.EditSessions,
   undoableDocumentMutation,
 );
-export const workspaceCapabilityPlugins: readonly Plugin.Object[] = [
+export const workspaceCapabilityPlugins: readonly Component.Object[] = [
   ...operationPlugins('layers', 'layers', operationSchemas.LayerServiceImpl, documentMutation, {
     getLayer: readOnly,
     getLayers: readOnly,

@@ -76,11 +76,14 @@ describe('Emap worker pool ownership', () => {
 it('map disposal waits for the painter physical cleanup barrier', async () => {
   const map = await createBrowserTestMap({ container: container() });
   const painter = Reflect.get(map.ctx.render, '_painter');
-  let release!: () => void;
-  const closed = new Promise<void>((resolve) => {
-    release = resolve;
+  const painterClosed = Promise.withResolvers<void>();
+  const waitingForPainter = Promise.withResolvers<void>();
+  Object.defineProperty(painter, 'closed', {
+    get: () => {
+      waitingForPainter.resolve();
+      return painterClosed.promise;
+    },
   });
-  Object.defineProperty(painter, 'closed', { get: () => closed });
   let disposed = false;
   painter.dispose = () => {
     disposed = true;
@@ -89,11 +92,14 @@ it('map disposal waits for the painter physical cleanup barrier', async () => {
   const closing = map.dispose().then(() => {
     finished = true;
   });
-  await flushTasks();
-  expect(disposed).toBe(true);
-  expect(finished).toBe(false);
-  release();
-  await closing;
+  try {
+    await Promise.race([waitingForPainter.promise, closing]);
+    expect(disposed).toBe(true);
+    expect(finished).toBe(false);
+  } finally {
+    painterClosed.resolve();
+    await closing;
+  }
   expect(finished).toBe(true);
 });
 

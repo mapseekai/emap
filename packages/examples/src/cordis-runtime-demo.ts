@@ -1,6 +1,6 @@
 import { getExampleRenderer } from './renderer-choice';
 import { monitorExampleMap } from './performance-render-source';
-import { Context, type Plugin } from 'cordis';
+import { Context, type Component } from 'cordis';
 import cordisPackage from 'cordis/package.json';
 import { inspectContext, inspectServices, settleContext } from '@mapseekai/emap/context';
 import { invokeAgentTool } from '@mapseekai/emap/ai';
@@ -25,7 +25,7 @@ export async function mountCordisRuntimeDemo(
   });
   monitorExampleMap(map, document);
   await map.addControl(new emap.NavigationControl(), 'top-left');
-  const definitions = new Map<string, Plugin>(
+  const definitions = new Map<string, Component>(
     editorPreset.filter((plugin) => plugin.name).map((plugin) => [plugin.name!, plugin]),
   );
   const fibers = () => [...map.ctx.registry.values()].flatMap((runtime) => [...runtime.fibers]);
@@ -184,26 +184,27 @@ export async function mountCordisRuntimeDemo(
   run('reinstall-plugin', async () => {
     const definition = definitions.get(selectedName);
     if (!definition || !safe(selectedName)) return;
-    await map.ctx.plugin(definition);
-    report(`${selectedName} 已通过 ctx.plugin() 创建新的 Fiber。`);
+    await map.ctx.use(definition);
+    report(`${selectedName} 已通过 ctx.use() 创建新的 Fiber。`);
   });
   run('restart-plugin', async () => {
     const fiber = fibers().find((fiber) => fiber.name === selectedName);
     if (!fiber || !safe(selectedName)) return;
-    await fiber.restart();
+    fiber.restart();
+    await fiber;
     report(`${selectedName} 已执行原生 Fiber.restart()。`);
   });
   run('install-maplibre', async () => {
     const { mapLibrePlugin } = await import('@mapseekai/emap/maplibre');
     definitions.set(mapLibrePlugin.name!, mapLibrePlugin);
-    await map.ctx.plugin(mapLibrePlugin);
+    await map.ctx.use(mapLibrePlugin);
     selectedName = mapLibrePlugin.name!;
     report('MapLibre 服务已安装。未配置底图，因此没有初始化 MapLibre 地图或请求在线瓦片。');
   });
   run('install-arrow', async () => {
     const { arrowFormatsPlugin } = await import('@mapseekai/emap/arrow');
     definitions.set(arrowFormatsPlugin.name!, arrowFormatsPlugin);
-    await map.ctx.plugin(arrowFormatsPlugin);
+    await map.ctx.use(arrowFormatsPlugin);
     selectedName = arrowFormatsPlugin.name!;
     report('Arrow / GeoParquet 扩展格式已注册，卸载此 Fiber 会撤销该格式组。');
   });
@@ -211,10 +212,10 @@ export async function mountCordisRuntimeDemo(
     const { duckDbPlugin, duckDbCapabilityPlugins } = await import('@mapseekai/emap/duckdb');
     const provider = duckDbPlugin();
     definitions.set(provider.name!, provider);
-    map.ctx.plugin(provider);
+    map.ctx.use(provider);
     // Native waiting capability fibers survive provider removal and reactivate automatically.
     for (const plugin of duckDbCapabilityPlugins) {
-      if (!fibers().some((fiber) => fiber.name === plugin.name)) map.ctx.plugin(plugin);
+      if (!fibers().some((fiber) => fiber.name === plugin.name)) map.ctx.use(plugin);
     }
     await settleContext(map.ctx);
     selectedName = provider.name!;

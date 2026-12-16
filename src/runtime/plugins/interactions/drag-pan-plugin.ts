@@ -1,10 +1,9 @@
 import { DragPanHandler } from '../../../engine/core/handlers/drag-pan';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
-export const dragPanPlugin: Plugin.Object = {
+export const dragPanPlugin: Component.Object = {
   name: 'feature.interaction.drag-pan',
   inject: ['interaction', 'view', 'options', 'render', 'query', 'mapEvents'],
-  provide: ['dragPan'],
   apply(ctx) {
     ctx.effect(function* () {
       const events = ctx.mapEvents;

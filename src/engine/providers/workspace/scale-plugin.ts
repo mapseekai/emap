@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { ScaleServiceImpl } from './scale';
-export const scalePlugin: Plugin.Object = {
+export const scalePlugin: Component.Object = {
   name: 'provider.scale',
   inject: ['view'],
-  provide: ['scale'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new ScaleServiceImpl({ view: ctx.view });

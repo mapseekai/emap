@@ -1,9 +1,8 @@
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { ControlServiceImpl } from './controls';
-export const controlsPlugin: Plugin.Object = {
+export const controlsPlugin: Component.Object = {
   name: 'provider.controls',
   inject: ['controlContext', 'mapEvents', 'surface'],
-  provide: ['controls'],
   apply(ctx) {
     ctx.effect(function* () {
       const value = new ControlServiceImpl({

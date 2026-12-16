@@ -1,12 +1,11 @@
 import { VertexEditHandler } from '../../../engine/core/handlers/vertex-edit';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { presentVertexContextMenu } from '../../../ui/vertex-context-menu';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const vertexEditPlugin: Plugin.Object = {
+export const vertexEditPlugin: Component.Object = {
   name: 'feature.interaction.vertex-edit',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['vertexEdit'],
   apply(ctx) {
     ctx.effect(function* () {
       const host = createEditHandlerHost(ctx);

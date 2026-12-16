@@ -1,11 +1,10 @@
 import { SplitFeatureHandler } from '../../../engine/core/handlers/split-feature';
-import type { Plugin } from 'cordis';
+import type { Component } from 'cordis';
 import { builtinInteractionOptions } from './defaults';
 import { createEditHandlerHost, editHandlerServices } from './host';
-export const splitFeaturePlugin: Plugin.Object = {
+export const splitFeaturePlugin: Component.Object = {
   name: 'feature.interaction.split-feature',
   inject: ['interaction', ...editHandlerServices],
-  provide: ['splitFeature'],
   apply(ctx) {
     ctx.effect(function* () {
       const handler = new SplitFeatureHandler(createEditHandlerHost(ctx));
