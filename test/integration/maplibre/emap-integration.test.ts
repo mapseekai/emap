@@ -1,6 +1,8 @@
 import { createBrowserTestMap } from '../../utils/plugin-test-map';
 // @vitest-environment jsdom
+import { Context } from 'cordis';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createEmapWorkerRuntime } from '../../../src/integrations/tasklane/runtime';
 import { MapshaperWorkerPool } from '../../../src/engine/core/mapshaper-worker-pool';
 import type { Control } from '../../../src/ui/control';
 import { Emap } from '../../../src/engine/map/map';
@@ -64,6 +66,13 @@ async function createMap(options: Omit<MapOptions, 'container'> = {}): Promise<E
 }
 function getOwnedManager(map: Emap): MapLibreServiceManager | undefined {
   return !!map.ctx.get('mapLibre') ? map.ctx.mapLibre : undefined;
+}
+function rejectControlDisposal(map: Emap): Error {
+  const realm = map.ctx[Context.isolate].controls;
+  const owner = map.ctx.reflect.store[realm].ctx.fiber;
+  const error = new Error('controls provider failed to unload');
+  vi.spyOn(owner, 'dispose').mockRejectedValueOnce(error);
+  return error;
 }
 const inactiveOverlay = {
   id: 'roads',
@@ -164,6 +173,83 @@ describe('Emap MapLibre service ownership', () => {
     expect(disposeControls).toHaveBeenCalledTimes(1);
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(getOwnedManager(map)).toBeUndefined();
+  });
+  it('waits for physical cleanup after the controls provider rejects disposal', async () => {
+    const map = await createMap();
+    const destroy = vi.spyOn(MapLibreServiceManagerImpl.prototype, 'destroy');
+    void map.mapLibreServices;
+    const rootDispose = vi.spyOn(map.ctx.fiber, 'dispose');
+    const executionDispose = vi.spyOn(map.ctx.execution, 'dispose');
+    const runtime = map.ctx.options.workerRuntime;
+    if (!runtime) throw new Error('Expected an owned worker runtime');
+    const failure = rejectControlDisposal(map);
+    const closed = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<string>();
+    vi.spyOn(map.ctx.execution, 'closed', 'get').mockImplementation(() => {
+      waiting.resolve('waiting for execution');
+      return closed.promise;
+    });
+    const disposal = map.dispose();
+    const settled = disposal.then(
+      () => 'resolved',
+      () => 'rejected',
+    );
+    try {
+      expect(await Promise.race([waiting.promise, settled])).toBe('waiting for execution');
+      expect(rootDispose).toHaveBeenCalledOnce();
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(getOwnedManager(map)).toBeUndefined();
+      expect(() => runtime.createScope('after-disposal')).toThrow(/closed/);
+    } finally {
+      closed.resolve();
+      await settled;
+    }
+    await expect(disposal).rejects.toBe(failure);
+    await map.dispose();
+    expect(rootDispose).toHaveBeenCalledOnce();
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(executionDispose).toHaveBeenCalledOnce();
+  });
+  it('retries failed resource cleanup without disposing the root again', async () => {
+    const map = await createMap();
+    const controlsError = rejectControlDisposal(map);
+    const resourceError = new Error('worker cleanup failed');
+    const rootDispose = vi.spyOn(map.ctx.fiber, 'dispose');
+    const execution = map.ctx.execution;
+    const dispose = vi.spyOn(execution, 'dispose');
+    vi.spyOn(execution, 'closed', 'get').mockImplementationOnce(() =>
+      Promise.reject(resourceError),
+    );
+    await expect(map.dispose()).rejects.toMatchObject({
+      errors: [controlsError, { errors: [resourceError] }],
+    });
+    expect(dispose).toHaveBeenCalledOnce();
+    await map.dispose();
+    await map.dispose();
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect(rootDispose).toHaveBeenCalledOnce();
+  });
+  it('keeps both disposal errors and leaves a borrowed runtime usable', async () => {
+    const runtime = createEmapWorkerRuntime();
+    try {
+      const map = await createMap({ workerRuntime: runtime });
+      const controlsError = rejectControlDisposal(map);
+      const rootError = new Error('root failed to unload');
+      const root = map.ctx.fiber;
+      const dispose = root.dispose.bind(root);
+      vi.spyOn(root, 'dispose').mockImplementationOnce(async () => {
+        await dispose();
+        throw rootError;
+      });
+      await expect(map.dispose()).rejects.toMatchObject({
+        errors: [controlsError, rootError],
+      });
+      await map.dispose();
+      expect(root.dispose).toHaveBeenCalledOnce();
+      await runtime.createScope('still-borrowed').dispose();
+    } finally {
+      await runtime.dispose();
+    }
   });
   it('finishes teardown and reports cleanup errors through the native Cordis logger', async () => {
     const order: string[] = [];

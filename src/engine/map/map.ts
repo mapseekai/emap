@@ -236,22 +236,36 @@ export class Emap extends EventDispatcher {
         ]),
       );
     const disposeContext = async () => {
+      const failures: unknown[] = [];
+      const attempt = async (dispose: () => Promise<void>) => {
+        try {
+          await dispose();
+        } catch (error) {
+          failures.push(error);
+        }
+      };
       // Controls can use optional services, including MapLibre, during onRemove.
       if (controlOwner !== undefined && controlOwner !== this.ctx.fiber)
-        await controlOwner.dispose();
-      await this.ctx.fiber.dispose();
-      await settleDisposals([
-        ...resources.map((resource) => resource.closed),
-        ownedRuntime?.dispose(),
-      ]);
+        await attempt(() => controlOwner.dispose());
+      await attempt(() => this.ctx.fiber.dispose());
+      await attempt(async () => {
+        await settleDisposals([
+          ...resources.map((resource) => resource.closed),
+          ownedRuntime?.dispose(),
+        ]);
+        // A provider error alone must not trigger another physical teardown.
+        this._retryResourceDisposal = undefined;
+      });
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, 'Map disposal failed');
     };
     this._disposal = observe(disposeContext());
   }
   async dispose(): Promise<void> {
     this.remove();
-    if (this._disposalFailed && this._retryResourceDisposal) {
+    if (this._disposalFailed) {
       this._disposalFailed = false;
-      this._disposal = this._retryResourceDisposal();
+      this._disposal = this._retryResourceDisposal?.();
     }
     await this._disposal;
   }
