@@ -65,9 +65,11 @@ describe('TypeDoc configuration', () => {
         {
           cwd: fixture,
           encoding: 'utf8',
+          timeout: 15_000,
           env: { ...process.env, EMAP_DOCS_DIR: fixture },
         },
       );
+      expect(result.error).toBeUndefined();
       expect(result.status, result.stderr || result.stdout).toBe(0);
 
       const project: JSONOutput.ProjectReflection = JSON.parse(
@@ -83,7 +85,7 @@ describe('TypeDoc configuration', () => {
     } finally {
       rmSync(fixture, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it('keeps intentionallyNotExported entries unique', () => {
     expect(config.intentionallyNotExported).toEqual([...new Set(config.intentionallyNotExported)]);
