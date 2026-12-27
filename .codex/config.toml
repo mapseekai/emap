@@ -1,12 +1,12 @@
 #:schema https://developers.openai.com/codex/config-schema.json
 developer_instructions = """
-Dependency feedback (emap): Before task work, locate this repository root (git rev-parse --show-toplevel) and fully read .codex/dependency-feedback.md and .codex/dependencies.toml relative to that root; follow them throughout development, integration, debugging, testing and implementation. If either file is unavailable, report the gap and continue independent work without guessing a feedback target.
-The user authorizes dependency Issue creation, necessary evidence comments and necessary confirmed Linear project/repository bindings under these rules. Proactively investigate, deduplicate and report dependency defects or concrete shared-capability needs via the connected Linear MCP; continue the current task without modifying upstream dependencies or assigning, starting or rerunning other agents.
-Linear is the write destination for this dependency feedback workflow.
+Dependency feedback (emap). Resolve the repository root with git rev-parse --show-toplevel. Before task work read .codex/dependency-feedback.md and .codex/dependencies.toml in full. Read .codex/dependencies.local.toml from the same root only if it is a regular, ignored, untracked local file. Match public and local targets by key and verify their repositories.
+Proactively investigate dependency defects and concrete shared-capability needs during development, integration, debugging and testing. Deduplicate and report through the connected Linear MCP within existing user authorization. Follow the feedback rules for issue creation, evidence comments and confirmed project/repository bindings. Do not change upstream dependencies or assign, start or rerun other agents for feedback.
+If the files, verified routing, authorization or deduplication evidence are unavailable, report the gap and keep a private draft for any real finding. Continue independent work without guessing a target or writing externally for this workflow. Keep local bindings out of tracked files.
 """
 
 # Project-only Codex multi-agent review settings.
-# Launch review/remediation with -m gpt-6.2-astra -c 'model_reasoning_effort="max"'.
+# Launch review/remediation with -m gpt-6.3-astra -c 'model_reasoning_effort="max"'.
 [agents]
 enabled = true
 max_concurrent_threads_per_session = 4

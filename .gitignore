@@ -9,6 +9,16 @@ openspec/
 docs/superpowers/
 .agent/
 .agents/
+# Local skill links point outside the checkout
+/.codex/skills/
+/.omp/skills/
+# Private project review roles, snapshots and offline reports
+/.audit/
+/.codex/agents/
+/.codex/review/
+/docs/code-review/
+# Local dependency feedback bindings
+/.codex/dependencies.local.toml
 .claude/
 .opencode/
 .omx/

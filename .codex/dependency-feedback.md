@@ -2,9 +2,9 @@
 
 ## 生效与授权
 
-每项任务开始前，从 `git rev-parse --show-toplevel` 返回的本仓库根目录完整读取本文件和 [dependencies.toml](dependencies.toml)，在开发、集成、调试、测试和功能实现的全过程主动执行。进入子目录不改变规则路径。上下文压缩后若规则已不可见，应重读；配置或依赖变化后应重新核验。
+每项任务开始前，从 `git rev-parse --show-toplevel` 返回的本仓库根目录完整读取本文件和公开的 [dependencies.toml](dependencies.toml)，按下文核对后读取同目录的本机文件 `dependencies.local.toml`。在开发、集成、调试、测试和功能实现的全过程主动执行。进入子目录不改变规则路径。上下文压缩后若规则已不可见，应重读；配置或依赖变化后应重新核验。
 
-用户已授权：通过现有 Linear MCP 向正确的依赖项目创建有依据的 Bug、API 不足或能力需求 Issue，以及添加必要的新证据评论；确认缺失且归属明确时补齐必要项目和 GitHub 资源关联。该授权不要求逐次提醒或再次批准，也不取代主机权限控制。复用代码导航、文档查询和测试规范及适用 Skills。
+在用户已有授权范围内，通过现有 Linear MCP 向正确的依赖项目反馈有依据的 Bug、API 不足或能力需求，必要时追加新证据或补齐已确认的项目与仓库关联。本机 `feedback.authorization_scope` 记录原有授权范围。公开仓库、本地文件或工具可用性本身均不授予写权限。遵守当前用户指令和主机权限。复用代码导航、文档查询和测试规范及适用 Skills。
 
 只读分析依赖源码；不改依赖仓库、`node_modules`、vendor，不生成或扩展依赖补丁。已有补丁是版本环境的一部分，需要注明，不在本流程中修改。不自动分配、启动或重跑其他 Agent；不使用 assignee、agent、squad、rerun、autopilot 等动作推动上游修复。反馈后继续本项目任务，必要时在当前项目的授权范围内做小范围绕行。不得因等待上游而停下独立工作。
 
@@ -20,23 +20,28 @@
 
 ## 依赖与绑定核验
 
-`dependencies.toml` 是人工可读的路由快照，不是 Codex 原生配置或自动 include。它覆盖所有直接声明的外部包、workspace 包和本次在直接/间接依赖中发现的自有包；其余间接依赖遇到问题时按相同步骤补齐，不把未列入映射解释为不需要反馈。
+两份 TOML 由 Agent 按以下规则合读，Codex 不自动合并。快照描述采集时的依赖，实际反馈前必须重新核验。
+
+1. 公开的 `.codex/dependencies.toml` 保存依赖、workspace 包、版本证据和 GitHub 仓库信息。`workspace_packages` 与 `dependencies` 中的 `target` 指向该文件的 `targets.<名称>`。
+2. 在仓库根目录用 `rtk proxy git check-ignore -v -- .codex/dependencies.local.toml` 确认命中忽略规则，并用 `rtk proxy git ls-files -- .codex/dependencies.local.toml` 确认没有输出。只读本机普通文件，不跟随符号链接。该文件保存 `linear` 工作区与团队、`coverage.binding_gap`、`feedback.authorization_scope` 和同名 `targets.<名称>` 的 Linear 字段、绑定状态与证据。
+3. 按名称关联两边的目标，限定本机 `linear_repository_url` 与公开 `repository` 一致，再按下一节核验在线归属。绑定冲突、配置缺失或无法确认授权时，只继续排查和私有草稿留档，不写 Linear。新克隆或独立工作树需从可信本机配置恢复绑定并重验，不从公开仓库名、历史提交或相似项目推断私有 ID。
+4. 补充真实的新依赖时，公开文件只更新依赖信息、仓库与路由键。所有工作区、团队、项目、资源标识、私有链接和绑定证据仅写本机文件。不得强制添加本机配置或反馈草稿到 Git。
 
 - 每次反馈记录 manifest 范围、锁文件解析值、实际安装版本、触发调用者到该版本的依赖链及必要的 peer/patch 信息。使用 `rtk proxy pnpm list --recursive --depth Infinity --json`、`pnpm why <包名> --recursive`、锁文件及实际解析路径下的 `package.json` 交叉核对。实际安装目录优先于顶层包链接；同包多版本分别记录，不能把锁文件中的未安装平台可选包称为已运行版本。
 - `@zwishing` / `@mapseekai` scope 和 GitHub owner 只是发现线索。核对已安装元数据、发布来源、GitHub 当前仓库 ID、重定向、fork 的 parent/source。例如 `@zwishing/epsg-index@3.0.0` 指向的旧地址已迁移到 `mapseekai/epsg-index`，其 parent 是 `derhuerst/epsg-index`，旧 homepage 不能用作提交目标。
-- `dependencies.<包>.target` 指向 `targets` 中的路由。缺少 target 时先核对归属和 Linear 绑定。
+- 未指定 `target` 的直接或间接依赖，先核对归属，再按下文查找并核验绑定。
 
 ## 核对 Linear 归属与查重
 
 通过现有 Linear MCP 连接完成查询和提交。自有库的源码链接统一使用已核实的 GitHub 仓库 URL。以下工具名以连接中实际提供的 schema 为准。
 
-1. 调用 `get_workspace`，确认返回 ID 与映射中的 `linear.workspace_id` 一致。用项目 UUID 调用 `get_project`，设置 `includeResources: true`。确认项目有效、包含映射中的团队，并核对项目里的仓库链接。提交时显式传入团队 UUID 和项目 UUID。
+1. 调用 `get_workspace`，确认返回 ID 与本机配置中的 `linear.workspace_id` 一致。用项目 UUID 调用 `get_project`，设置 `includeResources: true`。确认项目有效、包含映射中的团队，并核对项目里的仓库链接。提交时显式传入团队 UUID 和项目 UUID。
 2. 用 `search` 分别查包名、API 名、错误原文和中英文根因关键词，传 `type: "issue"` 和 `includeArchived: true`。搜索按相关性返回线索。逐条对照项目、团队和根因，并检查跨项目或迁移前的相同问题。关键词命中和无命中都需要核实。
 3. 用 `list_issues` 按项目完整分页。传 `project`（项目 UUID）和 `includeArchived: true`，省略 `query`、`state` 和时间过滤，覆盖开放、完成、取消及归档记录。在各页标题和正文用关键词查找，再按根因比较。`hasNextPage` 为真时将返回的 `cursor` 用于下一页。全部页可读、Issue UUID 无重复且 `hasNextPage` 为假才算遍历完成。错误、游标未推进、截断或权限不足时先缩小每页条数或重新读取。仍无法确认完整性时留草稿。多团队项目须检查整个项目，写入时显式指定已核实的团队。
 4. 用 `get_issue` 核对候选的正文、项目和团队。需要读讨论时，用 `list_comments` 翻完相关页。相同根因复用原 Issue，即使它已关闭。仅在有新复现、新版本差异或新影响时加评论。记录已知 Multica 历史链接，避免把历史反馈当成本次新发现。
 5. 创建前再用最终标题确认并发期间是否新增了同根因 Issue。创建或评论的结果不明确时，重新查目标项目、完整标题、来源提交、正文特征和时间范围。读回 Issue 或评论之后再决定是否能重试。仍不确定时保留待提交草稿。
 
-如映射无明确目标，先核验仓库归属，再用 `list_projects` 查找已有项目（含归档），读完分页并用 `get_project` 核对资源。确认缺失且归属明确时，可按原授权用 `save_project` 补齐必要的项目或仓库链接，并读回验证。保留项目已有资源。项目或链接写入结果不明时先查询确认。未知归属留档，避免投错团队或项目。
+本机工作区及团队已核验且有对应授权，但新依赖尚无目标时，先核验仓库归属，再用 `list_projects` 查找已有项目（含归档），读完分页并用 `get_project` 核对资源。确认缺失且归属明确时，可按原授权用 `save_project` 补齐必要的项目或仓库链接，并读回验证。保留项目已有资源。项目或链接写入结果不明时先查询确认。未知归属留档，避免投错团队或项目。
 
 ## 准备可交接的 Issue 正文
 
@@ -96,9 +101,9 @@
 - 在当前项目根目录或其子目录新开 Codex 项目会话即可加载入口；已运行会话不能据此假定热更新。项目必须处于受信任状态，本规则不更改信任、权限、模型、凭据或全局配置。
 - [官方配置参考](https://learn.chatgpt.com/docs/config-file/config-reference) 将 `developer_instructions` 定义为额外 developer 指令。[配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic) 说明可信项目 `.codex/config.toml` 的加载和子目录覆盖。入口是 TOML 字符串中的阅读指令，Markdown 路径不是 TOML include；不使用替换内置指令的 `model_instructions_file`。
 - 本次初始项目没有 `developer_instructions`。以后新增规则要合并到现有字符串，保留其他键。更近的子目录配置、命令行覆盖或同名上层规则可能改变有效内容；不能假定跨层字符串自动拼接。
-- 变更 manifest/锁文件、升级依赖、迁移仓库或调整 Linear 绑定后，更新映射中的版本、来源证据、目标和核验日期。扫描直接及间接依赖的 scope 和仓库 owner；区分未安装的 optional 包、workspace、外部插件及已有补丁。映射中未绑定的第三方依赖在实际问题出现时先补齐已确认路由。
-- 在根目录和 `packages/examples` 分别运行 `codex debug prompt-input`，检查 JSON 的 `developer` 消息是否包含完整入口。该命令不调用模型，不会自动读取入口指向的文件，也不测试在线 Issue 写入；`--strict-config` 当前不支持 `codex debug`，不要组合使用。
-- **入口已注入 ≠ 模型已实际读取并执行规则**。要验证后者，应在新项目会话中观察读取两份文件的工具记录及具体任务里的归属/查重/留档行为；不为验证启动上游 Agent 或创建无意义 Issue。
+- 变更 manifest/锁文件、升级依赖、迁移仓库或调整 Linear 绑定后，分别更新公开依赖快照和本机绑定的对应字段与核验日期。扫描直接及间接依赖的 scope 和仓库 owner；区分未安装的 optional 包、workspace、外部插件及已有补丁。映射中未绑定的第三方依赖在实际问题出现时先补齐已确认路由。
+- 在根目录和 `packages/examples` 分别运行 `codex debug prompt-input`，检查 JSON 的 `developer` 消息是否包含规范、公开快照和本机绑定三个相对路径。只输出校验结论，不转存整份提示。该命令不调用模型，不会自动读取入口指向的文件，也不测试在线 Issue 写入；`--strict-config` 当前不支持 `codex debug`，不要组合使用。
+- **入口已注入 ≠ 模型已实际读取并执行规则**。要验证后者，应在新项目会话中观察读取规范、公开快照和本机绑定的工具记录及具体任务里的归属/查重/留档行为；不为验证启动上游 Agent 或创建无意义 Issue。
 
 ```sh
 # 从 emap 根目录执行；不使用 -c 覆盖来伪造加载成功：

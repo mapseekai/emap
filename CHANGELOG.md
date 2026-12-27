@@ -67,18 +67,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Rebuild affected geometry chunks when dense overlapping layers exceed the
   vertex drag preview budget. Reuse other chunks and queue the latest pointer
-  position while the current frame is prepared (MAP-454).
+  position while the current frame is prepared.
 - Keep the previous complete frame visible during vertex undo and redo until
-  the new frame is ready (MAP-455).
+  the new frame is ready.
 
 ## [0.16.4] - 2026-12-09
 
 ### Fixed
 
-- Keep remaining polygons visible while GPU geometry is rebuilt after a deletion (MAP-452).
+- Keep remaining polygons visible while GPU geometry is rebuilt after a deletion.
 - Update only the area swept by dragged vertices when supported, preserving
   layer blending and showing the final position even when the native preview
-  is busy (MAP-453).
+  is busy.
 
 ## [0.16.3] - 2026-12-09
 
