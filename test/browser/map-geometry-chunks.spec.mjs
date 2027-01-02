@@ -189,7 +189,7 @@ for (const renderer of devices) {
   }) => {
     await startDisplay(page, renderer);
     const result = await page.evaluate(async () => {
-      const { map, add, frame, sample } = nativeScene;
+      const { map, add, frame, sampleSettled: sample } = nativeScene;
       map.setGeometryLod(false);
       const n = 22500;
       const ring = Array.from({ length: n + 1 }, (_, i) => {
