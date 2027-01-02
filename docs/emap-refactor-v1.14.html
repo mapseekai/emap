@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>eMAP v1.14 → 0.19.0 架构重构全景图鉴 · 从纸面规范到真实落地</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --ink: #0f172a;
+      --ink-muted: #475569;
+      --ink-subtle: #64748b;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+
+      --indigo: #4f46e5;
+      --indigo-soft: #eef2ff;
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --rose: #e11d48;
+      --rose-soft: #fff1f2;
+      --sky: #0284c7;
+      --sky-soft: #f0f9ff;
+      --violet: #7c3aed;
+      --violet-soft: #f5f3ff;
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 24px -8px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 18px 40px -16px rgba(15, 23, 42, 0.14);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(79, 70, 229, 0.06), transparent 36%),
+        radial-gradient(circle at 88% 4%, rgba(5, 150, 105, 0.06), transparent 34%),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--indigo); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.87em;
+      background: #eef2f6;
+      color: #1e293b;
+      padding: 0.14em 0.42em;
+      border-radius: 6px;
+    }
+
+    /* 顶部进度条与导航 */
+    .progress-bar {
+      position: fixed;
+      top: 0; left: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--indigo), var(--sky), var(--emerald));
+      width: 0%;
+      z-index: 1000;
+      transition: width 0.08s linear;
+    }
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 900;
+      backdrop-filter: blur(14px);
+      background: rgba(255, 255, 255, 0.84);
+      border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+    }
+    .nav-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0.7rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px; height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--indigo), var(--emerald));
+      color: #fff;
+      font-size: 0.9rem;
+      box-shadow: 0 4px 10px rgba(79, 70, 229, 0.28);
+    }
+    .nav-links {
+      display: flex;
+      gap: 0.25rem;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .nav-links a {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      padding: 0.34rem 0.6rem;
+      border-radius: 8px;
+      transition: all 0.16s ease;
+    }
+    .nav-links a:hover {
+      background: var(--indigo-soft);
+      color: var(--indigo);
+      text-decoration: none;
+    }
+
+    /* 主容器与章节 */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+    section {
+      padding: 3.8rem 0;
+      scroll-margin-top: 68px;
+    }
+    .section-head {
+      margin-bottom: 1.9rem;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.77rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--indigo);
+      background: var(--indigo-soft);
+      padding: 0.28rem 0.7rem;
+      border-radius: 999px;
+      margin-bottom: 0.65rem;
+    }
+    .eyebrow-emerald {
+      color: var(--emerald);
+      background: var(--emerald-soft);
+    }
+    .section-head h2 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.55rem, 3vw, 2.2rem);
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+    }
+    .section-head p {
+      margin: 0;
+      max-width: 760px;
+      color: var(--ink-muted);
+      font-size: 0.99rem;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 3.8rem 0 2.8rem;
+    }
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: clamp(1.8rem, 4vw, 3.1rem);
+      box-shadow: var(--shadow-lg);
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-card::after {
+      content: "";
+      position: absolute;
+      inset: auto -10% -45% 45%;
+      height: 360px;
+      background: radial-gradient(circle, rgba(79, 70, 229, 0.11), rgba(5, 150, 105, 0.07) 45%, transparent 72%);
+      pointer-events: none;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1.15rem;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.79rem;
+      font-weight: 600;
+      padding: 0.28rem 0.72rem;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .pill-indigo { background: var(--indigo-soft); color: var(--indigo); border-color: #c7d2fe; }
+    .pill-emerald { background: var(--emerald-soft); color: var(--emerald); border-color: #a7f3d0; }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); border-color: #fde68a; }
+    .pill-sky { background: var(--sky-soft); color: var(--sky); border-color: #bae6fd; }
+    .pill-rose { background: var(--rose-soft); color: var(--rose); border-color: #fecdd3; }
+    .pill-slate { background: var(--surface-2); color: var(--ink-muted); border-color: var(--border); }
+
+    .hero h1 {
+      margin: 0 0 0.95rem;
+      font-size: clamp(1.95rem, 4.3vw, 3.05rem);
+      line-height: 1.16;
+      letter-spacing: -0.03em;
+    }
+    .gradient-text {
+      background: linear-gradient(120deg, var(--indigo), var(--sky) 55%, var(--emerald));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero-lead {
+      font-size: 1.05rem;
+      color: var(--ink-muted);
+      max-width: 780px;
+      margin: 0 0 1.65rem;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.7rem;
+      margin-bottom: 2rem;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 700;
+      padding: 0.66rem 1.18rem;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .btn:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); text-decoration: none; }
+    .btn-primary {
+      background: var(--indigo);
+      border-color: var(--indigo);
+      color: #fff;
+      box-shadow: 0 6px 16px rgba(79, 70, 229, 0.25);
+    }
+    .btn-primary:hover { background: #4338ca; }
+    .btn-emerald {
+      background: var(--emerald);
+      border-color: var(--emerald);
+      color: #fff;
+      box-shadow: 0 6px 16px rgba(5, 150, 105, 0.22);
+    }
+    .btn-emerald:hover { background: #047857; }
+    .btn-sm { padding: 0.4rem 0.78rem; font-size: 0.81rem; border-radius: 8px; }
+    .btn.active {
+      background: var(--indigo);
+      border-color: var(--indigo);
+      color: #fff;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 0.8rem;
+      position: relative;
+      z-index: 1;
+    }
+    .kpi {
+      background: rgba(248, 250, 252, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.95rem 1.05rem;
+    }
+    .kpi .num {
+      font-size: 1.5rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--ink);
+    }
+    .kpi .label {
+      font-size: 0.79rem;
+      color: var(--ink-subtle);
+      margin-top: 0.2rem;
+    }
+    .kpi.kpi-hl {
+      background: linear-gradient(180deg, #ecfdf5, #ffffff);
+      border-color: #a7f3d0;
+    }
+    .kpi.kpi-hl .num { color: var(--emerald); }
+
+    /* 通用卡片与网格 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.05rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.95rem; }
+    @media (max-width: 960px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-3 { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .grid-4 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+
+    /* 痛点对比 */
+    .compare-box {
+      border-radius: var(--radius);
+      padding: 1.35rem;
+      border: 1px solid var(--border);
+    }
+    .compare-old {
+      background: linear-gradient(180deg, #fff1f2 0%, #ffffff 36%);
+      border-color: #fecdd3;
+    }
+    .compare-new {
+      background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 36%);
+      border-color: #a7f3d0;
+    }
+    .compare-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.95rem;
+    }
+    .compare-title h3 { margin: 0; font-size: 1.1rem; }
+    .compare-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .compare-item {
+      background: rgba(255,255,255,0.92);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.72rem 0.9rem;
+      font-size: 0.89rem;
+    }
+    .compare-item strong { display: block; margin-bottom: 0.14rem; }
+    .compare-item span { color: var(--ink-muted); font-size: 0.84rem; }
+
+    .chain-grid {
+      margin-top: 1.2rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.85rem;
+    }
+    .chain-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--rose);
+      border-radius: 12px;
+      padding: 0.85rem 1rem;
+      font-size: 0.86rem;
+    }
+    .chain-card .cut {
+      font-family: var(--mono);
+      font-size: 0.79rem;
+      color: var(--rose);
+      font-weight: 700;
+      margin-bottom: 0.25rem;
+    }
+    .chain-card .fix { color: var(--ink-muted); }
+
+    /* 12 步交互剧场 */
+    .theater {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .theater-top {
+      padding: 1rem 1.35rem;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.8rem;
+    }
+    .theater-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .policy-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 0.24rem;
+      border-radius: 10px;
+      font-size: 0.8rem;
+    }
+    .policy-switch button {
+      border: none;
+      background: transparent;
+      padding: 0.3rem 0.6rem;
+      border-radius: 7px;
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .policy-switch button.active {
+      background: var(--ink);
+      color: #fff;
+    }
+    .step-dots {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 0.35rem;
+      padding: 0.75rem 1.35rem;
+      border-bottom: 1px solid var(--border);
+      background: #fcfdff;
+    }
+    @media (max-width: 720px) {
+      .step-dots { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
+    .step-dot {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 0.35rem 0.2rem;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--ink-subtle);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .step-dot:hover { border-color: var(--indigo); color: var(--indigo); }
+    .step-dot.done { background: var(--indigo-soft); border-color: #c7d2fe; color: var(--indigo); }
+    .step-dot.active {
+      background: var(--indigo);
+      border-color: var(--indigo);
+      color: #fff;
+      transform: translateY(-1px);
+      box-shadow: 0 4px 10px rgba(79, 70, 229, 0.24);
+    }
+    .theater-stage {
+      padding: 1.2rem;
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 1.15rem;
+      align-items: stretch;
+    }
+    @media (max-width: 960px) { .theater-stage { grid-template-columns: 1fr; } }
+    .stage-svg-wrap {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.75rem;
+    }
+    .stage-svg-wrap svg { width: 100%; height: auto; display: block; }
+    .stage-info {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.15rem;
+    }
+    .stage-step-num {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: var(--indigo);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .stage-info h3 { margin: 0.3rem 0 0.55rem; font-size: 1.25rem; line-height: 1.3; }
+    .stage-desc { color: var(--ink-muted); font-size: 0.92rem; margin-bottom: 0.85rem; }
+    .stage-engine {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.8rem 0.95rem;
+      font-size: 0.84rem;
+      margin-bottom: 0.85rem;
+    }
+    .stage-engine .lbl {
+      font-weight: 700;
+      font-size: 0.74rem;
+      color: var(--emerald);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 0.25rem;
+    }
+    .stage-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+    .metric-chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0.45rem 0.5rem;
+      text-align: center;
+    }
+    .metric-chip .k { font-size: 0.69rem; color: var(--ink-subtle); }
+    .metric-chip .v { font-family: var(--mono); font-size: 0.84rem; font-weight: 700; color: var(--ink); }
+
+    /* 四对象卡片 */
+    .obj-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.15rem;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .obj-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
+    .obj-icon {
+      width: 42px; height: 42px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.2rem;
+      margin-bottom: 0.7rem;
+    }
+    .obj-card h3 { margin: 0 0 0.2rem; font-size: 1.12rem; }
+    .obj-metaphor { font-size: 0.81rem; font-weight: 700; margin-bottom: 0.55rem; }
+    .obj-card p { margin: 0 0 0.7rem; font-size: 0.86rem; color: var(--ink-muted); }
+    .obj-forbid {
+      font-size: 0.77rem;
+      color: var(--rose);
+      background: var(--rose-soft);
+      padding: 0.4rem 0.62rem;
+      border-radius: 8px;
+      border: 1px solid #fecdd3;
+    }
+
+    /* 三层作用域塔 */
+    .scope-stack { display: flex; flex-direction: column; gap: 0.8rem; }
+    .scope-layer {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      transition: border-color 0.16s;
+    }
+    .scope-layer.open { border-color: var(--indigo); box-shadow: var(--shadow-md); }
+    .scope-head {
+      padding: 0.95rem 1.2rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+    }
+    .scope-head-left { display: flex; align-items: center; gap: 0.85rem; }
+    .scope-tag {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-weight: 800;
+      padding: 0.28rem 0.62rem;
+      border-radius: 8px;
+      color: #fff;
+    }
+    .scope-body {
+      display: none;
+      padding: 0 1.2rem 1.15rem;
+      border-top: 1px dashed var(--border);
+      background: #fcfdff;
+    }
+    .scope-layer.open .scope-body { display: block; }
+    .scope-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.85rem; margin-top: 0.9rem; }
+    @media (max-width: 760px) { .scope-cols { grid-template-columns: 1fr; } }
+    .scope-col {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.75rem 0.9rem;
+      font-size: 0.84rem;
+    }
+    .scope-col h4 { margin: 0 0 0.35rem; font-size: 0.81rem; color: var(--ink-subtle); }
+
+    /* 预设矩阵 */
+    .preset-tabs { display: flex; gap: 0.45rem; flex-wrap: wrap; margin-bottom: 0.95rem; }
+    .matrix-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.68rem; }
+    .matrix-item {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 0.72rem 0.88rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.22rem;
+      background: var(--surface);
+    }
+    .matrix-item.st-on { border-color: #a7f3d0; background: #ecfdf5; }
+    .matrix-item.st-opt { border-color: #fde68a; background: #fffbeb; }
+    .matrix-item.st-off { opacity: 0.55; background: #f8fafc; }
+    .matrix-item .m-name { font-size: 0.85rem; font-weight: 700; }
+    .matrix-item .m-stat { font-size: 0.75rem; font-weight: 700; }
+    .st-on .m-stat { color: var(--emerald); }
+    .st-opt .m-stat { color: var(--amber); }
+    .st-off .m-stat { color: var(--ink-subtle); }
+
+    /* 共享弧微缩沙盒 */
+    .arc-sandbox {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 1.35rem;
+      box-shadow: var(--shadow-md);
+    }
+    .arc-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 1.3rem; align-items: center; }
+    @media (max-width: 880px) { .arc-grid { grid-template-columns: 1fr; } }
+    .arc-node-btn { cursor: pointer; }
+    .arc-node-btn circle { transition: stroke-width 0.16s ease; }
+    .arc-node-btn:hover circle { stroke-width: 5px; }
+    .trace-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 14px;
+      padding: 1.05rem 1.15rem;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.7;
+      white-space: pre-wrap;
+    }
+    .trace-box .hl-green { color: #34d399; font-weight: 700; }
+    .trace-box .hl-amber { color: #fbbf24; font-weight: 700; }
+    .trace-box .hl-sky { color: #38bdf8; font-weight: 700; }
+    .trace-box .hl-rose { color: #fb7185; font-weight: 700; }
+    .trace-box .dim { color: #94a3b8; }
+
+    /* 原子提交流水线 */
+    .pipe { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.7rem; margin-bottom: 1.2rem; }
+    @media (max-width: 880px) { .pipe { grid-template-columns: 1fr; } }
+    .pipe-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--indigo);
+      border-radius: 12px;
+      padding: 0.9rem;
+    }
+    .pipe-step .p-num { font-size: 0.72rem; font-weight: 800; color: var(--indigo); }
+    .pipe-step h4 { margin: 0.2rem 0 0.35rem; font-size: 0.95rem; }
+    .pipe-step p { margin: 0; font-size: 0.82rem; color: var(--ink-muted); }
+
+    /* 多引擎面板 */
+    .engine-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem;
+    }
+
+    /* 0.19.0 实战落地对照 & 包体条形图 */
+    .evo-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.15rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .evo-tag {
+      display: inline-flex;
+      align-self: flex-start;
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 0.18rem 0.55rem;
+      border-radius: 6px;
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+    .evo-card h4 { margin: 0; font-size: 1rem; }
+    .evo-card p { margin: 0; font-size: 0.85rem; color: var(--ink-muted); }
+    .evo-diff {
+      margin-top: auto;
+      padding-top: 0.5rem;
+      border-top: 1px dashed var(--border);
+      font-size: 0.78rem;
+      color: var(--ink-subtle);
+    }
+
+    .bundle-list { display: flex; flex-direction: column; gap: 0.55rem; }
+    .bundle-row {
+      display: grid;
+      grid-template-columns: 205px 1fr 125px;
+      gap: 0.75rem;
+      align-items: center;
+      font-size: 0.83rem;
+    }
+    @media (max-width: 680px) {
+      .bundle-row { grid-template-columns: 1fr; gap: 0.25rem; }
+    }
+    .bundle-name { font-family: var(--mono); font-weight: 700; color: var(--ink); font-size: 0.8rem; }
+    .bundle-bar-bg {
+      height: 12px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bundle-bar {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--indigo), var(--sky));
+      transition: width 0.28s ease;
+    }
+    .bundle-bar.bar-green { background: linear-gradient(90deg, var(--emerald), #34d399); }
+    .bundle-bar.bar-amber { background: linear-gradient(90deg, var(--amber), #fbbf24); }
+    .bundle-meta {
+      text-align: right;
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    /* 路线图 */
+    .timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 0.9rem; }
+    .phase-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1rem 1.05rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.38rem;
+    }
+    .phase-head { display: flex; align-items: center; justify-content: space-between; }
+    .phase-badge {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      font-weight: 800;
+      padding: 0.18rem 0.52rem;
+      border-radius: 6px;
+      background: var(--indigo-soft);
+      color: var(--indigo);
+    }
+    .phase-card h4 { margin: 0; font-size: 0.96rem; }
+    .phase-card p { margin: 0; font-size: 0.82rem; color: var(--ink-muted); }
+    .phase-rollback {
+      margin-top: auto;
+      padding-top: 0.45rem;
+      border-top: 1px dashed var(--border);
+      font-size: 0.76rem;
+      color: var(--ink-subtle);
+    }
+
+    /* 12 项修订检索 */
+    .rev-toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 1rem; }
+    .rev-search {
+      flex: 1;
+      min-width: 220px;
+      padding: 0.55rem 0.85rem;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      background: var(--surface);
+    }
+    .rev-search:focus { outline: none; border-color: var(--indigo); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
+    .rev-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(335px, 1fr)); gap: 0.8rem; }
+    @media (max-width: 600px) { .rev-list { grid-template-columns: 1fr; } }
+    .rev-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.95rem 1.05rem;
+    }
+    .rev-item-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.35rem; }
+    .rev-id {
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      font-weight: 800;
+      color: var(--indigo);
+      background: var(--indigo-soft);
+      padding: 0.14rem 0.48rem;
+      border-radius: 6px;
+    }
+    .rev-item h4 { margin: 0 0 0.25rem; font-size: 0.95rem; }
+    .rev-item .rev-std { font-size: 0.83rem; color: var(--ink-muted); }
+    .rev-item .rev-meta { margin-top: 0.5rem; font-family: var(--mono); font-size: 0.73rem; color: var(--ink-subtle); }
+
+    footer {
+      margin-top: 2.5rem;
+      padding: 2.2rem 0 3rem;
+      border-top: 1px solid var(--border);
+      color: var(--ink-subtle);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="progress-bar" id="progressBar"></div>
+
+  <nav class="nav">
+    <div class="nav-inner">
+      <div class="brand">
+        <span class="brand-badge">e</span>
+        <span>eMAP v1.14 → 0.19.0 重构全景</span>
+      </div>
+      <div class="nav-links">
+        <a href="#why">痛点破局</a>
+        <a href="#theater">12 步剧场</a>
+        <a href="#objects">4 个对象</a>
+        <a href="#scopes">3 层作用域</a>
+        <a href="#topology">共享弧原理</a>
+        <a href="#commit">原子发布</a>
+        <a href="#engines">多引擎</a>
+        <a href="#landed">0.19.0 落地实况</a>
+        <a href="#roadmap">路线与验收</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-card">
+        <div class="hero-meta">
+          <span class="pill pill-indigo">设计规范 Linear v1.14</span>
+          <span class="pill pill-emerald">● 已代码落地 @mapseekai/emap@0.19.0</span>
+          <span class="pill pill-sky">重构基线 b46ced51 → d07637e0</span>
+          <span class="pill pill-slate">更新于 2027-01-02</span>
+        </div>
+        <h1>从“一个大泥球文档”<br/>到<span class="gradient-text">双图共享边界 × 0.19.0 实战落地</span></h1>
+        <p class="hero-lead">
+          这份交互式图鉴把 Linear 中 19 万字的《eMAP 架构设计与重构方案 v1.14》与 <code>0.19.0</code> 真实落地代码合二为一：
+          先通过动画剧场看懂核心设计，再对照 <strong>501 个生产模块、19 个独立子入口、净删 2.5 万行代码</strong> 的实测现状。
+        </p>
+        <div class="hero-actions">
+          <a href="#theater" class="btn btn-primary">▶ 观看 12 步共享边界剧场</a>
+          <a href="#landed" class="btn btn-emerald">📦 查看 0.19.0 落地实况与包体</a>
+          <a href="#topology" class="btn">🔬 体验 NodeIndex &amp; ArcUsage</a>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi kpi-hl"><div class="num">501 模块</div><div class="label">六区架构校验通过 · 0 运行时循环</div></div>
+          <div class="kpi kpi-hl"><div class="num">-2.5 万行</div><div class="label">b46ced51 净删代码（+11万 / -13.5万）</div></div>
+          <div class="kpi kpi-hl"><div class="num">19 入口</div><div class="label">runtime 4KB / viewer 105.5KB gzip</div></div>
+          <div class="kpi"><div class="num">157 单测</div><div class="label">同目录单元测 + 独立消费包校验通过</div></div>
+          <div class="kpi"><div class="num">3 层 / 4 对象</div><div class="label">Runtime·Workspace·Emap 单向归属</div></div>
+          <div class="kpi"><div class="num">12 项 / 79 任务</div><div class="label">v1.14 端到端修订与附录 A 清单</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. 为什么要重构 -->
+    <section id="why">
+      <div class="section-head">
+        <span class="eyebrow">01 · 痛点与破局</span>
+        <h2>为什么要动这么大的手术？</h2>
+        <p>0.18.0 能跑通功能，但在“轻量只读看图”、“多窗口共享一份数据”、“插件可替换”、“AI 和 UI 走同一套操作规则”四件事上，旧结构彼此死死咬合。</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="compare-box compare-old">
+          <div class="compare-title">
+            <h3>旧世界 · eMAP 0.18.0</h3>
+            <span class="pill pill-rose">强耦合现状</span>
+          </div>
+          <div class="compare-list">
+            <div class="compare-item">
+              <strong>🫙 一个 WorkspaceDocument 装下所有东西</strong>
+              <span>数据源、视口、投影、选区、历史、事务全塞在一起——想开两个窗口共享数据、各自独立关窗释放，极难拆开。</span>
+            </div>
+            <div class="compare-item">
+              <strong>🎒 想只看张地图，却背上了整个编辑器</strong>
+              <span>旧 <code>editor</code> 包含 <code>viewer</code>，<code>viewer</code> 又包含 <code>headless</code>，顺带把处理、历史和编辑会话都装进浏览器。</span>
+            </div>
+            <div class="compare-item">
+              <strong>🔓 OperationHost 权限口子太大</strong>
+              <span>汇集 9 项服务并暴露多种内部对象，一个操作能摸到超出它目标范围的状态，存在越界写隐患。</span>
+            </div>
+            <div class="compare-item">
+              <strong>🔁 连续分析每一步都在反复“倒腾数据”</strong>
+              <span>DuckDB 管线在连续步骤之间不断把几何和属性恢复回拓扑 Dataset，耗费额外转换和内存。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="compare-box compare-new">
+          <div class="compare-title">
+            <h3>新世界 · eMAP 0.19.0（v1.14 落地）</h3>
+            <span class="pill pill-emerald">干净架构</span>
+          </div>
+          <div class="compare-list">
+            <div class="compare-item">
+              <strong>🏠 取消独立 Document，按所有权拆分</strong>
+              <span>数据与共享服务归 <code>Workspace</code>；相机、样式、选区、预览和 GPU 归 <code>MapInstance/Emap</code>。多图共享数据，关一张不影响另一张。</span>
+            </div>
+            <div class="compare-item">
+              <strong>🪶 轻量预设 + 按需加载 Mapshaper</strong>
+              <span><code>headless</code> / <code>viewer</code> / <code>editor</code> 三个独立入口。空图、瓦片与影像请求 0 次 Mapshaper，真正用到线面建弧或原生属性表时再按需加载。</span>
+            </div>
+            <div class="compare-item">
+              <strong>🛡️ 受限访问入口 + 原子发布</strong>
+              <span>普通用户只需 <code>readOnly</code>，高级宿主可选 <code>authorize</code>。业务写入经 <code>Mutation</code> 复验完整影响集后一次原子发布。</span>
+            </div>
+            <div class="compare-item">
+              <strong>⚡ 统一 Dataset + 连续 TypedArray + 显式预算</strong>
+              <span>跨引擎只认一种标准 Dataset；正式层用连续列保存路径和点；并配齐 512 MiB 工作区与 128 MiB GPU 内存上限。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3 style="margin:1.9rem 0 0.7rem;font-size:1.05rem;">✂️ 已经打断的 5 条历史依赖死结</h3>
+      <div class="chain-grid">
+        <div class="chain-card">
+          <div class="cut">source → history → host → selection</div>
+          <div class="fix">拆开导入注册、只读查询和可撤销编辑。不装历史插件，事务隔离依然成立。</div>
+        </div>
+        <div class="chain-card">
+          <div class="cut">controlContext → ops / history</div>
+          <div class="fix">基础控件独立于 <code>@mapseekai/emap/controls</code>，不再强依赖编辑和历史服务。</div>
+        </div>
+        <div class="chain-card">
+          <div class="cut">render / interaction → editState</div>
+          <div class="fix">渲染与浏览交互按场景服务隔离，卸载编辑插件时自动释放预览和监听。</div>
+        </div>
+        <div class="chain-card">
+          <div class="cut">map.ts → 总预设</div>
+          <div class="fix"><code>@mapseekai/emap/runtime</code> 仅 4 KB gzip，<code>/presets/viewer</code> 独立裁剪，零回引编辑器。</div>
+        </div>
+        <div class="chain-card">
+          <div class="cut">DuckDB 私有会话 → 标准 Dataset</div>
+          <div class="fix">连续 5 步分析留在会话内，跨引擎和正式发布才收敛为标准 Dataset。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 12 步交互剧场 -->
+    <section id="theater">
+      <div class="section-head">
+        <span class="eyebrow">02 · 先看一个活生生的故事</span>
+        <h2>行政区划案例的 12 步：两张地图如何编辑同一条边界？</h2>
+        <p>点击步骤或按「自动播放」，观察左图（可写 Editor）、右图（只读 Viewer）和底层共享 Workspace 如何配合。在步骤 08 切换<strong>线 C 的权限</strong>，亲眼看引擎如何整次提交或整次拒绝！</p>
+      </div>
+
+      <div class="theater">
+        <div class="theater-top">
+          <div class="theater-controls">
+            <button class="btn btn-sm" id="btnPrev">← 上一步</button>
+            <button class="btn btn-sm btn-primary" id="btnPlay">▶ 自动播放</button>
+            <button class="btn btn-sm" id="btnNext">下一步 →</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <span style="font-size:0.8rem;font-weight:700;color:var(--ink-muted);">线 C (edges-src) 权限：</span>
+            <div class="policy-switch" id="policySwitch">
+              <button data-policy="writable" class="active">可写</button>
+              <button data-policy="protected">受保护(可读)</button>
+              <button data-policy="hidden">不可读</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="step-dots" id="stepDots"></div>
+
+        <div class="theater-stage">
+          <div class="stage-svg-wrap">
+            <svg id="storySvg" viewBox="0 0 760 440" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                </marker>
+              </defs>
+
+              <!-- 顶部：左图 Editor -->
+              <g id="svgLeftMap">
+                <rect x="20" y="18" width="340" height="215" rx="14" fill="#ffffff" stroke="#c7d2fe" stroke-width="2"/>
+                <rect x="20" y="18" width="340" height="34" rx="14" fill="#eef2ff"/>
+                <rect x="20" y="38" width="340" height="14" fill="#eef2ff"/>
+                <text x="36" y="40" font-size="12.5" font-weight="800" fill="#3730a3">左图 · Editor (可写入口)</text>
+                <text x="344" y="40" text-anchor="end" font-size="11" font-family="monospace" fill="#4f46e5">EPSG:4490</text>
+                <g opacity="0.28" stroke="#cbd5e1" stroke-width="1">
+                  <line x1="60" y1="62" x2="60" y2="218"/><line x1="120" y1="62" x2="120" y2="218"/>
+                  <line x1="180" y1="62" x2="180" y2="218"/><line x1="240" y1="62" x2="240" y2="218"/>
+                  <line x1="300" y1="62" x2="300" y2="218"/>
+                  <line x1="34" y1="95" x2="344" y2="95"/><line x1="34" y1="140" x2="344" y2="140"/>
+                  <line x1="34" y1="185" x2="344" y2="185"/>
+                </g>
+                <polygon id="leftPolyA" points="70,82 185,82 185,198 70,198" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" opacity="0"/>
+                <polygon id="leftPolyB" points="185,82 305,82 305,198 185,198" fill="#d1fae5" stroke="#059669" stroke-width="1.5" opacity="0"/>
+                <path id="leftArc1" d="M 185 82 L 185 140 L 185 198" fill="none" stroke="#4f46e5" stroke-width="4" stroke-linecap="round" opacity="0"/>
+                <path id="leftPreview" d="M 185 82 L 222 140 L 185 198" fill="none" stroke="#f59e0b" stroke-width="3" stroke-dasharray="6,5" opacity="0"/>
+                <circle id="leftHandle" cx="185" cy="140" r="7" fill="#f59e0b" stroke="#fff" stroke-width="2" opacity="0"/>
+                <polygon id="leftSimplified" points="78,90 175,90 175,190 78,190" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-dasharray="4,3" opacity="0"/>
+                <text id="leftLblA" x="122" y="145" text-anchor="middle" font-size="13" font-weight="800" fill="#1d4ed8" opacity="0">面 A</text>
+                <text id="leftLblB" x="245" y="145" text-anchor="middle" font-size="13" font-weight="800" fill="#047857" opacity="0">面 B</text>
+                <text x="36" y="219" font-size="10.5" font-weight="700" fill="#475569">视口独立 · 预览仅本图可见</text>
+              </g>
+
+              <!-- 顶部：右图 Viewer -->
+              <g id="svgRightMap">
+                <rect x="400" y="18" width="340" height="215" rx="14" fill="#ffffff" stroke="#a7f3d0" stroke-width="2"/>
+                <rect x="400" y="18" width="340" height="34" rx="14" fill="#ecfdf5"/>
+                <rect x="400" y="38" width="340" height="14" fill="#ecfdf5"/>
+                <text x="416" y="40" font-size="12.5" font-weight="800" fill="#065f46">右图 · Viewer (readOnly: true)</text>
+                <text x="724" y="40" text-anchor="end" font-size="11" font-family="monospace" fill="#059669">EPSG:3857</text>
+                <g opacity="0.28" stroke="#cbd5e1" stroke-width="1">
+                  <line x1="440" y1="62" x2="440" y2="218"/><line x1="500" y1="62" x2="500" y2="218"/>
+                  <line x1="560" y1="62" x2="560" y2="218"/><line x1="620" y1="62" x2="620" y2="218"/>
+                  <line x1="680" y1="62" x2="680" y2="218"/>
+                  <line x1="414" y1="95" x2="724" y2="95"/><line x1="414" y1="140" x2="724" y2="140"/>
+                  <line x1="414" y1="185" x2="724" y2="185"/>
+                </g>
+                <polygon id="rightPolyA" points="462,90 568,90 568,192 462,192" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2" opacity="0"/>
+                <polygon id="rightPolyB" points="568,90 676,90 676,192 568,192" fill="#fef3c7" stroke="#d97706" stroke-width="1.2" opacity="0"/>
+                <path id="rightArc1" d="M 568 90 L 568 140 L 568 192" fill="none" stroke="#e11d48" stroke-width="4" stroke-linecap="round" opacity="0"/>
+                <text id="rightLblA" x="515" y="146" text-anchor="middle" font-size="13" font-weight="800" fill="#0369a1" opacity="0">面 A</text>
+                <text id="rightLblB" x="622" y="146" text-anchor="middle" font-size="13" font-weight="800" fill="#b45309" opacity="0">面 B</text>
+                <text x="416" y="219" font-size="10.5" font-weight="700" fill="#475569">无编辑 / 无撤销 · 仅订阅提交事件</text>
+              </g>
+
+              <line x1="190" y1="234" x2="265" y2="278" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+              <line x1="570" y1="234" x2="495" y2="278" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+              <text id="connLeftLbl" x="155" y="262" font-size="10.5" font-weight="700" fill="#4f46e5"></text>
+              <text id="connRightLbl" x="530" y="262" font-size="10.5" font-weight="700" fill="#059669"></text>
+
+              <!-- 底部：共享 Workspace 内核 -->
+              <g id="svgWorkspace">
+                <rect x="65" y="282" width="630" height="140" rx="16" fill="#0f172a"/>
+                <text x="86" y="308" font-size="13" font-weight="800" fill="#f8fafc">共享 Workspace 数据内核（工作坐标系 EPSG:4490）</text>
+                <text id="wsCommitTag" x="674" y="308" text-anchor="end" font-size="11" font-family="monospace" fill="#34d399">commitId: -</text>
+
+                <rect x="86" y="324" width="380" height="82" rx="10" fill="#1e293b" stroke="#334155"/>
+                <text x="100" y="344" font-size="11" font-weight="700" fill="#94a3b8">内部 VectorDataset · D1</text>
+
+                <rect id="wsAreas" x="100" y="354" width="110" height="40" rx="7" fill="#1d4ed8" opacity="0.25"/>
+                <text x="155" y="372" text-anchor="middle" font-size="11" font-weight="700" fill="#bfdbfe">areas-src</text>
+                <text x="155" y="387" text-anchor="middle" font-size="10" fill="#93c5fd">面 A, 面 B</text>
+
+                <rect id="wsArc1" x="222" y="354" width="108" height="40" rx="7" fill="#4f46e5" opacity="0.25"/>
+                <text x="276" y="372" text-anchor="middle" font-size="11" font-weight="700" fill="#e0e7ff">Arc 1 唯一坐标</text>
+                <text id="wsArcCoord" x="276" y="387" text-anchor="middle" font-size="10" font-family="monospace" fill="#c7d2fe">x = 185</text>
+
+                <rect id="wsEdges" x="342" y="354" width="110" height="40" rx="7" fill="#be123c" opacity="0.25"/>
+                <text x="397" y="372" text-anchor="middle" font-size="11" font-weight="700" fill="#fecdd3">edges-src</text>
+                <text id="wsEdgeStatus" x="397" y="387" text-anchor="middle" font-size="10" fill="#fda4af">线 C · 引用弧 1</text>
+
+                <rect x="482" y="324" width="192" height="82" rx="10" fill="#1e293b" stroke="#334155"/>
+                <text x="496" y="344" font-size="11" font-weight="700" fill="#94a3b8">共享 History &amp; 快照</text>
+                <text id="wsHistoryText" x="496" y="368" font-size="11.5" font-family="monospace" fill="#e2e8f0">History: 0 条</text>
+                <text id="wsSnapText" x="496" y="390" font-size="10.5" fill="#94a3b8">Snapshot: 未保存</text>
+              </g>
+
+              <g id="svgToast" opacity="0">
+                <rect x="200" y="10" width="360" height="32" rx="16" fill="#0f172a"/>
+                <text id="svgToastText" x="380" y="30" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff"></text>
+              </g>
+            </svg>
+          </div>
+
+          <div class="stage-info">
+            <div>
+              <div class="stage-step-num" id="stageStepNum">STEP 01 / 12</div>
+              <h3 id="stageTitle">打开行政区划工程</h3>
+              <p class="stage-desc" id="stageDesc"></p>
+              <div class="stage-engine">
+                <div class="lbl">⚙ 引擎内部如何处理</div>
+                <div id="stageEngine"></div>
+              </div>
+            </div>
+            <div>
+              <div class="stage-metrics">
+                <div class="metric-chip"><div class="k">拓扑修订</div><div class="v" id="mTopoRev">0</div></div>
+                <div class="metric-chip"><div class="k">几何修订</div><div class="v" id="mGeomRev">0</div></div>
+                <div class="metric-chip"><div class="k">引用章节</div><div class="v" id="mRef">§1, §2.23</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 四个核心对象 -->
+    <section id="objects">
+      <div class="section-head">
+        <span class="eyebrow">03 · 边界与单向归属</span>
+        <h2>四个对象怎么分工？记住一个“图书馆”类比就够了</h2>
+        <p>用户和 UI 只管 <code>Source → Layer</code>，无需操心 Dataset 的创建、合并或释放。归属关系只记一处：矢量记在 <code>DataLayer.sourceId</code>，影像记在 <code>RasterDataset.sourceId</code>。</p>
+      </div>
+
+      <div class="grid-4">
+        <div class="obj-card">
+          <div class="obj-icon" style="background:var(--indigo-soft);color:var(--indigo);">🚪</div>
+          <h3>Source</h3>
+          <div class="obj-metaphor" style="color:var(--indigo);">对外的数据窗口（书目）</div>
+          <p>由 Workspace 公开给 SDK、Loom 和第三方 UI。提供源身份、配置、状态、能力和受限读取。</p>
+          <div class="obj-forbid">🚫 不保存 datasetId、layerIds 或反向数组</div>
+        </div>
+        <div class="obj-card">
+          <div class="obj-icon" style="background:#f1f5f9;color:#0f172a;">🗄️</div>
+          <h3>Dataset</h3>
+          <div class="obj-metaphor" style="color:#334155;">内部打包单元（书架）</div>
+          <p>Workspace 内部的数据一致性与回收单元。矢量里装着 <code>layers</code>、共享 <code>arcs</code> 和 <code>info</code>。</p>
+          <div class="obj-forbid">🚫 矢量 Dataset 不存 sourceIds，不暴露给普通 UI</div>
+        </div>
+        <div class="obj-card">
+          <div class="obj-icon" style="background:var(--emerald-soft);color:var(--emerald);">📄</div>
+          <h3>DataLayer</h3>
+          <div class="obj-metaphor" style="color:var(--emerald);">原生数据层（书页）</div>
+          <p>存放于 <code>VectorDataset</code> 内，持有连续 <code>shapes</code>、属性表 <code>data</code>、<code>featureIds</code> 和唯一 <code>sourceId</code>。</p>
+          <div class="obj-forbid">🚫 不存显示样式、来源列表或可写连接</div>
+        </div>
+        <div class="obj-card">
+          <div class="obj-icon" style="background:var(--amber-soft);color:var(--amber);">🎨</div>
+          <h3>Layer</h3>
+          <div class="obj-metaphor" style="color:var(--amber);">地图显示图层（投影滤镜）</div>
+          <p>归 <code>MapInstance/Emap</code> 所有，只表达“怎么画”。通过 <code>source</code> 和可选 <code>source-layer</code> 定位数据。</p>
+          <div class="obj-forbid">🚫 不存 dataset、原生数组或 Dataset 实例</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1.05rem;display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;">
+        <div style="font-size:0.89rem;color:var(--ink-muted);">
+          <strong style="color:var(--ink);">💡 单向归属的威力：</strong>
+          同 CRS 的多个矢量 <code>Source</code>（如 <code>areas-src</code> 和 <code>edges-src</code>）由引擎自动归入同一 <code>VectorDataset</code> 共享边界弧；即使将来 <code>sources.regroup</code> 重组或拆集，UI 的 <code>Source</code> 和 <code>Layer</code> 一行代码都不用改。
+        </div>
+        <span class="pill pill-emerald">矢量多对一 · 栅格一对一(只读)</span>
+      </div>
+    </section>
+
+    <!-- 4. 三层作用域 + 预设矩阵 -->
+    <section id="scopes">
+      <div class="section-head">
+        <span class="eyebrow">04 · 插件与作用域隔离</span>
+        <h2>三层 Cordis 作用域 + 三个标准预设</h2>
+        <p>借鉴 DeepSeek Harness 的“父级提供工厂、子级持有状态、退出撤销贡献”，并针对多图共享增加了可脱离画布独立运行的 <code>Workspace</code>。</p>
+      </div>
+
+      <div class="scope-stack">
+        <div class="scope-layer open">
+          <div class="scope-head" onclick="toggleScope(this)">
+            <div class="scope-head-left">
+              <span class="scope-tag" style="background:#0f172a;">Runtime</span>
+              <div>
+                <strong>基础设施与工厂层</strong>
+                <div style="font-size:0.82rem;color:var(--ink-subtle);">无地图、无数据，跨工作区安全复用（@mapseekai/emap/runtime 仅 4 KB gzip）</div>
+              </div>
+            </div>
+            <span style="font-size:0.82rem;color:var(--ink-subtle);">点击展开/收起</span>
+          </div>
+          <div class="scope-body">
+            <div class="scope-cols">
+              <div class="scope-col"><h4>典型插件</h4>日志、诊断、Worker 池、WASM 编译缓存、Canvas/WebGL2/WebGPU 绘制工厂、后端工厂。</div>
+              <div class="scope-col"><h4>允许依赖</h4>本级通用设施。存在外部借用租约时拒绝关闭。</div>
+              <div class="scope-col"><h4>禁止耦合</h4>❌ 活动工作区、可变数据表、特定 DOM 容器、活动选区。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="scope-layer">
+          <div class="scope-head" onclick="toggleScope(this)">
+            <div class="scope-head-left">
+              <span class="scope-tag" style="background:var(--indigo);">Workspace</span>
+              <div>
+                <strong>数据、服务与事务层</strong>
+                <div style="font-size:0.82rem;color:var(--ink-subtle);">可完全无界面运行，多张地图共用这一份权威状态与内存预算</div>
+              </div>
+            </div>
+            <span style="font-size:0.82rem;color:var(--ink-subtle);">点击展开/收起</span>
+          </div>
+          <div class="scope-body">
+            <div class="scope-cols">
+              <div class="scope-col"><h4>典型插件</h4>Source、内部 Dataset、连接、格式、查询、属性、空间/拓扑索引、任务、Operation、Mutation、可选 History、WorkspaceSnapshot。</div>
+              <div class="scope-col"><h4>允许依赖</h4>本级服务及显式借用的 Runtime 资源。借用给地图时若重复传 <code>authorize</code>/<code>limits</code> 会立刻 fail-fast。</div>
+              <div class="scope-col"><h4>禁止耦合</h4>❌ 当前选中要素、显示图层、DOM、相机。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="scope-layer">
+          <div class="scope-head" onclick="toggleScope(this)">
+            <div class="scope-head-left">
+              <span class="scope-tag" style="background:var(--emerald);">Emap / MapInstance</span>
+              <div>
+                <strong>地图实例与交互层（内含 View）</strong>
+                <div style="font-size:0.82rem;color:var(--ink-subtle);">每张图一个独立作用域，借用工作区的 Viewer 默认 readOnly: true</div>
+              </div>
+            </div>
+            <span style="font-size:0.82rem;color:var(--ink-subtle);">点击展开/收起</span>
+          </div>
+          <div class="scope-body">
+            <div class="scope-cols">
+              <div class="scope-col"><h4>典型插件</h4>Layer、内部 View（Camera/Viewport）、渲染与 GPU 缓存（默认 128 MiB/图）、拾取、导航、选择、高亮、编辑预览、控件、MapSnapshot。</div>
+              <div class="scope-col"><h4>允许依赖</h4>本级服务和绑定调用方的受限 <code>WorkspaceView</code>。</div>
+              <div class="scope-col"><h4>禁止耦合</h4>❌ 其他地图私有上下文、直接写 Dataset、关闭借用连接。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1.4rem;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;margin-bottom:0.85rem;">
+          <div>
+            <h3 style="margin:0;font-size:1.08rem;">🎚️ 切换预设，看看各自默认装了什么</h3>
+            <div style="font-size:0.82rem;color:var(--ink-subtle);">在 0.19.0 中，三个预设已彻底独立拆分为 <code>/presets/headless</code>、<code>/presets/viewer</code>、<code>/presets/editor</code>。</div>
+          </div>
+          <div class="preset-tabs" id="presetTabs">
+            <button class="btn btn-sm active" data-preset="headless">headless（无界面）</button>
+            <button class="btn btn-sm" data-preset="viewer">viewer（轻量浏览）</button>
+            <button class="btn btn-sm" data-preset="editor">editor（基础编辑）</button>
+            <button class="btn btn-sm" data-preset="loom">Loom 建议组合</button>
+          </div>
+        </div>
+        <div class="matrix-grid" id="matrixGrid"></div>
+      </div>
+    </section>
+
+    <!-- 5. 共享弧微缩沙盒 -->
+    <section id="topology">
+      <div class="section-head">
+        <span class="eyebrow">05 · 硬核数据结构秒懂</span>
+        <h2>点击节点，追踪“共享弧 + NodeIndex + ArcUsage”</h2>
+        <p>正式几何全部存放在连续 TypedArray（<code>xx/yy/nn/ii/bb</code> + <code>PathShapes</code>/<code>PointShapes</code>）。点中<strong>弧内点</strong>和<strong>端点</strong>会走完全不同的精确反查路径：</p>
+      </div>
+
+      <div class="arc-sandbox">
+        <div class="arc-grid">
+          <div>
+            <svg viewBox="0 0 420 280" style="width:100%;height:auto;display:block;background:#f8fafc;border:1px solid var(--border);border-radius:14px;">
+              <polygon points="48,65 210,65 210,215 48,215" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.5"/>
+              <polygon points="210,65 372,65 372,215 210,215" fill="#d1fae5" stroke="#34d399" stroke-width="1.5"/>
+              <text x="122" y="145" text-anchor="middle" font-size="14" font-weight="800" fill="#1d4ed8">面 A (row 0)</text>
+              <text x="122" y="164" text-anchor="middle" font-size="10.5" fill="#3b82f6">引用弧 +1 (正序)</text>
+              <text x="298" y="145" text-anchor="middle" font-size="14" font-weight="800" fill="#047857">面 B (row 1)</text>
+              <text x="298" y="164" text-anchor="middle" font-size="10.5" fill="#10b981">引用弧 ~1 = -2 (倒序)</text>
+
+              <path d="M 210 65 L 210 140 L 210 215" fill="none" stroke="#4f46e5" stroke-width="5"/>
+              <text x="210" y="42" text-anchor="middle" font-size="11.5" font-weight="800" fill="#4f46e5">Arc 1（还有线 C 正序引用）</text>
+
+              <line x1="210" y1="65" x2="290" y2="65" stroke="#0f172a" stroke-width="3" stroke-dasharray="4,2"/>
+              <line x1="210" y1="65" x2="130" y2="65" stroke="#0f172a" stroke-width="3" stroke-dasharray="4,2"/>
+
+              <g class="arc-node-btn" onclick="selectArcPoint('endpoint')">
+                <circle id="ringEnd" cx="210" cy="65" r="14" fill="rgba(225,29,72,0.16)" stroke="#e11d48" stroke-width="2"/>
+                <circle cx="210" cy="65" r="6" fill="#e11d48"/>
+                <rect x="228" y="51" width="110" height="22" rx="6" fill="#fff1f2" stroke="#fecdd3"/>
+                <text x="283" y="66" text-anchor="middle" font-size="10.5" font-weight="700" fill="#be123c">点我：端点 e=2</text>
+              </g>
+
+              <g class="arc-node-btn" onclick="selectArcPoint('interior')">
+                <circle id="ringMid" cx="210" cy="140" r="14" fill="rgba(79,70,229,0.18)" stroke="#4f46e5" stroke-width="2"/>
+                <circle cx="210" cy="140" r="6" fill="#4f46e5"/>
+                <rect x="228" y="129" width="118" height="22" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+                <text x="287" y="144" text-anchor="middle" font-size="10.5" font-weight="700" fill="#3730a3">点我：弧内中间点</text>
+              </g>
+
+              <text x="210" y="254" text-anchor="middle" font-size="11" fill="#64748b">提示：反向第 0 弧编码为 ~0 = -1（禁止用 Math.abs！）</text>
+            </svg>
+          </div>
+
+          <div>
+            <div class="trace-box" id="traceBox"></div>
+            <div style="margin-top:0.85rem;background:var(--amber-soft);border:1px solid #fde68a;border-radius:12px;padding:0.78rem 0.95rem;font-size:0.83rem;color:#78350f;">
+              <strong>⚠️ 最容易混淆的“两个 -2”：</strong><br/>
+              • 路径数组 <code>arcIds</code> 里：<code>-2</code>（即 <code>~1</code>）表示<strong>反向使用第 1 条弧</strong>。<br/>
+              • 反查表 <code>ArcUsage.refs</code> 里：<code>-2</code>（即 <code>~1</code>）表示<strong>全局第 1 号要素（面 B）反向引用该弧</strong>。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 原子发布与事务 -->
+    <section id="commit">
+      <div class="section-head">
+        <span class="eyebrow">06 · 写入与一致性</span>
+        <h2>一次提交的 5 站安检流水线</h2>
+        <p>无论是拖动顶点、属性修改、AI 落库分析，还是无损追加数据源，最终都汇入同一套 <strong>Workspace 原子发布机制</strong>。要么全部生效，要么原封不动。</p>
+      </div>
+
+      <div class="pipe">
+        <div class="pipe-step" style="border-top-color:var(--sky);">
+          <div class="p-num">STEP 1 · 入口分流</div>
+          <h4>区分管理与编辑</h4>
+          <p>无损导入/卸载验 <code>manage</code>；增删改业务内容经 <code>Mutation</code> 验 <code>edit</code>。</p>
+        </div>
+        <div class="pipe-step" style="border-top-color:var(--violet);">
+          <div class="p-num">STEP 2 · 私有暂存</div>
+          <h4>准备正反差异</h4>
+          <p>事务内异步计算与校验，外部读者和其他地图始终只见上一次提交。</p>
+        </div>
+        <div class="pipe-step" style="border-top-color:var(--amber);">
+          <div class="p-num">STEP 3 · 排序加锁</div>
+          <h4>复验三件事</h4>
+          <p>按稳定资源键顺序取锁，同步复核：<strong>代次/版本</strong>、<strong>完整影响集</strong>、<strong>授权代次</strong>。</p>
+        </div>
+        <div class="pipe-step" style="border-top-color:var(--emerald);">
+          <div class="p-num">STEP 4 · 原子切换</div>
+          <h4>单次根指针发布</h4>
+          <p>临界区禁止 await 和回调。一次让新数据、索引、精确 <code>bb</code> 与修订同时可见。</p>
+        </div>
+        <div class="pipe-step" style="border-top-color:var(--indigo);">
+          <div class="p-num">STEP 5 · 异步通知</div>
+          <h4>刷新各图 + History</h4>
+          <p>发一次批量 <code>commit</code> 事件。可选历史栈记录，失败不影响已提交事实。</p>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <h4 style="margin:0 0 0.35rem;">🖐️ 拖动预览（0 次整集提交）</h4>
+          <p style="margin:0;font-size:0.85rem;color:var(--ink-muted);">拖动期间只更新本图预览坐标与覆盖层；松手按最终值核验来源版本和权限，发布 1 次、记录 1 条历史。取消或原位松手 = 0 次提交。</p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 0.35rem;">📋 按需写时复制 + 空闲预备</h4>
+          <p style="margin:0;font-size:0.85rem;color:var(--ink-muted);"><code>0.19.0</code> 新增：顶点工具激活且浏览器空闲时，可预先准备一份可随时驱逐的坐标与 <code>bb</code> 副本（≤32 MiB 且 ≤剩余预算 1/8），把松手分配毛刺平滑掉。</p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 0.35rem;">↩️ 共享撤销（不可跳栈）</h4>
+          <p style="margin:0;font-size:0.85rem;color:var(--ink-muted);">全工作区一份历史栈。无权修改栈顶全部来源时直接拒绝且栈不动。Undo 本身作为新事务执行，修订继续递增。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. 多计算引擎 -->
+    <section id="engines">
+      <div class="section-head">
+        <span class="eyebrow">07 · 可替换计算引擎</span>
+        <h2>三个独立选择：做什么 × 谁来做 × 在哪跑</h2>
+        <p><strong>Operation</strong> 决定语义，<strong>Backend</strong> 决定实现，<strong>Execution Location</strong>（主线程/Worker/远程）决定位置。显式指定后端失败时绝不偷偷切换。</p>
+      </div>
+
+      <div class="engine-panel">
+        <div class="preset-tabs" id="engineTabs">
+          <button class="btn btn-sm active" data-engine="mapshaper">Mapshaper（默认拓扑）</button>
+          <button class="btn btn-sm" data-engine="duckdb">DuckDB（连续分析）</button>
+          <button class="btn btn-sm" data-engine="rust">Rust / WASM（原型验证）</button>
+          <button class="btn btn-sm" data-engine="remote">远程服务（预留接口）</button>
+        </div>
+        <div id="engineDetail" style="padding:0.35rem 0.2rem 0.1rem;"></div>
+      </div>
+    </section>
+
+    <!-- 8. 0.19.0 实际代码落地对照（新增专属章节！） -->
+    <section id="landed">
+      <div class="section-head">
+        <span class="eyebrow eyebrow-emerald">08 · 从纸面到代码的实测真相</span>
+        <h2>0.19.0 落地实况：4 处实战演进 &amp; 19 个入口实测体积</h2>
+        <p>代码已在 <code>b46ced51 → d07637e0</code> 完整重构并升级到 <code>0.19.0</code>。在真实浏览器、内存预算与打包验证下，实现相比 Linear 原方案做了 4 处更干脆的实战演进：</p>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:1.35rem;">
+        <div class="evo-card">
+          <span class="evo-tag">演进 01 · Clean Break 干净切换</span>
+          <h4>甩掉 119 个旧转发层，改用迁移对照表</h4>
+          <p>原方案为保守保留旧根入口、4 个旧字符串预设和 119 个 <code>map.ts</code> 成员转发；<code>0.19.0</code> 果断做干净 Breaking Change，用 <code>docs/migration.md</code> 对照 110 个旧能力提供新入口，彻底消灭双路径维护和双写隐患。</p>
+          <div class="evo-diff">源码验证：代码净减少 ~25,059 行，六区 501 模块 0 循环依赖。</div>
+        </div>
+        <div class="evo-card">
+          <span class="evo-tag">演进 02 · 显式内存预算 + 空闲预备 COW</span>
+          <h4>512 MiB 工作区预算 &amp; 128 MiB 单图 GPU 缓存</h4>
+          <p>落地 <code>limits.maxMemoryBytes</code> 与 <code>gpuMeshBudgetBytes</code>；顶点工具激活且空闲时预备一份可随时驱逐的坐标与 <code>bb</code> 列（上限 32 MiB 且不超过剩余预算 1/8），缓解松手写时复制毛刺。</p>
+          <div class="evo-diff">关键文件：<code>src/engine/editing/edit-buffer.ts</code>、<code>src/runtime/sdk/emap.ts</code></div>
+        </div>
+        <div class="evo-card">
+          <span class="evo-tag">演进 03 · 渲染器三端专项提速与恢复</span>
+          <h4>Canvas2D 脏区复用 + WebGL2/WebGPU 异步探针</h4>
+          <p>Canvas2D 顶点提交后局部更新受影响区并复用不透明面像素；WebGPU 丢弃 MSAA 中间色缓冲并使用队列完成通知；WebGL2 跳过不透明实心面混合并用非阻塞 Fence 检查；设备丢失首帧自动恢复。</p>
+          <div class="evo-diff">最新加固：<code>13741708</code> / <code>d07637e0</code> 隔离纹理采样器并保护 GPU 准备期拾取。</div>
+        </div>
+        <div class="evo-card">
+          <span class="evo-tag">演进 04 · 独立外部消费包自动化验收</span>
+          <h4>最小项目 + 扩展项目双沙盒打包验收</h4>
+          <p><code>pnpm run package:verify</code> 把真实 <code>.tgz</code> 装进仓库外两个隔离项目，验证 50 个发布路径、严格 ES2024 无 DOM 契约、Headless 运行、esbuild &amp; Vite 打包和弱引用 GC 释放。</p>
+          <div class="evo-diff">最新实测：<code>mapseekai-emap-0.19.0.tgz</code> 40 秒全绿通过。</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;margin-bottom:1rem;">
+          <div>
+            <h3 style="margin:0;font-size:1.08rem;">📦 0.19.0 生产构建实测包体（按入口 gzip 大小对比）</h3>
+            <div style="font-size:0.82rem;color:var(--ink-subtle);">数据来自 <code>pnpm run build</code> 真实构建输出；Mapshaper 拆分为独立延迟 vendor 包，不阻塞轻入口冷启动。</div>
+          </div>
+          <div class="preset-tabs" id="bundleTabs" style="margin-bottom:0;">
+            <button class="btn btn-sm active" data-bcat="all">全部入口</button>
+            <button class="btn btn-sm" data-bcat="core">核心与预设</button>
+            <button class="btn btn-sm" data-bcat="plugin">可选领域插件</button>
+            <button class="btn btn-sm" data-bcat="adapter">外部适配器</button>
+          </div>
+        </div>
+        <div class="bundle-list" id="bundleList"></div>
+      </div>
+    </section>
+
+    <!-- 9. 路线图 + v1.14 十二项修订 -->
+    <section id="roadmap">
+      <div class="section-head">
+        <span class="eyebrow">09 · 实施路线与端到端验收</span>
+        <h2>9 阶段演进路线 &amp; v1.14 十二项核心修订检索</h2>
+        <p>回顾方案规划的阶段 0～8 演进路径，并可按关键词检索 §8.7 的 12 项端到端核心验收场景。</p>
+      </div>
+
+      <div class="timeline" id="timeline"></div>
+
+      <div style="margin-top:2.5rem;">
+        <h3 style="margin:0 0 0.45rem;font-size:1.25rem;">✅ v1.14 十二项核心修订与端到端验收（§8.7）</h3>
+        <p style="margin:0 0 0.9rem;font-size:0.89rem;color:var(--ink-muted);">支持关键词搜索（如“反向弧”、“栅格”、“只读”、“MAP-985”）。</p>
+        <div class="rev-toolbar">
+          <input type="text" class="rev-search" id="revSearch" placeholder="搜索修订场景、章节或任务号（例如：隐藏、CRS、Viewer、981）..." />
+          <span class="pill pill-slate" id="revCount">显示 12 / 12 项</span>
+        </div>
+        <div class="rev-list" id="revList"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem;align-items:center;">
+      <div>
+        <strong>数据来源：</strong>Linear《eMAP 架构设计与重构方案 v1.14》（2026-12-31）、《附录 A · 79 项开发任务》及 <code>@mapseekai/emap@0.19.0</code>（<code>b46ced51 → d07637e0</code>）实测构建与门禁结果。<br/>
+        <span>注：本文档用于团队架构理解与发版对照；真实浏览器兼容矩阵请以最新 <code>Browser tests</code> CI 报告为准。</span>
+      </div>
+      <div style="display:flex;gap:0.75rem;">
+        <a href="https://github.com/mapseekai/emap/releases/tag/v0.19.0" target="_blank" rel="noopener noreferrer">发布说明 ↗</a>
+        <a href="https://github.com/mapseekai/emap/blob/v0.19.0/docs/migration.md" target="_blank" rel="noopener noreferrer">迁移指南 ↗</a>
+        <a href="https://github.com/mapseekai/emap/actions/runs/53297946534" target="_blank" rel="noopener noreferrer">三浏览器验收 ↗</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // 顶部滚动进度条
+    window.addEventListener('scroll', () => {
+      const h = document.documentElement;
+      const pct = (h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight)) * 100;
+      document.getElementById('progressBar').style.width = pct + '%';
+    });
+
+    // 12 步故事剧场
+    const steps = [
+      { n: '01', title: '打开行政区划工程', desc: '宿主创建一个独立的工作区（Workspace），把工作坐标系固定为 EPSG:4490。此时还没有画布，也没有装任何编辑器。', engine: '创建 Workspace 作用域与目录服务。工作区拥有数据、修订与授权策略的唯一解释权。', topo: 0, geom: 0, ref: '§1, §2.23', commit: '-' },
+      { n: '02', title: '左图编辑，右图预览', desc: '同一个工作区同时挂了两张地图：左图是可写的 Editor，右图是只读的 Viewer（借用工作区默认 readOnly: true）。两张图的相机和容器完全独立。', engine: '分配两个受限访问入口（MapAccess），共享同一个数据与服务实现，但权限和视口严格隔离。', topo: 0, geom: 0, ref: '§3.2, §4.11', commit: '-' },
+      { n: '03', title: '导入面源 areas-src', desc: '用户把行政区面 A、B 导入工程，界面上看到一个新 Source「areas-src」。', engine: '预检通过后按工作 CRS EPSG:4490 进入默认内部目标 VectorDataset D1，建弧一次。', topo: 1, geom: 1, ref: '§2.21', commit: 'c-01' },
+      { n: '04', title: '导入线源 edges-src', desc: '再导入一条边界线 C，它的坐标序列恰好和面 A、B 的公共边完全一致。界面上依然是两个独立的 Source。', engine: '联合重建拓扑后，A、B、C 共用唯一一份 Arc 1（B 存 ~1 = -2）。若和上一步同批导入，整集只构建一次！', topo: 2, geom: 2, ref: '§2.12, §3.5', commit: 'c-02' },
+      { n: '05', title: '两图不同配图、不同投影', desc: '左图给面 A/B 填上蓝绿色（EPSG:4490），右图换成浅蓝/暖黄并高亮边界线（EPSG:3857）。', engine: '每个显示 Layer 只引用 source 和可选 source-layer，不复制底层数据。改变显示 CRS 不改写源坐标。', topo: 2, geom: 2, ref: '§2.19, §3.1', commit: 'c-02' },
+      { n: '06', title: '左图选中公共边界', desc: '用户在左图点中了面 A 和面 B 之间的公共边界 Arc 1，准备调整形状。', engine: '从当前帧拾取结果解析出稳定身份，冻结读基线（generation + revision）；GPU 准备期间保留已显示拾取。', topo: 2, geom: 2, ref: '§3.3, §6.8', commit: 'c-02' },
+      { n: '07', title: '向右拖动弧内中间点', desc: '鼠标向右拖动 200 次。左图出现橙色虚线预览，而右图稳如泰山，完全看不到未提交的草稿。', engine: 'ArcUsage 查出受影响要素 A、B、C（若拖端点则先查 NodeIndex）。拖动阶段 0 次提交；若此前空闲已预备 COW 列，松手几乎无分配抖动。', topo: 2, geom: 2, ref: '§3.9, §6.10~6.12', commit: 'c-02' },
+      { n: '08', title: '松开鼠标，提交检查！', desc: '松开鼠标触发正式提交。试着在上方切换「线 C 的权限」：只有 A、B、C 全部可写才一次提交；否则整次拒绝，绝不悄悄改成只移动 A！', engine: '绑定真实调用者并重验完整影响集与授权代次。不可读目标只返回通用提示，不泄漏 ID 或数量。', topo: 2, geom: 3, ref: '§4.11, §5.7', commit: 'c-03' },
+      { n: '09', title: '同一 commitId，两图同步刷新', desc: '提交成功后，左图和右图同时更新了面 A、面 B 和公共边界 C，但各自依然保持自己的配色和显示投影。', engine: 'Workspace 发布一次 commit 事件（commitId: c-03），Canvas2D 可做局部脏区刷新，GPU 后端按布局更新受影响分块。', topo: 2, geom: 3, ref: '§2.28, §6.8.7', commit: 'c-03' },
+      { n: '10', title: '左图撤销，右图不能撤销', desc: '左图点击撤销，共享边界弹回原位，右图同步恢复；右图是 readOnly，连撤销权限都没有。', engine: '撤销是用新事务恢复原弧与方向，分配新 commitId 并让修订继续前进（不会回退版本号！）。', topo: 2, geom: 4, ref: '§5.9', commit: 'c-04' },
+      { n: '11', title: '化简区域（另存新结果）', desc: '选装分析插件执行区域化简。先在左图看到紫色虚线预览，确认后生成独立结果，原始共享边界纹丝不动。', engine: '分析预览不入库；正式落库须通过左图授权并作为新结果写入，与源数据隔离。', topo: 2, geom: 4, ref: '§5.2, §6.2', commit: 'c-04' },
+      { n: '12', title: '保存、关图、重开', desc: '保存一份 WorkspaceSnapshot（数据与资源引用）和两份独立的 MapSnapshot（两张图的配色与视角）。关闭再重开后，旧任务无法污染新代次。', engine: '取消独立 Document 对象。两套快照解耦，由宿主自由组合为工程；新 generation 自动拒绝过期请求。', topo: 2, geom: 4, ref: '§3.8, §8.7', commit: 'c-04' }
+    ];
+
+    let curStep = 0;
+    let curPolicy = 'writable';
+    let playTimer = null;
+
+    const dotsWrap = document.getElementById('stepDots');
+    steps.forEach((s, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'step-dot';
+      btn.textContent = s.n;
+      btn.title = s.title;
+      btn.onclick = () => { stopPlay(); renderStep(i); };
+      dotsWrap.appendChild(btn);
+    });
+
+    function setOp(id, val) { const el = document.getElementById(id); if (el) el.setAttribute('opacity', val); }
+    function setText(id, val) { const el = document.getElementById(id); if (el) el.textContent = val; }
+
+    function renderStep(i) {
+      curStep = Math.max(0, Math.min(steps.length - 1, i));
+      const s = steps[curStep];
+      const n = curStep + 1;
+
+      document.querySelectorAll('.step-dot').forEach((d, idx) => {
+        d.classList.toggle('active', idx === curStep);
+        d.classList.toggle('done', idx < curStep);
+      });
+
+      setText('stageStepNum', `STEP ${s.n} / 12`);
+      setText('stageTitle', s.title);
+      setText('stageDesc', s.desc);
+      setText('stageEngine', s.engine);
+      setText('mRef', s.ref);
+
+      const isBlocked = (n === 8 || n === 9) && curPolicy !== 'writable';
+
+      setOp('leftPolyA', n >= 3 ? 1 : 0);
+      setOp('leftPolyB', n >= 3 ? 1 : 0);
+      setOp('leftLblA', n >= 3 ? 1 : 0);
+      setOp('leftLblB', n >= 3 ? 1 : 0);
+      setOp('rightPolyA', n >= 5 ? 1 : 0);
+      setOp('rightPolyB', n >= 5 ? 1 : 0);
+      setOp('rightLblA', n >= 5 ? 1 : 0);
+      setOp('rightLblB', n >= 5 ? 1 : 0);
+      setOp('leftArc1', n >= 4 ? 1 : 0);
+      setOp('rightArc1', n >= 5 ? 1 : 0);
+
+      setOp('wsAreas', n >= 3 ? 1 : 0.22);
+      setOp('wsArc1', n >= 4 ? 1 : 0.22);
+      setOp('wsEdges', n >= 4 ? 1 : 0.22);
+
+      const committedMoved = (n === 8 || n === 9) && curPolicy === 'writable';
+      const lx = committedMoved ? 222 : 185;
+      const rx = committedMoved ? 600 : 568;
+      document.getElementById('leftPolyA').setAttribute('points', `70,82 ${lx},82 ${lx},198 70,198`);
+      document.getElementById('leftPolyB').setAttribute('points', `${lx},82 305,82 305,198 ${lx},198`);
+      document.getElementById('leftArc1').setAttribute('d', committedMoved ? `M 185 82 L 222 140 L 185 198` : `M 185 82 L 185 140 L 185 198`);
+      document.getElementById('rightPolyA').setAttribute('points', `462,90 ${rx},90 ${rx},192 462,192`);
+      document.getElementById('rightPolyB').setAttribute('points', `${rx},90 676,90 676,192 ${rx},192`);
+      document.getElementById('rightArc1').setAttribute('d', committedMoved ? `M 568 90 L 600 140 L 568 192` : `M 568 90 L 568 140 L 568 192`);
+
+      setOp('leftPreview', n === 7 ? 1 : 0);
+      setOp('leftHandle', (n === 6 || n === 7) ? 1 : 0);
+      document.getElementById('leftHandle').setAttribute('cx', n === 7 ? '222' : '185');
+      setOp('leftSimplified', n === 11 ? 1 : 0);
+
+      setText('wsArcCoord', committedMoved ? 'x = 222 (已更新)' : 'x = 185');
+      setText('wsEdgeStatus', curPolicy === 'writable' ? '线 C · 可写' : (curPolicy === 'protected' ? '线 C · 受保护' : '🔒 受限来源'));
+      setText('mTopoRev', s.topo);
+      setText('mGeomRev', isBlocked ? '2' : s.geom);
+      setText('wsCommitTag', `commitId: ${isBlocked ? 'c-02' : s.commit}`);
+      setText('wsHistoryText', `History: ${n < 8 || isBlocked ? '0' : (n < 10 ? '1' : '0 (已撤销)')} 条`);
+      setText('wsSnapText', n === 12 ? 'Snapshot: 1×WS + 2×Map' : 'Snapshot: 未保存');
+
+      let toast = '';
+      if (n === 4) toast = '✅ 联合重建完成：A、B、C 共用唯一 Arc 1';
+      else if (n === 7) toast = '✨ 拖动预览仅显示在左图（0 次提交）';
+      else if (n === 8 && curPolicy === 'writable') toast = '✅ 全部可写：原子发布一次 (commitId: c-03)';
+      else if (n === 8 && curPolicy === 'protected') toast = '⛔ ACCESS_DENIED：线 C 受保护，整次拒绝！';
+      else if (n === 8 && curPolicy === 'hidden') toast = '⛔ ACCESS_DENIED：共享边界含受限数据（不泄漏 ID）';
+      else if (n === 9 && curPolicy === 'writable') toast = '📡 两图收到同一 commitId: c-03，各自刷新';
+      else if (n === 9 && curPolicy !== 'writable') toast = '↩ 未发生提交，两图维持 commitId: c-02';
+      else if (n === 10) toast = '↩ 左图撤销完成（新事务 commitId: c-04，修订+1）';
+      else if (n === 12) toast = '💾 保存完成：1 份 WorkspaceSnapshot + 2 份 MapSnapshot';
+
+      setOp('svgToast', toast ? 1 : 0);
+      if (toast) setText('svgToastText', toast);
+
+      setText('connLeftLbl', n === 8 ? 'submit ChangeSet' : (n === 10 ? 'undoAsync()' : ''));
+      setText('connRightLbl', (n === 9 && curPolicy === 'writable') || n === 10 ? 'workspace commit' : '');
+    }
+
+    document.getElementById('btnPrev').onclick = () => { stopPlay(); renderStep(curStep - 1); };
+    document.getElementById('btnNext').onclick = () => { stopPlay(); renderStep(curStep + 1); };
+    document.getElementById('btnPlay').onclick = () => {
+      if (playTimer) { stopPlay(); return; }
+      document.getElementById('btnPlay').textContent = '⏸ 暂停播放';
+      playTimer = setInterval(() => { renderStep(curStep >= steps.length - 1 ? 0 : curStep + 1); }, 2400);
+    };
+    function stopPlay() {
+      if (playTimer) { clearInterval(playTimer); playTimer = null; }
+      document.getElementById('btnPlay').textContent = '▶ 自动播放';
+    }
+    document.querySelectorAll('#policySwitch button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('#policySwitch button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        curPolicy = btn.dataset.policy;
+        renderStep(curStep);
+      };
+    });
+
+    function toggleScope(head) { head.parentElement.classList.toggle('open'); }
+
+    // 预设矩阵
+    const matrixCaps = [
+      { name: 'Dataset / Source / GeoJSON 基础查询', headless: 'on', viewer: 'on', editor: 'on', loom: 'on' },
+      { name: 'eMAP 弧读取与按需构建拓扑', headless: 'on', viewer: 'on', editor: 'on', loom: 'on' },
+      { name: 'Layer / View / Canvas2D / 导航 / 拾取', headless: 'off', viewer: 'on', editor: 'on', loom: 'on' },
+      { name: '选择与高亮 (selection / highlight)', headless: 'off', viewer: 'opt', editor: 'on', loom: 'on' },
+      { name: '交互测量 (measure)', headless: 'off', viewer: 'opt', editor: 'opt', loom: 'on' },
+      { name: 'Mutation / 事务 / 要素与属性编辑', headless: 'opt', viewer: 'off', editor: 'on', loom: 'on' },
+      { name: '本地 History (可移除)', headless: 'opt', viewer: 'off', editor: 'on', loom: 'on' },
+      { name: '编辑会话 / 绘制 / 节点工具', headless: 'off', viewer: 'off', editor: 'on', loom: 'on' },
+      { name: 'Operations / 分析 / DuckDB / AI', headless: 'opt', viewer: 'opt', editor: 'opt', loom: 'on' },
+      { name: 'WorkspaceSnapshot 工作区快照', headless: 'opt', viewer: 'opt', editor: 'opt', loom: 'on' },
+      { name: 'MapSnapshot / 联动 / 自动配图', headless: 'off', viewer: 'opt', editor: 'opt', loom: 'on' },
+      { name: '官方基础控件 (@mapseekai/emap/controls)', headless: 'off', viewer: 'opt', editor: 'opt', loom: 'off' }
+    ];
+    const statLabel = { on: '● 默认包含', opt: '◐ 按需加装', off: '○ 不包含' };
+    function renderPreset(p) {
+      document.getElementById('matrixGrid').innerHTML = matrixCaps.map(c => {
+        const st = c[p];
+        return `<div class="matrix-item st-${st}"><div class="m-name">${c.name}</div><div class="m-stat">${statLabel[st]}</div></div>`;
+      }).join('');
+    }
+    document.querySelectorAll('#presetTabs button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('#presetTabs button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderPreset(btn.dataset.preset);
+      };
+    });
+
+    // 共享弧反查沙盒
+    function selectArcPoint(type) {
+      const box = document.getElementById('traceBox');
+      if (type === 'interior') {
+        document.getElementById('ringMid').setAttribute('stroke-width', '5');
+        document.getElementById('ringEnd').setAttribute('stroke-width', '2');
+        box.innerHTML = `<span class="dim">// 命中：Arc 1 内部顶点（非端点，跳过 NodeIndex）</span>
+1. 查 <span class="hl-sky">ArcUsage</span> CSR (Dataset 级):
+   offsets[1..2] → refs = <span class="hl-amber">[ 0, -2, 2 ]</span>
+2. 解码全局要素编号 (layerOffsets = [0, 2, 3]):
+   • <span class="hl-green"> 0</span> → areas-src · row 0 → 面 A (正向)
+   • <span class="hl-rose">-2</span> → ~(-2)=1 → areas-src · row 1 → 面 B (反向)
+   • <span class="hl-green"> 2</span> → edges-src · row 0 → 线 C (正向)
+3. 影响集校验授权 → 预览仅左图 → 松开一次提交并刷新 <span class="hl-sky">bb</span>`;
+      } else {
+        document.getElementById('ringEnd').setAttribute('stroke-width', '5');
+        document.getElementById('ringMid').setAttribute('stroke-width', '2');
+        box.innerHTML = `<span class="dim">// 命中：端点 e = 2 (Arc 1 的起点，2*a)</span>
+1. 先走 <span class="hl-rose">NodeIndex.next</span> 循环链 (每弧仅 8 字节):
+   next[2] = 7 → next[7] = 10 → next[10] = 2 (闭环!)
+2. 换算成员端点为相关弧集合: { Arc 1, 相邻弧左, 相邻弧右 }
+3. 对每条弧逐一查询 <span class="hl-sky">ArcUsage</span>，去重合并全部要素
+4. 移动节点只改坐标与 <span class="hl-amber">bb</span>，连接不变不改 next 链！
+   <span class="dim">（只有合并/拆分/改接才推进 topologyRevision）</span>`;
+      }
+    }
+
+    // 多引擎面板
+    const engines = {
+      mapshaper: {
+        title: 'Mapshaper（默认拓扑构建器）',
+        badge: '按需动态加载 · 独立 vendor 分包',
+        body: '只在首次导入普通线面或原生属性表时按需加载，不污染轻量 Viewer、瓦片与影像冷启动。默认适配器隔离原生对象，接管独占连续数组并维护完整 <code>bb</code>。'
+      },
+      duckdb: {
+        title: 'DuckDB（会话内 5 步连续分析）',
+        badge: 'GeoParquet / 空间连接 / 支持自定义扩展 URL',
+        body: '同一私有计算会话内连续执行多步 SQL/空间分析，不再每步退回拓扑 Dataset；跨会话或正式发布再按标准 Dataset 交换。<code>0.19.0</code> 还增加了显式 spatial 扩展 URL 与自定义仓库配置。'
+      },
+      rust: {
+        title: 'Rust / WASM（独立后端替换原型）',
+        badge: 'src/integrations/rust · 独立验证',
+        body: '通过范围查询等限定场景验证后端可替换契约，拥有独立模块内存与版本化句柄，严格遵守保真、取消与租约释放约束。'
+      },
+      remote: {
+        title: '远程计算与外部连接（预留接口）',
+        badge: '连接与写回独立授权',
+        body: '外部保存、另存与导出按独立 <code>export</code> / <code>writeback</code> 动作授权，通过请求凭据核对远端结果；本地撤销不承诺回滚已完成的外部写回。'
+      }
+    };
+    function renderEngine(k) {
+      const e = engines[k];
+      document.getElementById('engineDetail').innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.6rem;margin-bottom:0.45rem;">
+          <strong style="font-size:1.05rem;">${e.title}</strong>
+          <span class="pill pill-indigo">${e.badge}</span>
+        </div>
+        <p style="margin:0;color:var(--ink-muted);font-size:0.91rem;">${e.body}</p>`;
+    }
+    document.querySelectorAll('#engineTabs button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('#engineTabs button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderEngine(btn.dataset.engine);
+      };
+    });
+
+    // 0.19.0 实测包体数据（来自 pnpm run build）
+    const bundles = [
+      { name: '/contracts', gz: 0.02, lazy: 0, cat: 'core', tone: 'green' },
+      { name: '/runtime', gz: 4.05, lazy: 0, cat: 'core', tone: 'green' },
+      { name: '/presets/headless', gz: 60.63, lazy: 14, cat: 'core', tone: 'green' },
+      { name: '/presets/viewer', gz: 105.46, lazy: 17, cat: 'core', tone: 'indigo' },
+      { name: '/presets/editor', gz: 129.70, lazy: 18, cat: 'core', tone: 'indigo' },
+      { name: '. (根入口)', gz: 130.08, lazy: 18, cat: 'core', tone: 'indigo' },
+      { name: '/ai', gz: 5.68, lazy: 0, cat: 'plugin', tone: 'green' },
+      { name: '/data', gz: 61.40, lazy: 14, cat: 'plugin', tone: 'indigo' },
+      { name: '/collaboration', gz: 64.31, lazy: 14, cat: 'plugin', tone: 'indigo' },
+      { name: '/persistence', gz: 72.98, lazy: 14, cat: 'plugin', tone: 'indigo' },
+      { name: '/controls', gz: 84.76, lazy: 14, cat: 'plugin', tone: 'indigo' },
+      { name: '/compute', gz: 95.11, lazy: 13, cat: 'plugin', tone: 'indigo' },
+      { name: '/display', gz: 107.01, lazy: 18, cat: 'plugin', tone: 'indigo' },
+      { name: '/analysis', gz: 127.96, lazy: 16, cat: 'plugin', tone: 'amber' },
+      { name: '/geopackage', gz: 0.35, lazy: 3, cat: 'adapter', tone: 'green' },
+      { name: '/arrow', gz: 65.65, lazy: 18, cat: 'adapter', tone: 'indigo' },
+      { name: '/geotiff', gz: 98.32, lazy: 12, cat: 'adapter', tone: 'amber' }
+    ];
+    function renderBundles(cat = 'all') {
+      const items = cat === 'all' ? bundles : bundles.filter(b => b.cat === cat);
+      const max = 135;
+      document.getElementById('bundleList').innerHTML = items.map(b => {
+        const w = Math.max(1.8, Math.min(100, (b.gz / max) * 100));
+        const cls = b.tone === 'green' ? 'bar-green' : (b.tone === 'amber' ? 'bar-amber' : '');
+        return `
+          <div class="bundle-row">
+            <div class="bundle-name">@mapseekai/emap${b.name === '. (根入口)' ? '' : b.name}</div>
+            <div class="bundle-bar-bg"><div class="bundle-bar ${cls}" style="width:${w}%"></div></div>
+            <div class="bundle-meta">${b.gz.toFixed(2)} KB · ${b.lazy} lazy</div>
+          </div>`;
+      }).join('');
+    }
+    document.querySelectorAll('#bundleTabs button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('#bundleTabs button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderBundles(btn.dataset.bcat);
+      };
+    });
+
+    // 9 阶段路线图
+    const phases = [
+      { p: '阶段 0', t: '固定基线', d: '锁定旧预设能力清单、公开 API、包体与编辑性能对照基线。', rb: '仅加基准与测试' },
+      { p: '阶段 1', t: '分离装配与契约', d: '提取纯组合函数和 /runtime，落地 /contracts 纯类型分层、CRS 与 Dataset 契约。', rb: '保留独立子入口边界' },
+      { p: '阶段 2', t: '切开读写与连续存储', d: '拆开读目录与编辑写入；实现 ArcCollection、连续 Shapes、原子发布。', rb: '旧适配器可隔离对照' },
+      { p: '阶段 3', t: '交付独立 viewer', d: '交付冷启动无 Mapshaper 的轻量浏览入口与 Canvas2D 最小组合。', rb: '宿主可渐进切换' },
+      { p: '阶段 4', t: '拆分生命周期', d: '移除 WorkspaceDocument，交付 headless、两套快照、NodeIndex 与 ArcUsage。', rb: '保留独立快照迁移' },
+      { p: '阶段 5', t: '收敛操作入口', d: '统一 OperationService 与 AI 能力注册，完成 110 项能力映射。', rb: '按迁移清单逐项对照' },
+      { p: '阶段 6', t: '受控提交与编辑预设', d: '落地 Mutation 事务、COW 空闲预备、共享撤销与独立 editor 预设。', rb: '单写入者无双写' },
+      { p: '阶段 7', t: '统一多引擎交换', d: 'DuckDB 5 步连续会话、Rust/WASM 原型、内存上限与冷启动验收。', rb: '可按引擎单独回退' },
+      { p: '阶段 8', t: '宿主联测与 0.19.0 发布', d: '独立消费包、Vanilla/Loom 宿主联测、CI 与三浏览器矩阵验证。', rb: '旧版包与快照独立留存' }
+    ];
+    document.getElementById('timeline').innerHTML = phases.map(x => `
+      <div class="phase-card">
+        <div class="phase-head"><span class="phase-badge">${x.p}</span></div>
+        <h4>${x.t}</h4>
+        <p>${x.d}</p>
+        <div class="phase-rollback">↩ 保障：${x.rb}</div>
+      </div>`).join('');
+
+    // v1.14 十二项修订
+    const revisions = [
+      { id: '01', title: 'C 隐藏、受保护或不可读', std: '三种状态均纳入共享影响集；仅返回授权摘要，绝不泄漏不可读目标 ID。', ref: '§2.12, §3.9 · MAP-583, 986' },
+      { id: '02', title: '左图可写、右图只读', std: '数据、任务与历史栈共享；受限 getter、旧引用和异步撤销都不能扩大权限。', ref: '§2.32, §4.11 · MAP-595, 616, 578' },
+      { id: '03', title: '两集不同 CRS 同次提交', std: '两侧范围分别投影，旧位置彻底清除，拾取与全扫结果一致。', ref: '§2.28, §6.8 · MAP-621, 905' },
+      { id: '04', title: 'Viewer 追加线面', std: '自建且获 manage 授权可无损追加；借用只读拒绝；改原有内容必走编辑。', ref: '§3.5, §5.6 · MAP-576, 983' },
+      { id: '05', title: '改名再恢复', std: '自定义名称原样保留，旧版缺名可重复无损迁移。', ref: '§2.24 · MAP-612, 613' },
+      { id: '06', title: 'GeoJSON 接入', std: '新入口统一使用 vector 与 format；旧写法仅作迁移对照。', ref: '§7.2 · MAP-591' },
+      { id: '07', title: '公开来源查询与移除', std: '不泄漏同集内其他源；取消解除引用后两图保持完整。', ref: '§2.17, §2.21 · MAP-601, 602' },
+      { id: '08', title: '整批预检后指定目标被删', std: '零发布，默认映射未变，绝不悄悄改投到另一个目标 Dataset。', ref: '§2.21.1 · MAP-982, 983' },
+      { id: '09', title: '纯重编号与撤销', std: '数据、几何、拓扑修订各增一次；业务保存状态单独判断。', ref: '§2.27, §6.10 · MAP-619, 624' },
+      { id: '10', title: '反向弧 0 和 1 编码', std: '[0, -1, 1, -2] 正确解码为 [0, 0, 1, 1]，CSR 偏移为 [0, 2, 4]。', ref: '§6.11 · MAP-985' },
+      { id: '11', title: '坏部件偏移与合法空几何', std: '坚决拒绝下降偏移；合法空几何保留空行与连续列。', ref: '§2.31, §5.8 · MAP-981' },
+      { id: '12', title: '栅格未设置、0、NaN', std: '资产重开后有效掩码与统计完全一致，栅格像元始终只读。', ref: '§2.20, §2.24 · MAP-603, 612' }
+    ];
+    function renderRevs(q = '') {
+      const kw = q.trim().toLowerCase();
+      const filtered = revisions.filter(r => !kw || (r.id + r.title + r.std + r.ref).toLowerCase().includes(kw));
+      document.getElementById('revCount').textContent = `显示 ${filtered.length} / 12 项`;
+      document.getElementById('revList').innerHTML = filtered.map(r => `
+        <div class="rev-item">
+          <div class="rev-item-top">
+            <span class="rev-id">修订 ${r.id}</span>
+            <span style="font-size:0.75rem;color:var(--emerald);font-weight:700;">端到端验收项</span>
+          </div>
+          <h4>${r.title}</h4>
+          <div class="rev-std">${r.std}</div>
+          <div class="rev-meta"><span>${r.ref}</span></div>
+        </div>`).join('');
+    }
+    document.getElementById('revSearch').addEventListener('input', e => renderRevs(e.target.value));
+
+    // 初始化
+    renderStep(0);
+    renderPreset('headless');
+    selectArcPoint('interior');
+    renderEngine('mapshaper');
+    renderBundles('all');
+    renderRevs('');
+  </script>
+</body>
+</html>
