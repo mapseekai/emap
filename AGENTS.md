@@ -42,7 +42,7 @@ When RTK is installed, prefix shell commands with `rtk` (or `rtk proxy <command>
 - Route all coordinate math through `AffineTransform`; never build ad-hoc matrices.
 - Resolve layers through `LayerRegistry.resolve(...)`; never inline `layers.find(...)`.
 - Defer render-loop side effects via `requestAnimationFrame` or tween callbacks; never execute them inline in `render()`.
-- Classify every new operation's effect (`shape-count` / `topology-only` / `attribute-only` / `crs-only`) in `COMMAND_EFFECTS` inside `src/engine/map/ops/_runner.ts`, and update existing entries when effects change. Selection preservation depends on this table.
+- Declare every operation's version, input/output schema, effects, and planning checks through `src/domain/operations/contract.ts` and `OperationService` (see [operation tools](docs/operation-tools.md)), and keep `pnpm run capabilities:check` passing when adding or modifying operations.
 - Never import `mapshaper` directly outside `src/integrations/mapshaper/adapter.ts`, worker entries, vendor modules, and type/shim boundaries.
 
 ## Execution and scope

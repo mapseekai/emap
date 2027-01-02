@@ -7,11 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.19.0] - Pending publication
+## [0.19.0] - 2027-01-02
 
-Applications upgrading from
-`0.18.x` should review the [migration inventory](docs/migration.md) before
-replacing the dependency.
+Applications upgrading from `0.18.x` should review the
+[migration inventory](docs/migration.md) before replacing the dependency.
 
 ### Breaking changes
 
@@ -30,7 +29,6 @@ replacing the dependency.
 - The ESM Arrow adapter now uses the host's `apache-arrow@^17` peer. Exchange
   IPC bytes between distinct Arrow installations. The standalone Mapshaper
   bundle keeps codecs and projection aliases private to the vendor module.
-
 - Hosts using optional adapters should update MapLibre GL to `^6.23.1` and
   parquet-wasm to `^0.9.0`. Deploy the standalone `maplibre-gl-worker.mjs`
   from this build. Remove the old shared module from asset copy steps.
@@ -40,6 +38,9 @@ replacing the dependency.
 - DuckDB spatial extension loading supports explicit extension URLs and
   custom repositories. See the [integration guide](docs/integration.md).
 - WebGL2 and WebGPU restore the rendered scene on the first recovered frame.
+- GPU rendering isolates texture samplers across layers, accounts for windowed
+  inputs and geometry packets in memory budgets, and preserves displayed picks
+  while GPU geometry preparation is in flight.
 
 ### Added
 
@@ -1912,8 +1913,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/commits/master
-[0.19.0]: https://github.com/mapseekai/emap/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/mapseekai/emap/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/mapseekai/emap/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/mapseekai/emap/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/mapseekai/emap/compare/v0.16.5...v0.17.0
