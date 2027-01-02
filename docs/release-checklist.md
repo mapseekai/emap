@@ -6,7 +6,7 @@ Routine local changes use [scoped verification](https://github.com/mapseekai/ema
 
 ## Version and commit
 
-Commit verified worktree changes before tagging. The release tag must match `package.json` and point to that commit.
+When publication is approved, replace the pending changelog heading with the release date and pin its comparison link to the release tag. Commit verified worktree changes before tagging. The release tag must match `package.json` and point to that commit.
 
 - `Core quality and build` CI and `.github/workflows/publish-npm.yml` both run `pnpm run release:verify:local` (non-browser gate).
 - `Minimum Node compatibility` runs separately on Linux.
@@ -67,7 +67,7 @@ Review the [migration inventory](migration.md) and the [provider matrix](provide
 
 Use `pnpm run package:verify --preview` to keep the Vite build open on the loopback interface. Open each link and check for a passing result, then stop the process to remove its temporary directory. The raster tile, local TIFF and HTTP range pages should make zero Mapshaper requests. Verify the 206 responses for the remote TIFF, successful retry after cancellation, cache reuse and zero outstanding window leases. The lines page imports a common edge in opposite directions and checks 100 picks. One vendor download serves both imports and the queries. This checks module loading separately from the number of topology builds.
 
-The worker snapshot page loads 100,001 rows through the installed worker. It changes the original input during startup and a field selection while a read is pending. Verify that the returned values and numeric ID column reflect the submitted revision and that it reports zero remaining scopes, leases and resident bytes. For the standalone basemap, check for successful responses for both MapLibre modules and a visible point from a local GeoJSON source.
+The worker snapshot page loads 100,001 rows through the installed worker. It changes the original input during startup and a field selection while a read is pending. Verify that the returned values and numeric ID column reflect the submitted revision and that it reports zero remaining scopes, leases and resident bytes. For the standalone basemap, verify that the standalone `maplibre-gl-worker.mjs` loads successfully, no request targets `maplibre-gl-shared.mjs`, and a point from the local GeoJSON source is visible.
 
 Record the package hash, browser results, memory and paired timings. Read the [integration and rollback guide](integration.md) before deploying a breaking change. Keep related scripts, code-split modules, workers, styles and vendor assets from the same build. Choose a new package version before tagging.
 

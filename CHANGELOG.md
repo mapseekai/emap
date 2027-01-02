@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The next package is `@mapseekai/emap@0.19.0`. Applications upgrading from
+## [0.19.0] - Pending publication
+
+Applications upgrading from
 `0.18.x` should review the [migration inventory](docs/migration.md) before
 replacing the dependency.
 
@@ -29,6 +31,16 @@ replacing the dependency.
   IPC bytes between distinct Arrow installations. The standalone Mapshaper
   bundle keeps codecs and projection aliases private to the vendor module.
 
+- Hosts using optional adapters should update MapLibre GL to `^6.23.1` and
+  parquet-wasm to `^0.9.0`. Deploy the standalone `maplibre-gl-worker.mjs`
+  from this build. Remove the old shared module from asset copy steps.
+
+### Fixed
+
+- DuckDB spatial extension loading supports explicit extension URLs and
+  custom repositories. See the [integration guide](docs/integration.md).
+- WebGL2 and WebGPU restore the rendered scene on the first recovered frame.
+
 ### Added
 
 - Source preflight, access-aware commit events, versioned reads, bounded undo,
@@ -40,11 +52,11 @@ replacing the dependency.
 
 ### Performance
 
-- Large vertex drags prepare a private copy and a candidate edit during the
-  gesture. Releasing the pointer checks the final coordinate, workspace state
-  and permissions before publishing one edit. Small native vertex moves can
-  prepare polygon index bounds and undo data during preview. Publication
-  still enforces the history budget and validates the current index.
+- During a vertex drag the preview updates the proposed coordinate and
+  overlay. On release the editor checks the source revision and permissions
+  before committing a changed position. See the [known release latency
+  limits](docs/integration.md#known-performance-limits-when-releasing-a-vertex)
+  for Canvas2D and WebGPU.
 - Canvas2D updates the affected area of eligible native line and polygon layers
   when a vertex move commits. For opaque polygon fills the next frame can
   reuse the painted area after checking the view, layers and index versions.
@@ -1900,7 +1912,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/commits/master
+[0.19.0]: https://github.com/mapseekai/emap/compare/v0.18.0...HEAD
 [0.18.0]: https://github.com/mapseekai/emap/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/mapseekai/emap/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/mapseekai/emap/compare/v0.16.5...v0.17.0
