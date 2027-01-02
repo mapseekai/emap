@@ -87,7 +87,7 @@ export function createScene(surface: MapSurface, renderer: Renderer = 'canvas2d'
   return new Scene(
     surface.options.container,
     renderer,
-    () => surface.requestRender(),
+    (reason) => surface.requestRender(reason),
     (error) => surface.fire('error', { error }),
     gpuFactory,
     decodeVectorTile,

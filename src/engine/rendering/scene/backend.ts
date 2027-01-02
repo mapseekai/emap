@@ -35,7 +35,7 @@ export interface DatasetGpuPainter {
 export type SceneGpuFactory = (
   canvas: HTMLCanvasElement,
   backend: 'webgl2' | 'webgpu',
-  invalidate: () => void,
+  invalidate: (reason?: 'geometry') => void,
   report: (error: Error) => void,
   budget?: number,
   memory?: ComputeMemory,

@@ -54,7 +54,9 @@ for (const renderer of allRenderers) {
       return { items: rows(), selected: map.selection.getAll() };
     });
     expect(committed.items[1].attributes.name).toBe('new');
-    expect(committed.items[1].geometry.coordinates).toEqual([
+    // Inverting the screen Y axis can produce IEEE -0 at the origin.
+    const positions = committed.items[1].geometry.coordinates.map((xy) => xy.map((n) => n === 0 ? 0 : n));
+    expect(positions).toEqual([
       [-3, 0],
       [-2, -1],
       [0, -2],

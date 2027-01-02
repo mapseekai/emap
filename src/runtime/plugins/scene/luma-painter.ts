@@ -55,7 +55,7 @@ export class LumaDatasetPainter {
   static async create(
     canvas: HTMLCanvasElement,
     backend: 'webgl2' | 'webgpu',
-    invalidate: () => void,
+    invalidate: (reason?: 'geometry') => void,
     report: (error: Error) => void,
     budget?: number,
     memory?: ComputeMemory,
@@ -76,7 +76,14 @@ export class LumaDatasetPainter {
       'dataset',
     );
     try {
-      owner = new LumaDatasetPainter(canvas, gpu, budget, memory, invalidate, report);
+      owner = new LumaDatasetPainter(
+        canvas,
+        gpu,
+        budget,
+        memory,
+        () => invalidate('geometry'),
+        report,
+      );
       owner.restoring = restoring;
       return owner;
     } catch (error) {

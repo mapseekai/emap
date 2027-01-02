@@ -55,16 +55,21 @@ export async function startDisplay(page, renderer, options = {}) {
           await map.rendering.probeCompletion();
           return map.rendering.stats();
         },
-        async pixels() {
+        async pixels(settleGeometry = false) {
           // Sample the requested GPU path once its temporary Canvas fallback has retired.
           const deadline = performance.now() + 15000;
-          while ((await scene.frame()).geometryPending) {
+          let stats = await scene.frame();
+          while (settleGeometry && stats.geometryPending) {
             if (performance.now() >= deadline) throw new Error('Visible geometry did not settle');
+            stats = await scene.frame();
           }
           return readCanvasPixels(container.querySelector('canvas[data-renderer]'));
         },
-        async sample(points) {
-          const data = await scene.pixels(),
+        sampleSettled(points) {
+          return scene.sample(points, true);
+        },
+        async sample(points, settleGeometry = false) {
+          const data = await scene.pixels(settleGeometry),
             canvas = container.querySelector('canvas[data-renderer]');
           const box = canvas.getBoundingClientRect();
           return points.map(([x, y]) => {

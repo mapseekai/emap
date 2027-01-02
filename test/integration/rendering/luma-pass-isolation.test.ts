@@ -18,7 +18,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 const box: DatasetView = { box: [0, 0, 2, 1], height: 100, width: 200 };
-async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgpu') {
+async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgpu', budget?: number) {
   const now = vi.spyOn(performance, 'now').mockReturnValue(0);
   const { container } = frameProbe();
   const port = deviceProbe();
@@ -26,7 +26,15 @@ async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgpu') {
   const invalidate = vi.fn(),
     report = vi.fn();
   const create = vi.spyOn(GpuRenderer, 'create').mockResolvedValue(port.gpu);
-  const scene = new Scene(container, renderer, invalidate, report, LumaDatasetPainter.create);
+  const scene = new Scene(
+    container,
+    renderer,
+    invalidate,
+    report,
+    LumaDatasetPainter.create,
+    undefined,
+    budget,
+  );
   await scene.initialize();
   const camera: SceneFrame = {
     ...box,
@@ -77,8 +85,26 @@ async function fixture(renderer: 'webgl2' | 'webgpu' = 'webgpu') {
 }
 
 describe.each(['webgl2', 'webgpu'] as const)('%s native dataset command passes', (renderer) => {
+  it('draws tiny uncached layers after pipeline setup without retaining their buffers', async () => {
+    const { now, scene, port, frame, index } = await fixture(renderer, 1);
+    const draw = port.drawMesh.getMockImplementation();
+    port.drawMesh.mockImplementation((...args) => {
+      now.mockReturnValue(8);
+      return draw?.(...args);
+    });
+    try {
+      scene.render(frame);
+      expect(port.drawMesh).toHaveBeenCalledTimes(3);
+      expect(port.drawImage).not.toHaveBeenCalled();
+      expect(scene.stats()).toMatchObject({ residentBytes: 0, geometryPending: false });
+    } finally {
+      scene.dispose();
+      index.dispose();
+    }
+  });
+
   it('retains the first layer and paints the next layer through the fallback when the frame budget expires', async () => {
-    const { now, scene, port, frame, index } = await fixture(renderer);
+    const { now, scene, port, frame, index, invalidate } = await fixture(renderer);
     const draw = port.drawMesh.getMockImplementation();
     port.drawMesh.mockImplementation((...args) => {
       now.mockReturnValue(8);
@@ -89,6 +115,10 @@ describe.each(['webgl2', 'webgpu'] as const)('%s native dataset command passes',
       expect(port.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
       expect(port.drawImage).toHaveBeenCalledOnce();
       expect(scene.stats()).toMatchObject({ foregroundFallbacks: 1 });
+      const hits = scene.queryPixel(50, 50);
+      expect(hits).toHaveLength(1);
+      await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
+      expect(scene.queryPixel(50, 50)).toEqual(hits);
       expect(port.drawImage.mock.invocationCallOrder[0]).toBeGreaterThan(
         port.drawMesh.mock.invocationCallOrder[1],
       );

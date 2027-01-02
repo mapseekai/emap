@@ -339,14 +339,15 @@ export class MapSurface extends EventDispatcher {
       this.fire('error', { error });
     }
   }
-  requestRender() {
+  requestRender(reason?: 'geometry') {
     this.#damage = undefined;
     this.#vertexPaint = undefined;
     this.#painted = undefined;
-    this.scheduleRender();
+    this.scheduleRender(reason);
   }
-  private scheduleRender() {
-    this.#dirty = true;
+  private scheduleRender(reason?: 'geometry') {
+    // Replacing a temporary mesh does not invalidate the hits of the displayed revision.
+    if (reason !== 'geometry') this.#dirty = true;
     if (this.#frame !== undefined || this.#closed || !this.#scene) return;
     this.#frame = requestAnimationFrame(() => {
       try {

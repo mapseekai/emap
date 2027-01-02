@@ -6,7 +6,7 @@ for (const renderer of devices) {
   }) => {
     await startDisplay(page, renderer);
     const report = await page.evaluate(async () => {
-      const { map, add, feature, sample, frame, pan } = nativeScene;
+      const { map, add, feature, sampleSettled: sample, frame, pan } = nativeScene;
       const cells = Array.from({ length: 18000 }, (_, i) => {
         const x = (i % 180) * 0.04 - 3.6,
           y = Math.floor(i / 180) * 0.04 - 2;
@@ -24,6 +24,8 @@ for (const renderer of devices) {
         'fill-opacity': 0.6,
         'line-width': 0,
       });
+      // Five pixels per cell keeps the entire sampled pixel inside each hole, including MSAA subsamples.
+      map.jumpTo({ center: [0, 0], scale: 125 });
       const probes = [
         [0.019, 0.019],
         [0.006, 0.006],
@@ -128,7 +130,7 @@ for (const renderer of devices) {
   }) => {
     await startDisplay(page, renderer);
     const result = await page.evaluate(async () => {
-      const { map, add, frame, sample } = nativeScene;
+      const { map, add, frame, sampleSettled: sample } = nativeScene;
       await map.setDisplayCRS('EPSG:3857');
       map.setGeometryLod(false);
       map.jumpTo({ center: [0, 0], scale: 100 });

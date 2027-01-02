@@ -400,7 +400,13 @@ export class DatasetMeshes<M extends MeshHandle> {
       }
     }
     const estimate = geometryJobBytes(index.dataset, layer, layout, id, style);
-    if (used() + estimate <= FRAME_JOB_BYTES && (used() === 0 || performance.now() < this.deadline))
+    // Tiny uncachable layers cannot make progress through prefetch. Keep their combined
+    // upload bounded even on frames where compiling the first pipeline took the deadline.
+    const transient = estimate > this.budget && used() + estimate <= 16 * 1024;
+    if (
+      used() + estimate <= FRAME_JOB_BYTES &&
+      (used() === 0 || performance.now() < this.deadline || transient)
+    )
       return this.get(index, layer, layout, id, style);
     this.foregroundFallbacks++;
     if (work?.requestedFrame === this.frame) return;

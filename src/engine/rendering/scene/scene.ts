@@ -186,7 +186,7 @@ export class Scene {
   constructor(
     container: HTMLElement,
     readonly renderer: 'canvas2d' | 'webgl2' | 'webgpu',
-    private readonly invalidate: () => void,
+    private readonly invalidate: (reason?: 'geometry') => void,
     private readonly report: (error: Error) => void,
     private readonly gpuFactory?: SceneGpuFactory,
     private readonly decoder?: VectorTileDecoder,
@@ -215,10 +215,10 @@ export class Scene {
     return this.gpuFactory(
       canvas,
       this.renderer,
-      () => {
+      (reason) => {
         if (this.closed || this.surface !== canvas) return;
-        this.presented = undefined;
-        this.invalidate();
+        if (reason !== 'geometry') this.presented = undefined;
+        this.invalidate(reason);
       },
       this.report,
       this.gpuMeshBudgetBytes,

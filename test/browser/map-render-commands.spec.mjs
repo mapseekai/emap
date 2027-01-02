@@ -7,7 +7,7 @@ for (const renderer of devices) {
   }) => {
     const requests = await startDisplay(page, renderer);
     const result = await page.evaluate(async () => {
-      const { map, add, feature, frame, sample, pan } = nativeScene;
+      const { map, add, feature, frame, sampleSettled: sample, pan } = nativeScene;
       await add(
         'bottom',
         'fill',

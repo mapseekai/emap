@@ -137,7 +137,7 @@ test('restarting raster providers does not accumulate event listeners, render ho
     console.log('RASTER_RESTART_MEMORY',JSON.stringify({...report,alive}));
     for(const value of report.cycles)expect(value).toEqual(report.baseline);
     expect(alive).toBe(0);
-    expect(page.workers().filter(worker=>worker.url().endsWith('emap-geotiff-worker.js'))).toHaveLength(0);
+    await expect.poll(() => page.workers().filter(worker => worker.url().endsWith('emap-geotiff-worker.js')).length).toBe(0);
     await testInfo.attach('raster-plugin-restarts.json',{body:JSON.stringify({...report,alive},null,2),contentType:'application/json'});
   }finally{await cdp.detach();}
 });

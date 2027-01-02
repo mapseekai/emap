@@ -456,9 +456,11 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
   // next native input, without waiting for its RAF sample or pixel readback.
   const wheels = (async () => {
     for (let i = 0; i < 8; i++) {
+      const sent = performance.now();
       await page.mouse.wheel(0, -25);
       await expect.poll(() => delivered, { intervals: [5] }).toBe(i + 1);
-      if (i < 7) await new Promise((resolve) => setTimeout(resolve, 45));
+      const remaining = 45 - (performance.now() - sent);
+      if (i < 7 && remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
     }
   })();
   let failed = false;

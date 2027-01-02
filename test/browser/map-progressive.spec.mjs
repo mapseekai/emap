@@ -139,7 +139,7 @@ for (const renderer of devices) {
   }) => {
     await startDisplay(page, renderer);
     const first = await page.evaluate(async () => {
-      const { map, add, sample, pan } = nativeScene;
+      const { map, add, sampleSettled: sample, pan } = nativeScene;
       const segments = Array.from({ length: 12000 }, (_, i) => {
         const x = (i % 120) * 0.05 - 3,
           y = Math.floor(i / 120) * 0.05 - 2.5;
