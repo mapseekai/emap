@@ -6,9 +6,10 @@ import { join, resolve } from 'node:path';
 
 test.beforeEach(async ({ page }) => installCanvasReadback(page));
 
-const route = '/mapseekai/emap/examples/geotiff-viewer/?parameters=open';
-async function ready(page, renderer) {
-  await page.goto(route + (renderer ? '&renderer=' + renderer : ''));
+const route = '/mapseekai/emap/examples/geotiff-viewer/';
+async function ready(page, renderer, parameters = 'open') {
+  const target = route + '?parameters=' + parameters;
+  await page.goto(target + (renderer ? '&renderer=' + renderer : ''));
   await expect(page.locator('#levels')).toHaveText('4');
   await expect
     .poll(() => page.evaluate(() => window.geotiffDemo.stats().cachedBytes))
@@ -385,9 +386,12 @@ for (const [kind, bits, format, first] of [
 test('continuous real wheel events perform no new tile reads or frame swaps until idle', async ({
   page,
 }, info) => {
-  await ready(page);
+  // Limit compositing cost so native input can arrive inside the 150 ms idle window on CI.
+  await page.setViewportSize({ width: 640, height: 400 });
+  await ready(page, 'webgl2', 'closed');
   const before = await page.evaluate(() => window.geotiffDemo.stats());
-  await page.mouse.move(700, 360);
+  const box = await page.locator('#map').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   let delivered = 0;
   await page.exposeFunction('ackWheelRasterEvent', () => {
     delivered++;
@@ -500,7 +504,10 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
     expect(probe.samples).toHaveLength(8);
     expect(probe.events.every((event) => event.trusted && event.deltaY < 0)).toBe(true);
     expect(timing.span).toBeGreaterThanOrEqual(250);
-    expect(probe.boundaries.filter((value) => value.type === 'start')).toHaveLength(1);
+    expect(
+      probe.boundaries.filter((value) => value.type === 'start'),
+      JSON.stringify(timing),
+    ).toHaveLength(1);
     expect(
       probe.boundaries
         .filter((value) => value.type === 'end')
