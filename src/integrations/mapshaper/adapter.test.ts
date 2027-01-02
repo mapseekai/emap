@@ -72,14 +72,14 @@ describe('command CRS aliases', () => {
     };
   }
 
-  it.each([
-    'EPSG:4326',
-    'EPSG:3857',
-  ])('shifts a source labelled %s on the first command', async (crs) => {
-    const shifted = await adapter.runOnDataset('-affine shift=1,2', datasetWithLabel(crs));
-    expect(shifted.info?.crs_string).toBe(crs);
-    expect(shifted.layers[0].shapes).toEqual([[[2, 3]], [[3, 4]]]);
-  });
+  it.each(['EPSG:4326', 'EPSG:3857'])(
+    'shifts a source labelled %s on the first command',
+    async (crs) => {
+      const shifted = await adapter.runOnDataset('-affine shift=1,2', datasetWithLabel(crs));
+      expect(shifted.info?.crs_string).toBe(crs);
+      expect(shifted.layers[0].shapes).toEqual([[[2, 3]], [[3, 4]]]);
+    },
+  );
 
   it('reports an unknown projection during a shift', async () => {
     await expect(

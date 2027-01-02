@@ -46,39 +46,37 @@ it('finds the hollow square edge of a farther component and respects pixel toler
   expect(map.queryRenderedFeatures([x - 23, y], 2)).toHaveLength(1);
 });
 
-it.each([
-  'opacity',
-  'transparent',
-  'lod',
-  'visible',
-])('restricts snap and box selection to displayed vertices with %s', async (mode) => {
-  const map = await mount({}, true);
-  await map.addSource('cities', {
-    type: 'vector',
-    data: {
-      type: 'MultiPoint',
-      coordinates: [
-        [1, 0],
-        [3, 0],
-      ],
-    },
-  });
-  map.addLayer({
-    ...layer(),
-    pointLod: mode === 'lod' ? { cellSize: 50 } : false,
-    paint: {
-      'circle-opacity': mode === 'opacity' ? 0 : 1,
-      'circle-color': mode === 'transparent' ? '#12345600' : '#123456',
-    },
-  });
-  const { send } = canvasInput(map);
-  const pixel = map.project(3, 0);
-  const count = mode === 'visible' ? 1 : 0;
-  expect(map.queryRenderedFeatures(pixel, 0)).toHaveLength(count);
-  map.editing.setSnapping({ pixels: 5 });
-  expect(Boolean(map.editing.snap(pixel))).toBe(Boolean(count));
-  map.tools.activate('box');
-  send('pointerdown', [2.5, 1], { shiftKey: true });
-  send('pointerup', [3.5, -1], { shiftKey: true });
-  expect(map.selection.getAll()).toHaveLength(count);
-});
+it.each(['opacity', 'transparent', 'lod', 'visible'])(
+  'restricts snap and box selection to displayed vertices with %s',
+  async (mode) => {
+    const map = await mount({}, true);
+    await map.addSource('cities', {
+      type: 'vector',
+      data: {
+        type: 'MultiPoint',
+        coordinates: [
+          [1, 0],
+          [3, 0],
+        ],
+      },
+    });
+    map.addLayer({
+      ...layer(),
+      pointLod: mode === 'lod' ? { cellSize: 50 } : false,
+      paint: {
+        'circle-opacity': mode === 'opacity' ? 0 : 1,
+        'circle-color': mode === 'transparent' ? '#12345600' : '#123456',
+      },
+    });
+    const { send } = canvasInput(map);
+    const pixel = map.project(3, 0);
+    const count = mode === 'visible' ? 1 : 0;
+    expect(map.queryRenderedFeatures(pixel, 0)).toHaveLength(count);
+    map.editing.setSnapping({ pixels: 5 });
+    expect(Boolean(map.editing.snap(pixel))).toBe(Boolean(count));
+    map.tools.activate('box');
+    send('pointerdown', [2.5, 1], { shiftKey: true });
+    send('pointerup', [3.5, -1], { shiftKey: true });
+    expect(map.selection.getAll()).toHaveLength(count);
+  },
+);

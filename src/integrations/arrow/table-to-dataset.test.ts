@@ -201,70 +201,73 @@ describe('fromArrowTable', () => {
     ['wkb', true],
     ['native', false],
     ['native', true],
-  ] as const)('validates polygon containment before cached reuse (%s, noTopology=%s)', (encoding, noTopology) => {
-    const shell = [
-      [0, 0],
-      [0, 4],
-      [4, 4],
-      [4, 0],
-      [0, 0],
-    ];
-    const contained = [
-      [1, 1],
-      [2, 1],
-      [2, 2],
-      [1, 2],
-      [1, 1],
-    ];
-    const orphan = contained.map(([x, y]) => [x + 10, y + 10]);
-    const polygonTable = (hole: number[][]) => {
-      const geometry = wkbColumn('geometry', (writer) => {
-        const points = [...shell, ...hole];
-        writer.writePolygons(
-          Float64Array.from(points.map(([x]) => x)),
-          Float64Array.from(points.map(([, y]) => y)),
-          [
+  ] as const)(
+    'validates polygon containment before cached reuse (%s, noTopology=%s)',
+    (encoding, noTopology) => {
+      const shell = [
+        [0, 0],
+        [0, 4],
+        [4, 4],
+        [4, 0],
+        [0, 0],
+      ];
+      const contained = [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+        [1, 2],
+        [1, 1],
+      ];
+      const orphan = contained.map(([x, y]) => [x + 10, y + 10]);
+      const polygonTable = (hole: number[][]) => {
+        const geometry = wkbColumn('geometry', (writer) => {
+          const points = [...shell, ...hole];
+          writer.writePolygons(
+            Float64Array.from(points.map(([x]) => x)),
+            Float64Array.from(points.map(([, y]) => y)),
             [
-              [0, shell.length],
-              [shell.length, points.length],
+              [
+                [0, shell.length],
+                [shell.length, points.length],
+              ],
             ],
-          ],
-        );
-        writer.endRow();
-      });
-      return tableFromColumns([geometry]);
-    };
-    const templateDataset = fromArrowTable(polygonTable(contained));
-    templateDataset.info = { ...templateDataset.info, crs_string: 'EPSG:4326' };
-    const template = toArrowTable(templateDataset, { encoding });
-    const field = template.schema.fields[0];
-    const table = (hole: number[][]) => {
-      const geometry =
-        encoding === 'wkb'
-          ? polygonTable(hole).getChild('geometry')!
-          : vectorFromArray(
-              [[shell, hole].map((ring) => ring.map(([x, y]) => ({ x, y })))],
-              field.type,
-            );
-      return tableFromColumns([{ field, data: geometry.data[0] }], template.schema.metadata);
-    };
-    const valid = fromArrowTable(table(contained), { noTopology });
-    expect(
-      getSeededArrowTable(valid, valid.layers[0], { encoding }, undefined, 'input'),
-    ).toBeDefined();
-    const cached = toCachedArrowTable(valid, { encoding });
-    expect(toCachedArrowTable(valid, { encoding })).toBe(cached);
-    const invalid = fromArrowTable(table(orphan), { noTopology });
-    expect(() => toArrowTable(invalid, { encoding })).toThrow(
-      /invalid ring winding or containment/,
-    );
-    expect(() => toCachedArrowTable(invalid, { encoding })).toThrow(
-      /invalid ring winding or containment/,
-    );
-    expect(
-      getSeededArrowTable(invalid, invalid.layers[0], { encoding }, undefined, 'input'),
-    ).toBeUndefined();
-  });
+          );
+          writer.endRow();
+        });
+        return tableFromColumns([geometry]);
+      };
+      const templateDataset = fromArrowTable(polygonTable(contained));
+      templateDataset.info = { ...templateDataset.info, crs_string: 'EPSG:4326' };
+      const template = toArrowTable(templateDataset, { encoding });
+      const field = template.schema.fields[0];
+      const table = (hole: number[][]) => {
+        const geometry =
+          encoding === 'wkb'
+            ? polygonTable(hole).getChild('geometry')!
+            : vectorFromArray(
+                [[shell, hole].map((ring) => ring.map(([x, y]) => ({ x, y })))],
+                field.type,
+              );
+        return tableFromColumns([{ field, data: geometry.data[0] }], template.schema.metadata);
+      };
+      const valid = fromArrowTable(table(contained), { noTopology });
+      expect(
+        getSeededArrowTable(valid, valid.layers[0], { encoding }, undefined, 'input'),
+      ).toBeDefined();
+      const cached = toCachedArrowTable(valid, { encoding });
+      expect(toCachedArrowTable(valid, { encoding })).toBe(cached);
+      const invalid = fromArrowTable(table(orphan), { noTopology });
+      expect(() => toArrowTable(invalid, { encoding })).toThrow(
+        /invalid ring winding or containment/,
+      );
+      expect(() => toCachedArrowTable(invalid, { encoding })).toThrow(
+        /invalid ring winding or containment/,
+      );
+      expect(
+        getSeededArrowTable(invalid, invalid.layers[0], { encoding }, undefined, 'input'),
+      ).toBeUndefined();
+    },
+  );
 
   it.each(['id', '__proto__'])('does not seed duplicate attribute names: %s', (name) => {
     const geometry = wkbColumn('geometry', (writer) => {
@@ -407,91 +410,93 @@ describe('fromArrowTable', () => {
     expect(toCachedArrowTable(dataset)).toBe(cached);
   });
 
-  it.each([
-    'point',
-    'polyline',
-    'polygon',
-  ] as const)('normalizes singleton WKB Multi %s before reuse', (kind) => {
-    const writer = new WkbWriter();
-    if (kind === 'point') writer.writePoint(1, 2);
-    else if (kind === 'polyline')
-      writer.writeLineString(Float64Array.from([0, 2]), Float64Array.from([0, 2]), 0, 2);
-    else
-      writer.writePolygons(Float64Array.from([0, 0, 2, 2, 0]), Float64Array.from([0, 2, 2, 0, 0]), [
-        [[0, 5]],
-      ]);
-    writer.endRow();
-    const single = writer.finish().bytes;
-    const bytes = new Uint8Array(single.byteLength + 9);
-    const view = new DataView(bytes.buffer);
-    view.setUint8(0, 1);
-    view.setUint32(1, kind === 'point' ? 4 : kind === 'polyline' ? 5 : 6, true);
-    view.setUint32(5, 1, true);
-    bytes.set(single, 9);
-    const dataset = fromArrowTable(new Table({ geometry: vectorFromArray([bytes], new Binary()) }));
-    const cached =
-      getSeededArrowTable(dataset, dataset.layers[0], { encoding: 'wkb' }, undefined, 'input') ??
-      toCachedArrowTable(dataset, { encoding: 'wkb' });
-    expect(cached.getChild('geometry')!.get(0)).toEqual(single);
-  });
-
-  it.each([
-    'point',
-    'polyline',
-    'polygon',
-  ] as const)('normalizes an all-singleton native Multi %s schema before reuse', (kind) => {
-    const writer = new WkbWriter();
-    if (kind === 'point') {
-      writer.writePoint(1, 2);
+  it.each(['point', 'polyline', 'polygon'] as const)(
+    'normalizes singleton WKB Multi %s before reuse',
+    (kind) => {
+      const writer = new WkbWriter();
+      if (kind === 'point') writer.writePoint(1, 2);
+      else if (kind === 'polyline')
+        writer.writeLineString(Float64Array.from([0, 2]), Float64Array.from([0, 2]), 0, 2);
+      else
+        writer.writePolygons(
+          Float64Array.from([0, 0, 2, 2, 0]),
+          Float64Array.from([0, 2, 2, 0, 0]),
+          [[[0, 5]]],
+        );
       writer.endRow();
-      writer.writeMultiPoint([
-        [3, 4],
-        [5, 6],
-      ]);
-    } else if (kind === 'polyline') {
-      writer.writeLineString(Float64Array.from([0, 2]), Float64Array.from([0, 2]), 0, 2);
-      writer.endRow();
-      writer.writeMultiLineString(
-        Float64Array.from([3, 4, 5, 6]),
-        Float64Array.from([3, 4, 5, 6]),
-        [
-          [0, 2],
-          [2, 4],
-        ],
+      const single = writer.finish().bytes;
+      const bytes = new Uint8Array(single.byteLength + 9);
+      const view = new DataView(bytes.buffer);
+      view.setUint8(0, 1);
+      view.setUint32(1, kind === 'point' ? 4 : kind === 'polyline' ? 5 : 6, true);
+      view.setUint32(5, 1, true);
+      bytes.set(single, 9);
+      const dataset = fromArrowTable(
+        new Table({ geometry: vectorFromArray([bytes], new Binary()) }),
       );
-    } else {
-      const xs = Float64Array.from([0, 0, 2, 2, 0, 5, 5, 7, 7, 5]);
-      const ys = Float64Array.from([0, 2, 2, 0, 0, 5, 7, 7, 5, 5]);
-      writer.writePolygons(xs, ys, [[[0, 5]]]);
+      const cached =
+        getSeededArrowTable(dataset, dataset.layers[0], { encoding: 'wkb' }, undefined, 'input') ??
+        toCachedArrowTable(dataset, { encoding: 'wkb' });
+      expect(cached.getChild('geometry')!.get(0)).toEqual(single);
+    },
+  );
+
+  it.each(['point', 'polyline', 'polygon'] as const)(
+    'normalizes an all-singleton native Multi %s schema before reuse',
+    (kind) => {
+      const writer = new WkbWriter();
+      if (kind === 'point') {
+        writer.writePoint(1, 2);
+        writer.endRow();
+        writer.writeMultiPoint([
+          [3, 4],
+          [5, 6],
+        ]);
+      } else if (kind === 'polyline') {
+        writer.writeLineString(Float64Array.from([0, 2]), Float64Array.from([0, 2]), 0, 2);
+        writer.endRow();
+        writer.writeMultiLineString(
+          Float64Array.from([3, 4, 5, 6]),
+          Float64Array.from([3, 4, 5, 6]),
+          [
+            [0, 2],
+            [2, 4],
+          ],
+        );
+      } else {
+        const xs = Float64Array.from([0, 0, 2, 2, 0, 5, 5, 7, 7, 5]);
+        const ys = Float64Array.from([0, 2, 2, 0, 0, 5, 7, 7, 5, 5]);
+        writer.writePolygons(xs, ys, [[[0, 5]]]);
+        writer.endRow();
+        writer.writePolygons(xs, ys, [[[0, 5]], [[5, 10]]]);
+      }
       writer.endRow();
-      writer.writePolygons(xs, ys, [[[0, 5]], [[5, 10]]]);
-    }
-    writer.endRow();
-    const { bytes, valueOffsets } = writer.finish();
-    const input = fromArrowTable(
-      tableFromColumns([
-        {
-          field: new Field('geometry', new Binary(), true),
-          data: makeData({ type: new Binary(), length: 2, data: bytes, valueOffsets }),
-        },
-      ]),
-    );
-    input.info = { ...input.info, crs_string: 'EPSG:4326' };
-    const sliced = toArrowTable(input).slice(0, 1);
-    const parsed = fromArrowTable(sliced);
-    const fresh = toArrowTable(parsed);
-    const cached = toCachedArrowTable(parsed);
-    expect(cached.getChild('geometry')!.type.toString()).toBe(
-      fresh.getChild('geometry')!.type.toString(),
-    );
-    expect(cached.schema.fields[0].metadata.get('ARROW:extension:name')).toBe(
-      kind === 'point'
-        ? 'geoarrow.point'
-        : kind === 'polyline'
-          ? 'geoarrow.linestring'
-          : 'geoarrow.polygon',
-    );
-  });
+      const { bytes, valueOffsets } = writer.finish();
+      const input = fromArrowTable(
+        tableFromColumns([
+          {
+            field: new Field('geometry', new Binary(), true),
+            data: makeData({ type: new Binary(), length: 2, data: bytes, valueOffsets }),
+          },
+        ]),
+      );
+      input.info = { ...input.info, crs_string: 'EPSG:4326' };
+      const sliced = toArrowTable(input).slice(0, 1);
+      const parsed = fromArrowTable(sliced);
+      const fresh = toArrowTable(parsed);
+      const cached = toCachedArrowTable(parsed);
+      expect(cached.getChild('geometry')!.type.toString()).toBe(
+        fresh.getChild('geometry')!.type.toString(),
+      );
+      expect(cached.schema.fields[0].metadata.get('ARROW:extension:name')).toBe(
+        kind === 'point'
+          ? 'geoarrow.point'
+          : kind === 'polyline'
+            ? 'geoarrow.linestring'
+            : 'geoarrow.polygon',
+      );
+    },
+  );
 
   it('uses geo metadata primary_column over name heuristics', () => {
     const decoy = wkbColumn('geometry', (w) => {
@@ -516,69 +521,67 @@ describe('fromArrowTable', () => {
     expect(dataset.layers[0].shapes![0]).toEqual([[5, 6]]);
   });
 
-  it.each([
-    'future-encoding',
-    'wkb',
-    '',
-    null,
-    42,
-  ])('rejects unsupported geo metadata encoding %j instead of losing geometry', (encoding) => {
-    const geom = wkbColumn('geometry', (w) => {
-      w.writePoint(5, 6);
-      w.endRow();
-    });
-    geom.field.metadata.set('ARROW:extension:name', 'geoarrow.wkb');
-    const metadata = new Map([
-      [
-        'geo',
-        JSON.stringify({
-          primary_column: 'geometry',
-          columns: { geometry: { encoding } },
-        }),
-      ],
-    ]);
+  it.each(['future-encoding', 'wkb', '', null, 42])(
+    'rejects unsupported geo metadata encoding %j instead of losing geometry',
+    (encoding) => {
+      const geom = wkbColumn('geometry', (w) => {
+        w.writePoint(5, 6);
+        w.endRow();
+      });
+      geom.field.metadata.set('ARROW:extension:name', 'geoarrow.wkb');
+      const metadata = new Map([
+        [
+          'geo',
+          JSON.stringify({
+            primary_column: 'geometry',
+            columns: { geometry: { encoding } },
+          }),
+        ],
+      ]);
 
-    expect(() => fromArrowTable(tableFromColumns([geom], metadata))).toThrow(
-      /Unsupported geometry encoding .* for column 'geometry'/,
-    );
-  });
+      expect(() => fromArrowTable(tableFromColumns([geom], metadata))).toThrow(
+        /Unsupported geometry encoding .* for column 'geometry'/,
+      );
+    },
+  );
 
   it.each([
     ['geometry', undefined],
     ['geometry', 'geometry'],
     ['shape', undefined],
     ['shape', 'shape'],
-  ] as const)('rejects unsupported GeoArrow extensions on %s (override: %s)', (name, geometryColumn) => {
-    const geom = wkbColumn(name, (w) => {
-      w.writePoint(5, 6);
-      w.endRow();
-    });
-    geom.field.metadata.set('ARROW:extension:name', 'geoarrow.future-encoding');
+  ] as const)(
+    'rejects unsupported GeoArrow extensions on %s (override: %s)',
+    (name, geometryColumn) => {
+      const geom = wkbColumn(name, (w) => {
+        w.writePoint(5, 6);
+        w.endRow();
+      });
+      geom.field.metadata.set('ARROW:extension:name', 'geoarrow.future-encoding');
 
-    expect(() => fromArrowTable(tableFromColumns([geom]), { geometryColumn })).toThrow(
-      `Unsupported GeoArrow extension 'geoarrow.future-encoding' for column '${name}'`,
-    );
-  });
+      expect(() => fromArrowTable(tableFromColumns([geom]), { geometryColumn })).toThrow(
+        `Unsupported GeoArrow extension 'geoarrow.future-encoding' for column '${name}'`,
+      );
+    },
+  );
 
-  it.each([
-    'point',
-    'linestring',
-    'multipolygon',
-    'wkb',
-  ])('rejects scalar storage declared as geoarrow.%s at both import entry points', (encoding) => {
-    const type = new Int32();
-    const field = new Field(
-      'shape',
-      type,
-      true,
-      new Map([['ARROW:extension:name', `geoarrow.${encoding}`]]),
-    );
-    const table = tableFromColumns([{ field, data: vectorFromArray([1, 2], type).data[0] }]);
-    const expected = `Invalid Arrow storage type 'Int32' for '${encoding === 'wkb' ? 'WKB' : encoding}' geometry column 'shape'`;
+  it.each(['point', 'linestring', 'multipolygon', 'wkb'])(
+    'rejects scalar storage declared as geoarrow.%s at both import entry points',
+    (encoding) => {
+      const type = new Int32();
+      const field = new Field(
+        'shape',
+        type,
+        true,
+        new Map([['ARROW:extension:name', `geoarrow.${encoding}`]]),
+      );
+      const table = tableFromColumns([{ field, data: vectorFromArray([1, 2], type).data[0] }]);
+      const expected = `Invalid Arrow storage type 'Int32' for '${encoding === 'wkb' ? 'WKB' : encoding}' geometry column 'shape'`;
 
-    expect(() => fromArrowTable(table)).toThrow(expected);
-    expect(() => importGeoArrow(tableToIPC(table))).toThrow(expected);
-  });
+      expect(() => fromArrowTable(table)).toThrow(expected);
+      expect(() => importGeoArrow(tableToIPC(table))).toThrow(expected);
+    },
+  );
 
   it('uses the declared list depth and preserves null rows in a compatible geometry column', () => {
     const coordinates = new Struct([
@@ -613,25 +616,24 @@ describe('fromArrowTable', () => {
     expect(layer.shapes).toEqual([[[0]], null]);
   });
 
-  it.each([
-    new LargeBinary(),
-    new FixedSizeBinary(21),
-    new Dictionary(new Binary(), new Int32()),
-  ])('reads declared WKB stored as %s', (type) => {
-    const writer = new WkbWriter();
-    writer.writePoint(5, 6);
-    writer.endRow();
-    const { bytes } = writer.finish();
-    const field = new Field(
-      'shape',
-      type,
-      true,
-      new Map([['ARROW:extension:name', 'geoarrow.wkb']]),
-    );
-    const table = tableFromColumns([{ field, data: vectorFromArray([bytes], type).data[0] }]);
+  it.each([new LargeBinary(), new FixedSizeBinary(21), new Dictionary(new Binary(), new Int32())])(
+    'reads declared WKB stored as %s',
+    (type) => {
+      const writer = new WkbWriter();
+      writer.writePoint(5, 6);
+      writer.endRow();
+      const { bytes } = writer.finish();
+      const field = new Field(
+        'shape',
+        type,
+        true,
+        new Map([['ARROW:extension:name', 'geoarrow.wkb']]),
+      );
+      const table = tableFromColumns([{ field, data: vectorFromArray([bytes], type).data[0] }]);
 
-    expect(importGeoArrow(tableToIPC(table)).layers[0].shapes).toEqual([[[5, 6]]]);
-  });
+      expect(importGeoArrow(tableToIPC(table)).layers[0].shapes).toEqual([[[5, 6]]]);
+    },
+  );
 
   it('keeps geo metadata precedence over an unsupported extension on the chosen column', () => {
     const geom = wkbColumn('shape', (w) => {

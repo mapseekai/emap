@@ -30,32 +30,28 @@ async function rows(field = 'name') {
   return { workspace, layer };
 }
 
-it.each([
-  'name',
-  'population_2020',
-  'area-km2',
-  'my.field',
-  '行政编码',
-  'field:with=punctuation',
-])('uses %s as a literal identifier when renaming an attribute', async (name) => {
-  const { workspace, layer } = await rows(name);
-  try {
-    const result = await workspace.operations.run('fields.rename', {
-      layer,
-      fields: { [name]: 'next field' },
-    });
-    expect(result.changed).toBe(true);
-    expect(workspace.features.describe(layer).fields.map((field) => field.name)).toEqual([
-      'next field',
-    ]);
-    const record = workspace.features.page(layer).items[0];
-    expect(record.properties).toEqual({ 'next field': 'restricted' });
-    await workspace.history.undoAsync();
-    expect(workspace.features.describe(layer).fields.map((field) => field.name)).toEqual([name]);
-  } finally {
-    await workspace.dispose();
-  }
-});
+it.each(['name', 'population_2020', 'area-km2', 'my.field', '行政编码', 'field:with=punctuation'])(
+  'uses %s as a literal identifier when renaming an attribute',
+  async (name) => {
+    const { workspace, layer } = await rows(name);
+    try {
+      const result = await workspace.operations.run('fields.rename', {
+        layer,
+        fields: { [name]: 'next field' },
+      });
+      expect(result.changed).toBe(true);
+      expect(workspace.features.describe(layer).fields.map((field) => field.name)).toEqual([
+        'next field',
+      ]);
+      const record = workspace.features.page(layer).items[0];
+      expect(record.properties).toEqual({ 'next field': 'restricted' });
+      await workspace.history.undoAsync();
+      expect(workspace.features.describe(layer).fields.map((field) => field.name)).toEqual([name]);
+    } finally {
+      await workspace.dispose();
+    }
+  },
+);
 
 it('validates the complete mapping before publication and keeps malformed input inert', async () => {
   const { workspace, layer } = await rows();

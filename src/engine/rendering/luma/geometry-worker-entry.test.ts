@@ -240,14 +240,14 @@ it('preserves shared backing storage and view offsets through input ownership tr
   );
 });
 
-it.each([
-  0,
-  GEOMETRY_BATCH_JOBS + 1,
-])('rejects a batch with %i items at the receiving entry', async (count) => {
-  await expect(submit({ packets: Array.from({ length: count }, () => packet()) })).rejects.toThrow(
-    'batch length',
-  );
-});
+it.each([0, GEOMETRY_BATCH_JOBS + 1])(
+  'rejects a batch with %i items at the receiving entry',
+  async (count) => {
+    await expect(
+      submit({ packets: Array.from({ length: count }, () => packet()) }),
+    ).rejects.toThrow('batch length');
+  },
+);
 it('rejects oversized batches before any rasterization and still accepts a valid submission', async () => {
   const oversized = packet();
   oversized.coordinates = new Float64Array(300000);
@@ -272,32 +272,32 @@ it.each(['single', 'batch'])('drops late %s delivery after terminating its owner
   expect(value.offsets.byteLength).toBe(0);
   expect(runtime.stats.completed).toBe(0);
 });
-it.each([
-  'crash',
-  'abort',
-])('replaces the worker after %s and never recycles detached storage from the previous generation', async (failure) => {
-  TasklaneTestWorker.handlers = {};
-  const controller = new AbortController();
-  const lost = packet();
-  const work = submit({ packet: lost }, controller.signal);
-  const rejected = expect(work).rejects.toMatchObject(
-    failure === 'abort' ? { name: 'AbortError' } : { message: 'decode failure' },
-  );
-  await flushTasks();
-  const old = TasklaneTestWorker.instances[0];
-  if (failure === 'abort') controller.abort();
-  else old.crash('decode failure');
-  await rejected;
-  expect(old.terminate).toHaveBeenCalledOnce();
-  TasklaneTestWorker.handlers = { geometry: entry.geometry!, spatial: entry.spatial! };
-  const fresh = packet();
-  const expected = buildGeometryPacket(fresh);
-  const result = await submit({ packet: fresh });
-  expect(TasklaneTestWorker.instances).toHaveLength(2);
-  expect(result.result.geometries).toEqual(expected.geometries);
-  expect(result.recycled[0].coordinates.byteLength).toBe(48);
-  expect(lost.coordinates.byteLength).toBe(0);
-});
+it.each(['crash', 'abort'])(
+  'replaces the worker after %s and never recycles detached storage from the previous generation',
+  async (failure) => {
+    TasklaneTestWorker.handlers = {};
+    const controller = new AbortController();
+    const lost = packet();
+    const work = submit({ packet: lost }, controller.signal);
+    const rejected = expect(work).rejects.toMatchObject(
+      failure === 'abort' ? { name: 'AbortError' } : { message: 'decode failure' },
+    );
+    await flushTasks();
+    const old = TasklaneTestWorker.instances[0];
+    if (failure === 'abort') controller.abort();
+    else old.crash('decode failure');
+    await rejected;
+    expect(old.terminate).toHaveBeenCalledOnce();
+    TasklaneTestWorker.handlers = { geometry: entry.geometry!, spatial: entry.spatial! };
+    const fresh = packet();
+    const expected = buildGeometryPacket(fresh);
+    const result = await submit({ packet: fresh });
+    expect(TasklaneTestWorker.instances).toHaveLength(2);
+    expect(result.result.geometries).toEqual(expected.geometries);
+    expect(result.recycled[0].coordinates.byteLength).toBe(48);
+    expect(lost.coordinates.byteLength).toBe(0);
+  },
+);
 
 it('retains only named sources and frees triangulations on a control message without another draw', async () => {
   const polygon = (): GeometryPacket => ({

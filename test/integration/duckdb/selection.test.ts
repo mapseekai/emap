@@ -143,34 +143,36 @@ describe('DuckDB relation operations', () => {
     );
   });
 
-  it.each(
-    TOPOLOGICAL_RELATION_CASES,
-  )('builds %s filter relation operations', async (id, duckDbFunction) => {
-    await runNamedRelationOperation('filter', id, dataset(), dataset());
+  it.each(TOPOLOGICAL_RELATION_CASES)(
+    'builds %s filter relation operations',
+    async (id, duckDbFunction) => {
+      await runNamedRelationOperation('filter', id, dataset(), dataset());
 
-    expect(lastRelationOperation()).toEqual({
-      id,
-      mode: 'filter',
-      duckDbFunction,
-    });
-    expect(relationSql(lastRelationOperation())).toContain(duckDbFunction);
-  });
+      expect(lastRelationOperation()).toEqual({
+        id,
+        mode: 'filter',
+        duckDbFunction,
+      });
+      expect(relationSql(lastRelationOperation())).toContain(duckDbFunction);
+    },
+  );
 
-  it.each(
-    TOPOLOGICAL_RELATION_CASES,
-  )('builds %s attribute relation operations with default columns', async (id, duckDbFunction, outputColumn) => {
-    await runNamedRelationOperation('attribute', id, dataset(), dataset());
+  it.each(TOPOLOGICAL_RELATION_CASES)(
+    'builds %s attribute relation operations with default columns',
+    async (id, duckDbFunction, outputColumn) => {
+      await runNamedRelationOperation('attribute', id, dataset(), dataset());
 
-    expect(lastRelationOperation()).toEqual({
-      id,
-      mode: 'attribute',
-      duckDbFunction,
-      outputColumn,
-    });
-    const sql = relationSql(lastRelationOperation());
-    expect(sql).toContain(duckDbFunction);
-    expect(sql).toContain(`"${outputColumn}"`);
-  });
+      expect(lastRelationOperation()).toEqual({
+        id,
+        mode: 'attribute',
+        duckDbFunction,
+        outputColumn,
+      });
+      const sql = relationSql(lastRelationOperation());
+      expect(sql).toContain(duckDbFunction);
+      expect(sql).toContain(`"${outputColumn}"`);
+    },
+  );
 
   it('passes distanceWithin threshold into filter SQL', async () => {
     await runNamedRelationOperation('filter', 'distanceWithin', dataset(), dataset(), {
@@ -231,14 +233,15 @@ describe('DuckDB relation operations', () => {
     });
   });
 
-  it.each(
-    TOPOLOGICAL_RELATION_CASES.map(([id]) => id),
-  )('allows topological operation %s with EPSG:4326', async (id) => {
-    await runNamedRelationOperation('filter', id, dataset('EPSG:4326'), dataset('EPSG:4326'));
-    await runNamedRelationOperation('attribute', id, dataset('EPSG:4326'), dataset('EPSG:4326'));
+  it.each(TOPOLOGICAL_RELATION_CASES.map(([id]) => id))(
+    'allows topological operation %s with EPSG:4326',
+    async (id) => {
+      await runNamedRelationOperation('filter', id, dataset('EPSG:4326'), dataset('EPSG:4326'));
+      await runNamedRelationOperation('attribute', id, dataset('EPSG:4326'), dataset('EPSG:4326'));
 
-    expect(runRelationToolMock).toHaveBeenCalledTimes(2);
-  });
+      expect(runRelationToolMock).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it.each([
     ['distance', 'attribute'],
@@ -262,58 +265,59 @@ describe('DuckDB relation operations', () => {
       'attribute',
       { id: 'distanceWithin', distance: 5 },
     ],
-  ] as const)('allows distance operation %s on geographic CRS when failOnGeographicCrs is false', async (_name, operation, mode, expectedOperation) => {
-    await runNamedRelationOperation(mode, operation, dataset('EPSG:4326'), dataset(), {
-      distance: 5,
-      failOnGeographicCrs: false,
-    });
+  ] as const)(
+    'allows distance operation %s on geographic CRS when failOnGeographicCrs is false',
+    async (_name, operation, mode, expectedOperation) => {
+      await runNamedRelationOperation(mode, operation, dataset('EPSG:4326'), dataset(), {
+        distance: 5,
+        failOnGeographicCrs: false,
+      });
 
-    expect(lastRelationOperation()).toMatchObject(expectedOperation);
-  });
+      expect(lastRelationOperation()).toMatchObject(expectedOperation);
+    },
+  );
 
-  it.each([
-    0,
-    -1,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-  ])('rejects invalid distanceWithin distance %s', async (distance) => {
-    await expectValidationError(
-      () =>
-        runNamedRelationOperation('filter', 'distanceWithin', dataset(), dataset(), {
-          distance,
-        }),
-      'distance',
-    );
-  });
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects invalid distanceWithin distance %s',
+    async (distance) => {
+      await expectValidationError(
+        () =>
+          runNamedRelationOperation('filter', 'distanceWithin', dataset(), dataset(), {
+            distance,
+          }),
+        'distance',
+      );
+    },
+  );
 
-  it.each([
-    'filter',
-    'attribute',
-  ] as const)('validates distance before geographic CRS for distanceWithin %s mode', async (mode) => {
-    await expectValidationError(
-      () =>
-        runNamedRelationOperation(
-          mode,
-          'distanceWithin',
-          dataset('EPSG:4326'),
-          dataset('EPSG:4326'),
-          {
-            distance: 0,
-          },
-        ),
-      'distance',
-    );
-    await expectValidationError(
-      () =>
-        runNamedRelationOperation(
-          mode,
-          'distanceWithin',
-          dataset('EPSG:4326'),
-          dataset('EPSG:4326'),
-        ),
-      'distance',
-    );
-  });
+  it.each(['filter', 'attribute'] as const)(
+    'validates distance before geographic CRS for distanceWithin %s mode',
+    async (mode) => {
+      await expectValidationError(
+        () =>
+          runNamedRelationOperation(
+            mode,
+            'distanceWithin',
+            dataset('EPSG:4326'),
+            dataset('EPSG:4326'),
+            {
+              distance: 0,
+            },
+          ),
+        'distance',
+      );
+      await expectValidationError(
+        () =>
+          runNamedRelationOperation(
+            mode,
+            'distanceWithin',
+            dataset('EPSG:4326'),
+            dataset('EPSG:4326'),
+          ),
+        'distance',
+      );
+    },
+  );
 
   it('rejects missing distanceWithin distance', async () => {
     await expectValidationError(

@@ -12,7 +12,7 @@ const examplesRoot = resolve(repoRoot, 'packages/examples');
 const sourceRoot = resolve(repoRoot, 'dist');
 const examplesBuildRoot = resolve(examplesRoot, 'dist');
 
-const mapLibreModules = ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs'];
+const mapLibreWorker = 'maplibre-gl-worker.mjs';
 
 const runtimeAssetEntries = [
   ...[
@@ -22,7 +22,7 @@ const runtimeAssetEntries = [
     'emap-geometry-worker.js',
     'emap-geotiff-worker.js',
     'emap-geopackage-worker.js',
-    ...mapLibreModules,
+    mapLibreWorker,
   ].map((fileName) => ({ fileName, contentType: 'application/javascript; charset=utf-8' })),
   { fileName: 'maplibre-gl-LICENSE.txt', contentType: 'text/plain; charset=utf-8' },
   { fileName: 'emap.css', contentType: 'text/css; charset=utf-8' },
@@ -112,12 +112,10 @@ export function runtimeAssetsPlugin(): Plugin {
         fileName,
         source: sourcePath(fileName),
       }));
-      for (const name of mapLibreModules) {
-        assets.push({
-          fileName: posix.join(assetsDir, name),
-          source: require.resolve('maplibre-gl/dist/' + name),
-        });
-      }
+      assets.push({
+        fileName: posix.join(assetsDir, mapLibreWorker),
+        source: require.resolve('maplibre-gl/dist/' + mapLibreWorker),
+      });
       for (const { fileName, source } of assets) {
         assertInside(
           examplesBuildRoot,

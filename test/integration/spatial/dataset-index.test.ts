@@ -98,29 +98,35 @@ describe('continuous dataset queries', () => {
     expect(index.stats().queries).toBe(queries);
   });
 
-  it.each([
-    2, 5000,
-  ])('matches full incidence with %i repeated and reversed owners on one endpoint', (count) => {
-    const dataset = fixture();
-    const [polygon, line] = dataset.layers;
-    if (line.geometry_type !== 'polyline') throw new Error('Expected lines');
-    line.featureIds = Uint32Array.from({ length: count }, (_, i) => i + 1);
-    line.shapes = {
-      featureOffsets: Uint32Array.from({ length: count + 1 }, (_, i) => i),
-      partOffsets: Uint32Array.from({ length: count + 1 }, (_, i) => i * 2),
-      arcIds: Int32Array.from({ length: count * 2 }, (_, i) => (i % 2 ? 0 : -1)),
-    };
-    const index = new DatasetSpatialIndex(dataset);
-    index.partition(polygon);
-    index.prebuild(line);
-    const target = { datasetId: dataset.id, generation: 'v1', topologyRevision: 0, endpointId: 0 };
-    const local = incidence(dataset, target, {
-      candidates: (x, y) => index.endpointCandidates(x, y),
-    });
-    expect(local.features).toHaveLength(count + 1);
-    expect(usageBytes(dataset) > 0).toBe(count === 5000);
-    expect(local).toEqual(incidence({ ...dataset }, target));
-  });
+  it.each([2, 5000])(
+    'matches full incidence with %i repeated and reversed owners on one endpoint',
+    (count) => {
+      const dataset = fixture();
+      const [polygon, line] = dataset.layers;
+      if (line.geometry_type !== 'polyline') throw new Error('Expected lines');
+      line.featureIds = Uint32Array.from({ length: count }, (_, i) => i + 1);
+      line.shapes = {
+        featureOffsets: Uint32Array.from({ length: count + 1 }, (_, i) => i),
+        partOffsets: Uint32Array.from({ length: count + 1 }, (_, i) => i * 2),
+        arcIds: Int32Array.from({ length: count * 2 }, (_, i) => (i % 2 ? 0 : -1)),
+      };
+      const index = new DatasetSpatialIndex(dataset);
+      index.partition(polygon);
+      index.prebuild(line);
+      const target = {
+        datasetId: dataset.id,
+        generation: 'v1',
+        topologyRevision: 0,
+        endpointId: 0,
+      };
+      const local = incidence(dataset, target, {
+        candidates: (x, y) => index.endpointCandidates(x, y),
+      });
+      expect(local.features).toHaveLength(count + 1);
+      expect(usageBytes(dataset) > 0).toBe(count === 5000);
+      expect(local).toEqual(incidence({ ...dataset }, target));
+    },
+  );
 
   it('includes both ends of a closed path but skips unused and nearly coincident endpoints', () => {
     const data = fixture();

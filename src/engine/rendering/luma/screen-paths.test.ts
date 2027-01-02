@@ -263,27 +263,28 @@ it('falls back safely for an arc that crosses behind the perspective camera', ()
   expect(result.fallback).toBe(true);
 });
 
-it.each([
-  1, 1.25, 2, 3,
-])('keeps subpixel precision and original endpoints while panning at DPR %s', (pixelRatio) => {
-  const points = [
-    [-19.234, 1.321],
-    [20.323, 20.555],
-    [79.421, 35.342],
-  ];
-  const raw = arcs([points]).getVertexData!();
-  for (const scale of [0.0001, 0.1, 1, 100, 1e6]) {
-    for (const [x, y] of [
-      [200, 300],
-      [799, -201],
-    ]) {
-      const view: ScreenPathRequest['view'] = [scale, -scale, x, y];
-      const packet = buildScreenPaths(raw, Uint32Array.of(0), request({ view, pixelRatio }));
-      expect(packet.fallback).toBe(false);
-      const expected = projectedCommands(points, new AffineTransform(...view), pixelRatio).flat();
-      expect(packet.coordinates).toHaveLength(expected.length);
-      for (const [index, v] of expected.entries())
-        expect(Math.abs(packet.coordinates[index] - v)).toBeLessThan(0.000001);
+it.each([1, 1.25, 2, 3])(
+  'keeps subpixel precision and original endpoints while panning at DPR %s',
+  (pixelRatio) => {
+    const points = [
+      [-19.234, 1.321],
+      [20.323, 20.555],
+      [79.421, 35.342],
+    ];
+    const raw = arcs([points]).getVertexData!();
+    for (const scale of [0.0001, 0.1, 1, 100, 1e6]) {
+      for (const [x, y] of [
+        [200, 300],
+        [799, -201],
+      ]) {
+        const view: ScreenPathRequest['view'] = [scale, -scale, x, y];
+        const packet = buildScreenPaths(raw, Uint32Array.of(0), request({ view, pixelRatio }));
+        expect(packet.fallback).toBe(false);
+        const expected = projectedCommands(points, new AffineTransform(...view), pixelRatio).flat();
+        expect(packet.coordinates).toHaveLength(expected.length);
+        for (const [index, v] of expected.entries())
+          expect(Math.abs(packet.coordinates[index] - v)).toBeLessThan(0.000001);
+      }
     }
-  }
-});
+  },
+);

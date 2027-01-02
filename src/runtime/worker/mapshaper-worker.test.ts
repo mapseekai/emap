@@ -52,54 +52,54 @@ it('reports an error when a command produces no default target', async () => {
   }
 });
 
-it.each([
-  'string',
-  'parsed',
-] as const)('preserves ordered layer field edits across the worker boundary (%s commands)', async (mode) => {
-  await import('./mapshaper-worker');
-  const adapter = getDefaultMapshaperAdapter();
-  const input = await adapter.runImport('-i places.geojson', {
-    'places.geojson': JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [1, 2] },
-          properties: { active: true, visible: false },
-        },
-      ],
-    }),
-  });
-  input.layers[0].fields = [
-    { name: 'active', type: 'boolean' },
-    { name: 'visible', type: 'boolean' },
-  ];
-  const packed = await adapter.exportDatasetsToPack([input], { compact: false });
-  const cmd = '-rename-fields selected=active -filter-fields selected';
-  const steps = (): ParsedCommand[] => [
-    { name: 'rename-fields', options: { fields: ['selected=active'] } },
-    { name: 'filter-fields', options: { fields: ['selected'] } },
-  ];
-  const request = mode === 'string' ? { cmd } : { commands: steps() };
-  const out = await handlers.run!({ ...request, bytes: encodeWorkerPacket(packed) });
-  const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(out.value));
-  const localInput = (await adapter.restoreSessionData(packed)).datasets[0];
-  const local =
-    mode === 'string'
-      ? await adapter.runOnDataset(cmd, localInput)
-      : await adapter.runOnDatasetParsed(steps(), localInput);
-  const shape = (layer: (typeof local.layers)[number]) => ({
-    records: layer.data?.getRecords?.(),
-    fields: layer.fields,
-    shapes: layer.shapes,
-  });
-  expect(shape(datasets[0].layers[0])).toEqual(shape(local.layers[0]));
-  expect(shape(datasets[0].layers[0])).toEqual({
-    records: [{ selected: true }],
-    fields: [{ name: 'selected', type: 'boolean' }],
-    shapes: [[[1, 2]]],
-  });
-});
+it.each(['string', 'parsed'] as const)(
+  'preserves ordered layer field edits across the worker boundary (%s commands)',
+  async (mode) => {
+    await import('./mapshaper-worker');
+    const adapter = getDefaultMapshaperAdapter();
+    const input = await adapter.runImport('-i places.geojson', {
+      'places.geojson': JSON.stringify({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [1, 2] },
+            properties: { active: true, visible: false },
+          },
+        ],
+      }),
+    });
+    input.layers[0].fields = [
+      { name: 'active', type: 'boolean' },
+      { name: 'visible', type: 'boolean' },
+    ];
+    const packed = await adapter.exportDatasetsToPack([input], { compact: false });
+    const cmd = '-rename-fields selected=active -filter-fields selected';
+    const steps = (): ParsedCommand[] => [
+      { name: 'rename-fields', options: { fields: ['selected=active'] } },
+      { name: 'filter-fields', options: { fields: ['selected'] } },
+    ];
+    const request = mode === 'string' ? { cmd } : { commands: steps() };
+    const out = await handlers.run!({ ...request, bytes: encodeWorkerPacket(packed) });
+    const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(out.value));
+    const localInput = (await adapter.restoreSessionData(packed)).datasets[0];
+    const local =
+      mode === 'string'
+        ? await adapter.runOnDataset(cmd, localInput)
+        : await adapter.runOnDatasetParsed(steps(), localInput);
+    const shape = (layer: (typeof local.layers)[number]) => ({
+      records: layer.data?.getRecords?.(),
+      fields: layer.fields,
+      shapes: layer.shapes,
+    });
+    expect(shape(datasets[0].layers[0])).toEqual(shape(local.layers[0]));
+    expect(shape(datasets[0].layers[0])).toEqual({
+      records: [{ selected: true }],
+      fields: [{ name: 'selected', type: 'boolean' }],
+      shapes: [[[1, 2]]],
+    });
+  },
+);
 
 const explicitTargetFixture = () => {
   const adapter = getDefaultMapshaperAdapter();
@@ -146,22 +146,25 @@ const fieldState = (layers: MapshaperLayer[]) =>
 it.each([
   ['rename-fields moved=x', { fields: ['moved', 'keep'], records: [{ moved: false, keep: true }] }],
   ['filter-fields keep', { fields: ['keep'], records: [{ keep: true }] }],
-] as const)('applies %s to the explicit target in the adapter and worker', async (command, second) => {
-  await import('./mapshaper-worker');
-  const adapter = getDefaultMapshaperAdapter();
-  const dataset = explicitTargetFixture();
-  const packed = await adapter.exportDatasetsToPack([dataset], { compact: false });
-  const cmd = `-target first -${command} target=second`;
-  const out = await handlers.run!({ cmd, bytes: encodeWorkerPacket(packed) });
-  const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(out.value));
-  const local = await adapter.runOnDataset(cmd, dataset);
-  const expected = [
-    { name: 'first', fields: ['x', 'keep'], records: [{ x: true, keep: false }] },
-    { name: 'second', ...second },
-  ];
-  expect(fieldState(local.layers)).toEqual(expected);
-  expect(fieldState(datasets[0].layers)).toEqual(expected);
-});
+] as const)(
+  'applies %s to the explicit target in the adapter and worker',
+  async (command, second) => {
+    await import('./mapshaper-worker');
+    const adapter = getDefaultMapshaperAdapter();
+    const dataset = explicitTargetFixture();
+    const packed = await adapter.exportDatasetsToPack([dataset], { compact: false });
+    const cmd = `-target first -${command} target=second`;
+    const out = await handlers.run!({ cmd, bytes: encodeWorkerPacket(packed) });
+    const { datasets } = await adapter.restoreSessionData(await decodeWorkerSession(out.value));
+    const local = await adapter.runOnDataset(cmd, dataset);
+    const expected = [
+      { name: 'first', fields: ['x', 'keep'], records: [{ x: true, keep: false }] },
+      { name: 'second', ...second },
+    ];
+    expect(fieldState(local.layers)).toEqual(expected);
+    expect(fieldState(datasets[0].layers)).toEqual(expected);
+  },
+);
 
 it.each([
   '-if false -rename-fields moved=x target=missing -endif',

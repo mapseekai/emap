@@ -225,30 +225,30 @@ it('rejects unauthorized edits touching a shared endpoint even when its coordina
   expect(w.mutation.snapshot(a)).toEqual(snapshot);
 });
 
-it.each([
-  false,
-  true,
-])('checks final neighbors when a move overlaps a deleted vertex (move first %s)', async (moveFirst) => {
-  const { w, read, apply, vertex } = await draw(path(line), path(line.toReversed()));
-  const remove = { type: 'vertex.delete', target: vertex(2) } as const;
-  const move: Change = { type: 'vertex.move', target: vertex(1), coordinate: [2, 2] };
-  const before = read();
-  const collapse: Change = { ...move, coordinate: [3, 1] };
-  await expect(
-    apply(...(moveFirst ? [collapse, remove] : [remove, collapse])),
-  ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-  expect(read()).toEqual(before);
-  await apply(...(moveFirst ? [move, remove] : [remove, move]));
-  const edited: XY[] = [
-    [0, 0],
-    [2, 2],
-    [3, 1],
-    [4, 0],
-  ];
-  expect(read()).toEqual([path(edited), path(edited.toReversed())]);
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(read()).toEqual(before);
-});
+it.each([false, true])(
+  'checks final neighbors when a move overlaps a deleted vertex (move first %s)',
+  async (moveFirst) => {
+    const { w, read, apply, vertex } = await draw(path(line), path(line.toReversed()));
+    const remove = { type: 'vertex.delete', target: vertex(2) } as const;
+    const move: Change = { type: 'vertex.move', target: vertex(1), coordinate: [2, 2] };
+    const before = read();
+    const collapse: Change = { ...move, coordinate: [3, 1] };
+    await expect(
+      apply(...(moveFirst ? [collapse, remove] : [remove, collapse])),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(read()).toEqual(before);
+    await apply(...(moveFirst ? [move, remove] : [remove, move]));
+    const edited: XY[] = [
+      [0, 0],
+      [2, 2],
+      [3, 1],
+      [4, 0],
+    ];
+    expect(read()).toEqual([path(edited), path(edited.toReversed())]);
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(read()).toEqual(before);
+  },
+);
 
 it('validates every moved arc at a shared node, including the neighbor with no resize', async () => {
   const { w, read, apply, vertex } = await draw(
@@ -456,35 +456,37 @@ it('rolls back a returned failure after successful staging', async () => {
   expect(commits).not.toHaveBeenCalled();
 });
 
-it.each([
-  'vertex.insert',
-  'vertex.delete',
-] as const)('reserves the entire repack before copying %s', async (type) => {
-  const { w, vertex } = await draw(path(Array.from({ length: 66000 }, (_, i) => [i / 1000, 1])));
-  const target = vertex(1);
-  const change =
-    type === 'vertex.insert' ? { type, target, coordinate: [0.0015, 2] as XY } : { type, target };
-  const { memory } = w.ctx.workspaceData.catalog;
-  const before = memory.stats.used;
-  const release = memory.claim('worker', memory.limit - before - 1024);
-  const set = vi.spyOn(Float64Array.prototype, 'set');
-  try {
-    const tx = w.mutation.begin();
+it.each(['vertex.insert', 'vertex.delete'] as const)(
+  'reserves the entire repack before copying %s',
+  async (type) => {
+    const { w, vertex } = await draw(path(Array.from({ length: 66000 }, (_, i) => [i / 1000, 1])));
+    const target = vertex(1);
+    const change =
+      type === 'vertex.insert' ? { type, target, coordinate: [0.0015, 2] as XY } : { type, target };
+    const { memory } = w.ctx.workspaceData.catalog;
+    const before = memory.stats.used;
+    const release = memory.claim('worker', memory.limit - before - 1024);
+    const set = vi.spyOn(Float64Array.prototype, 'set');
     try {
-      await expect(tx.stage(change)).rejects.toMatchObject({ code: 'RESOURCE_LIMIT' });
-      expect(set.mock.calls.some(([input]) => input.length > 60000)).toBe(false);
+      const tx = w.mutation.begin();
+      try {
+        await expect(tx.stage(change)).rejects.toMatchObject({ code: 'RESOURCE_LIMIT' });
+        expect(set.mock.calls.some(([input]) => input.length > 60000)).toBe(false);
+      } finally {
+        tx.rollback();
+      }
     } finally {
-      tx.rollback();
+      set.mockRestore();
+      release();
     }
-  } finally {
-    set.mockRestore();
-    release();
-  }
-  expect(memory.stats.used).toBe(before);
-  const tx = w.mutation.begin();
-  await tx.stage(change);
-  expect(memory.stats.owners.message).toBe((66000 + (type === 'vertex.insert' ? 1 : -1)) * 16 + 40);
-  tx.rollback();
-  expect(memory.stats.owners.message).toBe(0);
-  expect(w.history.canUndo()).toBe(false);
-});
+    expect(memory.stats.used).toBe(before);
+    const tx = w.mutation.begin();
+    await tx.stage(change);
+    expect(memory.stats.owners.message).toBe(
+      (66000 + (type === 'vertex.insert' ? 1 : -1)) * 16 + 40,
+    );
+    tx.rollback();
+    expect(memory.stats.owners.message).toBe(0);
+    expect(w.history.canUndo()).toBe(false);
+  },
+);

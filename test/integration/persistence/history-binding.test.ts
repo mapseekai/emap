@@ -64,31 +64,31 @@ async function fixture(loss?: 'reply' | 'inspect') {
   return { w, point, save, close, requestId: () => confirmed };
 }
 
-it.each([
-  'reply',
-  'inspect',
-] as const)('protects an unconfirmed binding from history and removal after a lost %s', async (loss) => {
-  const { w, point, save, requestId, close } = await fixture(loss);
-  await point('sites');
-  await expect(save()).rejects.toMatchObject({
-    code: 'COMMIT_FAILED',
-    details: { requestId: expect.any(String) },
-  });
-  const request = requestId();
-  expect(request).toBeTruthy();
-  expect(w.persistence.status('sites').unresolvedRequest).toBe(request);
-  await expect(w.history.undoAsync()).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
-  expect(w.hasSource('sites')).toBe(true);
-  await w.history.clear();
-  await expect(w.removeSource('sites')).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
-  expect(w.persistence.status('sites').unresolvedRequest).toBe(request);
-  await expect(w.persistence.reconcile('sites')).resolves.toMatchObject({ requestId: request });
-  expect(w.persistence.status('sites').unresolvedRequest).toBeUndefined();
-  expect(w.persistence.status('sites').target?.externalRevision).toBe('v1');
-  await w.removeSource('sites');
-  await w.connections.close('files');
-  expect(close).toHaveBeenCalled();
-});
+it.each(['reply', 'inspect'] as const)(
+  'protects an unconfirmed binding from history and removal after a lost %s',
+  async (loss) => {
+    const { w, point, save, requestId, close } = await fixture(loss);
+    await point('sites');
+    await expect(save()).rejects.toMatchObject({
+      code: 'COMMIT_FAILED',
+      details: { requestId: expect.any(String) },
+    });
+    const request = requestId();
+    expect(request).toBeTruthy();
+    expect(w.persistence.status('sites').unresolvedRequest).toBe(request);
+    await expect(w.history.undoAsync()).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
+    expect(w.hasSource('sites')).toBe(true);
+    await w.history.clear();
+    await expect(w.removeSource('sites')).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
+    expect(w.persistence.status('sites').unresolvedRequest).toBe(request);
+    await expect(w.persistence.reconcile('sites')).resolves.toMatchObject({ requestId: request });
+    expect(w.persistence.status('sites').unresolvedRequest).toBeUndefined();
+    expect(w.persistence.status('sites').target?.externalRevision).toBe('v1');
+    await w.removeSource('sites');
+    await w.connections.close('files');
+    expect(close).toHaveBeenCalled();
+  },
+);
 
 it('makes the verified receipt, clean status and baseline visible in the binding commit', async () => {
   const { w, point, save } = await fixture();

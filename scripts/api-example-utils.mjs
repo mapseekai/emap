@@ -60,11 +60,9 @@ async function checkMapLibreModules(directory, entry) {
     throw new Error(`${entry} does not load its sibling MapLibre worker`);
   }
   const worker = await load('maplibre-gl-worker.mjs');
-  if (!/\bfrom\s*['"]\.\/maplibre-gl-shared\.mjs['"]/.test(worker)) {
-    throw new Error('The built MapLibre worker does not import its sibling shared module');
-  }
-  if (!(await load('maplibre-gl-shared.mjs')).length) {
-    throw new Error('The built MapLibre shared module is empty');
+  if (!worker.trim()) throw new Error('The built maplibre-gl-worker.mjs is empty');
+  if (worker.includes('maplibre-gl-shared.mjs')) {
+    throw new Error('Expected a standalone MapLibre worker without maplibre-gl-shared.mjs');
   }
 }
 

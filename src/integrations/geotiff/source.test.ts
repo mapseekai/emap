@@ -138,21 +138,16 @@ describe('Worker-backed external raster sources', () => {
       await flushTasks();
     }
   });
-  it.each([
-    0,
-    -1,
-    7 * 1024 ** 2,
-    257 * 1024 ** 2,
-    NaN,
-    Infinity,
-    8 * 1024 ** 2 + 0.5,
-  ])('rejects invalid explicit cache budget %s before creating a Worker', async (blockCacheBytes) => {
-    await expect(openGeoTIFF(file(), { workerUrl: '/worker.js', blockCacheBytes })).rejects.toThrow(
-      /cache|budget/i,
-    );
-    await flushTasks();
-    expect(FakeWorker.instances).toHaveLength(0);
-  });
+  it.each([0, -1, 7 * 1024 ** 2, 257 * 1024 ** 2, NaN, Infinity, 8 * 1024 ** 2 + 0.5])(
+    'rejects invalid explicit cache budget %s before creating a Worker',
+    async (blockCacheBytes) => {
+      await expect(
+        openGeoTIFF(file(), { workerUrl: '/worker.js', blockCacheBytes }),
+      ).rejects.toThrow(/cache|budget/i);
+      await flushTasks();
+      expect(FakeWorker.instances).toHaveLength(0);
+    },
+  );
   it('reports raw numeric read cache memory without counting the read as a rendered tile', async () => {
     const { source, worker } = await opened();
     try {
@@ -416,52 +411,55 @@ describe('Worker-backed external raster sources', () => {
 });
 
 describe('GeoTIFF render batch budgets', () => {
-  it.each([
-    true,
-    false,
-  ])('admits 15 large tiles and one small tile (small first: %s)', async (smallFirst) => {
-    const { source, worker } = await opened();
-    const large = renderRequest(1024);
-    const small = renderRequest(8);
-    const largeTiles = Array.from({ length: 15 }, () => large);
-    const requests = smallFirst ? [small, ...largeTiles] : [...largeTiles, small];
-    const result = Promise.allSettled([source.renderTiles!(requests)]);
-    try {
-      await flushTasks();
-      expect(worker.messages.at(-1)).toMatchObject({
-        type: 'render-batch',
-        requests: requests.map(({ width }) => ({ width })),
-      });
-      // One 1-byte source sample, two copies of its 1-byte decode block, plus all meshes and RGBA.
-      expect(source.getProcessingStats?.().reservedBytes).toBe(
-        3 + 15 * (65 * 65 * 16 + 1024 ** 2 * 4) + 2 * 2 * 16 + 8 ** 2 * 4,
-      );
-    } finally {
-      source.dispose();
-      await source.settled;
-      await result;
-    }
-  });
+  it.each([true, false])(
+    'admits 15 large tiles and one small tile (small first: %s)',
+    async (smallFirst) => {
+      const { source, worker } = await opened();
+      const large = renderRequest(1024);
+      const small = renderRequest(8);
+      const largeTiles = Array.from({ length: 15 }, () => large);
+      const requests = smallFirst ? [small, ...largeTiles] : [...largeTiles, small];
+      const result = Promise.allSettled([source.renderTiles!(requests)]);
+      try {
+        await flushTasks();
+        expect(worker.messages.at(-1)).toMatchObject({
+          type: 'render-batch',
+          requests: requests.map(({ width }) => ({ width })),
+        });
+        // One 1-byte source sample, two copies of its 1-byte decode block, plus all meshes and RGBA.
+        expect(source.getProcessingStats?.().reservedBytes).toBe(
+          3 + 15 * (65 * 65 * 16 + 1024 ** 2 * 4) + 2 * 2 * 16 + 8 ** 2 * 4,
+        );
+      } finally {
+        source.dispose();
+        await source.settled;
+        await result;
+      }
+    },
+  );
 
   it.each([
     [16, 16],
     [13, 4],
-  ])('rejects %i tiles with step %i when their meshes and outputs exceed the decode budget', async (count, step) => {
-    const { source, worker } = await opened();
-    const tile = renderRequest(1024, step);
-    const result = source.renderTiles!(Array.from({ length: count }, () => tile)).catch(
-      (error: unknown) => error,
-    );
-    try {
-      await flushTasks();
-      expect(worker.messages.some((message) => message.type === 'render-batch')).toBe(false);
-      expect(await result).toMatchObject({ code: 'RASTER_READ_BUDGET' });
-    } finally {
-      source.dispose();
-      await source.settled;
-      await result;
-    }
-  });
+  ])(
+    'rejects %i tiles with step %i when their meshes and outputs exceed the decode budget',
+    async (count, step) => {
+      const { source, worker } = await opened();
+      const tile = renderRequest(1024, step);
+      const result = source.renderTiles!(Array.from({ length: count }, () => tile)).catch(
+        (error: unknown) => error,
+      );
+      try {
+        await flushTasks();
+        expect(worker.messages.some((message) => message.type === 'render-batch')).toBe(false);
+        expect(await result).toMatchObject({ code: 'RASTER_READ_BUDGET' });
+      } finally {
+        source.dispose();
+        await source.settled;
+        await result;
+      }
+    },
+  );
 
   it('charges one combined read and rejects an over-budget union before dispatch', async () => {
     const { source, worker } = await opened(1, 1000, {
@@ -1082,40 +1080,43 @@ describe('parallel raster pipeline pool', () => {
     [20_000, 44],
     [54_798, 121],
     [100_000, 128],
-  ] as const)('sizes a %i-pixel row-striped primary cache from its decoded working set', async (width, expectedMiB) => {
-    const stripedMetadata: RasterMetadata = {
-      ...metadata,
-      levels: [
-        {
-          ...metadata.levels[0],
-          width,
-          height: 4096,
-          tileWidth: width,
-          tileHeight: 1,
-          samples: 3,
-          bits: [16, 16, 16],
-          formats: [1, 1, 1],
-        },
-      ],
-    };
-    const opening = openGeoTIFF(file(), { workerUrl: '/worker.js', workerCount: 1 });
-    await flushTasks();
-    const primary = FakeWorker.instances[0];
-    await flushTasks();
-    primary.reply(1, { type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
-    await Promise.resolve();
-    await flushTasks();
-    expect(primary.requests).toHaveLength(2);
-    expect(primary.messages.at(-1)).toMatchObject({
-      type: 'configure',
-      cacheBytes: expectedMiB * 1024 ** 2,
-    });
-    await flushTasks();
-    primary.reply(2, { type: 'configured' });
-    const source = await opening;
-    source.dispose();
-    await flushTasks();
-  });
+  ] as const)(
+    'sizes a %i-pixel row-striped primary cache from its decoded working set',
+    async (width, expectedMiB) => {
+      const stripedMetadata: RasterMetadata = {
+        ...metadata,
+        levels: [
+          {
+            ...metadata.levels[0],
+            width,
+            height: 4096,
+            tileWidth: width,
+            tileHeight: 1,
+            samples: 3,
+            bits: [16, 16, 16],
+            formats: [1, 1, 1],
+          },
+        ],
+      };
+      const opening = openGeoTIFF(file(), { workerUrl: '/worker.js', workerCount: 1 });
+      await flushTasks();
+      const primary = FakeWorker.instances[0];
+      await flushTasks();
+      primary.reply(1, { type: 'metadata', metadata: stripedMetadata, directoryBytes: 1000 });
+      await Promise.resolve();
+      await flushTasks();
+      expect(primary.requests).toHaveLength(2);
+      expect(primary.messages.at(-1)).toMatchObject({
+        type: 'configure',
+        cacheBytes: expectedMiB * 1024 ** 2,
+      });
+      await flushTasks();
+      primary.reply(2, { type: 'configured' });
+      const source = await opening;
+      source.dispose();
+      await flushTasks();
+    },
+  );
   it('pins row-striped levels to an enlarged primary Worker cache', async () => {
     const stripedMetadata: RasterMetadata = {
       ...metadata,
@@ -1307,56 +1308,57 @@ describe('parallel raster pipeline pool', () => {
 });
 
 describe('parallel pool failure and reservation bounds', () => {
-  it.each([
-    'spatial',
-    'cache-aware',
-  ] as const)('serializes memory-heavy %s tasks under an aggregate 64MiB decode budget', async (workerScheduling) => {
-    const meta = {
-      ...metadata,
-      levels: [
-        { ...metadata.levels[0], width: 8192, height: 8192, tileWidth: 4096, tileHeight: 4096 },
-      ],
-    };
-    const opened = openGeoTIFF(file(), { workerCount: 2, workerScheduling });
-    await flushTasks();
-    const first = FakeWorker.instances[0];
-    await flushTasks();
-    first.reply(1, { type: 'metadata', metadata: meta, directoryBytes: 1000 });
-    await flushTasks();
-    await flushTasks();
-    const configure = first.messages.at(-1);
-    if (configure?.type === 'configure') first.reply(first.requests.length, { type: 'configured' });
-    const source = await opened;
-    const request = { level: 0, window: [0, 0, 1, 1] as const, samples: [0] };
-    try {
-      const a = source.readWindow(request),
-        b = source.readWindow(request);
+  it.each(['spatial', 'cache-aware'] as const)(
+    'serializes memory-heavy %s tasks under an aggregate 64MiB decode budget',
+    async (workerScheduling) => {
+      const meta = {
+        ...metadata,
+        levels: [
+          { ...metadata.levels[0], width: 8192, height: 8192, tileWidth: 4096, tileHeight: 4096 },
+        ],
+      };
+      const opened = openGeoTIFF(file(), { workerCount: 2, workerScheduling });
       await flushTasks();
-      const second = FakeWorker.instances[1];
+      const first = FakeWorker.instances[0];
       await flushTasks();
-      second.reply(1, { type: 'metadata', metadata: meta, directoryBytes: 1000 });
-      await Promise.resolve();
-      expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
-      expect(source.getProcessingStats!().reservedBytes).toBeLessThanOrEqual(64 * 1024 ** 2);
+      first.reply(1, { type: 'metadata', metadata: meta, directoryBytes: 1000 });
       await flushTasks();
-      first.reply(first.requests.length, {
-        type: 'result',
-        result: { width: 1, height: 1, data: [new Uint8Array([1])] },
-      });
-      await a;
-      expect(source.getProcessingStats!().reservedBytes).toBeLessThanOrEqual(64 * 1024 ** 2);
       await flushTasks();
-      const next = second.messages.at(-1)?.type === 'read' ? second : first;
-      next.reply(next.requests.length, {
-        type: 'result',
-        result: { width: 1, height: 1, data: [new Uint8Array([2])] },
-      });
-      await b;
-    } finally {
-      source.dispose();
-      await flushTasks();
-    }
-  });
+      const configure = first.messages.at(-1);
+      if (configure?.type === 'configure')
+        first.reply(first.requests.length, { type: 'configured' });
+      const source = await opened;
+      const request = { level: 0, window: [0, 0, 1, 1] as const, samples: [0] };
+      try {
+        const a = source.readWindow(request),
+          b = source.readWindow(request);
+        await flushTasks();
+        const second = FakeWorker.instances[1];
+        await flushTasks();
+        second.reply(1, { type: 'metadata', metadata: meta, directoryBytes: 1000 });
+        await Promise.resolve();
+        expect(source.getProcessingStats?.()).toMatchObject({ busyWorkers: 1, queuedTasks: 1 });
+        expect(source.getProcessingStats!().reservedBytes).toBeLessThanOrEqual(64 * 1024 ** 2);
+        await flushTasks();
+        first.reply(first.requests.length, {
+          type: 'result',
+          result: { width: 1, height: 1, data: [new Uint8Array([1])] },
+        });
+        await a;
+        expect(source.getProcessingStats!().reservedBytes).toBeLessThanOrEqual(64 * 1024 ** 2);
+        await flushTasks();
+        const next = second.messages.at(-1)?.type === 'read' ? second : first;
+        next.reply(next.requests.length, {
+          type: 'result',
+          result: { width: 1, height: 1, data: [new Uint8Array([2])] },
+        });
+        await b;
+      } finally {
+        source.dispose();
+        await flushTasks();
+      }
+    },
+  );
   it('drops a queued cancellation without dispatching stale CPU work', async () => {
     const { source, worker } = await opened();
     const request = { level: 0, window: [0, 0, 1, 1] as const, samples: [0] };

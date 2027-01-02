@@ -24,8 +24,8 @@ describe('MapLibre style resource owners', () => {
       () => [request],
     );
     for (let tile = 0; tile < 512; tile++) {
-      void plain(tileUrl(tile));
-      void withHeaders(tileUrl(tile));
+      void plain(tileUrl(tile), 'Tile');
+      void withHeaders(tileUrl(tile), 'Tile');
     }
 
     expect(request.resourceOwners.runtimeUrls.size).toBe(0);
@@ -41,7 +41,7 @@ describe('MapLibre style resource owners', () => {
       (url) => ({ url: rewriteUrl(url) }),
       () => [request],
     );
-    for (let tile = 0; tile < 4_100; tile++) void transform(tileUrl(tile));
+    for (let tile = 0; tile < 4_100; tile++) void transform(tileUrl(tile), 'Tile');
 
     expect(request.resourceOwners.runtimeUrls.size).toBe(4_096);
     const ownerForTile = (x: number) =>
@@ -59,7 +59,7 @@ describe('MapLibre style resource owners', () => {
       () => pending.promise,
       () => [current],
     );
-    const result = transform(tileUrl(0));
+    const result = transform(tileUrl(0), 'Tile');
     current = replacement;
     pending.resolve({ url: `${tileUrl(0)}?token=example` });
     await result;

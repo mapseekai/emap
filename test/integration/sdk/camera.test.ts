@@ -115,15 +115,18 @@ it.each([
   [0, 0, 0, 1],
   [5, 4, 1, 1],
   [1, 2, 3, NaN],
-] as const)('rejects a non-displayable extent %j without changing the view', async (x0, y0, x1, y1) => {
-  const map = await mount();
-  const before = map.getCamera();
-  const moved = vi.fn();
-  map.on('move', moved);
-  expect(() => map.setExtent([x0, y0, x1, y1])).toThrow();
-  expect(map.getCamera()).toEqual(before);
-  expect(moved).not.toHaveBeenCalled();
-});
+] as const)(
+  'rejects a non-displayable extent %j without changing the view',
+  async (x0, y0, x1, y1) => {
+    const map = await mount();
+    const before = map.getCamera();
+    const moved = vi.fn();
+    map.on('move', moved);
+    expect(() => map.setExtent([x0, y0, x1, y1])).toThrow();
+    expect(map.getCamera()).toEqual(before);
+    expect(moved).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   [0, 0, 0, 0],
@@ -252,45 +255,45 @@ it('cancels an in-progress animation before the first navigation sample', async 
   expect(map.getCamera()).toEqual(after);
 });
 
-it.each([
-  'EPSG:4326',
-  'EPSG:3857',
-] as const)('updates an Earth scale readout from the same %s view and removes its listeners on detach', async (crs) => {
-  const map = await mount({ crs });
-  const control = new ScaleControl({
-    showScale: true,
-    showZoom: true,
-    units: 'dual',
-    maxWidth: 120,
-  });
-  map.addControl(control);
-  const root = map.getContainer().querySelector<HTMLElement>('.emap-scale-ctrl')!;
-  const summary = root.querySelector('.emap-scale-summary')!;
-  const distance = root.querySelector('.emap-scale-bar-text')!;
-  const denominator = () =>
-    Number(
-      summary
-        .textContent!.split(' · ')[0]
-        .slice(2)
-        .replace(/[^0-9]/g, ''),
-    );
-  const initialScale = crs === 'EPSG:4326' ? 8 : 0.005;
-  map.jumpTo({ center: [0, 0], scale: initialScale });
-  const first = denominator();
-  expect(first).toBeGreaterThan(0);
-  expect(summary.textContent).toContain('z' + map.getZoom().toFixed(2));
-  expect(distance.textContent).toMatch(/(km|m).*(ft|mi)/);
-  const width = parseFloat(root.style.getPropertyValue('--emap-scale-width'));
-  expect(width).toBeGreaterThan(0);
-  expect(width).toBeLessThanOrEqual(120);
-  map.jumpTo({ center: [1, 0], scale: initialScale * 2 });
-  expect(Math.abs(denominator() - first / 2)).toBeLessThanOrEqual(1);
-  map.removeControl(control);
-  const last = summary.textContent;
-  map.resetView();
-  expect(summary.textContent).toEqual(last);
-  expect(root.isConnected).toBe(false);
-});
+it.each(['EPSG:4326', 'EPSG:3857'] as const)(
+  'updates an Earth scale readout from the same %s view and removes its listeners on detach',
+  async (crs) => {
+    const map = await mount({ crs });
+    const control = new ScaleControl({
+      showScale: true,
+      showZoom: true,
+      units: 'dual',
+      maxWidth: 120,
+    });
+    map.addControl(control);
+    const root = map.getContainer().querySelector<HTMLElement>('.emap-scale-ctrl')!;
+    const summary = root.querySelector('.emap-scale-summary')!;
+    const distance = root.querySelector('.emap-scale-bar-text')!;
+    const denominator = () =>
+      Number(
+        summary
+          .textContent!.split(' · ')[0]
+          .slice(2)
+          .replace(/[^0-9]/g, ''),
+      );
+    const initialScale = crs === 'EPSG:4326' ? 8 : 0.005;
+    map.jumpTo({ center: [0, 0], scale: initialScale });
+    const first = denominator();
+    expect(first).toBeGreaterThan(0);
+    expect(summary.textContent).toContain('z' + map.getZoom().toFixed(2));
+    expect(distance.textContent).toMatch(/(km|m).*(ft|mi)/);
+    const width = parseFloat(root.style.getPropertyValue('--emap-scale-width'));
+    expect(width).toBeGreaterThan(0);
+    expect(width).toBeLessThanOrEqual(120);
+    map.jumpTo({ center: [1, 0], scale: initialScale * 2 });
+    expect(Math.abs(denominator() - first / 2)).toBeLessThanOrEqual(1);
+    map.removeControl(control);
+    const last = summary.textContent;
+    map.resetView();
+    expect(summary.textContent).toEqual(last);
+    expect(root.isConnected).toBe(false);
+  },
+);
 it('recalculates native view coordinates when switching display CRS and keeps source storage in its original grid', async () => {
   const map = await mount({ crs: CRSDefinitions.WGS84 });
   await map.addSource('station', {

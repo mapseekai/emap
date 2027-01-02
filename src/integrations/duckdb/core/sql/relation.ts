@@ -31,8 +31,7 @@ interface BuildRelationDistanceWithinSqlOptions extends BuildRelationBaseSqlOpti
 }
 
 export type BuildRelationFilterSqlOptions =
-  | BuildRelationPredicateSqlOptions
-  | BuildRelationDistanceWithinSqlOptions;
+  BuildRelationPredicateSqlOptions | BuildRelationDistanceWithinSqlOptions;
 
 interface BuildRelationAttributeBaseSqlOptions extends BuildRelationBaseSqlOptions {
   outputColumn: string;

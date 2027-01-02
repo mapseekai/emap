@@ -270,28 +270,29 @@ describe('drawn polygon winding (#35)', () => {
         [10, 0],
       ],
     },
-  ])('rejects ambiguous repair candidates without changing selection or history: $points', async ({
-    points,
-  }) => {
-    const { map, target, draw, dataset } = await createPolygonDrawing();
-    await draw(square);
-    const [featureId] = map.features.ids(target).items;
-    const selected = { ...target, featureId };
-    map.selection.set([selected]);
-    const original = await dataset();
-    const backup = structuredClone(original.layers[0].shapes);
-    const snapshot = map.features.snapshot(target);
-    await expect(
-      map.editing.advanced({ type: 'addPart', target, featureId, coordinates: points }),
-    ).rejects.toThrow();
-    expect(map.features.snapshot(target)).toEqual(snapshot);
-    expect(map.selection.getAll()).toEqual([selected]);
-    expect((await dataset()).layers[0].shapes).toEqual(backup);
-    expect(original.layers[0].shapes).toEqual(backup);
-    expect(await map.undoAsync()).toBe(true);
-    expect(map.features.ids(target).items).toHaveLength(0);
-    expect(map.history.canUndo()).toBe(false);
-  });
+  ])(
+    'rejects ambiguous repair candidates without changing selection or history: $points',
+    async ({ points }) => {
+      const { map, target, draw, dataset } = await createPolygonDrawing();
+      await draw(square);
+      const [featureId] = map.features.ids(target).items;
+      const selected = { ...target, featureId };
+      map.selection.set([selected]);
+      const original = await dataset();
+      const backup = structuredClone(original.layers[0].shapes);
+      const snapshot = map.features.snapshot(target);
+      await expect(
+        map.editing.advanced({ type: 'addPart', target, featureId, coordinates: points }),
+      ).rejects.toThrow();
+      expect(map.features.snapshot(target)).toEqual(snapshot);
+      expect(map.selection.getAll()).toEqual([selected]);
+      expect((await dataset()).layers[0].shapes).toEqual(backup);
+      expect(original.layers[0].shapes).toEqual(backup);
+      expect(await map.undoAsync()).toBe(true);
+      expect(map.features.ids(target).items).toHaveLength(0);
+      expect(map.history.canUndo()).toBe(false);
+    },
+  );
 });
 
 it('mounts selection listeners on real stable IDs and exposes detached, bounds-checked topology coordinates', async () => {

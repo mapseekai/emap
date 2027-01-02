@@ -43,32 +43,32 @@ async function fixture(authorize?: Authorize) {
   return { w, target, request, copy, refs, commits };
 }
 
-it.each([
-  'geometry.affine',
-  'layers.split',
-])('exposes %s results to authorized readers in the original commit', async (id) => {
-  const { w, request, target, commits } = await fixture(() => true);
-  const observed: string[][] = [];
-  w.on('commit', (receipt) => {
-    observed.push(
-      receipt.impact.sourceIds.map((sourceId) => w.getSource(sourceId)?.id ?? 'missing'),
-    );
-  });
-  const input = id === 'layers.split' ? { layer: target, field: 'site' } : request.input;
-  await w.operations.execute({ id, input, output: { mode: 'create' } });
-  const created = w
-    .getSources()
-    .filter((source) => source.id !== target.sourceId)
-    .map((source) => source.id);
-  expect(created).toHaveLength(1);
-  expect(commits).toHaveBeenCalledOnce();
-  expect(observed).toEqual([created]);
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(w.hasSource(created[0])).toBe(false);
-  expect(await w.history.redoAsync()).toBe(true);
-  expect(w.hasSource(created[0])).toBe(true);
-  expect(observed.at(-1)).toEqual(created);
-});
+it.each(['geometry.affine', 'layers.split'])(
+  'exposes %s results to authorized readers in the original commit',
+  async (id) => {
+    const { w, request, target, commits } = await fixture(() => true);
+    const observed: string[][] = [];
+    w.on('commit', (receipt) => {
+      observed.push(
+        receipt.impact.sourceIds.map((sourceId) => w.getSource(sourceId)?.id ?? 'missing'),
+      );
+    });
+    const input = id === 'layers.split' ? { layer: target, field: 'site' } : request.input;
+    await w.operations.execute({ id, input, output: { mode: 'create' } });
+    const created = w
+      .getSources()
+      .filter((source) => source.id !== target.sourceId)
+      .map((source) => source.id);
+    expect(created).toHaveLength(1);
+    expect(commits).toHaveBeenCalledOnce();
+    expect(observed).toEqual([created]);
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(w.hasSource(created[0])).toBe(false);
+    expect(await w.history.redoAsync()).toBe(true);
+    expect(w.hasSource(created[0])).toBe(true);
+    expect(observed.at(-1)).toEqual(created);
+  },
+);
 
 it('cancels new output while the host is preparing visibility without creating data or history', async () => {
   const check = Promise.withResolvers<void>();
@@ -153,37 +153,37 @@ async function destination(
   return { prepare, rollback, files };
 }
 
-it.each([
-  'unknown',
-  'lost-reply',
-] as const)('keeps the %s export outcome when the idle writer fails to close', async (outcome) => {
-  const { w, copy } = await fixture();
-  const errors: unknown[] = [];
-  w.on('error', ({ error }) => {
-    errors.push(error);
-  });
-  const driver = await destination(w, undefined, outcome, undefined, async () => {
-    throw new Error('writer offline');
-  });
-  const task = w.operations.submit(copy);
-  if (outcome === 'unknown') {
-    await expect(task.result).rejects.toMatchObject({
-      code: 'COMMIT_FAILED',
-      details: { requestId: expect.any(String) },
+it.each(['unknown', 'lost-reply'] as const)(
+  'keeps the %s export outcome when the idle writer fails to close',
+  async (outcome) => {
+    const { w, copy } = await fixture();
+    const errors: unknown[] = [];
+    w.on('error', ({ error }) => {
+      errors.push(error);
     });
-  } else {
-    await expect(task.result).resolves.toMatchObject({
-      resourceId: 'result',
-      externalRevision: 'v1',
+    const driver = await destination(w, undefined, outcome, undefined, async () => {
+      throw new Error('writer offline');
     });
-  }
-  expect(errors).toHaveLength(1);
-  expect(errors[0]).toMatchObject({
-    errors: [expect.objectContaining({ message: 'writer offline' })],
-  });
-  expect(driver.files.size).toBe(1);
-  expect(driver.rollback).not.toHaveBeenCalled();
-});
+    const task = w.operations.submit(copy);
+    if (outcome === 'unknown') {
+      await expect(task.result).rejects.toMatchObject({
+        code: 'COMMIT_FAILED',
+        details: { requestId: expect.any(String) },
+      });
+    } else {
+      await expect(task.result).resolves.toMatchObject({
+        resourceId: 'result',
+        externalRevision: 'v1',
+      });
+    }
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
+      errors: [expect.objectContaining({ message: 'writer offline' })],
+    });
+    expect(driver.files.size).toBe(1);
+    expect(driver.rollback).not.toHaveBeenCalled();
+  },
+);
 
 it('exports a copy through a registered writer and reads it into a second source', async () => {
   const { w, copy, commits } = await fixture();
@@ -258,29 +258,29 @@ it('rejects an external write when export authority is denied', async () => {
   expect(driver.prepare).not.toHaveBeenCalled();
 });
 
-it.each([
-  'disconnect',
-  'edit',
-] as const)('rolls back a stale staged copy after %s', async (cause) => {
-  const { w, copy, refs } = await fixture();
-  const gate = Promise.withResolvers<void>();
-  const ready = Promise.withResolvers<void>();
-  const driver = await destination(w, () => {
-    ready.resolve();
-    return gate.promise;
-  });
-  const job = w.operations.submit(copy);
-  await ready.promise;
-  try {
-    if (cause === 'disconnect') await w.connections.disconnect('files');
-    else await w.attributes.update(refs[1]!, { site: 42 });
-  } finally {
-    gate.resolve();
-  }
-  await expect(job.result).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
-  expect(driver.rollback).toHaveBeenCalledOnce();
-  expect(driver.files.size).toBe(0);
-});
+it.each(['disconnect', 'edit'] as const)(
+  'rolls back a stale staged copy after %s',
+  async (cause) => {
+    const { w, copy, refs } = await fixture();
+    const gate = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const driver = await destination(w, () => {
+      ready.resolve();
+      return gate.promise;
+    });
+    const job = w.operations.submit(copy);
+    await ready.promise;
+    try {
+      if (cause === 'disconnect') await w.connections.disconnect('files');
+      else await w.attributes.update(refs[1]!, { site: 42 });
+    } finally {
+      gate.resolve();
+    }
+    await expect(job.result).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+    expect(driver.rollback).toHaveBeenCalledOnce();
+    expect(driver.files.size).toBe(0);
+  },
+);
 
 it('rejects a stale selection after approval without publishing a late edit', async () => {
   const { w, refs, request, commits } = await fixture();

@@ -8,7 +8,7 @@ permissions:
 
 env:
   NODE_VERSION: '24'
-  PNPM_VERSION: '11.15.1'
+  PNPM_VERSION: '11.29.2'
 
 jobs:
   browser:

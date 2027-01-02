@@ -1,3 +1,4 @@
+import { defineComponent } from 'cordis';
 import { createScope, leaseInstalled } from '../composition/scope';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -150,7 +151,7 @@ it('waits for every transition in an asynchronous host, renderer and navigation 
           stages.push('navigating');
         },
       },
-      {
+      defineComponent({
         name: 'render',
         inject: ['view'],
         async apply(ctx) {
@@ -159,7 +160,7 @@ it('waits for every transition in an asynchronous host, renderer and navigation 
           ctx.provide('renderer', {});
           stages.push('rendered');
         },
-      },
+      }),
       async (ctx) => {
         await Promise.resolve();
         ctx.provide('view', {});
@@ -176,14 +177,14 @@ it('surfaces the original asynchronous transitive setup error and releases the h
   const release = vi.fn();
   const root = createRuntime({
     plugins: [
-      {
+      defineComponent({
         name: 'dependent',
         inject: ['view'],
         async apply() {
           await Promise.resolve();
           throw new Error('renderer failed to mount');
         },
-      },
+      }),
       async (ctx) => {
         await Promise.resolve();
         ctx.provide('view', {});

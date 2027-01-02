@@ -103,55 +103,55 @@ it.each([
   expect(page().map((entry) => entry.properties?.answer)).toStrictEqual(expected);
 });
 
-it.each([
-  false,
-  true,
-])('filters stable keys and removes empty geometries atomically, including inversion %s', async (invert) => {
-  const { w, layer, page, commit, ops } = await setup();
-  const state = page().map(({ geometry, properties, feature }) => ({
-    geometry,
-    properties,
-    feature,
-  }));
-  const expected = invert ? [state[2]] : [state[0], state[1]];
-  await ops.run('features.filter', {
-    layer,
-    where: ['>=', ['get', 'score'], 10],
-    invert,
-    removeEmpty: true,
-  });
-  expect(
-    page().map(({ geometry, properties, feature }) => ({ geometry, properties, feature })),
-  ).toEqual(expected);
-  expect(commit).toHaveBeenCalledOnce();
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(
-    page().map(({ geometry, properties, feature }) => ({ geometry, properties, feature })),
-  ).toEqual(state);
-  await w.history.redoAsync();
-  expect(w.features.ids(layer).items).toEqual(expected.map((entry) => entry.feature.featureId));
-});
+it.each([false, true])(
+  'filters stable keys and removes empty geometries atomically, including inversion %s',
+  async (invert) => {
+    const { w, layer, page, commit, ops } = await setup();
+    const state = page().map(({ geometry, properties, feature }) => ({
+      geometry,
+      properties,
+      feature,
+    }));
+    const expected = invert ? [state[2]] : [state[0], state[1]];
+    await ops.run('features.filter', {
+      layer,
+      where: ['>=', ['get', 'score'], 10],
+      invert,
+      removeEmpty: true,
+    });
+    expect(
+      page().map(({ geometry, properties, feature }) => ({ geometry, properties, feature })),
+    ).toEqual(expected);
+    expect(commit).toHaveBeenCalledOnce();
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(
+      page().map(({ geometry, properties, feature }) => ({ geometry, properties, feature })),
+    ).toEqual(state);
+    await w.history.redoAsync();
+    expect(w.features.ids(layer).items).toEqual(expected.map((entry) => entry.feature.featureId));
+  },
+);
 
-it.each([
-  false,
-  true,
-])('prunes literal fields per declared order with invert %s, including late and null values', async (invert) => {
-  const { w, ops, layer, page, commit } = await setup();
-  await ops.run('fields.keep', { layer, fields: ['pop', 'class'], invert });
-  expect(w.attributes.fields(layer).map((field) => field.name)).toEqual(
-    invert ? ['score'] : ['class', 'pop'],
-  );
-  expect(page().map((row) => row.properties)).toStrictEqual(
-    rows.map(({ score, ...rest }) => (invert ? { score } : rest)),
-  );
-  expect(commit).toHaveBeenCalledOnce();
-  await w.history.undoAsync();
-  expect(page().map((row) => row.properties)).toStrictEqual(rows);
-  await w.history.redoAsync();
-  expect(w.attributes.fields(layer).map((field) => field.name)).toEqual(
-    invert ? ['score'] : ['class', 'pop'],
-  );
-});
+it.each([false, true])(
+  'prunes literal fields per declared order with invert %s, including late and null values',
+  async (invert) => {
+    const { w, ops, layer, page, commit } = await setup();
+    await ops.run('fields.keep', { layer, fields: ['pop', 'class'], invert });
+    expect(w.attributes.fields(layer).map((field) => field.name)).toEqual(
+      invert ? ['score'] : ['class', 'pop'],
+    );
+    expect(page().map((row) => row.properties)).toStrictEqual(
+      rows.map(({ score, ...rest }) => (invert ? { score } : rest)),
+    );
+    expect(commit).toHaveBeenCalledOnce();
+    await w.history.undoAsync();
+    expect(page().map((row) => row.properties)).toStrictEqual(rows);
+    await w.history.redoAsync();
+    expect(w.attributes.fields(layer).map((field) => field.name)).toEqual(
+      invert ? ['score'] : ['class', 'pop'],
+    );
+  },
+);
 
 it('rejects malformed results or invalid ASTs with no partial publication or newly added field', async () => {
   const { w, layer, ops, commit } = await setup();

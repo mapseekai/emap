@@ -19,9 +19,10 @@ function copyBrowserAssets() {
       copyFileSync('node_modules/bidi-js/LICENSE.txt', 'dist/bidi-LICENSE.txt');
       copyFileSync('node_modules/pbf/LICENSE', 'dist/pbf-LICENSE.txt');
       copyFileSync('node_modules/maplibre-gl/LICENSE.txt', 'dist/maplibre-gl-LICENSE.txt');
-      for (const file of ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs']) {
-        copyFileSync('node_modules/maplibre-gl/dist/' + file, 'dist/' + file);
-      }
+      copyFileSync(
+        'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',
+        'dist/maplibre-gl-worker.mjs',
+      );
       copyFileSync('src/ui/map-controls/styles.css', 'dist/emap.css');
       copyFileSync('src/shared/types/style.css.d.ts', 'dist/style.css.d.ts');
     },

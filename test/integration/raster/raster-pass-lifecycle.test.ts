@@ -295,16 +295,19 @@ it.each([
   { bands: [0, 1] },
   { ranges: [[0, 0]] },
   { ranges: [[NaN, 3]] },
-] as const)('rejects invalid style %j without publishing a partial layer or a phantom change', async (invalid) => {
-  const { map } = await display();
-  await show(map, 'rgb');
-  map.raster.setStyle('rgb', { opacity: 0.75 });
-  const change = vi.fn();
-  map.on('style', change);
-  expect(() => map.raster.setStyle('rgb', invalid)).toThrow();
-  expect(change).not.toHaveBeenCalled();
-  expect(map.raster.getLayers()[0].paint).toEqual({ opacity: 0.75 });
-});
+] as const)(
+  'rejects invalid style %j without publishing a partial layer or a phantom change',
+  async (invalid) => {
+    const { map } = await display();
+    await show(map, 'rgb');
+    map.raster.setStyle('rgb', { opacity: 0.75 });
+    const change = vi.fn();
+    map.on('style', change);
+    expect(() => map.raster.setStyle('rgb', invalid)).toThrow();
+    expect(change).not.toHaveBeenCalled();
+    expect(map.raster.getLayers()[0].paint).toEqual({ opacity: 0.75 });
+  },
+);
 it('deeply separates the paint input, layer readback and source metadata', async () => {
   const { map } = await display();
   await show(map, 'rgb');

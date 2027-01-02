@@ -118,59 +118,59 @@ it('projects pointer pixels through CSS scaling, forwards modifiers, and picks o
   expect(clicked).toHaveBeenCalledOnce();
 });
 
-it.each([
-  'box',
-  'lasso',
-])('releases %s before dispatching to the next exclusive selection tool', async (first) => {
-  const map = await mount();
-  const { send, captured } = canvasInput(map);
-  const calls: string[] = [];
-  const second = first === 'box' ? 'lasso' : 'box';
-  const unregister = map.tools.register(
-    Object.freeze({
-      id: first,
+it.each(['box', 'lasso'])(
+  'releases %s before dispatching to the next exclusive selection tool',
+  async (first) => {
+    const map = await mount();
+    const { send, captured } = canvasInput(map);
+    const calls: string[] = [];
+    const second = first === 'box' ? 'lasso' : 'box';
+    const unregister = map.tools.register(
+      Object.freeze({
+        id: first,
+        activate() {
+          calls.push('start');
+        },
+        cancel() {
+          calls.push('cancel');
+        },
+        deactivate() {
+          calls.push('stop');
+        },
+        pointerDown: () => true,
+        pointerUp() {
+          calls.push('stale');
+        },
+      }),
+    );
+    map.tools.register({
+      id: second,
       activate() {
-        calls.push('start');
+        calls.push('replacement');
       },
-      cancel() {
-        calls.push('cancel');
+      click() {
+        calls.push('pick');
       },
-      deactivate() {
-        calls.push('stop');
-      },
-      pointerDown: () => true,
-      pointerUp() {
-        calls.push('stale');
-      },
-    }),
-  );
-  map.tools.register({
-    id: second,
-    activate() {
-      calls.push('replacement');
-    },
-    click() {
-      calls.push('pick');
-    },
-  });
-  map.tools.activate(first);
-  map.tools.activate(first);
-  send('pointerdown', [1, 1]);
-  expect(captured.has(1)).toBe(true);
-  map.tools.activate(second);
-  expect(captured.size).toBe(0);
-  send('pointerup', [2, 2]);
-  send('click', [2, 2]);
-  expect(calls).toEqual(['start', 'cancel', 'stop', 'replacement']);
-  unregister();
-  expect(map.tools.active()).toBe(second);
-  expect(map.tools.enabled('pan')).toBe(true);
-  expect(map.tools.enabled('wheel')).toBe(true);
-  send('pointerdown', [1, 1]);
-  send('pointerup', [1, 1]);
-  send('click', [1, 1]);
-  expect(calls.at(-1)).toBe('pick');
-});
+    });
+    map.tools.activate(first);
+    map.tools.activate(first);
+    send('pointerdown', [1, 1]);
+    expect(captured.has(1)).toBe(true);
+    map.tools.activate(second);
+    expect(captured.size).toBe(0);
+    send('pointerup', [2, 2]);
+    send('click', [2, 2]);
+    expect(calls).toEqual(['start', 'cancel', 'stop', 'replacement']);
+    unregister();
+    expect(map.tools.active()).toBe(second);
+    expect(map.tools.enabled('pan')).toBe(true);
+    expect(map.tools.enabled('wheel')).toBe(true);
+    send('pointerdown', [1, 1]);
+    send('pointerup', [1, 1]);
+    send('click', [1, 1]);
+    expect(calls.at(-1)).toBe('pick');
+  },
+);
 
 it('reports failed capture, resets the draft and accepts the next owning pointer', async () => {
   const map = await mount();

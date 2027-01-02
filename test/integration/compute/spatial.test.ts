@@ -870,77 +870,78 @@ spatial('five spatial operations on actual DuckDB-Wasm', () => {
     expect(counters.active).toBe(0);
   });
 
-  it.each([
-    'examples',
-    'grid',
-  ])('checks coverage against five separate tool invocations (%s)', async (sampleName) => {
-    const { input, mask, options } =
-      sampleName === 'examples'
-        ? await sampleFiles()
-        : observations(Number(process.env.EMAP_COMPUTE_ROWS ?? 512));
-    const results = [];
-    const signatures = [];
-    const trials = Number(process.env.EMAP_COMPUTE_TRIALS ?? 1);
-    for (let i = 0; i <= trials; i++) {
-      let expected: unknown;
-      let actual: unknown;
-      for (const name of i % 2 !== 0 ? ['tools', 'session'] : ['session', 'tools']) {
-        counters = sample();
-        measureGeometry = i === 0;
-        if (name === 'tools') {
-          const sites = toMapshaperDataset(input);
-          const counties = toMapshaperDataset(mask);
-          sites.info = countsInfo();
-          counties.info = countsInfo();
-          const filtered = await attributeFilter(
-            sites,
-            { sql: 'SELECT * FROM input WHERE score >= 5' },
-            runtime,
-          );
-          const buffered = await buffer(filtered, { distance: options.distance }, runtime);
-          const coverage = await dissolve(buffered, {}, runtime);
-          const clipped = await intersect(counties, coverage, {}, runtime);
-          const measured = await area(clipped, { outputColumn: 'calculated_area' }, runtime);
-          expected = measured.layers[0]!.data!.getRecords!()
-            .map((row) => [row.row_index, row.calculated_area])
-            .sort((a, b) => Number(a[0]) - Number(b[0]));
-        } else {
-          const { dataset } = await runDuckDbAnalysis(runtime, input, options);
+  it.each(['examples', 'grid'])(
+    'checks coverage against five separate tool invocations (%s)',
+    async (sampleName) => {
+      const { input, mask, options } =
+        sampleName === 'examples'
+          ? await sampleFiles()
+          : observations(Number(process.env.EMAP_COMPUTE_ROWS ?? 512));
+      const results = [];
+      const signatures = [];
+      const trials = Number(process.env.EMAP_COMPUTE_TRIALS ?? 1);
+      for (let i = 0; i <= trials; i++) {
+        let expected: unknown;
+        let actual: unknown;
+        for (const name of i % 2 !== 0 ? ['tools', 'session'] : ['session', 'tools']) {
+          counters = sample();
+          measureGeometry = i === 0;
+          if (name === 'tools') {
+            const sites = toMapshaperDataset(input);
+            const counties = toMapshaperDataset(mask);
+            sites.info = countsInfo();
+            counties.info = countsInfo();
+            const filtered = await attributeFilter(
+              sites,
+              { sql: 'SELECT * FROM input WHERE score >= 5' },
+              runtime,
+            );
+            const buffered = await buffer(filtered, { distance: options.distance }, runtime);
+            const coverage = await dissolve(buffered, {}, runtime);
+            const clipped = await intersect(counties, coverage, {}, runtime);
+            const measured = await area(clipped, { outputColumn: 'calculated_area' }, runtime);
+            expected = measured.layers[0]!.data!.getRecords!()
+              .map((row) => [row.row_index, row.calculated_area])
+              .sort((a, b) => Number(a[0]) - Number(b[0]));
+          } else {
+            const { dataset } = await runDuckDbAnalysis(runtime, input, options);
 
-          const layer = dataset.layers[0]!;
-          actual = layer
-            .data!.getRecords()
-            .map((row, j) => [
-              Array.from(mask.layers[0]!.featureIds as readonly (string | number)[]).indexOf(
-                layer.featureIds[j]!,
-              ),
-              row.area,
-            ]);
+            const layer = dataset.layers[0]!;
+            actual = layer
+              .data!.getRecords()
+              .map((row, j) => [
+                Array.from(mask.layers[0]!.featureIds as readonly (string | number)[]).indexOf(
+                  layer.featureIds[j]!,
+                ),
+                row.area,
+              ]);
+          }
+          const elapsed = performance.now() - counters.started;
+          const rows = name === 'session' ? actual : expected;
+          if (i === 1) signatures.push({ name, rows });
+          expect(counters.active).toBe(0);
+          expect(counters.connections).toBe(name === 'session' ? 1 : 5);
+          if (i) results.push({ name, elapsed, ...counters });
         }
-        const elapsed = performance.now() - counters.started;
-        const rows = name === 'session' ? actual : expected;
-        if (i === 1) signatures.push({ name, rows });
-        expect(counters.active).toBe(0);
-        expect(counters.connections).toBe(name === 'session' ? 1 : 5);
-        if (i) results.push({ name, elapsed, ...counters });
+        if (i === 0) {
+          measureGeometry = false;
+          expect(shapeAudit.session.size).toEqual((actual as unknown[]).length);
+          expect(shapeAudit.baseline.size).toEqual(shapeAudit.session.size);
+          await checkShapes(runtime);
+        }
+        expect(expected).toBeInstanceOf(Array);
+        expect((expected as number[][]).length).toBeGreaterThan(0);
+        expect(actual).toEqual(
+          (expected as number[][]).map(([id, value]) => [id, expect.closeTo(value, 6)]),
+        );
       }
-      if (i === 0) {
-        measureGeometry = false;
-        expect(shapeAudit.session.size).toEqual((actual as unknown[]).length);
-        expect(shapeAudit.baseline.size).toEqual(shapeAudit.session.size);
-        await checkShapes(runtime);
-      }
-      expect(expected).toBeInstanceOf(Array);
-      expect((expected as number[][]).length).toBeGreaterThan(0);
-      expect(actual).toEqual(
-        (expected as number[][]).map(([id, value]) => [id, expect.closeTo(value, 6)]),
+      console.log(
+        'real DuckDB-Wasm',
+        JSON.stringify({ rows: input.layers[0]!.featureIds.length, signatures, results }),
       );
-    }
-    console.log(
-      'real DuckDB-Wasm',
-      JSON.stringify({ rows: input.layers[0]!.featureIds.length, signatures, results }),
-    );
-  }, 180000);
+    },
+    180000,
+  );
 
   // EMAP_COMPUTE_BASELINE must point to an absolute f47372d checkout with dependencies.
   // DUCKDB_WASM_INTEGRATION=1 EMAP_COMPUTE_BASELINE=/path/to/f47372d pnpm exec vitest run --reporter=verbose test/integration/compute/spatial.test.ts -t 'five-step publication'

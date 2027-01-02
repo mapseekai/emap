@@ -44,35 +44,35 @@ it('snaps drawing to visible vertices and segment interiors in CSS pixels, with 
   expect(map.editing.snap(map.project(0.4, 0.1))).toBeUndefined();
 });
 
-it.each([
-  false,
-  true,
-])('uses projected display geometry for a crossing edge even when neither endpoint is in the snap window, reverse=%s', async (reverse) => {
-  const map = await mount(
-    { crs: CRS, preset: composePresets(editorPreset, { workspace: [indexPlugin] }) },
-    true,
-  );
-  const coords = [
-    [92, 31],
-    [110, 31],
-  ];
-  await map.addSource(EDGES, line(EDGES, reverse ? coords.toReversed() : coords, 'C'), {
-    sourceCrs: CRS,
-  });
-  map.addLayer({ source: EDGES, type: 'line', id: 'boundaries' });
-  canvasInput(map);
-  map.jumpTo({ center: MIDPOINT, scale: 80 });
-  vi.advanceTimersToNextFrame();
-  map.editing.setSnapping({ pixels: 6, vertices: true, segments: false });
-  const pixel = map.project(101, 31.05);
-  expect(map.editing.snap(pixel)).toBeUndefined();
-  map.editing.setSnapping({ pixels: 6, vertices: false, segments: true });
-  expect(map.editing.snap(pixel)).toMatchObject({ kind: 'segment', coordinate: MIDPOINT });
-  map.setLayerVisibility('boundaries', false);
-  expect(map.editing.snap(pixel)).toBeUndefined();
-  vi.advanceTimersToNextFrame();
-  expect(map.editing.snap(pixel)).toBeUndefined();
-});
+it.each([false, true])(
+  'uses projected display geometry for a crossing edge even when neither endpoint is in the snap window, reverse=%s',
+  async (reverse) => {
+    const map = await mount(
+      { crs: CRS, preset: composePresets(editorPreset, { workspace: [indexPlugin] }) },
+      true,
+    );
+    const coords = [
+      [92, 31],
+      [110, 31],
+    ];
+    await map.addSource(EDGES, line(EDGES, reverse ? coords.toReversed() : coords, 'C'), {
+      sourceCrs: CRS,
+    });
+    map.addLayer({ source: EDGES, type: 'line', id: 'boundaries' });
+    canvasInput(map);
+    map.jumpTo({ center: MIDPOINT, scale: 80 });
+    vi.advanceTimersToNextFrame();
+    map.editing.setSnapping({ pixels: 6, vertices: true, segments: false });
+    const pixel = map.project(101, 31.05);
+    expect(map.editing.snap(pixel)).toBeUndefined();
+    map.editing.setSnapping({ pixels: 6, vertices: false, segments: true });
+    expect(map.editing.snap(pixel)).toMatchObject({ kind: 'segment', coordinate: MIDPOINT });
+    map.setLayerVisibility('boundaries', false);
+    expect(map.editing.snap(pixel)).toBeUndefined();
+    vi.advanceTimersToNextFrame();
+    expect(map.editing.snap(pixel)).toBeUndefined();
+  },
+);
 
 it('resolves every endpoint owner from warm partitions through commit, undo and redo', async () => {
   const map = await mount(
@@ -112,40 +112,40 @@ it('resolves every endpoint owner from warm partitions through commit, undo and 
   }
 });
 
-it.each([
-  false,
-  true,
-])('checks a hidden read-only owner even when its partition is warm: %s', async (warm) => {
-  const map = await mount(
-    { crs: CRS, preset: composePresets(editorPreset, { workspace: [indexPlugin] }) },
-    true,
-  );
-  await map.addSources([areas(), { ...line(EDGES, BOUNDARY, 'C'), readOnly: true }]);
-  map.addLayer({ id: 'fill', type: 'fill', source: AREAS });
-  if (warm) map.addLayer({ id: 'road', type: 'line', source: EDGES });
-  canvasInput(map);
-  map.jumpTo({ center: [101, 30], scale: 80 });
-  vi.advanceTimersToNextFrame();
-  if (warm) {
-    map.setLayerVisibility('road', false);
+it.each([false, true])(
+  'checks a hidden read-only owner even when its partition is warm: %s',
+  async (warm) => {
+    const map = await mount(
+      { crs: CRS, preset: composePresets(editorPreset, { workspace: [indexPlugin] }) },
+      true,
+    );
+    await map.addSources([areas(), { ...line(EDGES, BOUNDARY, 'C'), readOnly: true }]);
+    map.addLayer({ id: 'fill', type: 'fill', source: AREAS });
+    if (warm) map.addLayer({ id: 'road', type: 'line', source: EDGES });
+    canvasInput(map);
+    map.jumpTo({ center: [101, 30], scale: 80 });
     vi.advanceTimersToNextFrame();
-  }
-  const hit = map.editing.nearestVertex(map.project(101, 30))!;
-  expect(hit.feature.sourceId).toBe(AREAS);
-  await expect(async () => map.editing.beginVertex(hit)).rejects.toMatchObject({
-    code: 'ACCESS_DENIED',
-  });
-  expect(map.editing.previewing).toBe(false);
-  await expect(
-    map.mutation.apply({
-      base: [hit.snapshot],
-      changes: [{ type: 'vertex.move', target: hit.vertex, coordinate: [101.25, 30] }],
-    }),
-  ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-  expect(map.features.snapshot(hit.feature)).toEqual(hit.snapshot);
-  const { usageBytes } = map.workspace.services.require('indexes').stats(hit.feature);
-  expect(usageBytes > 0).toBe(!warm);
-});
+    if (warm) {
+      map.setLayerVisibility('road', false);
+      vi.advanceTimersToNextFrame();
+    }
+    const hit = map.editing.nearestVertex(map.project(101, 30))!;
+    expect(hit.feature.sourceId).toBe(AREAS);
+    await expect(async () => map.editing.beginVertex(hit)).rejects.toMatchObject({
+      code: 'ACCESS_DENIED',
+    });
+    expect(map.editing.previewing).toBe(false);
+    await expect(
+      map.mutation.apply({
+        base: [hit.snapshot],
+        changes: [{ type: 'vertex.move', target: hit.vertex, coordinate: [101.25, 30] }],
+      }),
+    ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    expect(map.features.snapshot(hit.feature)).toEqual(hit.snapshot);
+    const { usageBytes } = map.workspace.services.require('indexes').stats(hit.feature);
+    expect(usageBytes > 0).toBe(!warm);
+  },
+);
 
 it('begins and cancels a shared endpoint preview without constructing all node links', async () => {
   const map = await mount(
@@ -214,17 +214,15 @@ it('moves one polygon off a protected shared arc, saves only that owner, and und
   expect(map.features.bounds(west)).toEqual([100, 30, 101.25, 32]);
 });
 
-it.each([
-  0,
-  -1,
-  NaN,
-  Infinity,
-])('rejects nonpositive or unbounded snap radius %s', async (pixels) => {
-  const map = await mount({}, true);
-  expect(() => map.editing.setSnapping({ pixels })).toThrowError(
-    expect.objectContaining({ code: 'INVALID_INPUT' }),
-  );
-});
+it.each([0, -1, NaN, Infinity])(
+  'rejects nonpositive or unbounded snap radius %s',
+  async (pixels) => {
+    const map = await mount({}, true);
+    expect(() => map.editing.setSnapping({ pixels })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_INPUT' }),
+    );
+  },
+);
 it('snaps to the dragged edge beyond its stored bounds and drops the former position until cancellation', async () => {
   const map = await mount({ crs: CRS }, true);
   await map.addSources([line(EDGES, BOUNDARY, 'C')]);

@@ -86,14 +86,13 @@ d('shipped bundles are self-contained', () => {
 
   it('ships the exact sibling modules used by the classic script basemap', () => {
     const manifest = JSON.parse(readFileSync(resolve(REPO, 'package.json'), 'utf8'));
-    for (const name of ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs']) {
-      expect(manifest.files).toContain('dist/' + name);
-      expect(
-        readFileSync(resolve(DIST, name)).equals(
-          readFileSync(resolve(REPO, 'node_modules/maplibre-gl/dist', name)),
-        ),
-      ).toBe(true);
-    }
+    const name = 'maplibre-gl-worker.mjs';
+    expect(manifest.files).toContain('dist/' + name);
+    const worker = readFileSync(resolve(DIST, name));
+    expect(worker.length).toBeGreaterThan(0);
+    expect(worker.equals(readFileSync(resolve(REPO, 'node_modules/maplibre-gl/dist', name)))).toBe(
+      true,
+    );
   });
 
   it('bootstraps the browser bundles without global Buffer or process', () => {
@@ -199,17 +198,15 @@ d('shipped bundles are self-contained', () => {
     );
   }, 20_000);
 
-  it.each([
-    'EPSG:4326',
-    'EPSG:3857',
-    'EPSG:999999',
-  ])('runs the first vendor command with %s without creating a window', (crs) => {
-    execFileSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `
+  it.each(['EPSG:4326', 'EPSG:3857', 'EPSG:999999'])(
+    'runs the first vendor command with %s without creating a window',
+    (crs) => {
+      execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
             import assert from 'node:assert/strict';
             const {default: vendor} = await import('@mapseekai/emap/dist/mapshaper-vendor.mjs');
             const {Job, parseCommands, runParsedCommands, parseCrsString} = vendor.internal;
@@ -238,11 +235,13 @@ d('shipped bundles are self-contained', () => {
             }
             assert.equal('window' in globalThis, false);
           `,
-        crs,
-      ],
-      { cwd: REPO, encoding: 'utf8', timeout: 15_000 },
-    );
-  }, 20_000);
+          crs,
+        ],
+        { cwd: REPO, encoding: 'utf8', timeout: 15_000 },
+      );
+    },
+    20_000,
+  );
 
   it('shares Arrow tables with a host Apache Arrow encoder in both geometry encodings', () => {
     const result = execFileSync(process.execPath, ['test/fixtures/consumer/arrow.mjs'], {
@@ -289,16 +288,15 @@ d('shipped bundles are self-contained', () => {
     expect(result).toContain('native Cordis identity and cross-entry lifecycle verified');
   }, 35_000);
 
-  it.each([
-    '@mapseekai/emap',
-    '@mapseekai/emap/runtime',
-  ])('updates Cordis fibers through %s without a native Promise.withResolvers', (entry) => {
-    execFileSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `
+  it.each(['@mapseekai/emap', '@mapseekai/emap/runtime'])(
+    'updates Cordis fibers through %s without a native Promise.withResolvers',
+    (entry) => {
+      execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
           import assert from 'node:assert/strict';
           delete Promise.withResolvers;
           const { Context } = await import(process.argv[1]);
@@ -317,11 +315,13 @@ d('shipped bundles are self-contained', () => {
             assert.equal(await promise, 42);
           } finally { await ctx.fiber.dispose(); }
         `,
-        entry,
-      ],
-      { cwd: REPO, encoding: 'utf8', timeout: 30_000 },
-    );
-  }, 35_000);
+          entry,
+        ],
+        { cwd: REPO, encoding: 'utf8', timeout: 30_000 },
+      );
+    },
+    35_000,
+  );
 
   it('does not embed full EPSG metadata in the browser ESM bundle', () => {
     const code = readFileSync(resolve(DIST, 'emap.mjs'), 'utf8');
@@ -385,16 +385,15 @@ d('shipped bundles are self-contained', () => {
     }
   }, 30_000);
 
-  it.each([
-    'geojson',
-    'shapefile',
-  ])('exports %s from a fresh browser source with default WGS84 metadata', (format) => {
-    const result = execFileSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `
+  it.each(['geojson', 'shapefile'])(
+    'exports %s from a fresh browser source with default WGS84 metadata',
+    (format) => {
+      const result = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
       import assert from 'node:assert/strict';
       import { unzipSync } from 'fflate';
       process.once('uncaughtException', (error) => {
@@ -434,47 +433,49 @@ d('shipped bundles are self-contained', () => {
       await workspace.dispose();
       console.log('fresh browser export verified');
     `,
-      ],
-      { cwd: REPO, encoding: 'utf8', timeout: 15_000 },
-    );
-    expect(result).toContain('fresh browser export verified');
-  }, 20_000);
+        ],
+        { cwd: REPO, encoding: 'utf8', timeout: 15_000 },
+      );
+      expect(result).toContain('fresh browser export verified');
+    },
+    20_000,
+  );
 
-  it.each([
-    'EPSG:4326',
-    'EPSG:3857',
-  ])('round-trips a %s workspace across isolated browser instances', async (crs) => {
-    const { createWorkspace } = await loadEmap();
-    const { archivePlugin, snapshotPlugin, MemoryAssetStore } = (await bundle(
-      'emap-persistence',
-    )) as typeof import('../../src/runtime/plugins/persistence');
-    const options = { assets: new MemoryAssetStore(), plugins: [archivePlugin, snapshotPlugin] };
-    const original = await createWorkspace({ ...options, crs });
-    const restored = await createWorkspace(options);
-    try {
-      await original.addSource('points', {
-        type: 'vector',
-        data: {
-          type: 'Feature',
-          id: 17,
-          properties: { value: 'Café' },
-          geometry: { type: 'Point', coordinates: [1, 2] },
-        },
-      });
-      const id = original.getSource('points')!.getLayers()[0].id;
-      expect(id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
-      const snapshot = await original.snapshot.capture();
-      await restored.snapshot.restore(structuredClone(snapshot));
-      expect(restored.crs?.coordinateSystem).toBe(crs);
-      expect(restored.getSource('points')?.getLayers()[0]?.id).toBe(id);
-      expect(
-        restored.getProperties({ sourceId: 'points', dataLayerId: id, featureId: 17 }),
-      ).toEqual({ value: 'Café' });
-    } finally {
-      await original.dispose();
-      await restored.dispose();
-    }
-  });
+  it.each(['EPSG:4326', 'EPSG:3857'])(
+    'round-trips a %s workspace across isolated browser instances',
+    async (crs) => {
+      const { createWorkspace } = await loadEmap();
+      const { archivePlugin, snapshotPlugin, MemoryAssetStore } = (await bundle(
+        'emap-persistence',
+      )) as typeof import('../../src/runtime/plugins/persistence');
+      const options = { assets: new MemoryAssetStore(), plugins: [archivePlugin, snapshotPlugin] };
+      const original = await createWorkspace({ ...options, crs });
+      const restored = await createWorkspace(options);
+      try {
+        await original.addSource('points', {
+          type: 'vector',
+          data: {
+            type: 'Feature',
+            id: 17,
+            properties: { value: 'Café' },
+            geometry: { type: 'Point', coordinates: [1, 2] },
+          },
+        });
+        const id = original.getSource('points')!.getLayers()[0].id;
+        expect(id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+        const snapshot = await original.snapshot.capture();
+        await restored.snapshot.restore(structuredClone(snapshot));
+        expect(restored.crs?.coordinateSystem).toBe(crs);
+        expect(restored.getSource('points')?.getLayers()[0]?.id).toBe(id);
+        expect(
+          restored.getProperties({ sourceId: 'points', dataLayerId: id, featureId: 17 }),
+        ).toEqual({ value: 'Café' });
+      } finally {
+        await original.dispose();
+        await restored.dispose();
+      }
+    },
+  );
 
   it('loads KML through the shipped browser ESM bundle', async () => {
     const { createWorkspace } = await loadEmap();

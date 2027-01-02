@@ -50,30 +50,30 @@ describe('serializable raster rendering', () => {
     expect(locate(1.5, 2.5)).toEqual([1.125, 2.5]);
     expect(locate(6.5, 2.5)).toBeNull();
   });
-  it.each([
-    'nearest',
-    'bilinear',
-  ] as const)('renders identical %s bytes after serialization', (resampling) => {
-    const style = { ranges: [[0, 255] as const], resampling };
-    const plan = planRasterTile(meta, meta.bounds, (x, y) => [x, y], style, 16)!;
-    const request = structuredClone({
-      read: plan.request,
-      warp: plan.warp,
-      width: plan.width,
-      height: plan.height,
-      style,
-    });
-    validateRasterRender(meta, request);
-    const restored = { ...plan, locate: rasterWarpLocator(request.warp, request.width) };
-    const result = {
-      width: 8,
-      height: 8,
-      data: [Uint16Array.from({ length: 64 }, (_, i) => i * 3)],
-    };
-    expect(colorizeRasterTile(meta, restored, result, style)).toEqual(
-      colorizeRasterTile(meta, plan, result, style),
-    );
-  });
+  it.each(['nearest', 'bilinear'] as const)(
+    'renders identical %s bytes after serialization',
+    (resampling) => {
+      const style = { ranges: [[0, 255] as const], resampling };
+      const plan = planRasterTile(meta, meta.bounds, (x, y) => [x, y], style, 16)!;
+      const request = structuredClone({
+        read: plan.request,
+        warp: plan.warp,
+        width: plan.width,
+        height: plan.height,
+        style,
+      });
+      validateRasterRender(meta, request);
+      const restored = { ...plan, locate: rasterWarpLocator(request.warp, request.width) };
+      const result = {
+        width: 8,
+        height: 8,
+        data: [Uint16Array.from({ length: 64 }, (_, i) => i * 3)],
+      };
+      expect(colorizeRasterTile(meta, restored, result, style)).toEqual(
+        colorizeRasterTile(meta, plan, result, style),
+      );
+    },
+  );
   it('rejects excessive display allocation and malformed mesh buffers before reading', () => {
     const plan = planRasterTile(meta, meta.bounds, (x, y) => [x, y], {}, 8)!;
     const request = { read: plan.request, warp: plan.warp, width: 8, height: 8, style: {} };

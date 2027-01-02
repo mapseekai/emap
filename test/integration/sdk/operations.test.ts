@@ -271,21 +271,20 @@ it('keeps native geometry local in a bounded model-facing summary', async () => 
   expect(result.content).toEqual({ kind: 'dataset', layerCount: 1, layers: [{ features: 2 }] });
   expect(JSON.stringify(result.content)).not.toContain('sensitive');
 });
-it.each([
-  null,
-  'unknown',
-  {},
-  false,
-  Symbol('opaque'),
-])('does not inspect unknown layer elements or invoke user code', (item) => {
-  const hostile = vi.fn(() => 2);
-  expect(summarizeOperationResult({ layers: [item, { featureIds: { size: hostile } }] })).toEqual({
-    kind: 'dataset',
-    layerCount: 2,
-    layers: [{}, {}],
-  });
-  expect(hostile).not.toHaveBeenCalled();
-});
+it.each([null, 'unknown', {}, false, Symbol('opaque')])(
+  'does not inspect unknown layer elements or invoke user code',
+  (item) => {
+    const hostile = vi.fn(() => 2);
+    expect(summarizeOperationResult({ layers: [item, { featureIds: { size: hostile } }] })).toEqual(
+      {
+        kind: 'dataset',
+        layerCount: 2,
+        layers: [{}, {}],
+      },
+    );
+    expect(hostile).not.toHaveBeenCalled();
+  },
+);
 it('pins boolean flags and identity literals in operation snapshots and command validation', () => {
   const registry = new OperationRegistry<string>();
   const schema = {

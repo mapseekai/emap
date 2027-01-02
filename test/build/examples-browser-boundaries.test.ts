@@ -47,11 +47,7 @@ describe('examples browser build boundaries', () => {
         status: 1,
         stderr: expect.stringContaining('maplibre-gl-worker.mjs'),
       });
-      writeFileSync(
-        resolve(assets, 'maplibre-gl-worker.mjs'),
-        'import {} from "./maplibre-gl-shared.mjs"',
-      );
-      writeFileSync(resolve(assets, 'maplibre-gl-shared.mjs'), 'export {};');
+      writeFileSync(resolve(assets, 'maplibre-gl-worker.mjs'), 'self.onmessage = () => {};');
       writeFileSync(resolve(dist, 'emap.js'), 'new URL("./maplibre-gl-worker.mjs")');
       expect(check()).toMatchObject({
         status: 1,
@@ -65,7 +61,12 @@ describe('examples browser build boundaries', () => {
         status: 1,
         stderr: expect.stringContaining('maplibre-gl-shared.mjs'),
       });
-      writeFileSync(resolve(dist, 'maplibre-gl-shared.mjs'), 'export {};');
+      writeFileSync(resolve(dist, 'maplibre-gl-worker.mjs'), '');
+      expect(check()).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining('maplibre-gl-worker.mjs is empty'),
+      });
+      writeFileSync(resolve(dist, 'maplibre-gl-worker.mjs'), 'self.onmessage = () => {};');
       expect(check()).toMatchObject({
         status: 1,
         stderr: expect.stringContaining('emap-worker.js'),

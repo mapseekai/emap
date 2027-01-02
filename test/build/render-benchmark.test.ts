@@ -116,10 +116,10 @@ it('collects and reads the benchmark page and its blob worker', async () => {
   expect(calls).toEqual(['app', 'worker']);
 });
 
-it.each([
-  'HeapProfiler.collectGarbage',
-  'Runtime.getHeapUsage',
-])('rejects a partial memory checkpoint on %s failure', async (method) => {
-  const { sample } = browserHeap(method);
-  await expect(sample(true)).rejects.toThrow(/Incomplete worker sample.*interrupted/);
-});
+it.each(['HeapProfiler.collectGarbage', 'Runtime.getHeapUsage'])(
+  'rejects a partial memory checkpoint on %s failure',
+  async (method) => {
+    const { sample } = browserHeap(method);
+    await expect(sample(true)).rejects.toThrow(/Incomplete worker sample.*interrupted/);
+  },
+);

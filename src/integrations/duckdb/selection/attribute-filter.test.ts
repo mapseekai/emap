@@ -304,46 +304,51 @@ describe('attributeFilter', () => {
     expect(runtime.connection.closed).toBe(true);
   });
 
-  it.each([
-    'bulk',
-    'indexed',
-  ] as const)('preserves sparse %s attributes and uses a collision-free row id', async (reader) => {
-    const dataset = await pointDataset();
-    const layer = dataset.layers[0]!;
-    const records = layer.data!.getRecords!();
-    records.forEach((record, index) => {
-      record.__emap_rowid = `source-${index}`;
-    });
-    Reflect.deleteProperty(records, '1');
-    layer.data =
-      reader === 'indexed' ? { getRecordAt: (id) => records[id] } : { getRecords: () => records };
-    const runtime = new FakeRuntime(
-      tableFromArrays({
-        __emap_rowid_1: [2, 0],
-        name: ['gamma', 'alpha'],
-      }),
-    );
+  it.each(['bulk', 'indexed'] as const)(
+    'preserves sparse %s attributes and uses a collision-free row id',
+    async (reader) => {
+      const dataset = await pointDataset();
+      const layer = dataset.layers[0]!;
+      const records = layer.data!.getRecords!();
+      records.forEach((record, index) => {
+        record.__emap_rowid = `source-${index}`;
+      });
+      Reflect.deleteProperty(records, '1');
+      layer.data =
+        reader === 'indexed' ? { getRecordAt: (id) => records[id] } : { getRecords: () => records };
+      const runtime = new FakeRuntime(
+        tableFromArrays({
+          __emap_rowid_1: [2, 0],
+          name: ['gamma', 'alpha'],
+        }),
+      );
 
-    const result = await attributeFilter(
-      dataset,
-      { sql: 'SELECT name FROM input ORDER BY population DESC LIMIT 2' },
-      runtime,
-    );
+      const result = await attributeFilter(
+        dataset,
+        { sql: 'SELECT name FROM input ORDER BY population DESC LIMIT 2' },
+        runtime,
+      );
 
-    const fieldNames = runtime.connection.inserted[0]!.table.schema.fields.map(
-      (field) => field.name,
-    );
-    expect(fieldNames).toContain('__emap_rowid');
-    expect(fieldNames).toContain('__emap_rowid_1');
-    expect(runtime.connection.inserted[0]!.table.getChild('name')?.toArray()).toEqual([
-      'alpha',
-      null,
-      'gamma',
-    ]);
-    expect(runtime.connection.queries[0]).toContain('"input"."__emap_rowid_1" AS "__emap_rowid_1"');
-    expect(result.layers[0]?.data?.getRecords?.()).toEqual([{ name: 'gamma' }, { name: 'alpha' }]);
-    expect(result.layers[0]?.shapes).toEqual([layer.shapes?.[2], layer.shapes?.[0]]);
-  });
+      const fieldNames = runtime.connection.inserted[0]!.table.schema.fields.map(
+        (field) => field.name,
+      );
+      expect(fieldNames).toContain('__emap_rowid');
+      expect(fieldNames).toContain('__emap_rowid_1');
+      expect(runtime.connection.inserted[0]!.table.getChild('name')?.toArray()).toEqual([
+        'alpha',
+        null,
+        'gamma',
+      ]);
+      expect(runtime.connection.queries[0]).toContain(
+        '"input"."__emap_rowid_1" AS "__emap_rowid_1"',
+      );
+      expect(result.layers[0]?.data?.getRecords?.()).toEqual([
+        { name: 'gamma' },
+        { name: 'alpha' },
+      ]);
+      expect(result.layers[0]?.shapes).toEqual([layer.shapes?.[2], layer.shapes?.[0]]);
+    },
+  );
 });
 
 const describeDuckDbIntegration =

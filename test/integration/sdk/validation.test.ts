@@ -111,33 +111,34 @@ it('keeps inspection and detached stage records out of live storage and isolates
   expect(w.getProperties(ref('a')).name).toBe('left');
 });
 
-it.each([
-  'throw',
-  'async',
-  'invalid',
-  'denied',
-] as const)('rejects an untrusted %s validation outcome and hides diagnostic text from a borrowed editing view', async (mode) => {
-  const { w, ref, commit } = await open();
-  const m = await mount({ workspace: w }, true);
-  const run = vi.fn(() => {
-    if (mode === 'throw') throw new Error('private host diagnostic');
-    if (mode === 'async') return Promise.resolve(clear);
-    if (mode === 'invalid') return { ok: true, issues: denied.issues };
-    return denied;
-  });
-  const stop: () => void = Reflect.apply(w.validators.register, w.validators, [
-    { name: 'internal', run },
-  ]);
-  await expect(m.attributes.update(ref('a'), { population: 500 })).rejects.toEqual(
-    expect.objectContaining({ code: 'VALIDATION_FAILED', message: 'Workspace validation failed' }),
-  );
-  expect(run).toHaveBeenCalledOnce();
-  expect(w.getProperties(ref('a')).population).toBe(8);
-  expect(commit).not.toHaveBeenCalled();
-  stop();
-  await m.attributes.update(ref('a'), { population: 500 });
-  expect(commit).toHaveBeenCalledOnce();
-});
+it.each(['throw', 'async', 'invalid', 'denied'] as const)(
+  'rejects an untrusted %s validation outcome and hides diagnostic text from a borrowed editing view',
+  async (mode) => {
+    const { w, ref, commit } = await open();
+    const m = await mount({ workspace: w }, true);
+    const run = vi.fn(() => {
+      if (mode === 'throw') throw new Error('private host diagnostic');
+      if (mode === 'async') return Promise.resolve(clear);
+      if (mode === 'invalid') return { ok: true, issues: denied.issues };
+      return denied;
+    });
+    const stop: () => void = Reflect.apply(w.validators.register, w.validators, [
+      { name: 'internal', run },
+    ]);
+    await expect(m.attributes.update(ref('a'), { population: 500 })).rejects.toEqual(
+      expect.objectContaining({
+        code: 'VALIDATION_FAILED',
+        message: 'Workspace validation failed',
+      }),
+    );
+    expect(run).toHaveBeenCalledOnce();
+    expect(w.getProperties(ref('a')).population).toBe(8);
+    expect(commit).not.toHaveBeenCalled();
+    stop();
+    await m.attributes.update(ref('a'), { population: 500 });
+    expect(commit).toHaveBeenCalledOnce();
+  },
+);
 
 async function paths(lines: readonly number[][][]) {
   const { w } = await open();
@@ -231,16 +232,15 @@ it('finds real crossings across rows without treating shared endpoints, neighbor
   expect(result.issues.map((i) => i.feature?.featureId).sort()).toEqual(['path0', 'path1']);
   expect(w.validators.checkGeometry(line, { tolerance: 2 }).intersectionCount).toBe(0);
 });
-it.each([
-  -1,
-  Number.NaN,
-  Infinity,
-])('rejects invalid tolerance %s before iterating spatial candidates', async (tolerance) => {
-  const { w, target } = await open();
-  expect(() => w.validators.checkGeometry(target, { tolerance })).toThrow(
-    expect.objectContaining({ code: 'INVALID_INPUT' }),
-  );
-});
+it.each([-1, Number.NaN, Infinity])(
+  'rejects invalid tolerance %s before iterating spatial candidates',
+  async (tolerance) => {
+    const { w, target } = await open();
+    expect(() => w.validators.checkGeometry(target, { tolerance })).toThrow(
+      expect.objectContaining({ code: 'INVALID_INPUT' }),
+    );
+  },
+);
 it('reports points as intersection-free even if another native layer in their shared dataset contains crossings', async () => {
   const { w, target } = await open();
   await w.addSource(

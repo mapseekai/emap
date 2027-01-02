@@ -73,63 +73,61 @@ describe('the getting started guides', () => {
   }, 60_000);
 
   describe.each(guides)('%s', (path) => {
-    it.each([
-      'first missing',
-      'second missing',
-      'cancelled',
-      'confirmed',
-    ])('publishes the pair atomically when %s', async (scenario) => {
-      const approvePair = getTransaction(path);
-      const workspace = await createWorkspace({ preset: editorPreset });
-      try {
-        await workspace.addSource('tasks', {
-          type: 'vector',
-          data: {
-            type: 'FeatureCollection',
-            features: [1, 2].map((id) => ({
-              type: 'Feature',
-              id,
-              geometry: { type: 'Point', coordinates: [id, 1] },
-              properties: { review: 'open' },
-            })),
-          },
-        });
-        await workspace.history.clear();
-        const layer = workspace.getSource('tasks')!.getLayers()[0];
-        const ref = (featureId: number) => ({
-          sourceId: 'tasks',
-          dataLayerId: layer.id,
-          featureId,
-        });
-        const reviews = () => [1, 2].map((id) => workspace.getProperties(ref(id)).review);
-        const listener = vi.fn();
-        workspace.on('commit', listener);
-        const confirm = vi.fn(async () => {
+    it.each(['first missing', 'second missing', 'cancelled', 'confirmed'])(
+      'publishes the pair atomically when %s',
+      async (scenario) => {
+        const approvePair = getTransaction(path);
+        const workspace = await createWorkspace({ preset: editorPreset });
+        try {
+          await workspace.addSource('tasks', {
+            type: 'vector',
+            data: {
+              type: 'FeatureCollection',
+              features: [1, 2].map((id) => ({
+                type: 'Feature',
+                id,
+                geometry: { type: 'Point', coordinates: [id, 1] },
+                properties: { review: 'open' },
+              })),
+            },
+          });
+          await workspace.history.clear();
+          const layer = workspace.getSource('tasks')!.getLayers()[0];
+          const ref = (featureId: number) => ({
+            sourceId: 'tasks',
+            dataLayerId: layer.id,
+            featureId,
+          });
+          const reviews = () => [1, 2].map((id) => workspace.getProperties(ref(id)).review);
+          const listener = vi.fn();
+          workspace.on('commit', listener);
+          const confirm = vi.fn(async () => {
+            expect(reviews()).toEqual(['open', 'open']);
+            if (scenario === 'cancelled') throw new Error('Review cancelled');
+          });
+          const result = approvePair(
+            workspace,
+            ref(scenario === 'first missing' ? 0 : 1),
+            ref(scenario === 'second missing' ? 0 : 2),
+            confirm,
+          );
+          if (scenario === 'confirmed') {
+            await expect(result).resolves.toMatchObject({ changed: true });
+            expect(reviews()).toEqual(['approved', 'approved']);
+            expect(listener).toHaveBeenCalledOnce();
+            await expect(workspace.history.undoAsync()).resolves.toBe(true);
+          } else {
+            if (scenario === 'cancelled') await expect(result).rejects.toThrow('Review cancelled');
+            else await expect(result).rejects.toThrow();
+            expect(listener).not.toHaveBeenCalled();
+          }
+          expect(confirm).toHaveBeenCalledTimes(scenario.endsWith('missing') ? 0 : 1);
           expect(reviews()).toEqual(['open', 'open']);
-          if (scenario === 'cancelled') throw new Error('Review cancelled');
-        });
-        const result = approvePair(
-          workspace,
-          ref(scenario === 'first missing' ? 0 : 1),
-          ref(scenario === 'second missing' ? 0 : 2),
-          confirm,
-        );
-        if (scenario === 'confirmed') {
-          await expect(result).resolves.toMatchObject({ changed: true });
-          expect(reviews()).toEqual(['approved', 'approved']);
-          expect(listener).toHaveBeenCalledOnce();
-          await expect(workspace.history.undoAsync()).resolves.toBe(true);
-        } else {
-          if (scenario === 'cancelled') await expect(result).rejects.toThrow('Review cancelled');
-          else await expect(result).rejects.toThrow();
-          expect(listener).not.toHaveBeenCalled();
+          expect(workspace.history.canUndo()).toBe(false);
+        } finally {
+          await workspace.dispose();
         }
-        expect(confirm).toHaveBeenCalledTimes(scenario.endsWith('missing') ? 0 : 1);
-        expect(reviews()).toEqual(['open', 'open']);
-        expect(workspace.history.canUndo()).toBe(false);
-      } finally {
-        await workspace.dispose();
-      }
-    });
+      },
+    );
   });
 });

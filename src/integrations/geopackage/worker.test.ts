@@ -25,27 +25,27 @@ it('rejects pre-aborted work and partial transfer buffers without constructing a
   ).rejects.toThrow('entire owned ArrayBuffer');
   expect(TasklaneTestWorker.instances).toHaveLength(0);
 });
-it.each([
-  false,
-  true,
-])('transfers input only with explicit ownership (%s)', async (transferInput) => {
-  const controller = new AbortController(),
-    bytes = new Uint8Array([1, 2, 3]);
-  const work = importGeoPackageInWorker(bytes, {
-    ...options,
-    transferInput,
-    signal: controller.signal,
-  });
-  const rejected = expect(work).rejects.toMatchObject({ name: 'AbortError' });
-  await flushTasks();
-  expect(TasklaneTestWorker.instances[0].requests[0].payload.bytes).toEqual(
-    new Uint8Array([1, 2, 3]),
-  );
-  expect(bytes.byteLength).toBe(transferInput ? 0 : 3);
-  controller.abort();
-  await rejected;
-  expect(TasklaneTestWorker.instances[0].terminate).toHaveBeenCalledOnce();
-});
+it.each([false, true])(
+  'transfers input only with explicit ownership (%s)',
+  async (transferInput) => {
+    const controller = new AbortController(),
+      bytes = new Uint8Array([1, 2, 3]);
+    const work = importGeoPackageInWorker(bytes, {
+      ...options,
+      transferInput,
+      signal: controller.signal,
+    });
+    const rejected = expect(work).rejects.toMatchObject({ name: 'AbortError' });
+    await flushTasks();
+    expect(TasklaneTestWorker.instances[0].requests[0].payload.bytes).toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+    expect(bytes.byteLength).toBe(transferInput ? 0 : 3);
+    controller.abort();
+    await rejected;
+    expect(TasklaneTestWorker.instances[0].terminate).toHaveBeenCalledOnce();
+  },
+);
 it('preserves remote error names and closes the failed import', async () => {
   TasklaneTestWorker.handlers = {
     import: () => {

@@ -1,24 +1,25 @@
 import { describe, it, expect } from 'vitest';
 import { packRasterWindow } from './raster-packing';
 describe('UInt16 texture packing from a shared read', () => {
-  it.each([
-    1, 2, 3, 4,
-  ])('preserves all %i channels, high values, and correct row stride', (count) => {
-    const data = Array.from({ length: count }, (_, b) =>
-      Uint16Array.from([0, 1, 255, 256, 65535, 32768, 1024, 7, 8, 9, 10, 11].map((v) => v - b)),
-    );
-    const before = data.map((a) => a.slice());
-    const out = packRasterWindow(
-      { width: 4, height: 3, data },
-      [100, 200, 104, 203],
-      [101, 201, 104, 203],
-    );
-    expect(out).toHaveLength(3 * 2 * 4);
-    [5, 6, 7, 9, 10, 11].forEach((source, pixel) => {
-      for (let b = 0; b < 4; b++) expect(out[pixel * 4 + b]).toBe(data[b]?.[source] ?? 0);
-    });
-    expect(data).toEqual(before);
-  });
+  it.each([1, 2, 3, 4])(
+    'preserves all %i channels, high values, and correct row stride',
+    (count) => {
+      const data = Array.from({ length: count }, (_, b) =>
+        Uint16Array.from([0, 1, 255, 256, 65535, 32768, 1024, 7, 8, 9, 10, 11].map((v) => v - b)),
+      );
+      const before = data.map((a) => a.slice());
+      const out = packRasterWindow(
+        { width: 4, height: 3, data },
+        [100, 200, 104, 203],
+        [101, 201, 104, 203],
+      );
+      expect(out).toHaveLength(3 * 2 * 4);
+      [5, 6, 7, 9, 10, 11].forEach((source, pixel) => {
+        for (let b = 0; b < 4; b++) expect(out[pixel * 4 + b]).toBe(data[b]?.[source] ?? 0);
+      });
+      expect(data).toEqual(before);
+    },
+  );
   it('rejects mismatched stride, unsupported sample types and out-of-read windows', () => {
     const result = { width: 4, height: 4, data: [new Uint16Array(16)] };
     expect(() => packRasterWindow(result, [0, 0, 4, 4], [1, 0, 5, 3])).toThrow();

@@ -525,30 +525,30 @@ describe('spatialSummaryJoin', () => {
     expect(runtime.connection.queries).toEqual([]);
   });
 
-  it.each([
-    'bulk',
-    'indexed',
-  ] as const)('returns unmatched defaults and %s attributes for an empty join', async (reader) => {
-    const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
+  it.each(['bulk', 'indexed'] as const)(
+    'returns unmatched defaults and %s attributes for an empty join',
+    async (reader) => {
+      const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
 
-    const result = await spatialSummaryJoin(
-      await targetDataset(reader),
-      await emptyJoinDataset(),
-      {
-        predicate: 'intersects',
-        aggregations: [{ operation: 'count', outputColumn: 'match_count' }],
-      },
-      runtime,
-    );
+      const result = await spatialSummaryJoin(
+        await targetDataset(reader),
+        await emptyJoinDataset(),
+        {
+          predicate: 'intersects',
+          aggregations: [{ operation: 'count', outputColumn: 'match_count' }],
+        },
+        runtime,
+      );
 
-    expect(result.layers[0]?.data?.getRecords?.()).toEqual([
-      { id: 'A', name: 'alpha', match_count: 0 },
-      { id: 'B', name: 'bravo', match_count: 0 },
-      { id: 'C', name: 'charlie', match_count: 0 },
-    ]);
-    expect(runtime.ensured).toBe(false);
-    expect(runtime.connection.inserted).toEqual([]);
-  });
+      expect(result.layers[0]?.data?.getRecords?.()).toEqual([
+        { id: 'A', name: 'alpha', match_count: 0 },
+        { id: 'B', name: 'bravo', match_count: 0 },
+        { id: 'C', name: 'charlie', match_count: 0 },
+      ]);
+      expect(runtime.ensured).toBe(false);
+      expect(runtime.connection.inserted).toEqual([]);
+    },
+  );
 
   it('rejects a missing runtime before reading indexed target data', async () => {
     const target = await targetDataset();
@@ -614,24 +614,21 @@ describe('spatialSummaryJoin', () => {
     expect(result.layers[0]?.geometry_type).toBe('point');
   });
 
-  it.each([
-    [null],
-    [-1],
-    [1.5],
-    [99],
-    [0, 0],
-  ])('rejects malformed result row ids %#', async (...rowIds) => {
-    const runtime = new AggregateRuntime(
-      tableFromArrays({
-        __emap_rowid: rowIds,
-        match_count: rowIds.map(() => 1),
-        sales_total: rowIds.map(() => 1),
-      }),
-    );
-    await expect(
-      spatialSummaryJoin(await targetDataset(), await joinDataset(), validOptions, runtime),
-    ).rejects.toMatchObject({ kind: 'conversion-failed' });
-  });
+  it.each([[null], [-1], [1.5], [99], [0, 0]])(
+    'rejects malformed result row ids %#',
+    async (...rowIds) => {
+      const runtime = new AggregateRuntime(
+        tableFromArrays({
+          __emap_rowid: rowIds,
+          match_count: rowIds.map(() => 1),
+          sales_total: rowIds.map(() => 1),
+        }),
+      );
+      await expect(
+        spatialSummaryJoin(await targetDataset(), await joinDataset(), validOptions, runtime),
+      ).rejects.toMatchObject({ kind: 'conversion-failed' });
+    },
+  );
 
   it('classifies extension, query, cleanup, and primary-error precedence', async () => {
     const extensionError = new Error('extension');
@@ -797,31 +794,34 @@ describe('spatialSummaryJoin', () => {
     ['min', new Field('sales', new Binary(), true)],
     ['sum', new Field('sales', new Binary(), true)],
     ['avg', new Field('sales', new Binary(), true)],
-  ] as const)('rejects invalid %s Arrow field types before connecting', async (operation, field) => {
-    const target = await targetDataset();
-    const join = await joinDataset();
-    const spy = vi
-      .spyOn(datasetToTable, 'toCachedArrowTable')
-      .mockReturnValueOnce(craftedJoinTable(field));
-    try {
-      const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
-      await expectOperationError(
-        spatialSummaryJoin(
-          target,
-          join,
-          {
-            predicate: 'contains',
-            aggregations: [{ operation, field: 'sales', outputColumn: 'value' }],
-          } as SpatialSummaryJoinOptions,
-          runtime,
-        ),
-        { kind: 'validation', field: 'aggregations[0].field' },
-      );
-      expect(runtime.connection.inserted).toEqual([]);
-    } finally {
-      spy.mockRestore();
-    }
-  });
+  ] as const)(
+    'rejects invalid %s Arrow field types before connecting',
+    async (operation, field) => {
+      const target = await targetDataset();
+      const join = await joinDataset();
+      const spy = vi
+        .spyOn(datasetToTable, 'toCachedArrowTable')
+        .mockReturnValueOnce(craftedJoinTable(field));
+      try {
+        const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
+        await expectOperationError(
+          spatialSummaryJoin(
+            target,
+            join,
+            {
+              predicate: 'contains',
+              aggregations: [{ operation, field: 'sales', outputColumn: 'value' }],
+            } as SpatialSummaryJoinOptions,
+            runtime,
+          ),
+          { kind: 'validation', field: 'aggregations[0].field' },
+        );
+        expect(runtime.connection.inserted).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   it('preserves exact whitespace join field names rather than trimming lookup keys', async () => {
     const join = await joinDataset();
@@ -842,32 +842,32 @@ describe('spatialSummaryJoin', () => {
     expect(runtime.connection.queries[0]).toContain('SUM(j." sales ")');
   });
 
-  it.each([
-    'target',
-    'join',
-  ] as const)('preserves cancellation after CRS alignment for an empty %s', async (empty) => {
-    const target =
-      empty === 'target'
-        ? await datasetFromGeoJSON({ type: 'FeatureCollection', features: [] })
-        : await targetDataset();
-    const join = empty === 'join' ? await emptyJoinDataset() : await joinDataset();
-    const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
-    const controller = new AbortController();
-    const reason = new Error('cancel empty summary');
-    const result = spatialSummaryJoin(
-      target,
-      join,
-      {
-        signal: controller.signal,
-        predicate: 'contains',
-        aggregations: [{ operation: 'count', outputColumn: 'count' }],
-      },
-      runtime,
-    );
-    controller.abort(reason);
-    await expect(result).rejects.toBe(reason);
-    expect(runtime.events).toEqual([]);
-  });
+  it.each(['target', 'join'] as const)(
+    'preserves cancellation after CRS alignment for an empty %s',
+    async (empty) => {
+      const target =
+        empty === 'target'
+          ? await datasetFromGeoJSON({ type: 'FeatureCollection', features: [] })
+          : await targetDataset();
+      const join = empty === 'join' ? await emptyJoinDataset() : await joinDataset();
+      const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }));
+      const controller = new AbortController();
+      const reason = new Error('cancel empty summary');
+      const result = spatialSummaryJoin(
+        target,
+        join,
+        {
+          signal: controller.signal,
+          predicate: 'contains',
+          aggregations: [{ operation: 'count', outputColumn: 'count' }],
+        },
+        runtime,
+      );
+      controller.abort(reason);
+      await expect(result).rejects.toBe(reason);
+      expect(runtime.events).toEqual([]);
+    },
+  );
 
   it('defaults omitted joinType to left and handles empty target and empty-join inner output', async () => {
     const defaultRuntime = new AggregateRuntime(
@@ -925,38 +925,41 @@ describe('spatialSummaryJoin', () => {
     expect(inner.layers[0]?.data?.getRecords?.()).toEqual([]);
   });
 
-  it.each([
-    'bulk',
-    'indexed',
-  ] as const)('avoids row id collisions with %s target fields and aliases', async (reader) => {
-    const target = await targetDataset();
-    const records = [
-      { id: 'A', __emap_rowid: 'user', __emap_rowid_1: 'user' },
-      { id: 'B', __emap_rowid: 'user', __emap_rowid_1: 'user' },
-      { id: 'C', __emap_rowid: 'user', __emap_rowid_1: 'user' },
-    ];
-    target.layers[0]!.data =
-      reader === 'indexed'
-        ? { getRecordAt: (id) => records[id] }
-        : { getRecords: () => records, getFields: () => Object.keys(records[0]!) };
-    const runtime = new AggregateRuntime(
-      tableFromArrays({ __emap_rowid_4: [0], __emap_rowid_3: [1] }),
-    );
-    const result = await spatialSummaryJoin(
-      target,
-      await joinDataset(),
-      {
-        predicate: 'contains',
-        targetGeometryColumn: '__emap_rowid_2',
-        aggregations: [{ operation: 'count', outputColumn: '__emap_rowid_3' }],
-      },
-      runtime,
-    );
-    expect(
-      runtime.connection.inserted[0]!.table.schema.fields.map((field) => field.name),
-    ).toContain('__emap_rowid_4');
-    expect(result.layers[0]?.data?.getRecords?.()[0]).toEqual({ ...records[0], __emap_rowid_3: 1 });
-  });
+  it.each(['bulk', 'indexed'] as const)(
+    'avoids row id collisions with %s target fields and aliases',
+    async (reader) => {
+      const target = await targetDataset();
+      const records = [
+        { id: 'A', __emap_rowid: 'user', __emap_rowid_1: 'user' },
+        { id: 'B', __emap_rowid: 'user', __emap_rowid_1: 'user' },
+        { id: 'C', __emap_rowid: 'user', __emap_rowid_1: 'user' },
+      ];
+      target.layers[0]!.data =
+        reader === 'indexed'
+          ? { getRecordAt: (id) => records[id] }
+          : { getRecords: () => records, getFields: () => Object.keys(records[0]!) };
+      const runtime = new AggregateRuntime(
+        tableFromArrays({ __emap_rowid_4: [0], __emap_rowid_3: [1] }),
+      );
+      const result = await spatialSummaryJoin(
+        target,
+        await joinDataset(),
+        {
+          predicate: 'contains',
+          targetGeometryColumn: '__emap_rowid_2',
+          aggregations: [{ operation: 'count', outputColumn: '__emap_rowid_3' }],
+        },
+        runtime,
+      );
+      expect(
+        runtime.connection.inserted[0]!.table.schema.fields.map((field) => field.name),
+      ).toContain('__emap_rowid_4');
+      expect(result.layers[0]?.data?.getRecords?.()[0]).toEqual({
+        ...records[0],
+        __emap_rowid_3: 1,
+      });
+    },
+  );
 
   it.each([
     [tableFromArrays({ match_count: [1], sales_total: [1] })],
@@ -979,21 +982,21 @@ describe('spatialSummaryJoin', () => {
     );
   });
 
-  it.each([
-    'connectError',
-    'insertError',
-  ] as const)('classifies %s as query-failed and preserves close execution', async (failure) => {
-    const error = new Error(failure);
-    const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }), {
-      [failure]: error,
-    });
-    const received = await expectOperationError(
-      spatialSummaryJoin(await targetDataset(), await joinDataset(), validOptions, runtime),
-      { kind: 'query-failed' },
-    );
-    expect(received.cause).toBe(error);
-    expect(runtime.events.at(-1)).toBe(failure === 'connectError' ? 'connect' : 'close');
-  });
+  it.each(['connectError', 'insertError'] as const)(
+    'classifies %s as query-failed and preserves close execution',
+    async (failure) => {
+      const error = new Error(failure);
+      const runtime = new AggregateRuntime(tableFromArrays({ __emap_rowid: [] }), {
+        [failure]: error,
+      });
+      const received = await expectOperationError(
+        spatialSummaryJoin(await targetDataset(), await joinDataset(), validOptions, runtime),
+        { kind: 'query-failed' },
+      );
+      expect(received.cause).toBe(error);
+      expect(runtime.events.at(-1)).toBe(failure === 'connectError' ? 'connect' : 'close');
+    },
+  );
 
   it('reports close cleanup failures after a successful aggregate query', async () => {
     const cause = new Error('close');
@@ -1105,45 +1108,41 @@ describe('spatialSummaryJoin', () => {
     );
   });
 
-  it.each([
-    '',
-    null,
-    false,
-    0,
-  ])('does not blame fallback target geometry alias %j when geometry is missing', async (targetGeometryColumn) => {
-    const target = await targetDataset();
-    delete target.layers[0]!.geometry_type;
-    const err = await expectOperationError(
-      spatialSummaryJoin(
-        target,
-        await joinDataset(),
-        { ...validOptions, targetGeometryColumn } as unknown as SpatialSummaryJoinOptions,
-        new AggregateRuntime(tableFromArrays({ __emap_rowid: [] })),
-      ),
-      { kind: 'validation' },
-    );
-    expect(err.field).toBeUndefined();
-  });
+  it.each(['', null, false, 0])(
+    'does not blame fallback target geometry alias %j when geometry is missing',
+    async (targetGeometryColumn) => {
+      const target = await targetDataset();
+      delete target.layers[0]!.geometry_type;
+      const err = await expectOperationError(
+        spatialSummaryJoin(
+          target,
+          await joinDataset(),
+          { ...validOptions, targetGeometryColumn } as unknown as SpatialSummaryJoinOptions,
+          new AggregateRuntime(tableFromArrays({ __emap_rowid: [] })),
+        ),
+        { kind: 'validation' },
+      );
+      expect(err.field).toBeUndefined();
+    },
+  );
 
-  it.each([
-    '',
-    null,
-    false,
-    0,
-  ])('does not blame fallback join geometry alias %j when geometry is missing', async (joinGeometryColumn) => {
-    const join = await joinDataset();
-    delete join.layers[0]!.geometry_type;
-    const err = await expectOperationError(
-      spatialSummaryJoin(
-        await targetDataset(),
-        join,
-        { ...validOptions, joinGeometryColumn } as unknown as SpatialSummaryJoinOptions,
-        new AggregateRuntime(tableFromArrays({ __emap_rowid: [] })),
-      ),
-      { kind: 'validation' },
-    );
-    expect(err.field).toBeUndefined();
-  });
+  it.each(['', null, false, 0])(
+    'does not blame fallback join geometry alias %j when geometry is missing',
+    async (joinGeometryColumn) => {
+      const join = await joinDataset();
+      delete join.layers[0]!.geometry_type;
+      const err = await expectOperationError(
+        spatialSummaryJoin(
+          await targetDataset(),
+          join,
+          { ...validOptions, joinGeometryColumn } as unknown as SpatialSummaryJoinOptions,
+          new AggregateRuntime(tableFromArrays({ __emap_rowid: [] })),
+        ),
+        { kind: 'validation' },
+      );
+      expect(err.field).toBeUndefined();
+    },
+  );
 
   it('preserves prototype-named aggregate outputs for matched and unmatched rows', async () => {
     const target = await targetDataset();
@@ -1416,25 +1415,25 @@ const PREDICATE_CASES: ReadonlyArray<{
 ];
 
 describeDuckDbIntegration('DuckDB-Wasm spatial summary join integration', () => {
-  it.each(PREDICATE_CASES)('counts only the discriminating $predicate match', async ({
-    predicate,
-    target: targetFeatures,
-    join: joinFeature,
-  }) => {
-    const duckDbRuntime = await getIntegrationRuntime();
-    const result = await spatialSummaryJoin(
-      await fixtureDataset([...targetFeatures]),
-      await fixtureDataset([joinFeature]),
-      {
-        predicate,
-        joinType: 'left',
-        aggregations: [{ operation: 'count', outputColumn: 'match_count' }],
-      },
-      duckDbRuntime,
-    );
+  it.each(PREDICATE_CASES)(
+    'counts only the discriminating $predicate match',
+    async ({ predicate, target: targetFeatures, join: joinFeature }) => {
+      const duckDbRuntime = await getIntegrationRuntime();
+      const result = await spatialSummaryJoin(
+        await fixtureDataset([...targetFeatures]),
+        await fixtureDataset([joinFeature]),
+        {
+          predicate,
+          joinType: 'left',
+          aggregations: [{ operation: 'count', outputColumn: 'match_count' }],
+        },
+        duckDbRuntime,
+      );
 
-    expect(records(result).map((record) => record.match_count)).toEqual([1, 0]);
-  }, 60_000);
+      expect(records(result).map((record) => record.match_count)).toEqual([1, 0]);
+    },
+    60_000,
+  );
 
   it('aggregates matches while preserving target order, geometry, attributes, and CRS', async () => {
     const target = await fixtureDataset([

@@ -6,51 +6,51 @@ import { shaderLayouts } from './portable-shaders';
 import { flatPathGeometry } from '../../engine/rendering/luma/flat-path';
 import { AffineTransform } from '../../domain/geo/transform';
 
-it.each([
-  false,
-  true,
-])('binds all four shared solid neighbors and cap flags (WebGPU: %s)', (webgpu) => {
-  for (const x of [0, 1e7 + 0.01]) {
-    const g = flatPathGeometry(
-      Float64Array.of(x, 0, x + 1, 2, x + 3, 4),
-      Uint32Array.of(0, 3),
-      true,
-      'compact',
-    );
-    const xy = g.solidPath === 'xy';
-    const { bufferLayout } = shaderLayouts(xy ? 'path-msaa-solid-xy' : 'path-msaa-solid', webgpu);
-    const binding = bufferLayout.find((b) => b.name === 'path')!;
-    const v = g.vertices,
-      stride = binding.byteStride! / 4;
-    for (let instance = 0; instance < 2; instance++) {
-      const attrs = binding.attributes!;
-      const values = attrs.slice(0, 4).map((a) => {
-        const offset = instance * stride + a.byteOffset / 4;
-        return [v[offset] + (xy ? 0 : v[offset + 2]), v[offset + 1] + (xy ? 0 : v[offset + 3])];
-      });
-      const expected =
-        instance === 0
-          ? [
-              [x, 0],
-              [x, 0],
-              [x + 1, 2],
-              [x + 3, 4],
-            ]
-          : [
-              [x, 0],
-              [x + 1, 2],
-              [x + 3, 4],
-              [x + 3, 4],
-            ];
-      for (let i = 0; i < 4; i++) {
-        expect(values[i][0]).toBeCloseTo(expected[i][0], 7);
-        expect(values[i][1]).toBe(expected[i][1]);
+it.each([false, true])(
+  'binds all four shared solid neighbors and cap flags (WebGPU: %s)',
+  (webgpu) => {
+    for (const x of [0, 1e7 + 0.01]) {
+      const g = flatPathGeometry(
+        Float64Array.of(x, 0, x + 1, 2, x + 3, 4),
+        Uint32Array.of(0, 3),
+        true,
+        'compact',
+      );
+      const xy = g.solidPath === 'xy';
+      const { bufferLayout } = shaderLayouts(xy ? 'path-msaa-solid-xy' : 'path-msaa-solid', webgpu);
+      const binding = bufferLayout.find((b) => b.name === 'path')!;
+      const v = g.vertices,
+        stride = binding.byteStride! / 4;
+      for (let instance = 0; instance < 2; instance++) {
+        const attrs = binding.attributes!;
+        const values = attrs.slice(0, 4).map((a) => {
+          const offset = instance * stride + a.byteOffset / 4;
+          return [v[offset] + (xy ? 0 : v[offset + 2]), v[offset + 1] + (xy ? 0 : v[offset + 3])];
+        });
+        const expected =
+          instance === 0
+            ? [
+                [x, 0],
+                [x, 0],
+                [x + 1, 2],
+                [x + 3, 4],
+              ]
+            : [
+                [x, 0],
+                [x + 1, 2],
+                [x + 3, 4],
+                [x + 3, 4],
+              ];
+        for (let i = 0; i < 4; i++) {
+          expect(values[i][0]).toBeCloseTo(expected[i][0], 7);
+          expect(values[i][1]).toBe(expected[i][1]);
+        }
+        const flag = attrs.find((a) => a.attribute === 'pathFlags')!;
+        expect(v[instance * stride + flag.byteOffset / 4]).toBe(instance + 1);
       }
-      const flag = attrs.find((a) => a.attribute === 'pathFlags')!;
-      expect(v[instance * stride + flag.byteOffset / 4]).toBe(instance + 1);
     }
-  }
-});
+  },
+);
 
 describe('nonblocking navigation completion probes', () => {
   it('observes a WebGL fence immediately after JS resumes and owns no polling timer', () => {
@@ -129,12 +129,13 @@ function timingFixture(supported = true) {
   const readTimestampDuration = vi.fn<() => Promise<number>>().mockResolvedValue(2);
   const query = { readTimestampDuration, destroy: vi.fn() };
   const createQuerySet = vi.fn(() => query);
+  const getCurrentFramebuffer = vi.fn<() => object | null>(() => ({}));
   const renderer: GpuRenderer = Object.assign(Object.create(GpuRenderer.prototype), {
     device: {
       type: 'webgl',
       features: new Set(supported ? ['timestamp-query'] : []),
       createQuerySet,
-      canvasContext: { getCurrentFramebuffer: () => ({}), destroy: vi.fn() },
+      canvasContext: { getCurrentFramebuffer, destroy: vi.fn() },
       beginRenderPass: () => ({ end: vi.fn() }),
       submit: vi.fn(),
       destroy: vi.fn(),
@@ -163,8 +164,25 @@ function timingFixture(supported = true) {
     expect(renderer.begin(transform)).toBe(true);
     renderer.end();
   };
-  return { renderer, drawFrame, readTimestampDuration, query, createQuerySet };
+  return {
+    renderer,
+    drawFrame,
+    readTimestampDuration,
+    query,
+    createQuerySet,
+    getCurrentFramebuffer,
+    transform,
+  };
 }
+
+it('skips an empty framebuffer and resumes on the next drawable frame', () => {
+  const { renderer, getCurrentFramebuffer, transform, drawFrame } = timingFixture();
+  getCurrentFramebuffer.mockReturnValueOnce(null);
+  expect(renderer.begin(transform)).toBe(false);
+  expect(renderer.stats.frames).toBe(0);
+  drawFrame();
+  expect(renderer.stats.frames).toBe(1);
+});
 
 it('discards only private WebGPU samples after resolving to the current canvas', () => {
   const { renderer, drawFrame } = timingFixture();
@@ -284,54 +302,54 @@ describe('GPU timestamp sampling', () => {
     }
   });
 
-  it.each([
-    'resolved',
-    'rejected',
-  ])('resumes timestamp sampling after a %s read from the previous timing session', async (outcome) => {
-    const pending = Promise.withResolvers<number>();
-    const { renderer, drawFrame, readTimestampDuration } = timingFixture();
-    readTimestampDuration.mockReturnValueOnce(pending.promise);
-    try {
-      renderer.enableTiming(true);
-      drawFrame();
-      renderer.enableTiming(false);
-      renderer.enableTiming(true);
-      drawFrame();
-      expect(readTimestampDuration).toHaveBeenCalledOnce();
+  it.each(['resolved', 'rejected'])(
+    'resumes timestamp sampling after a %s read from the previous timing session',
+    async (outcome) => {
+      const pending = Promise.withResolvers<number>();
+      const { renderer, drawFrame, readTimestampDuration } = timingFixture();
+      readTimestampDuration.mockReturnValueOnce(pending.promise);
+      try {
+        renderer.enableTiming(true);
+        drawFrame();
+        renderer.enableTiming(false);
+        renderer.enableTiming(true);
+        drawFrame();
+        expect(readTimestampDuration).toHaveBeenCalledOnce();
 
+        if (outcome === 'resolved') pending.resolve(1);
+        else pending.reject(new Error('timestamp unavailable'));
+        await settleReads();
+        expect(renderer.gpuTimings).toEqual([]);
+        expect(renderer.gpuTimingFailures).toEqual([]);
+
+        drawFrame();
+        await settleReads();
+        expect(renderer.gpuTimings).toEqual([2]);
+        expect(renderer.gpuTimingFailures).toEqual([]);
+      } finally {
+        renderer.dispose();
+      }
+    },
+  );
+
+  it.each(['resolved', 'rejected'])(
+    'releases the query and ignores %s reads after disposal',
+    async (outcome) => {
+      const pending = Promise.withResolvers<number>();
+      const { renderer, drawFrame, readTimestampDuration, query } = timingFixture();
+      readTimestampDuration.mockReturnValueOnce(pending.promise);
+      renderer.enableTiming(true);
+      drawFrame();
+
+      renderer.dispose();
+      expect(query.destroy).toHaveBeenCalledOnce();
       if (outcome === 'resolved') pending.resolve(1);
       else pending.reject(new Error('timestamp unavailable'));
       await settleReads();
       expect(renderer.gpuTimings).toEqual([]);
       expect(renderer.gpuTimingFailures).toEqual([]);
-
-      drawFrame();
-      await settleReads();
-      expect(renderer.gpuTimings).toEqual([2]);
-      expect(renderer.gpuTimingFailures).toEqual([]);
-    } finally {
-      renderer.dispose();
-    }
-  });
-
-  it.each([
-    'resolved',
-    'rejected',
-  ])('releases the query and ignores %s reads after disposal', async (outcome) => {
-    const pending = Promise.withResolvers<number>();
-    const { renderer, drawFrame, readTimestampDuration, query } = timingFixture();
-    readTimestampDuration.mockReturnValueOnce(pending.promise);
-    renderer.enableTiming(true);
-    drawFrame();
-
-    renderer.dispose();
-    expect(query.destroy).toHaveBeenCalledOnce();
-    if (outcome === 'resolved') pending.resolve(1);
-    else pending.reject(new Error('timestamp unavailable'));
-    await settleReads();
-    expect(renderer.gpuTimings).toEqual([]);
-    expect(renderer.gpuTimingFailures).toEqual([]);
-  });
+    },
+  );
 });
 
 describe('GPU allocation failure cleanup', () => {

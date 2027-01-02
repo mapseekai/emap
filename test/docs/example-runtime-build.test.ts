@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
-import { rollup } from 'rollup';
+import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
 import { createPluginMiddleware } from '../utils/vite-plugin';
 import { runtimeAssetsPlugin } from '../../packages/examples/build/runtime-assets-plugin';
@@ -46,8 +46,11 @@ async function invokeMiddleware(
 
 describe('example runtime build assets', () => {
   it('emits local runtime and same-origin worker assets from the build plugin', async () => {
-    const bundle = await rollup({
-      input: 'virtual:example-runtime-entry',
+    const result = await build({
+      root: resolve(repoRoot, 'packages/examples'),
+      configFile: false,
+      logLevel: 'silent',
+      build: { write: false, rolldownOptions: { input: 'virtual:example-runtime-entry' } },
       plugins: [
         {
           name: 'virtual-example-runtime-entry',
@@ -61,8 +64,8 @@ describe('example runtime build assets', () => {
         runtimeAssetsPlugin(),
       ],
     });
-    const generated = await bundle.generate({ format: 'es' });
-    await bundle.close();
+    const generated = Array.isArray(result) ? result[0] : result;
+    if (!('output' in generated)) throw new Error('Expected a completed Vite build');
 
     const expectedOutputs = [
       ['dist/emap.js', 'emap.js'],

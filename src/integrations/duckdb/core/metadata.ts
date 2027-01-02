@@ -17,12 +17,7 @@ export type DuckDbGeometryKind = 'point' | 'polyline' | 'polygon' | 'any';
 export type DuckDbCrsRequirement = 'any' | 'known' | 'projected';
 export type DuckDbToolCost = 'low' | 'medium' | 'high';
 export type DuckDbParameterType =
-  | 'string'
-  | 'number'
-  | 'boolean'
-  | 'enum'
-  | 'string[]'
-  | 'object[]';
+  'string' | 'number' | 'boolean' | 'enum' | 'string[]' | 'object[]';
 
 /**
  * @example

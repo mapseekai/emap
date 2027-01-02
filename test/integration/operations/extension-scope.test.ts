@@ -158,44 +158,43 @@ it('keeps the same physical dataset revision during queue, approval and executio
   await handle.dispose();
 });
 
-it.each([
-  'access',
-  'dispose',
-  'unload',
-] as const)('revokes the in-flight map task on %s while preserving a second reader and detached cleanup', async (action) => {
-  const { workspace, editor } = await open(() => true);
-  const started = Promise.withResolvers<AbortSignal>();
-  const release = vi.fn();
-  const finish = Promise.withResolvers<number>();
-  const handle = workspace.use(
-    createOperationsPlugin({
-      ...sample,
-      run(data: typeof input, signal: AbortSignal) {
-        if (data.cells > 10) return 99;
-        started.resolve(signal);
-        return finish.promise;
-      },
-      release,
-    }),
-  );
-  await handle.ready;
-  const calls = editor.operations;
-  const current = calls.submit(request);
-  const rejected = expect(current.result).rejects.toMatchObject({ code: 'CANCELLED' });
-  const signal = await started.promise;
-  if (action === 'access') await workspace.invalidateAccess();
-  if (action === 'unload') await handle.dispose();
-  if (action === 'dispose') await editor.dispose();
-  expect(signal.aborted).toBe(true);
-  finish.resolve(12);
-  await rejected;
-  expect(release).toHaveBeenCalledExactlyOnceWith(12);
-  if (action === 'dispose')
-    expect(() => calls.list()).toThrow(expect.objectContaining({ code: 'SERVICE_DISPOSED' }));
-  if (action !== 'unload')
-    expect(await workspace.operations.run(id, { ...input, cells: 11 })).toBe(99);
-  await handle.dispose();
-});
+it.each(['access', 'dispose', 'unload'] as const)(
+  'revokes the in-flight map task on %s while preserving a second reader and detached cleanup',
+  async (action) => {
+    const { workspace, editor } = await open(() => true);
+    const started = Promise.withResolvers<AbortSignal>();
+    const release = vi.fn();
+    const finish = Promise.withResolvers<number>();
+    const handle = workspace.use(
+      createOperationsPlugin({
+        ...sample,
+        run(data: typeof input, signal: AbortSignal) {
+          if (data.cells > 10) return 99;
+          started.resolve(signal);
+          return finish.promise;
+        },
+        release,
+      }),
+    );
+    await handle.ready;
+    const calls = editor.operations;
+    const current = calls.submit(request);
+    const rejected = expect(current.result).rejects.toMatchObject({ code: 'CANCELLED' });
+    const signal = await started.promise;
+    if (action === 'access') await workspace.invalidateAccess();
+    if (action === 'unload') await handle.dispose();
+    if (action === 'dispose') await editor.dispose();
+    expect(signal.aborted).toBe(true);
+    finish.resolve(12);
+    await rejected;
+    expect(release).toHaveBeenCalledExactlyOnceWith(12);
+    if (action === 'dispose')
+      expect(() => calls.list()).toThrow(expect.objectContaining({ code: 'SERVICE_DISPOSED' }));
+    if (action !== 'unload')
+      expect(await workspace.operations.run(id, { ...input, cells: 11 })).toBe(99);
+    await handle.dispose();
+  },
+);
 
 it('defers installation until the injected owner is ready, regardless of declaration order', async () => {
   const plugin = createOperationsPlugin(sample);

@@ -269,30 +269,33 @@ describe('DuckDB toolbox execution', () => {
       'spatialSummaryJoin',
       { predicate: 'intersects', aggregations: [{ operation: 'count', outputColumn: 'count' }] },
     ],
-  ] as const)('forwards the caller signal through %s and cleans up after cancellation', async (id, params) => {
-    const dataset = await polygonDataset();
-    const runtime = runtimeFor(dataset);
-    const controller = new AbortController();
-    const query = vi
-      .spyOn(runtime.connection, 'query')
-      .mockImplementation(async (_sql: string, signal?: AbortSignal) => {
-        if (signal) {
-          expect(signal).toBe(controller.signal);
-          controller.abort();
-        }
-        return toArrowTable(dataset, { encoding: 'wkb' });
-      });
-    await expect(
-      duckDbToolbox.execute(id, {
-        inputs: { input: dataset, mask: dataset, join: dataset, target: dataset },
-        params,
-        runtime,
-        signal: controller.signal,
-      }),
-    ).rejects.toMatchObject({ name: 'AbortError' });
-    expect(query).toHaveBeenCalledWith(expect.any(String), controller.signal);
-    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('DROP TABLE'));
-  });
+  ] as const)(
+    'forwards the caller signal through %s and cleans up after cancellation',
+    async (id, params) => {
+      const dataset = await polygonDataset();
+      const runtime = runtimeFor(dataset);
+      const controller = new AbortController();
+      const query = vi
+        .spyOn(runtime.connection, 'query')
+        .mockImplementation(async (_sql: string, signal?: AbortSignal) => {
+          if (signal) {
+            expect(signal).toBe(controller.signal);
+            controller.abort();
+          }
+          return toArrowTable(dataset, { encoding: 'wkb' });
+        });
+      await expect(
+        duckDbToolbox.execute(id, {
+          inputs: { input: dataset, mask: dataset, join: dataset, target: dataset },
+          params,
+          runtime,
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(query).toHaveBeenCalledWith(expect.any(String), controller.signal);
+      expect(query).toHaveBeenLastCalledWith(expect.stringContaining('DROP TABLE'));
+    },
+  );
 
   it('exposes a normalized category/tool registry without duplicate ids', () => {
     const ids = duckDbToolbox.tools.map((tool) => tool.id);
@@ -686,50 +689,49 @@ describeDuckDbIntegration('DuckDB toolbox integration', () => {
     expect(records[0]?.nearest_distance).toBeDefined();
   });
 
-  it.each([
-    'mixed',
-    'all-null',
-    'empty',
-  ] as const)('reproject preserves %s geometry rows and attributes', async (mode) => {
-    const rt = await getRuntime();
-    const input = await dataset(POINTS);
-    const layer = input.layers[0]!;
-    if (mode === 'mixed') layer.shapes![1] = null;
-    if (mode === 'all-null') layer.shapes = layer.shapes!.map(() => null);
-    if (mode === 'empty') {
-      layer.shapes = [];
-      layer.data!.getRecords?.().splice(0);
-    }
-    const before = structuredClone(layer.data!.getRecords?.());
-    const result = await reproject(input, { targetCrs: 'EPSG:4326' }, rt);
-    expect(result.layers[0]?.data?.getRecords?.() ?? []).toEqual(before);
-    expect(result.layers[0]?.shapes ?? []).toHaveLength(layer.shapes!.length);
-    expect(result.info?.crs_string).toBe('EPSG:4326');
-    expect(result.layers[0]?.geometry_type).toBe('point');
-    expect(input.info?.crs_string).toBe('EPSG:3857');
-    if (mode === 'mixed') expect(result.layers[0]?.shapes?.[1]).toBeNull();
-    if (mode === 'all-null') expect(result.layers[0]?.shapes).toEqual([null, null, null]);
-  });
-
-  it.each([
-    'direct',
-    'toolbox',
-  ] as const)('nearest rejects geographic and unknown CRS through the %s entry point', async (entry) => {
-    const rt = await getRuntime();
-    for (const crs of ['EPSG:4326', 'EPSG:4490', undefined]) {
+  it.each(['mixed', 'all-null', 'empty'] as const)(
+    'reproject preserves %s geometry rows and attributes',
+    async (mode) => {
+      const rt = await getRuntime();
       const input = await dataset(POINTS);
-      const reference = await dataset(POINTS);
-      input.info = crs ? { crs_string: crs } : {};
-      const run = () =>
-        entry === 'direct'
-          ? nearest(input, reference, {}, rt)
-          : duckDbToolbox.execute('nearest', { inputs: { input, reference }, runtime: rt });
-      await expect(Promise.resolve().then(run)).rejects.toMatchObject({
-        kind: 'validation',
-        field: 'crs',
-      });
-    }
-  });
+      const layer = input.layers[0]!;
+      if (mode === 'mixed') layer.shapes![1] = null;
+      if (mode === 'all-null') layer.shapes = layer.shapes!.map(() => null);
+      if (mode === 'empty') {
+        layer.shapes = [];
+        layer.data!.getRecords?.().splice(0);
+      }
+      const before = structuredClone(layer.data!.getRecords?.());
+      const result = await reproject(input, { targetCrs: 'EPSG:4326' }, rt);
+      expect(result.layers[0]?.data?.getRecords?.() ?? []).toEqual(before);
+      expect(result.layers[0]?.shapes ?? []).toHaveLength(layer.shapes!.length);
+      expect(result.info?.crs_string).toBe('EPSG:4326');
+      expect(result.layers[0]?.geometry_type).toBe('point');
+      expect(input.info?.crs_string).toBe('EPSG:3857');
+      if (mode === 'mixed') expect(result.layers[0]?.shapes?.[1]).toBeNull();
+      if (mode === 'all-null') expect(result.layers[0]?.shapes).toEqual([null, null, null]);
+    },
+  );
+
+  it.each(['direct', 'toolbox'] as const)(
+    'nearest rejects geographic and unknown CRS through the %s entry point',
+    async (entry) => {
+      const rt = await getRuntime();
+      for (const crs of ['EPSG:4326', 'EPSG:4490', undefined]) {
+        const input = await dataset(POINTS);
+        const reference = await dataset(POINTS);
+        input.info = crs ? { crs_string: crs } : {};
+        const run = () =>
+          entry === 'direct'
+            ? nearest(input, reference, {}, rt)
+            : duckDbToolbox.execute('nearest', { inputs: { input, reference }, runtime: rt });
+        await expect(Promise.resolve().then(run)).rejects.toMatchObject({
+          kind: 'validation',
+          field: 'crs',
+        });
+      }
+    },
+  );
 
   it('nearest isolates generated IDs from user fields and breaks distance ties by row order', async () => {
     const rt = await getRuntime();
@@ -792,33 +794,32 @@ describeDuckDbIntegration('DuckDB toolbox integration', () => {
     });
   });
 
-  it.each([
-    'all-null-input',
-    'empty-reference',
-    'null-reference',
-  ] as const)('nearest handles %s without losing records or geometry type', async (mode) => {
-    const rt = await getRuntime();
-    const input = await dataset(POINTS);
-    const reference = await dataset(POINTS);
-    if (mode === 'all-null-input') input.layers[0]!.shapes = [null, null, null];
-    if (mode === 'null-reference') reference.layers[0]!.shapes = [null, null, null];
-    if (mode === 'empty-reference') {
-      reference.layers[0]!.shapes = [];
-      reference.layers[0]!.data!.getRecords?.().splice(0);
-    }
-    const result = await nearest(input, reference, {}, rt);
-    expect(result.layers[0]?.geometry_type).toBe('point');
-    expect(result.layers[0]?.shapes).toHaveLength(3);
-    expect(
-      result.layers[0]?.data
-        ?.getRecords?.()
-        .map((record) => [record.id, record.nearest_id, record.nearest_distance]),
-    ).toEqual([
-      [1, null, null],
-      [2, null, null],
-      [3, null, null],
-    ]);
-  });
+  it.each(['all-null-input', 'empty-reference', 'null-reference'] as const)(
+    'nearest handles %s without losing records or geometry type',
+    async (mode) => {
+      const rt = await getRuntime();
+      const input = await dataset(POINTS);
+      const reference = await dataset(POINTS);
+      if (mode === 'all-null-input') input.layers[0]!.shapes = [null, null, null];
+      if (mode === 'null-reference') reference.layers[0]!.shapes = [null, null, null];
+      if (mode === 'empty-reference') {
+        reference.layers[0]!.shapes = [];
+        reference.layers[0]!.data!.getRecords?.().splice(0);
+      }
+      const result = await nearest(input, reference, {}, rt);
+      expect(result.layers[0]?.geometry_type).toBe('point');
+      expect(result.layers[0]?.shapes).toHaveLength(3);
+      expect(
+        result.layers[0]?.data
+          ?.getRecords?.()
+          .map((record) => [record.id, record.nearest_id, record.nearest_distance]),
+      ).toEqual([
+        [1, null, null],
+        [2, null, null],
+        [3, null, null],
+      ]);
+    },
+  );
 
   it('runs merge and reproject', async () => {
     const rt = await getRuntime();

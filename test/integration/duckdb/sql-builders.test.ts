@@ -96,24 +96,24 @@ describe('DuckDB core SQL builders', () => {
     expect(sql).toContain('AS "duckdb_intersects"');
   });
 
-  it.each(ADDITIONAL_RELATION_CASES)('builds filter and attribute SQL for $duckDbFunction', ({
-    duckDbFunction,
-    outputColumn,
-  }) => {
-    const base = {
-      inputTableName: 'input',
-      maskTableName: 'mask',
-      inputGeometryColumn: 'geometry',
-      maskGeometryColumn: 'geometry',
-      duckDbFunction,
-    };
-    const filterSql = buildRelationFilterSql(base);
-    const attributeSql = buildRelationAttributeSql({ ...base, outputColumn });
-    const predicate = `${duckDbFunction}(i."geometry", m."geometry")`;
-    expect(filterSql).toContain(predicate);
-    expect(attributeSql).toContain(predicate);
-    expect(attributeSql).toContain(`AS "${outputColumn}"`);
-  });
+  it.each(ADDITIONAL_RELATION_CASES)(
+    'builds filter and attribute SQL for $duckDbFunction',
+    ({ duckDbFunction, outputColumn }) => {
+      const base = {
+        inputTableName: 'input',
+        maskTableName: 'mask',
+        inputGeometryColumn: 'geometry',
+        maskGeometryColumn: 'geometry',
+        duckDbFunction,
+      };
+      const filterSql = buildRelationFilterSql(base);
+      const attributeSql = buildRelationAttributeSql({ ...base, outputColumn });
+      const predicate = `${duckDbFunction}(i."geometry", m."geometry")`;
+      expect(filterSql).toContain(predicate);
+      expect(attributeSql).toContain(predicate);
+      expect(attributeSql).toContain(`AS "${outputColumn}"`);
+    },
+  );
 
   it('builds minimum-distance attribute SQL', () => {
     const sql = buildRelationAttributeSql({

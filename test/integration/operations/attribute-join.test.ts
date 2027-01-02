@@ -44,86 +44,81 @@ async function setup(inline = false, auth?: WorkspaceOptions['authorize']) {
   w.on('commit', commit);
   return { w, layer, from, arg, data, commit, ops: w.operations };
 }
-it.each([
-  'layer',
-  'inline',
-] as const)('joins a %s table against stable keys in one schema and value edit, reports duplicates and retains target order', async (mode) => {
-  const { ops, w, layer, arg, data, commit } = await setup(mode === 'inline');
-  const options = {
-    ...arg,
-    prefix: 'joined_',
-    where: ['not', ['is-null', ['get', 'value']]] as const,
-  };
-  const plan = await ops.plan({ id: 'fields.join', input: options });
-  expect(plan.effects).toEqual(['read', 'edit']);
-  expect(plan.sourceIds).toEqual(mode === 'layer' ? ['areas', 'lookup'] : ['areas']);
-  expect(plan.writeSourceIds).toEqual(['areas']);
-  expect(plan.writes).toHaveLength(1);
-  expect(plan.snapshots).toHaveLength(mode === 'layer' ? 2 : 1);
-  expect(plan.reads).toEqual(
-    expect.arrayContaining(plan.snapshots!.map((ref) => 'dataset:' + ref.datasetId)),
-  );
-  const before = data();
-  const result = await ops.run('fields.join', options);
-  expect(result).toMatchObject({
-    matched: 3,
-    unmatchedIds: [10, 11],
-    unusedRows: [2, 3, 4],
-    commit: { changed: true },
-  });
-  expect(data()).toEqual(
-    before.map((props, index) => ({
-      ...props,
-      joined_value: [2, 5, 5, null, null][index],
-      joined_title: ['first', 'other', 'other', null, null][index],
-    })),
-  );
-  expect(w.features.ids(layer).items).toEqual([7, 8, 9, 10, 11]);
-  expect(w.features.describe(layer).fields.map((f) => f.name)).toEqual([
-    'group',
-    'property',
-    'joined_value',
-    'joined_title',
-  ]);
-  expect(commit).toHaveBeenCalledOnce();
-  await w.history.undoAsync();
-  expect(data()).toStrictEqual(before);
-  expect(w.history.canUndo()).toBe(false);
-  await w.history.redoAsync();
-  expect(data()[2]).toMatchObject({ joined_value: 5, joined_title: 'other' });
-});
+it.each(['layer', 'inline'] as const)(
+  'joins a %s table against stable keys in one schema and value edit, reports duplicates and retains target order',
+  async (mode) => {
+    const { ops, w, layer, arg, data, commit } = await setup(mode === 'inline');
+    const options = {
+      ...arg,
+      prefix: 'joined_',
+      where: ['not', ['is-null', ['get', 'value']]] as const,
+    };
+    const plan = await ops.plan({ id: 'fields.join', input: options });
+    expect(plan.effects).toEqual(['read', 'edit']);
+    expect(plan.sourceIds).toEqual(mode === 'layer' ? ['areas', 'lookup'] : ['areas']);
+    expect(plan.writeSourceIds).toEqual(['areas']);
+    expect(plan.writes).toHaveLength(1);
+    expect(plan.snapshots).toHaveLength(mode === 'layer' ? 2 : 1);
+    expect(plan.reads).toEqual(
+      expect.arrayContaining(plan.snapshots!.map((ref) => 'dataset:' + ref.datasetId)),
+    );
+    const before = data();
+    const result = await ops.run('fields.join', options);
+    expect(result).toMatchObject({
+      matched: 3,
+      unmatchedIds: [10, 11],
+      unusedRows: [2, 3, 4],
+      commit: { changed: true },
+    });
+    expect(data()).toEqual(
+      before.map((props, index) => ({
+        ...props,
+        joined_value: [2, 5, 5, null, null][index],
+        joined_title: ['first', 'other', 'other', null, null][index],
+      })),
+    );
+    expect(w.features.ids(layer).items).toEqual([7, 8, 9, 10, 11]);
+    expect(w.features.describe(layer).fields.map((f) => f.name)).toEqual([
+      'group',
+      'property',
+      'joined_value',
+      'joined_title',
+    ]);
+    expect(commit).toHaveBeenCalledOnce();
+    await w.history.undoAsync();
+    expect(data()).toStrictEqual(before);
+    expect(w.history.canUndo()).toBe(false);
+    await w.history.redoAsync();
+    expect(data()[2]).toMatchObject({ joined_value: 5, joined_title: 'other' });
+  },
+);
 
-it.each([
-  'count',
-  'sum',
-  'mean',
-  'min',
-  'max',
-  'first',
-  'last',
-] as const)('aggregates duplicate donor rows with %s while ignoring missing values and protecting source cells', async (op) => {
-  const { w, arg, ops, from, data } = await setup();
-  const aggregate = { total: op === 'count' ? { op } : { op, field: 'value' } };
-  const report = await ops.run('fields.join', { ...arg, fields: ['title'], aggregate });
-  expect(report.unusedRows).toEqual([3]);
-  expect(report.matched).toBe(3);
-  expect(report.unmatchedIds).toEqual([10, 11]);
-  const amount = { count: 3, sum: 6, mean: 3, min: 2, max: 4, first: 2, last: 4 }[op];
-  expect(data().map((record) => record?.total)).toEqual([
-    amount,
-    op === 'count' ? 1 : 5,
-    op === 'count' ? 1 : 5,
-    op === 'count' ? 0 : null,
-    op === 'count' ? 0 : null,
-  ]);
-  expect(data().map((record) => record?.title)).toEqual(['first', 'other', 'other', null, null]);
-  if (!from.sourceId) throw new Error('Expected a layer ref');
-  expect(w.features.page(from).items.map((row) => row.properties)).toEqual(rows);
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(
-    data().every((row) => !Object.hasOwn(row!, 'title') && !Object.hasOwn(row!, 'total')),
-  ).toBe(true);
-});
+it.each(['count', 'sum', 'mean', 'min', 'max', 'first', 'last'] as const)(
+  'aggregates duplicate donor rows with %s while ignoring missing values and protecting source cells',
+  async (op) => {
+    const { w, arg, ops, from, data } = await setup();
+    const aggregate = { total: op === 'count' ? { op } : { op, field: 'value' } };
+    const report = await ops.run('fields.join', { ...arg, fields: ['title'], aggregate });
+    expect(report.unusedRows).toEqual([3]);
+    expect(report.matched).toBe(3);
+    expect(report.unmatchedIds).toEqual([10, 11]);
+    const amount = { count: 3, sum: 6, mean: 3, min: 2, max: 4, first: 2, last: 4 }[op];
+    expect(data().map((record) => record?.total)).toEqual([
+      amount,
+      op === 'count' ? 1 : 5,
+      op === 'count' ? 1 : 5,
+      op === 'count' ? 0 : null,
+      op === 'count' ? 0 : null,
+    ]);
+    expect(data().map((record) => record?.title)).toEqual(['first', 'other', 'other', null, null]);
+    if (!from.sourceId) throw new Error('Expected a layer ref');
+    expect(w.features.page(from).items.map((row) => row.properties)).toEqual(rows);
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(
+      data().every((row) => !Object.hasOwn(row!, 'title') && !Object.hasOwn(row!, 'total')),
+    ).toBe(true);
+  },
+);
 
 it('compares typed join keys without coercion and does not confuse null with an empty string', async () => {
   const { w, ops } = await setup(true);
@@ -232,12 +227,15 @@ it.each([
   { aggregate: { property: { op: 'count' } } },
   { where: 'value > 2' },
   { from: { rows: [{ code: 'A', group: 'collision' }] } },
-])('rejects malformed joins and field collisions without publishing a partial key match %#', async (args) => {
-  const { w, layer, ops, arg, data, commit } = await setup(true);
-  const before = data();
-  await expect(ops.runDynamic('fields.join', { ...arg, ...args })).rejects.toThrow();
-  expect(commit).not.toHaveBeenCalled();
-  expect(data()).toStrictEqual(before);
-  expect(w.features.describe(layer).fields).toHaveLength(2);
-  expect(w.history.canUndo()).toBe(false);
-});
+])(
+  'rejects malformed joins and field collisions without publishing a partial key match %#',
+  async (args) => {
+    const { w, layer, ops, arg, data, commit } = await setup(true);
+    const before = data();
+    await expect(ops.runDynamic('fields.join', { ...arg, ...args })).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+    expect(data()).toStrictEqual(before);
+    expect(w.features.describe(layer).fields).toHaveLength(2);
+    expect(w.history.canUndo()).toBe(false);
+  },
+);

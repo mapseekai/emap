@@ -5,38 +5,38 @@ import { canvasInput } from './canvas-input';
 import type { XY } from '@mapseekai/emap';
 import { selectionPlugin } from '../../../src/runtime/presets/editor';
 
-it.each([
-  'box',
-  'lasso',
-])('selects distinct visible data rows by %s, then releases the gesture for panning', async (mode) => {
-  const map = await mount({}, true);
-  const { ref } = await locations(map);
-  map.addLayer(layer('a')).addLayer(layer('b'));
-  const { send, captured } = canvasInput(map);
-  const move = vi.fn(),
-    selection = vi.fn();
-  map.on('move', move);
-  map.on('selection', selection);
-  const release = map.tools.acquire(mode);
-  const options = { shiftKey: true };
-  send('pointerdown', [-14, 2], options);
-  send('pointermove', [-10, 2], options);
-  send('pointermove', [-10, -2], options);
-  send('pointermove', [-14, -2], options);
-  expect(map.selection.getAll()).toEqual([]);
-  send('pointerup', mode === 'box' ? [-10, -2] : [-14, 2], options);
-  expect(map.selection.getAll()).toEqual([ref('a')]);
-  expect(captured.size).toBe(0);
-  expect(move).not.toHaveBeenCalled();
-  expect(selection).toHaveBeenCalledOnce();
-  send('pointerdown', [0, 1]);
-  send('pointermove', [2, 2]);
-  send('pointerup', [2, 2]);
-  expect(move).toHaveBeenCalled();
-  expect(map.selection.getAll()).toEqual([ref('a')]);
-  release();
-  expect(map.tools.active()).toBeUndefined();
-});
+it.each(['box', 'lasso'])(
+  'selects distinct visible data rows by %s, then releases the gesture for panning',
+  async (mode) => {
+    const map = await mount({}, true);
+    const { ref } = await locations(map);
+    map.addLayer(layer('a')).addLayer(layer('b'));
+    const { send, captured } = canvasInput(map);
+    const move = vi.fn(),
+      selection = vi.fn();
+    map.on('move', move);
+    map.on('selection', selection);
+    const release = map.tools.acquire(mode);
+    const options = { shiftKey: true };
+    send('pointerdown', [-14, 2], options);
+    send('pointermove', [-10, 2], options);
+    send('pointermove', [-10, -2], options);
+    send('pointermove', [-14, -2], options);
+    expect(map.selection.getAll()).toEqual([]);
+    send('pointerup', mode === 'box' ? [-10, -2] : [-14, 2], options);
+    expect(map.selection.getAll()).toEqual([ref('a')]);
+    expect(captured.size).toBe(0);
+    expect(move).not.toHaveBeenCalled();
+    expect(selection).toHaveBeenCalledOnce();
+    send('pointerdown', [0, 1]);
+    send('pointermove', [2, 2]);
+    send('pointerup', [2, 2]);
+    expect(move).toHaveBeenCalled();
+    expect(map.selection.getAll()).toEqual([ref('a')]);
+    release();
+    expect(map.tools.active()).toBeUndefined();
+  },
+);
 
 it('clips by exact paths and holes, including a ring enclosing the whole selection', async () => {
   const map = await mount({}, true);

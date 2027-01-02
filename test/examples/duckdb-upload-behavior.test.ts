@@ -91,31 +91,31 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 describe('native DuckDB uploads', () => {
-  it.each([
-    'session',
-    'direct',
-  ])('queries a GeoParquet file twice in %s mode and releases all owned sessions', async (mode) => {
-    const id = 'duckdb-geoparquet-query';
-    page(id);
-    const close = vi.fn();
-    const query = vi.fn(async () => fixture('queried'));
-    mocks.open.mockResolvedValue({ query, close });
-    await mountDuckDbWorkbench(id);
-    document.querySelector<HTMLSelectElement>('#entrypoint')!.value = mode;
-    choose('file', 'input.parquet');
-    await vi.waitFor(() => expect(button().disabled).toBe(false));
-    for (let i = 1; i <= 2; i++) {
-      button().click();
-      await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(i));
-    }
-    expect(query).toHaveBeenCalledTimes(2);
-    expect(mocks.open).toHaveBeenCalledTimes(mode === 'session' ? 1 : 2);
-    expect(mocks.unload).toHaveBeenCalledTimes(1);
-    choose('file', 'replacement.parquet');
-    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(mode === 'session' ? 1 : 2));
-    window.dispatchEvent(new Event('pagehide'));
-    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalledOnce());
-  });
+  it.each(['session', 'direct'])(
+    'queries a GeoParquet file twice in %s mode and releases all owned sessions',
+    async (mode) => {
+      const id = 'duckdb-geoparquet-query';
+      page(id);
+      const close = vi.fn();
+      const query = vi.fn(async () => fixture('queried'));
+      mocks.open.mockResolvedValue({ query, close });
+      await mountDuckDbWorkbench(id);
+      document.querySelector<HTMLSelectElement>('#entrypoint')!.value = mode;
+      choose('file', 'input.parquet');
+      await vi.waitFor(() => expect(button().disabled).toBe(false));
+      for (let i = 1; i <= 2; i++) {
+        button().click();
+        await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(i));
+      }
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(mocks.open).toHaveBeenCalledTimes(mode === 'session' ? 1 : 2);
+      expect(mocks.unload).toHaveBeenCalledTimes(1);
+      choose('file', 'replacement.parquet');
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(mode === 'session' ? 1 : 2));
+      window.dispatchEvent(new Event('pagehide'));
+      await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalledOnce());
+    },
+  );
   it('gates publication on both inputs and passes the five aggregation definitions', async () => {
     const id = 'duckdb-spatial-aggregate-join';
     page(id);

@@ -494,8 +494,12 @@ export class NumericRasterRenderer {
     const bands = rasterBands(metadata, style),
       gray = bands.length === 1,
       range = resolveRasterRanges(metadata, style, bands);
+    const framebuffer = this.device.canvasContext!.getCurrentFramebuffer({
+      depthStencilFormat: false,
+    });
+    if (!framebuffer) return;
     const pass = this.device.beginRenderPass({
-      framebuffer: this.device.canvasContext!.getCurrentFramebuffer({ depthStencilFormat: false }),
+      framebuffer,
       clearColor: [0, 0, 0, 0],
       clearDepth: false,
       clearStencil: false,

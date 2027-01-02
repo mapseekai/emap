@@ -66,32 +66,30 @@ describe('pipeline cancellation ownership', () => {
     await failed;
     expect(runtime.connect).not.toHaveBeenCalled();
   });
-  it.each([
-    'insert',
-    'query',
-    'convert',
-    'cleanup',
-  ] as const)('does not return a result cancelled during %s and cleans up without the aborted signal', async (stage) => {
-    const { operation, connection, controller, convertResult, table } = setup();
-    if (stage === 'insert')
-      connection.insertArrowTable.mockImplementation(async () => {
-        controller.abort();
-      });
-    if (stage === 'query' || stage === 'cleanup')
-      connection.query.mockImplementation(async (sql) => {
-        if ((stage === 'query') === !sql.startsWith('DROP')) controller.abort();
-        return table;
-      });
-    if (stage === 'convert')
-      convertResult.mockImplementation(() => {
-        controller.abort();
-        return 'converted';
-      });
-    await expect(runPipeline(operation)).rejects.toMatchObject({ name: 'AbortError' });
-    expect(connection.query).toHaveBeenLastCalledWith(expect.stringContaining('DROP TABLE'));
-    expect(connection.close).toHaveBeenCalledOnce();
-    if (stage === 'insert' || stage === 'query') expect(convertResult).not.toHaveBeenCalled();
-  });
+  it.each(['insert', 'query', 'convert', 'cleanup'] as const)(
+    'does not return a result cancelled during %s and cleans up without the aborted signal',
+    async (stage) => {
+      const { operation, connection, controller, convertResult, table } = setup();
+      if (stage === 'insert')
+        connection.insertArrowTable.mockImplementation(async () => {
+          controller.abort();
+        });
+      if (stage === 'query' || stage === 'cleanup')
+        connection.query.mockImplementation(async (sql) => {
+          if ((stage === 'query') === !sql.startsWith('DROP')) controller.abort();
+          return table;
+        });
+      if (stage === 'convert')
+        convertResult.mockImplementation(() => {
+          controller.abort();
+          return 'converted';
+        });
+      await expect(runPipeline(operation)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(connection.query).toHaveBeenLastCalledWith(expect.stringContaining('DROP TABLE'));
+      expect(connection.close).toHaveBeenCalledOnce();
+      if (stage === 'insert' || stage === 'query') expect(convertResult).not.toHaveBeenCalled();
+    },
+  );
   it('waits for connection cleanup and reports cleanup failure on cancellation', async () => {
     const { operation, connection, controller, table } = setup();
     let close!: () => void;
@@ -136,23 +134,21 @@ describe('pipeline cancellation ownership', () => {
     await expect(runPipeline(operation)).rejects.toBe(cleanupError);
     expect(connection.close).toHaveBeenCalledOnce();
   });
-  it.each([
-    undefined,
-    null,
-    false,
-    0,
-  ])('does not hide a falsy cleanup rejection (%s)', async (reason) => {
-    const { operation, connection, controller, table } = setup();
-    connection.query.mockImplementation(async () => {
-      controller.abort(null);
-      return table;
-    });
-    connection.close.mockRejectedValue(reason);
-    await expect(runPipeline(operation)).rejects.toMatchObject({
-      name: 'AggregateError',
-      errors: [null, reason],
-    });
-  });
+  it.each([undefined, null, false, 0])(
+    'does not hide a falsy cleanup rejection (%s)',
+    async (reason) => {
+      const { operation, connection, controller, table } = setup();
+      connection.query.mockImplementation(async () => {
+        controller.abort(null);
+        return table;
+      });
+      connection.close.mockRejectedValue(reason);
+      await expect(runPipeline(operation)).rejects.toMatchObject({
+        name: 'AggregateError',
+        errors: [null, reason],
+      });
+    },
+  );
 });
 
 describe('Arrow input reuse', () => {

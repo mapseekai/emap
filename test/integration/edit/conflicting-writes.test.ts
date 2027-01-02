@@ -50,49 +50,48 @@ it('retains preceding attribute and geometry changes and refuses a stale snapsho
   expect(w.getProperties(target)).toEqual({ name: 'edited' });
 });
 
-it.each([
-  'commit',
-  'cancel',
-  'reject',
-] as const)('prevents stale asynchronous format results from overwriting another publication after %s', async (mode) => {
-  const { w, target } = await setup();
-  const entered = Promise.withResolvers<AbortSignal>();
-  const late = Promise.withResolvers<VectorDataset>();
-  const registration = w.use(
-    vectorFormatPlugin({
-      name: 'delayed',
-      extensions: ['late'],
-      validate() {},
-      read(_files, signal) {
-        entered.resolve(signal);
-        return late.promise;
-      },
-    }),
-  );
-  await registration.ready;
-  const pending = w.addSource('pending', {
-    type: 'vector',
-    data: new File(['input'], 'data.late'),
-  });
-  const failure = expect(pending).rejects.toThrow();
-  const signal = await entered.promise;
-  await w.attributes.update(target, { name: 'new' });
-  if (mode === 'cancel') {
-    await registration.dispose();
-    expect(signal.aborted).toBe(true);
-  } else if (mode === 'reject') {
-    late.reject(new Error('broken import'));
-  } else {
-    await w.addSource('pending', { type: 'vector', data: point(10) });
-  }
-  if (mode !== 'reject') late.resolve(await readVector(point(99), { id: 'input' }));
-  await failure;
-  expect(w.getSource('pending')?.getBounds()).toEqual(
-    mode === 'commit' ? [10, 10, 10, 10] : undefined,
-  );
-  expect(w.getProperties(target).name).toBe('new');
-  expect(w.features.bounds(target)).toEqual([0, 0, 0, 0]);
-});
+it.each(['commit', 'cancel', 'reject'] as const)(
+  'prevents stale asynchronous format results from overwriting another publication after %s',
+  async (mode) => {
+    const { w, target } = await setup();
+    const entered = Promise.withResolvers<AbortSignal>();
+    const late = Promise.withResolvers<VectorDataset>();
+    const registration = w.use(
+      vectorFormatPlugin({
+        name: 'delayed',
+        extensions: ['late'],
+        validate() {},
+        read(_files, signal) {
+          entered.resolve(signal);
+          return late.promise;
+        },
+      }),
+    );
+    await registration.ready;
+    const pending = w.addSource('pending', {
+      type: 'vector',
+      data: new File(['input'], 'data.late'),
+    });
+    const failure = expect(pending).rejects.toThrow();
+    const signal = await entered.promise;
+    await w.attributes.update(target, { name: 'new' });
+    if (mode === 'cancel') {
+      await registration.dispose();
+      expect(signal.aborted).toBe(true);
+    } else if (mode === 'reject') {
+      late.reject(new Error('broken import'));
+    } else {
+      await w.addSource('pending', { type: 'vector', data: point(10) });
+    }
+    if (mode !== 'reject') late.resolve(await readVector(point(99), { id: 'input' }));
+    await failure;
+    expect(w.getSource('pending')?.getBounds()).toEqual(
+      mode === 'commit' ? [10, 10, 10, 10] : undefined,
+    );
+    expect(w.getProperties(target).name).toBe('new');
+    expect(w.features.bounds(target)).toEqual([0, 0, 0, 0]);
+  },
+);
 
 it('retires stale data and geometry references when the same name is reused after removal', async () => {
   const { w, target } = await setup();

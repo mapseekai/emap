@@ -77,57 +77,57 @@ async function setup(options: WorkspaceOptions = {}) {
   return { w, areas: layer('areas'), lines: layer('lines') };
 }
 
-it.each([
-  false,
-  true,
-])('checks the native geometry independently of any visible map (index %s)', async (spatial) => {
-  const { w, areas, lines } = await setup({ spatial: { spatial } });
-  const query = w.query;
-  expect(
-    query.features(areas, { bounds: [3, 3, 7, 7] }).items.map((item) => item.feature.featureId),
-  ).toEqual(['center']);
-  expect(query.features(areas, { bounds: [3, 3, 7, 7], relation: 'bounds' }).count).toBe(2);
-  expect(query.features(areas, { bounds: [17, 7, 18, 8] }).count).toBe(0);
-  expect(query.features(areas, { bounds: [1, 1, 1, 1] }).count).toBe(1);
-  expect(query.features(areas, { bounds: [2, 2, 2, 2] }).count).toBe(1);
-  expect(query.features(lines, { bounds: [3, 3, 7, 7] }).count).toBe(1);
-  expect(query.features(lines, { bounds: [3, 3, 7, 7], relation: 'within' }).count).toBe(0);
-  expect(query.features(areas, { bounds: [0, 0, 10, 10], relation: 'within' }).count).toBe(2);
-  const options = { bounds: [0, 0, 13, 6] as const, limit: 1, fields: ['name'], geometry: true };
-  const first = query.features(areas, options);
-  expect(first).toMatchObject({
-    offset: 0,
-    count: 3,
-    nextOffset: 1,
-    items: [{ row: 0, properties: { name: 'ring' }, geometry: { type: 'Polygon' } }],
-  });
-  expect(first.items[0].properties).toEqual({ name: 'ring' });
-  const second = query.features(areas, {
-    ...options,
-    snapshot: first.snapshot,
-    offset: first.nextOffset,
-  });
-  expect(second.items[0].feature.featureId).toBe('center');
-  await w.mutation.apply({
-    base: [first.snapshot],
-    changes: [{ type: 'attribute.update', target: first.items[0].feature, set: { name: 'new' } }],
-  });
-  expect(() => query.features(areas, { ...options, snapshot: first.snapshot })).toThrow(
-    expect.objectContaining({ code: 'STALE_REFERENCE' }),
-  );
-  expect(first.items[0].properties).toEqual({ name: 'ring' });
-  expect(() => query.features(areas, { ...options, signal: AbortSignal.abort() })).toThrow(
-    expect.objectContaining({ code: 'CANCELLED' }),
-  );
-  for (const bounds of [
-    [1, 0, 0, 0],
-    [1, 1, 2, NaN],
-    [1, 1, 2, Infinity],
-  ] as const)
-    expect(() => query.features(areas, { bounds })).toThrow(
-      expect.objectContaining({ code: 'INVALID_INPUT' }),
+it.each([false, true])(
+  'checks the native geometry independently of any visible map (index %s)',
+  async (spatial) => {
+    const { w, areas, lines } = await setup({ spatial: { spatial } });
+    const query = w.query;
+    expect(
+      query.features(areas, { bounds: [3, 3, 7, 7] }).items.map((item) => item.feature.featureId),
+    ).toEqual(['center']);
+    expect(query.features(areas, { bounds: [3, 3, 7, 7], relation: 'bounds' }).count).toBe(2);
+    expect(query.features(areas, { bounds: [17, 7, 18, 8] }).count).toBe(0);
+    expect(query.features(areas, { bounds: [1, 1, 1, 1] }).count).toBe(1);
+    expect(query.features(areas, { bounds: [2, 2, 2, 2] }).count).toBe(1);
+    expect(query.features(lines, { bounds: [3, 3, 7, 7] }).count).toBe(1);
+    expect(query.features(lines, { bounds: [3, 3, 7, 7], relation: 'within' }).count).toBe(0);
+    expect(query.features(areas, { bounds: [0, 0, 10, 10], relation: 'within' }).count).toBe(2);
+    const options = { bounds: [0, 0, 13, 6] as const, limit: 1, fields: ['name'], geometry: true };
+    const first = query.features(areas, options);
+    expect(first).toMatchObject({
+      offset: 0,
+      count: 3,
+      nextOffset: 1,
+      items: [{ row: 0, properties: { name: 'ring' }, geometry: { type: 'Polygon' } }],
+    });
+    expect(first.items[0].properties).toEqual({ name: 'ring' });
+    const second = query.features(areas, {
+      ...options,
+      snapshot: first.snapshot,
+      offset: first.nextOffset,
+    });
+    expect(second.items[0].feature.featureId).toBe('center');
+    await w.mutation.apply({
+      base: [first.snapshot],
+      changes: [{ type: 'attribute.update', target: first.items[0].feature, set: { name: 'new' } }],
+    });
+    expect(() => query.features(areas, { ...options, snapshot: first.snapshot })).toThrow(
+      expect.objectContaining({ code: 'STALE_REFERENCE' }),
     );
-});
+    expect(first.items[0].properties).toEqual({ name: 'ring' });
+    expect(() => query.features(areas, { ...options, signal: AbortSignal.abort() })).toThrow(
+      expect.objectContaining({ code: 'CANCELLED' }),
+    );
+    for (const bounds of [
+      [1, 0, 0, 0],
+      [1, 1, 2, NaN],
+      [1, 1, 2, Infinity],
+    ] as const)
+      expect(() => query.features(areas, { bounds })).toThrow(
+        expect.objectContaining({ code: 'INVALID_INPUT' }),
+      );
+  },
+);
 
 it('prebuilds and clears shared indexes without an edit or stale results, including a late rebuild', async () => {
   const { w, areas } = await setup();

@@ -25,7 +25,7 @@ export async function attachBasemap(map: MapInstance, style: string) {
 }
 ```
 
-With the standalone `emap.js` script, copy `maplibre-gl-worker.mjs` and `maplibre-gl-shared.mjs` from the same release into that script's directory. Include `maplibre-gl-LICENSE.txt` with the distribution. For an ESM build, preserve the worker and shared module supplied by the installed MapLibre version beside its generated chunk. In both cases check that a local GeoJSON source draws a feature. A background color alone can render while a worker request fails.
+With the standalone `emap.js` script, copy `maplibre-gl-worker.mjs` from the same release into that script's directory. Include `maplibre-gl-LICENSE.txt` with the distribution. For an ESM build, preserve the worker supplied by the installed MapLibre version beside its generated chunk. In both cases check that a local GeoJSON source draws a feature. A background color alone can render while a worker request fails.
 
 Use `map.services.get('basemap')` to decide whether to show a visibility switch. A borrowed `adapter` must supply `setVisible` for the switch to appear. The host owns that adapter. A `createAdapter` factory transfers ownership to the installation. Unload it with `await handle.dispose()`. For errors after startup, use `onError` and let the user hide or remove the basemap.
 

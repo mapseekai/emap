@@ -66,20 +66,19 @@ async function prepare(
   return { map, workspace, session, hit, begin, rollback };
 }
 
-it.each([
-  'cancel',
-  'revoke',
-  'unload',
-] as const)('abandons the overlay without opening a transaction on %s', async (action) => {
-  const { map, begin, hit, workspace, session } = await prepare();
-  if (action === 'cancel') map.editing.cancel();
-  if (action === 'revoke') await workspace.invalidateAccess();
-  if (action === 'unload') await session.dispose();
-  vi.advanceTimersToNextFrame();
-  expect(begin).not.toHaveBeenCalled();
-  expect(map.features.snapshot(hit.feature)).toEqual(hit.snapshot);
-  expect(map.canUndo()).toBe(false);
-});
+it.each(['cancel', 'revoke', 'unload'] as const)(
+  'abandons the overlay without opening a transaction on %s',
+  async (action) => {
+    const { map, begin, hit, workspace, session } = await prepare();
+    if (action === 'cancel') map.editing.cancel();
+    if (action === 'revoke') await workspace.invalidateAccess();
+    if (action === 'unload') await session.dispose();
+    vi.advanceTimersToNextFrame();
+    expect(begin).not.toHaveBeenCalled();
+    expect(map.features.snapshot(hit.feature)).toEqual(hit.snapshot);
+    expect(map.canUndo()).toBe(false);
+  },
+);
 
 it('keeps the active drag on an unrelated sibling commit and stops it on a conflicting write', async () => {
   const { map, workspace, hit } = await prepare(undefined, 5);
@@ -301,46 +300,46 @@ it('copies each mutable column once at release and never during preparation or i
   expect(stage).toHaveBeenCalledOnce();
 });
 
-it.each([
-  'handle',
-  'stage',
-] as const)('falls back to a checked ordinary edit for a wrapped %s', async (wrapper) => {
-  const { map, hit, begin, rollback } = await prepare(undefined, 66000, wrapper);
-  expect(begin).not.toHaveBeenCalled();
-  expect(rollback).not.toHaveBeenCalled();
-  map.editing.preview([100, 28]);
-  vi.advanceTimersToNextFrame();
-  await expect(map.editing.finish()).resolves.toMatchObject({ changed: true });
-  expect(begin).toHaveBeenCalledOnce();
-  expect(rollback).toHaveBeenCalledOnce();
-  expect(map.features.bounds(hit.feature)?.[1]).toBeCloseTo(28);
-});
+it.each(['handle', 'stage'] as const)(
+  'falls back to a checked ordinary edit for a wrapped %s',
+  async (wrapper) => {
+    const { map, hit, begin, rollback } = await prepare(undefined, 66000, wrapper);
+    expect(begin).not.toHaveBeenCalled();
+    expect(rollback).not.toHaveBeenCalled();
+    map.editing.preview([100, 28]);
+    vi.advanceTimersToNextFrame();
+    await expect(map.editing.finish()).resolves.toMatchObject({ changed: true });
+    expect(begin).toHaveBeenCalledOnce();
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(map.features.bounds(hit.feature)?.[1]).toBeCloseTo(28);
+  },
+);
 
-it.each([
-  'handle',
-  'stage',
-] as const)('cancels the original wrapped %s transaction while the final move awaits permission', async (wrapper) => {
-  const entered = Promise.withResolvers<void>();
-  const gate = Promise.withResolvers<boolean>();
-  const { map, hit, begin, rollback } = await prepare(
-    ({ operation }) => {
-      if (operation !== 'mutation.apply') return true;
-      entered.resolve();
-      return gate.promise;
-    },
-    66000,
-    wrapper,
-  );
-  const result = map.editing.finish();
-  await entered.promise;
-  map.editing.cancel();
-  gate.resolve(true);
-  await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
-  expect(begin).toHaveBeenCalledOnce();
-  expect(rollback).toHaveBeenCalledOnce();
-  expect(map.features.snapshot(hit.feature)).toStrictEqual(hit.snapshot);
-  expect(map.canUndo()).toBe(false);
-});
+it.each(['handle', 'stage'] as const)(
+  'cancels the original wrapped %s transaction while the final move awaits permission',
+  async (wrapper) => {
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<boolean>();
+    const { map, hit, begin, rollback } = await prepare(
+      ({ operation }) => {
+        if (operation !== 'mutation.apply') return true;
+        entered.resolve();
+        return gate.promise;
+      },
+      66000,
+      wrapper,
+    );
+    const result = map.editing.finish();
+    await entered.promise;
+    map.editing.cancel();
+    gate.resolve(true);
+    await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(begin).toHaveBeenCalledOnce();
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(map.features.snapshot(hit.feature)).toStrictEqual(hit.snapshot);
+    expect(map.canUndo()).toBe(false);
+  },
+);
 
 it('stages only the final position and cancels the move before any coordinate is delivered', async () => {
   const { map, hit, rollback } = await prepare();
@@ -498,43 +497,43 @@ it('releases an abandoned move and avoids opening a transaction on an unchanged 
   expect(map.canUndo()).toBe(false);
 });
 
-it.each([
-  'point',
-  'detach',
-] as const)('cancels a %s release while its publication is awaiting edit permission', async (mode) => {
-  const gate = Promise.withResolvers<boolean>();
-  const waiting = Promise.withResolvers<void>();
-  const { map, hit } = await prepare(({ operation }) => {
-    if (operation !== 'mutation.apply') return true;
-    waiting.resolve();
-    return gate.promise;
-  }, 5);
-  map.editing.cancel();
-  if (mode === 'point') {
-    await map.addSource(
-      'pin',
-      { type: 'vector', data: { type: 'Point', coordinates: [100, 31] } },
-      { target: 'new' },
-    );
-    map.addLayer({ id: 'pin', source: 'pin', type: 'circle' });
-    map.editing.setTarget({
-      sourceId: 'pin',
-      dataLayerId: map.getSource('pin')!.getLayers()[0].id,
-    });
-    vi.advanceTimersToNextFrame();
-  }
-  await map.history.clear();
-  const chosen = mode === 'point' ? map.editing.nearestVertex(map.project(100, 31))! : hit;
-  await map.editing.beginVertex(chosen, { detach: mode === 'detach' });
-  map.editing.preview([100, 28]);
-  const result = map.editing.finish();
-  await waiting.promise;
-  map.editing.cancel();
-  gate.resolve(true);
-  await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
-  expect(map.features.snapshot(chosen.feature)).toEqual(chosen.snapshot);
-  expect(map.canUndo()).toBe(false);
-});
+it.each(['point', 'detach'] as const)(
+  'cancels a %s release while its publication is awaiting edit permission',
+  async (mode) => {
+    const gate = Promise.withResolvers<boolean>();
+    const waiting = Promise.withResolvers<void>();
+    const { map, hit } = await prepare(({ operation }) => {
+      if (operation !== 'mutation.apply') return true;
+      waiting.resolve();
+      return gate.promise;
+    }, 5);
+    map.editing.cancel();
+    if (mode === 'point') {
+      await map.addSource(
+        'pin',
+        { type: 'vector', data: { type: 'Point', coordinates: [100, 31] } },
+        { target: 'new' },
+      );
+      map.addLayer({ id: 'pin', source: 'pin', type: 'circle' });
+      map.editing.setTarget({
+        sourceId: 'pin',
+        dataLayerId: map.getSource('pin')!.getLayers()[0].id,
+      });
+      vi.advanceTimersToNextFrame();
+    }
+    await map.history.clear();
+    const chosen = mode === 'point' ? map.editing.nearestVertex(map.project(100, 31))! : hit;
+    await map.editing.beginVertex(chosen, { detach: mode === 'detach' });
+    map.editing.preview([100, 28]);
+    const result = map.editing.finish();
+    await waiting.promise;
+    map.editing.cancel();
+    gate.resolve(true);
+    await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(map.features.snapshot(chosen.feature)).toEqual(chosen.snapshot);
+    expect(map.canUndo()).toBe(false);
+  },
+);
 
 it('publishes once despite continued frames and a repeated finish during authorization', async () => {
   const grant = Promise.withResolvers<boolean>();
@@ -679,107 +678,105 @@ it('invalidates a draft on an unreadable sibling revision without publishing tha
   await expect(map.editing.finish()).resolves.toEqual({ changed: false });
 });
 
-it.each([
-  'cancel',
-  'retarget',
-  'unload',
-] as const)('cancels an advanced write during authorization on %s', async (action) => {
-  const entered = Promise.withResolvers<void>();
-  const gate = Promise.withResolvers<boolean>();
-  const { map, workspace, session, hit } = await prepare(({ operation }) => {
-    if (operation !== 'mutation.apply') return true;
-    entered.resolve();
-    return gate.promise;
-  }, 5);
-  map.editing.cancel();
-  const target = { sourceId: 'road', dataLayerId: hit.feature.dataLayerId };
-  map.editing.setTarget(target);
-  const commits = vi.fn();
-  workspace.on('commit', commits);
-  const result = map.editing.advanced({
-    type: 'splitSelected',
-    target,
-    featureIds: ['A'],
-    cutter: { type: 'point', coordinates: [100.4, 31] },
-  });
-  await entered.promise;
-  if (action === 'cancel') map.editing.cancel();
-  if (action === 'retarget') map.editing.setTarget(undefined);
-  if (action === 'unload') await session.dispose();
-  gate.resolve(true);
-  await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
-  expect(commits).not.toHaveBeenCalled();
-  expect(workspace.features.snapshot(hit.feature)).toEqual(hit.snapshot);
-  expect(workspace.history.canUndo()).toBe(false);
-});
+it.each(['cancel', 'retarget', 'unload'] as const)(
+  'cancels an advanced write during authorization on %s',
+  async (action) => {
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<boolean>();
+    const { map, workspace, session, hit } = await prepare(({ operation }) => {
+      if (operation !== 'mutation.apply') return true;
+      entered.resolve();
+      return gate.promise;
+    }, 5);
+    map.editing.cancel();
+    const target = { sourceId: 'road', dataLayerId: hit.feature.dataLayerId };
+    map.editing.setTarget(target);
+    const commits = vi.fn();
+    workspace.on('commit', commits);
+    const result = map.editing.advanced({
+      type: 'splitSelected',
+      target,
+      featureIds: ['A'],
+      cutter: { type: 'point', coordinates: [100.4, 31] },
+    });
+    await entered.promise;
+    if (action === 'cancel') map.editing.cancel();
+    if (action === 'retarget') map.editing.setTarget(undefined);
+    if (action === 'unload') await session.dispose();
+    gate.resolve(true);
+    await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(commits).not.toHaveBeenCalled();
+    expect(workspace.features.snapshot(hit.feature)).toEqual(hit.snapshot);
+    expect(workspace.history.canUndo()).toBe(false);
+  },
+);
 
-it.each([
-  'solid',
-  'dash',
-  'arrow-dot',
-] as const)('reuses a closed fill and %s stroke on 200 frames of a 4096 vertex ring', async (pattern) => {
-  let segments = 0;
-  vi.stubGlobal(
-    'Path2D',
-    class {
-      moveTo() {}
-      lineTo() {
-        segments++;
-      }
-      rect() {}
-      closePath() {}
-    },
-  );
-  onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  const map = await mount({ crs: CRS }, true);
-  const n = 4096;
-  const ring = Array.from({ length: n }, (_, i) => [
-    100 + Math.cos((i * 2 * Math.PI) / n),
-    31 + Math.sin((i * 2 * Math.PI) / n),
-  ]);
-  ring.push(ring[0]);
-  await map.addSource('lot', { type: 'vector', data: { type: 'Polygon', coordinates: [ring] } });
-  map.addLayer({
-    id: 'lot',
-    type: 'fill',
-    source: 'lot',
-    paint: {
-      'fill-color': '#ff0000',
-      'line-color': '#111111',
-      ...(pattern === 'dash'
-        ? { 'line-dasharray': [5, 3] }
-        : pattern === 'arrow-dot'
-          ? { 'line-dashstyle': pattern }
-          : {}),
-    },
-  });
-  canvasInput(map);
-  map.jumpTo({ center: [100, 31], scale: 80 });
-  vi.advanceTimersToNextFrame();
-  map.tools.activate('vertex');
-  const hit = map.editing.nearestVertex(map.project(101, 31))!;
-  await map.editing.beginVertex(hit);
-  const errors = vi.fn();
-  map.on('error', errors);
-  map.editing.preview([101.01, 31]);
-  vi.advanceTimersToNextFrame();
-  const start = segments;
-  const lineTo = vi.mocked(map.getContainer().querySelector('canvas')!.getContext('2d')!.lineTo);
-  lineTo.mockClear();
-  for (let i = 0; i < 200; i++) {
-    map.editing.preview([101.012 + i * 0.0001, 31]);
+it.each(['solid', 'dash', 'arrow-dot'] as const)(
+  'reuses a closed fill and %s stroke on 200 frames of a 4096 vertex ring',
+  async (pattern) => {
+    let segments = 0;
+    vi.stubGlobal(
+      'Path2D',
+      class {
+        moveTo() {}
+        lineTo() {
+          segments++;
+        }
+        rect() {}
+        closePath() {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const map = await mount({ crs: CRS }, true);
+    const n = 4096;
+    const ring = Array.from({ length: n }, (_, i) => [
+      100 + Math.cos((i * 2 * Math.PI) / n),
+      31 + Math.sin((i * 2 * Math.PI) / n),
+    ]);
+    ring.push(ring[0]);
+    await map.addSource('lot', { type: 'vector', data: { type: 'Polygon', coordinates: [ring] } });
+    map.addLayer({
+      id: 'lot',
+      type: 'fill',
+      source: 'lot',
+      paint: {
+        'fill-color': '#ff0000',
+        'line-color': '#111111',
+        ...(pattern === 'dash'
+          ? { 'line-dasharray': [5, 3] }
+          : pattern === 'arrow-dot'
+            ? { 'line-dashstyle': pattern }
+            : {}),
+      },
+    });
+    canvasInput(map);
+    map.jumpTo({ center: [100, 31], scale: 80 });
     vi.advanceTimersToNextFrame();
-  }
-  expect(errors).not.toHaveBeenCalled();
-  expect(lineTo.mock.calls.length).toBeLessThan(200 * 8);
-  expect(start).toBeGreaterThanOrEqual(n);
-  expect(segments - start).toBeGreaterThanOrEqual(400);
-  expect(segments - start).toBeLessThanOrEqual(200 * (pattern === 'arrow-dot' ? 48 : 8));
-  map.editing.cancel();
-  expect(map.features.snapshot(hit.feature)).toEqual(hit.snapshot);
-});
+    map.tools.activate('vertex');
+    const hit = map.editing.nearestVertex(map.project(101, 31))!;
+    await map.editing.beginVertex(hit);
+    const errors = vi.fn();
+    map.on('error', errors);
+    map.editing.preview([101.01, 31]);
+    vi.advanceTimersToNextFrame();
+    const start = segments;
+    const lineTo = vi.mocked(map.getContainer().querySelector('canvas')!.getContext('2d')!.lineTo);
+    lineTo.mockClear();
+    for (let i = 0; i < 200; i++) {
+      map.editing.preview([101.012 + i * 0.0001, 31]);
+      vi.advanceTimersToNextFrame();
+    }
+    expect(errors).not.toHaveBeenCalled();
+    expect(lineTo.mock.calls.length).toBeLessThan(200 * 8);
+    expect(start).toBeGreaterThanOrEqual(n);
+    expect(segments - start).toBeGreaterThanOrEqual(400);
+    expect(segments - start).toBeLessThanOrEqual(200 * (pattern === 'arrow-dot' ? 48 : 8));
+    map.editing.cancel();
+    expect(map.features.snapshot(hit.feature)).toEqual(hit.snapshot);
+  },
+);
 
 it('retains the fixed line path during 200 actual overlay repaints of a 66k vertex line', async () => {
   let segments = 0;

@@ -161,7 +161,7 @@ export class GpuRenderer {
     return this.device.type as 'webgl' | 'webgpu';
   }
   get label(): string {
-    return `luma.gl 10.0.0 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
+    return `luma.gl 10.0.7 / ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
   }
   get memoryStats() {
     const geometryBufferBytes = this.stats.liveBufferBytes ?? 0;
@@ -817,6 +817,10 @@ export class GpuRenderer {
   begin(transform: AffineTransform): boolean {
     if (!this.available) return false;
     this.end();
+    if (this.backend === 'webgpu' && !this.msaaFramebuffer)
+      this.resize(this.width, this.height, this.pixelRatio);
+    const canvasFramebuffer = this.device.canvasContext!.getCurrentFramebuffer();
+    if (!canvasFramebuffer) return false;
     this.commandCache?.begin();
     this.pointGroup = null;
     this.pointDepthDirty = false;
@@ -846,9 +850,6 @@ export class GpuRenderer {
     this.frameData.set([transform.mx, transform.my], 48);
     this.frameData.set(cameraUniforms(transform), 52);
     this.frameData.set([0, 0, 1, 1], 56);
-    const canvasFramebuffer = this.device.canvasContext!.getCurrentFramebuffer();
-    if (this.backend === 'webgpu' && !this.msaaFramebuffer)
-      this.resize(this.width, this.height, this.pixelRatio);
     this.frameData.set([this.canvas.width, this.canvas.height], 50);
     this.timedFrame = this.timing && !this.timingRead && Boolean(this.query);
     this.pass = this.device.beginRenderPass({

@@ -1,4 +1,9 @@
-import type { TaskHandle, WorkerSession, SessionGroup } from '@mapseekai/tasklane';
+import type {
+  TaskHandle,
+  WorkerSession,
+  SessionGroup,
+  SessionTaskOptions,
+} from '@mapseekai/tasklane';
 import { packetByteLength } from '@mapseekai/tasklane';
 import {
   taskValue,
@@ -61,8 +66,7 @@ export class RasterWorkerClient {
         throw new RasterError('RASTER_WORKER_BUSY', 'Only one direct job per Worker is allowed.');
       const fileBytes =
         message.type === 'open' ? message.file.size + (message.overviewFile?.size ?? 0) : 0;
-      handle = (options?.group?.() ?? this.session).enqueue('raster', {
-        ...(options?.keys ? { affinity: { keys: options.keys } } : {}),
+      const task: SessionTaskOptions<GeoTIFFWorkerCommand> = {
         budget: {
           inputBytes: packetByteLength(
             options?.cacheCapacityBytes
@@ -86,7 +90,16 @@ export class RasterWorkerClient {
             : message;
           return { payload, transfer };
         },
-      }) as TaskHandle<GeoTIFFWorkerResponse>;
+      };
+      const group = options?.group?.();
+      handle = (
+        group
+          ? group.enqueue('raster', {
+              ...task,
+              ...(options?.keys ? { affinity: { keys: options.keys } } : {}),
+            })
+          : this.session.enqueue('raster', task)
+      ) as TaskHandle<GeoTIFFWorkerResponse>;
       this.active.add(handle);
       if (!options?.group) this.direct = handle;
       void handle.settled.then(() => {

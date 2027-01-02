@@ -25,58 +25,57 @@ async function sample(values: readonly (string | number | boolean | null)[]) {
   w.on('commit', commit);
   return { w, layer: target, commit, observations, ops: w.operations };
 }
-it.each([
-  'equal-interval',
-  'nice',
-  'quantile',
-] as const)('uses explicit boundaries in %s, puts equality in the higher bucket and writes an inverted ramp in one edit', async (method) => {
-  const { w, layer, commit, ops, observations } = await sample([null, 0, 4, 5, 9, 10, 99]);
-  const before = observations();
-  const colors = ['red', 'blue', 'tan'];
-  const breaks = [5, 10];
-  const { commit: change, classification } = await ops.run('features.classify', {
-    layer,
-    field: 'measure',
-    method,
-    colors,
-    breaks,
-    saveAs: 'paint',
-    nullValue: 'blank',
-    invert: true,
-  });
-  expect(change.changed).toBe(true);
-  expect(classification).toEqual({
-    kind: 'sequential',
-    method,
-    colors: ['tan', 'blue', 'red'],
-    breaks: [5, 10],
-    counts: [2, 2, 2],
-    nullColor: 'blank',
-    nullCount: 1,
-    featureCount: 7,
-    saveAs: 'paint',
-  });
-  expect(observations().map((record) => record?.paint)).toEqual([
-    'blank',
-    'tan',
-    'tan',
-    'blue',
-    'blue',
-    'red',
-    'red',
-  ]);
-  expect(colors).toEqual(['red', 'blue', 'tan']);
-  expect(breaks).toEqual([5, 10]);
-  colors.fill('changed');
-  breaks.fill(23);
-  expect(classification.colors).toEqual(['tan', 'blue', 'red']);
-  expect(commit).toHaveBeenCalledOnce();
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(observations()).toStrictEqual(before);
-  expect(w.history.canUndo()).toBe(false);
-  expect(await w.history.redoAsync()).toBe(true);
-  expect(observations()[4]?.paint).toEqual('blue');
-});
+it.each(['equal-interval', 'nice', 'quantile'] as const)(
+  'uses explicit boundaries in %s, puts equality in the higher bucket and writes an inverted ramp in one edit',
+  async (method) => {
+    const { w, layer, commit, ops, observations } = await sample([null, 0, 4, 5, 9, 10, 99]);
+    const before = observations();
+    const colors = ['red', 'blue', 'tan'];
+    const breaks = [5, 10];
+    const { commit: change, classification } = await ops.run('features.classify', {
+      layer,
+      field: 'measure',
+      method,
+      colors,
+      breaks,
+      saveAs: 'paint',
+      nullValue: 'blank',
+      invert: true,
+    });
+    expect(change.changed).toBe(true);
+    expect(classification).toEqual({
+      kind: 'sequential',
+      method,
+      colors: ['tan', 'blue', 'red'],
+      breaks: [5, 10],
+      counts: [2, 2, 2],
+      nullColor: 'blank',
+      nullCount: 1,
+      featureCount: 7,
+      saveAs: 'paint',
+    });
+    expect(observations().map((record) => record?.paint)).toEqual([
+      'blank',
+      'tan',
+      'tan',
+      'blue',
+      'blue',
+      'red',
+      'red',
+    ]);
+    expect(colors).toEqual(['red', 'blue', 'tan']);
+    expect(breaks).toEqual([5, 10]);
+    colors.fill('changed');
+    breaks.fill(23);
+    expect(classification.colors).toEqual(['tan', 'blue', 'red']);
+    expect(commit).toHaveBeenCalledOnce();
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(observations()).toStrictEqual(before);
+    expect(w.history.canUndo()).toBe(false);
+    expect(await w.history.redoAsync()).toBe(true);
+    expect(observations()[4]?.paint).toEqual('blue');
+  },
+);
 it.each([
   ['quantile', [1, 2, 3, 4, 5, 6, 7, 8], [2, 4, 6], [1, 2, 2, 3]],
   ['equal-interval', [0, 25, 50, 75, 100], [25, 50, 75], [1, 1, 1, 2]],
@@ -84,27 +83,30 @@ it.each([
   ['quantile', [5, 5, 5, 5], [5, 5, 5], [0, 0, 0, 4]],
   ['nice', [7, 7], [7, 7, 7], [0, 0, 0, 2]],
   ['equal-interval', [-3, -1, 0, 1, 5], [-1, 1, 3], [1, 2, 1, 1]],
-] as const)('returns usable break data for %s even with ties or constant samples %#', async (method, values, expected, counts) => {
-  const { ops, layer, observations } = await sample(values);
-  const colors = ['one', 'two', 'three', 'four'];
-  const { classification: legend } = await ops.run('features.classify', {
-    layer,
-    field: 'measure',
-    method,
-    colors,
-  });
-  expect(legend).toMatchObject({
-    kind: 'sequential',
-    method,
-    breaks: expected,
-    colors,
-    saveAs: 'fill',
-    counts,
-  });
-  expect(legend.counts.reduce((sum, n) => sum + n, legend.nullCount)).toBe(values.length);
-  const actual = observations().map((row) => row?.fill);
-  expect(colors.map((color) => actual.filter((cell) => cell === color).length)).toEqual(counts);
-});
+] as const)(
+  'returns usable break data for %s even with ties or constant samples %#',
+  async (method, values, expected, counts) => {
+    const { ops, layer, observations } = await sample(values);
+    const colors = ['one', 'two', 'three', 'four'];
+    const { classification: legend } = await ops.run('features.classify', {
+      layer,
+      field: 'measure',
+      method,
+      colors,
+    });
+    expect(legend).toMatchObject({
+      kind: 'sequential',
+      method,
+      breaks: expected,
+      colors,
+      saveAs: 'fill',
+      counts,
+    });
+    expect(legend.counts.reduce((sum, n) => sum + n, legend.nullCount)).toBe(values.length);
+    const actual = observations().map((row) => row?.fill);
+    expect(colors.map((color) => actual.filter((cell) => cell === color).length)).toEqual(counts);
+  },
+);
 it('keeps typed categories distinct, tracks missing and unknown separately and reverses the actual applied palette', async () => {
   const { ops, layer, observations } = await sample([0, '0', null, 0, 'other', false, '', false]);
   const { classification: legend } = await ops.run('features.classify', {
@@ -178,23 +180,21 @@ it('inherits category order from first appearance and uses the configured missin
     'grey',
   ]);
 });
-it.each([
-  [],
-  [null, null],
-  ['10', 11],
-  [false, true],
-])('refuses non-numeric sequential input %#', async (...values) => {
-  const { layer, ops, commit } = await sample(values);
-  await expect(
-    ops.run('features.classify', {
-      layer,
-      field: 'measure',
-      method: 'quantile',
-      colors: ['a', 'b', 'c', 'd'],
-    }),
-  ).rejects.toThrow();
-  expect(commit).not.toHaveBeenCalled();
-});
+it.each([[], [null, null], ['10', 11], [false, true]])(
+  'refuses non-numeric sequential input %#',
+  async (...values) => {
+    const { layer, ops, commit } = await sample(values);
+    await expect(
+      ops.run('features.classify', {
+        layer,
+        field: 'measure',
+        method: 'quantile',
+        colors: ['a', 'b', 'c', 'd'],
+      }),
+    ).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   { colors: [] },

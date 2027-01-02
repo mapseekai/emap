@@ -109,62 +109,62 @@ it('installs custom readers and writers together, preserves extension ownership 
   }
 });
 
-it.each([
-  'reader',
-  'writer',
-] as const)('remains scoped to its owner through disposal from the running %s and immediate re-registration', async (part) => {
-  const w = await createWorkspace();
-  try {
-    const ready = await readVector(seed, { id: 'registered' });
-    const signals: AbortSignal[] = [];
-    const entry = { type: 'vector' as const, data: new File(['example'], 'file.rowstore') };
+it.each(['reader', 'writer'] as const)(
+  'remains scoped to its owner through disposal from the running %s and immediate re-registration',
+  async (part) => {
+    const w = await createWorkspace();
+    try {
+      const ready = await readVector(seed, { id: 'registered' });
+      const signals: AbortSignal[] = [];
+      const entry = { type: 'vector' as const, data: new File(['example'], 'file.rowstore') };
 
-    const registration = w.use(
-      vectorFormatPlugin({
-        name: 'rowstore',
-        extensions: ['rowstore0'],
-        validate() {},
-        async read(_files, signal) {
-          if (part === 'reader') {
+      const registration = w.use(
+        vectorFormatPlugin({
+          name: 'rowstore',
+          extensions: ['rowstore0'],
+          validate() {},
+          async read(_files, signal) {
+            if (part === 'reader') {
+              signals.push(signal);
+              await registration.dispose();
+              throw new Error('late read');
+            }
+            return ready;
+          },
+          async write(_data, signal) {
             signals.push(signal);
             await registration.dispose();
-            throw new Error('late read');
-          }
-          return ready;
-        },
-        async write(_data, signal) {
-          signals.push(signal);
-          await registration.dispose();
-          return [{ name: 'file.rows', content: Uint8Array.of(12) }];
-        },
-      }),
-    );
+            return [{ name: 'file.rows', content: Uint8Array.of(12) }];
+          },
+        }),
+      );
 
-    await registration.ready;
-    if (part === 'writer') await w.addSource('active', entry);
-    await expect(
-      part === 'reader'
-        ? w.addSource('active', entry)
-        : w.sources.exportSource('active', { format: 'rowstore' }),
-    ).rejects.toMatchObject({ code: 'CANCELLED' });
-    expect(signals[0].aborted).toBe(true);
-    expect(w.hasSource('active')).toBe(part === 'writer');
-    const fresh = w.use(
-      vectorFormatPlugin({
-        name: 'rowstore',
-        extensions: ['rowstore0'],
-        validate() {},
-        read: async () => ready,
-        write: async () => [{ name: 'row.data', content: Uint8Array.of(8, 9) }],
-      }),
-    );
-    await fresh.ready;
-    await registration.dispose();
-    await w.addSource('retry', entry);
-    expect(await w.sources.exportSource('retry', { format: 'rowstore' })).toEqual(
-      Uint8Array.of(8, 9),
-    );
-  } finally {
-    await w.dispose();
-  }
-});
+      await registration.ready;
+      if (part === 'writer') await w.addSource('active', entry);
+      await expect(
+        part === 'reader'
+          ? w.addSource('active', entry)
+          : w.sources.exportSource('active', { format: 'rowstore' }),
+      ).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(signals[0].aborted).toBe(true);
+      expect(w.hasSource('active')).toBe(part === 'writer');
+      const fresh = w.use(
+        vectorFormatPlugin({
+          name: 'rowstore',
+          extensions: ['rowstore0'],
+          validate() {},
+          read: async () => ready,
+          write: async () => [{ name: 'row.data', content: Uint8Array.of(8, 9) }],
+        }),
+      );
+      await fresh.ready;
+      await registration.dispose();
+      await w.addSource('retry', entry);
+      expect(await w.sources.exportSource('retry', { format: 'rowstore' })).toEqual(
+        Uint8Array.of(8, 9),
+      );
+    } finally {
+      await w.dispose();
+    }
+  },
+);

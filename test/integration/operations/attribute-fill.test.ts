@@ -37,45 +37,44 @@ async function fixture(
   w.on('commit', commit);
   return { w, ops: w.operations, layer, values, commit, before, read };
 }
-it.each([
-  'wetlands',
-  0,
-  false,
-] as const)('propagates %s across multiple fronts but never through a corner-only neighbor or disconnected ring', async (label) => {
-  const input = [label, null, null, null, null, null, null];
-  const { w, ops, read, before, values, commit, layer } = await fixture(input, {
-    rings: [...[0, 1, 2, 3, 4].map((index) => [square(index)]), [square(5, 1)], [square(60, 0)]],
-  });
-  const snapshot = w.features.describe(layer);
-  const original = w.topology
-    .parts({ ...layer, featureId: 'block-1' })
-    .flat()
-    .map((arc) => w.topology.owners(arc));
-  const options = { layer, field: 'landUse' };
-  const { changed } = await ops.run('fields.fill', options);
-  expect(changed).toBe(true);
-  expect(values()).toStrictEqual([label, label, label, label, label, null, null]);
-  const after = w.features.describe(layer);
-  expect(after.attributeRevision).toBe(snapshot.attributeRevision + 1);
-  expect(after.rowRevision).toBe(snapshot.rowRevision);
-  expect(after.snapshot.geometryRevision).toBe(snapshot.snapshot.geometryRevision);
-  expect(after.snapshot.topologyRevision).toBe(snapshot.snapshot.topologyRevision);
-  expect(
-    w.topology
+it.each(['wetlands', 0, false] as const)(
+  'propagates %s across multiple fronts but never through a corner-only neighbor or disconnected ring',
+  async (label) => {
+    const input = [label, null, null, null, null, null, null];
+    const { w, ops, read, before, values, commit, layer } = await fixture(input, {
+      rings: [...[0, 1, 2, 3, 4].map((index) => [square(index)]), [square(5, 1)], [square(60, 0)]],
+    });
+    const snapshot = w.features.describe(layer);
+    const original = w.topology
       .parts({ ...layer, featureId: 'block-1' })
       .flat()
-      .map((arc) => w.topology.owners(arc)),
-  ).toEqual(original);
-  expect(read().map((row) => row.geometry)).toEqual(before.map((row) => row.geometry));
-  expect(commit).toHaveBeenCalledOnce();
-  expect(await ops.run('fields.fill', options)).toEqual({ changed: false });
-  expect(commit).toHaveBeenCalledOnce();
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(w.history.canUndo()).toBe(false);
-  expect(values()).toStrictEqual(input);
-  await w.history.redoAsync();
-  expect(values()).toStrictEqual([label, label, label, label, label, null, null]);
-});
+      .map((arc) => w.topology.owners(arc));
+    const options = { layer, field: 'landUse' };
+    const { changed } = await ops.run('fields.fill', options);
+    expect(changed).toBe(true);
+    expect(values()).toStrictEqual([label, label, label, label, label, null, null]);
+    const after = w.features.describe(layer);
+    expect(after.attributeRevision).toBe(snapshot.attributeRevision + 1);
+    expect(after.rowRevision).toBe(snapshot.rowRevision);
+    expect(after.snapshot.geometryRevision).toBe(snapshot.snapshot.geometryRevision);
+    expect(after.snapshot.topologyRevision).toBe(snapshot.snapshot.topologyRevision);
+    expect(
+      w.topology
+        .parts({ ...layer, featureId: 'block-1' })
+        .flat()
+        .map((arc) => w.topology.owners(arc)),
+    ).toEqual(original);
+    expect(read().map((row) => row.geometry)).toEqual(before.map((row) => row.geometry));
+    expect(commit).toHaveBeenCalledOnce();
+    expect(await ops.run('fields.fill', options)).toEqual({ changed: false });
+    expect(commit).toHaveBeenCalledOnce();
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(w.history.canUndo()).toBe(false);
+    expect(values()).toStrictEqual(input);
+    await w.history.redoAsync();
+    expect(values()).toStrictEqual([label, label, label, label, label, null, null]);
+  },
+);
 
 it('picks the longest shared boundary across a multipolygon using full detail and leaves disconnected flags unchanged', async () => {
   const data = await fixture(['north', null, 'west', 'north'], {

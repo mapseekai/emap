@@ -28,21 +28,22 @@ const POLYGON = {
 const WEB_MERCATOR_WKT = 'PROJCS["Web Mercator",AUTHORITY["EPSG","3857"]]';
 
 describe('alignSecondaryDatasetCrs', () => {
-  it.each([
-    'primary',
-    'secondary',
-  ] as const)('requires explicit CRS when the %s CRS is unknown', async (unknown) => {
-    const primary = await datasetFromGeoJSON(POLYGON);
-    const secondary = await datasetFromGeoJSON(POLYGON);
-    primary.info = unknown === 'primary' ? { crs_unknown: true } : { crs_string: 'EPSG:3857' };
-    secondary.info = unknown === 'secondary' ? { crs_unknown: true } : { crs_string: 'EPSG:3857' };
+  it.each(['primary', 'secondary'] as const)(
+    'requires explicit CRS when the %s CRS is unknown',
+    async (unknown) => {
+      const primary = await datasetFromGeoJSON(POLYGON);
+      const secondary = await datasetFromGeoJSON(POLYGON);
+      primary.info = unknown === 'primary' ? { crs_unknown: true } : { crs_string: 'EPSG:3857' };
+      secondary.info =
+        unknown === 'secondary' ? { crs_unknown: true } : { crs_string: 'EPSG:3857' };
 
-    await expect(alignSecondaryDatasetCrs(primary, secondary)).rejects.toMatchObject({
-      kind: 'validation',
-      field: 'crs',
-      message: expect.stringMatching(/explicit source CRS/),
-    });
-  });
+      await expect(alignSecondaryDatasetCrs(primary, secondary)).rejects.toMatchObject({
+        kind: 'validation',
+        field: 'crs',
+        message: expect.stringMatching(/explicit source CRS/),
+      });
+    },
+  );
 
   it('returns the secondary dataset unchanged when both CRS values match', async () => {
     const primary = await datasetFromGeoJSON(POLYGON);
@@ -76,16 +77,17 @@ describe('inheritPrimaryDatasetCrs', () => {
     ['prj', { prj: WEB_MERCATOR_WKT }],
     ['wkt1', { wkt1: WEB_MERCATOR_WKT }],
     ['legacy crs', { crs: { projName: 'merc', a: 6378137 } }],
-  ] satisfies Array<
-    [string, NonNullable<MapshaperDataset['info']>]
-  >)('normalizes primary %s metadata without mutating the primary dataset', async (_label, primaryInfo) => {
-    const primary = await datasetFromGeoJSON(POLYGON);
-    const result = await datasetFromGeoJSON(POLYGON);
-    primary.info = primaryInfo;
-    result.info = { prj: 'stale', wkt1: 'stale' };
+  ] satisfies Array<[string, NonNullable<MapshaperDataset['info']>]>)(
+    'normalizes primary %s metadata without mutating the primary dataset',
+    async (_label, primaryInfo) => {
+      const primary = await datasetFromGeoJSON(POLYGON);
+      const result = await datasetFromGeoJSON(POLYGON);
+      primary.info = primaryInfo;
+      result.info = { prj: 'stale', wkt1: 'stale' };
 
-    expect(inheritPrimaryDatasetCrs(result, primary)).toBe(result);
-    expect(result.info).toEqual({ crs_string: 'EPSG:3857' });
-    expect(primary.info).toEqual(primaryInfo);
-  });
+      expect(inheritPrimaryDatasetCrs(result, primary)).toBe(result);
+      expect(result.info).toEqual({ crs_string: 'EPSG:3857' });
+      expect(primary.info).toEqual(primaryInfo);
+    },
+  );
 });

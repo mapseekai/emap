@@ -181,64 +181,60 @@ describe('one writer per workspace', () => {
       await w.dispose();
     }
   });
-  it.each([
-    'cold',
-    'partial',
-    'visible',
-    'grouped',
-  ])('keeps a one-off %s node move local until a topology lookup', async (mode) => {
-    const { w, layer, catalog, dataset, move, line, target } = await setup();
-    try {
-      const west = layer('west');
-      const index = catalog.index(dataset);
-      if (mode === 'partial') index.partition(dataset.layers[0]);
-      if (mode === 'visible') for (const item of dataset.layers) index.search(item, [0, 0, 2, 1]);
-      if (mode === 'grouped') index.searchArcs([1, 0, 1, 0]);
-      expect(w.indexes.stats(west).nodeBytes).toBe(0);
-      const commit = await move();
-      if (!commit.changed) throw new Error('Expected a move');
-      expect(new Set(commit.result.impact.sourceIds)).toEqual(
-        new Set(['east', 'west', 'boundary']),
-      );
-      expect(await line()).toEqual([
-        [1.25, 0],
-        [1, 1],
-      ]);
-      expect(w.indexes.stats(west).nodeBytes).toBe(0);
-      expect(w.topology.inspect(target).owners).toHaveLength(3);
-      expect(w.indexes.stats(west).nodeBytes).toBeGreaterThan(0);
-    } finally {
-      await w.dispose();
-    }
-  });
-  it.each([
-    'cold',
-    'visible',
-    'all',
-    'grouped',
-  ])('does not build a global Arc index for one vertex move (%s)', async (mode) => {
-    const { w, catalog, dataset, line, move, target } = await setup();
-    try {
-      const index = catalog.index(dataset);
-      if (mode === 'visible') index.partition(dataset.layers[0]);
-      if (mode === 'all') for (const layer of dataset.layers) index.search(layer, [0, 0, 2, 1]);
-      if (mode === 'grouped') index.searchArcs([1, 0, 1, 0]);
-      const before = index.stats();
-      const links = nodeLinksOf(dataset);
-      await move();
-      expect(await line()).toContainEqual([1.25, 0]);
-      expect(nodeLinksOf(index.dataset)).toBe(links);
-      expect(index.stats().builds).toBe(before.builds);
-      expect(index.stats().arcBytes).toBe(before.arcBytes);
-      expect(w.topology.inspect(target).owners).toHaveLength(3);
-      await w.history.undoAsync();
-      expect(w.topology.inspect(target).coordinate).toEqual([1, 0]);
-      await w.history.redoAsync();
-      expect(w.topology.inspect(target).coordinate).toEqual([1.25, 0]);
-    } finally {
-      await w.dispose();
-    }
-  });
+  it.each(['cold', 'partial', 'visible', 'grouped'])(
+    'keeps a one-off %s node move local until a topology lookup',
+    async (mode) => {
+      const { w, layer, catalog, dataset, move, line, target } = await setup();
+      try {
+        const west = layer('west');
+        const index = catalog.index(dataset);
+        if (mode === 'partial') index.partition(dataset.layers[0]);
+        if (mode === 'visible') for (const item of dataset.layers) index.search(item, [0, 0, 2, 1]);
+        if (mode === 'grouped') index.searchArcs([1, 0, 1, 0]);
+        expect(w.indexes.stats(west).nodeBytes).toBe(0);
+        const commit = await move();
+        if (!commit.changed) throw new Error('Expected a move');
+        expect(new Set(commit.result.impact.sourceIds)).toEqual(
+          new Set(['east', 'west', 'boundary']),
+        );
+        expect(await line()).toEqual([
+          [1.25, 0],
+          [1, 1],
+        ]);
+        expect(w.indexes.stats(west).nodeBytes).toBe(0);
+        expect(w.topology.inspect(target).owners).toHaveLength(3);
+        expect(w.indexes.stats(west).nodeBytes).toBeGreaterThan(0);
+      } finally {
+        await w.dispose();
+      }
+    },
+  );
+  it.each(['cold', 'visible', 'all', 'grouped'])(
+    'does not build a global Arc index for one vertex move (%s)',
+    async (mode) => {
+      const { w, catalog, dataset, line, move, target } = await setup();
+      try {
+        const index = catalog.index(dataset);
+        if (mode === 'visible') index.partition(dataset.layers[0]);
+        if (mode === 'all') for (const layer of dataset.layers) index.search(layer, [0, 0, 2, 1]);
+        if (mode === 'grouped') index.searchArcs([1, 0, 1, 0]);
+        const before = index.stats();
+        const links = nodeLinksOf(dataset);
+        await move();
+        expect(await line()).toContainEqual([1.25, 0]);
+        expect(nodeLinksOf(index.dataset)).toBe(links);
+        expect(index.stats().builds).toBe(before.builds);
+        expect(index.stats().arcBytes).toBe(before.arcBytes);
+        expect(w.topology.inspect(target).owners).toHaveLength(3);
+        await w.history.undoAsync();
+        expect(w.topology.inspect(target).coordinate).toEqual([1, 0]);
+        await w.history.redoAsync();
+        expect(w.topology.inspect(target).coordinate).toEqual([1.25, 0]);
+      } finally {
+        await w.dispose();
+      }
+    },
+  );
   it('removes only the requested native layer, keeping other owners, dependents and undo consistent', async () => {
     const { w, catalog, layer } = await setup();
     try {
@@ -350,29 +346,28 @@ describe('one writer per workspace', () => {
       await w.dispose();
     }
   });
-  it.each([
-    'hidden',
-    'readOnly',
-    'denied',
-  ] as const)('fails closed for a %s third owner without disclosing IDs', async (mode) => {
-    const { w, move, catalog } = await setup({
-      readOnly: mode === 'readOnly',
-      authorize: ({ action, sourceIds }) =>
-        !sourceIds?.includes('boundary') ||
-        !((action === 'read' && mode === 'hidden') || (action === 'edit' && mode === 'denied')),
-    });
-    try {
-      const state = catalog.state;
-      await expect(move()).rejects.toMatchObject({
-        code: 'ACCESS_DENIED',
-        message: expect.not.stringContaining('boundary'),
+  it.each(['hidden', 'readOnly', 'denied'] as const)(
+    'fails closed for a %s third owner without disclosing IDs',
+    async (mode) => {
+      const { w, move, catalog } = await setup({
+        readOnly: mode === 'readOnly',
+        authorize: ({ action, sourceIds }) =>
+          !sourceIds?.includes('boundary') ||
+          !((action === 'read' && mode === 'hidden') || (action === 'edit' && mode === 'denied')),
       });
-      expect(catalog.state).toBe(state);
-      expect(w.getSource('boundary') === undefined).toBe(mode === 'hidden');
-    } finally {
-      await w.dispose();
-    }
-  });
+      try {
+        const state = catalog.state;
+        await expect(move()).rejects.toMatchObject({
+          code: 'ACCESS_DENIED',
+          message: expect.not.stringContaining('boundary'),
+        });
+        expect(catalog.state).toBe(state);
+        expect(w.getSource('boundary') === undefined).toBe(mode === 'hidden');
+      } finally {
+        await w.dispose();
+      }
+    },
+  );
   it('refuses stale snapshots and rolls back writes on competing transactions without moving the history head', async () => {
     const { w, feature, layer } = await setup();
     try {

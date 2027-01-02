@@ -52,30 +52,29 @@ async function openSurvey(mode: 'generated' | 'id' | 'field' | 'numeric') {
   return { workspace, features, layer, old, refresh };
 }
 
-it.each([
-  'generated',
-  'id',
-  'field',
-] as const)('does not redirect a saved %s reference to another row after refresh', async (mode) => {
-  const { workspace, features, layer, old, refresh } = await openSurvey(mode);
-  expect(workspace.getProperties(old)).toEqual({ name: 'A' });
-  features.reverse();
-  await refresh();
-  const latest = workspace.features.page(layer).items;
-  expect(latest.map((item) => item.properties)).toEqual([{ name: 'B' }, { name: 'A' }]);
-  if (mode === 'generated') {
-    expect(() => workspace.getProperties(old)).toThrow(
-      expect.objectContaining({ code: 'NOT_FOUND' }),
-    );
-    expect(latest.map((item) => item.feature.featureId)).not.toContain(old.featureId);
-    await expect(workspace.attributes.update(old, { name: 'wrong' })).rejects.toThrow();
-    expect(workspace.getProperties(latest[0].feature)).toEqual({ name: 'B' });
-  } else {
-    expect(old.featureId).toBe('A');
+it.each(['generated', 'id', 'field'] as const)(
+  'does not redirect a saved %s reference to another row after refresh',
+  async (mode) => {
+    const { workspace, features, layer, old, refresh } = await openSurvey(mode);
     expect(workspace.getProperties(old)).toEqual({ name: 'A' });
-    expect(latest[1].feature).toEqual(old);
-  }
-});
+    features.reverse();
+    await refresh();
+    const latest = workspace.features.page(layer).items;
+    expect(latest.map((item) => item.properties)).toEqual([{ name: 'B' }, { name: 'A' }]);
+    if (mode === 'generated') {
+      expect(() => workspace.getProperties(old)).toThrow(
+        expect.objectContaining({ code: 'NOT_FOUND' }),
+      );
+      expect(latest.map((item) => item.feature.featureId)).not.toContain(old.featureId);
+      await expect(workspace.attributes.update(old, { name: 'wrong' })).rejects.toThrow();
+      expect(workspace.getProperties(latest[0].feature)).toEqual({ name: 'B' });
+    } else {
+      expect(old.featureId).toBe('A');
+      expect(workspace.getProperties(old)).toEqual({ name: 'A' });
+      expect(latest[1].feature).toEqual(old);
+    }
+  },
+);
 
 it('keeps a retired numeric primary key out of the allocator after an external deletion', async () => {
   const { workspace, features, layer, old, refresh } = await openSurvey('numeric');

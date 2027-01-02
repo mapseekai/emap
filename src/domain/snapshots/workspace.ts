@@ -5,12 +5,7 @@ import type { ResourceLocator, SourceType, AccessType } from '../source/config';
 
 /** Values that can be carried in a portable manifest. */
 export type JsonData =
-  | null
-  | boolean
-  | string
-  | number
-  | readonly JsonData[]
-  | { readonly [key: string]: JsonData };
+  null | boolean | string | number | readonly JsonData[] | { readonly [key: string]: JsonData };
 export type AssetRef =
   | {
       readonly kind: 'asset';
@@ -71,9 +66,7 @@ export interface VectorDatasetSnapshot {
 }
 
 export type NoDataSnapshot =
-  | { kind: 'unset' }
-  | { kind: 'finite'; value: number }
-  | { kind: 'nan' };
+  { kind: 'unset' } | { kind: 'finite'; value: number } | { kind: 'nan' };
 
 export interface RasterSnapshotMetadata {
   readonly crs: CRS;

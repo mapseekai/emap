@@ -61,35 +61,36 @@ async function open(data: object = geometry) {
 }
 
 const masks = ['geometry.clip', 'geometry.erase'] as const;
-it.each(
-  masks,
-)('%s accepts equivalent polygon masks and native bounds, keeping input attributes and topology stable', async (id) => {
-  const { w, input, target, read, load } = await open();
-  const mask = await load('mask', polygon(-2, -2, 16));
-  const original = read();
-  const before = w.features.snapshot(target);
-  const result = await w.operations.run(id, { input, options: { mask } });
-  const expected = id === 'geometry.clip' ? [0, 0, 14, 10] : [14, 0, 30, 10];
-  expect(w.getSource(result.layer.sourceId)!.getBounds()).toEqual(expected);
-  expect(read(result.layer).map((row) => row.properties?.name)).toEqual(
-    id === 'geometry.clip' ? ['Lot 0', 'Lot 1'] : ['Lot 1', 'Lot 2'],
-  );
-  expect(w.features.snapshot(target)).toEqual(before);
-  expect(read()).toEqual(original);
-  const bbox = await w.operations.run(id, { input, options: { bbox: [-2, -2, 14, 14] } });
-  expect(read(bbox.layer).map((x) => x.properties)).toEqual(
-    read(result.layer).map((x) => x.properties),
-  );
-  expect(w.getSource(bbox.layer.sourceId)!.getBounds()).toEqual(expected);
-  expect(result.layer.sourceId).not.toBe(target.sourceId);
-  await w.history.undoAsync();
-  expect(w.hasSource(bbox.layer.sourceId)).toBe(false);
-  await w.history.undoAsync();
-  expect(w.hasSource(result.layer.sourceId)).toBe(false);
-  expect(read()).toEqual(original);
-  await w.history.redoAsync();
-  expect(w.getSource(result.layer.sourceId)!.getBounds()).toEqual(expected);
-});
+it.each(masks)(
+  '%s accepts equivalent polygon masks and native bounds, keeping input attributes and topology stable',
+  async (id) => {
+    const { w, input, target, read, load } = await open();
+    const mask = await load('mask', polygon(-2, -2, 16));
+    const original = read();
+    const before = w.features.snapshot(target);
+    const result = await w.operations.run(id, { input, options: { mask } });
+    const expected = id === 'geometry.clip' ? [0, 0, 14, 10] : [14, 0, 30, 10];
+    expect(w.getSource(result.layer.sourceId)!.getBounds()).toEqual(expected);
+    expect(read(result.layer).map((row) => row.properties?.name)).toEqual(
+      id === 'geometry.clip' ? ['Lot 0', 'Lot 1'] : ['Lot 1', 'Lot 2'],
+    );
+    expect(w.features.snapshot(target)).toEqual(before);
+    expect(read()).toEqual(original);
+    const bbox = await w.operations.run(id, { input, options: { bbox: [-2, -2, 14, 14] } });
+    expect(read(bbox.layer).map((x) => x.properties)).toEqual(
+      read(result.layer).map((x) => x.properties),
+    );
+    expect(w.getSource(bbox.layer.sourceId)!.getBounds()).toEqual(expected);
+    expect(result.layer.sourceId).not.toBe(target.sourceId);
+    await w.history.undoAsync();
+    expect(w.hasSource(bbox.layer.sourceId)).toBe(false);
+    await w.history.undoAsync();
+    expect(w.hasSource(result.layer.sourceId)).toBe(false);
+    expect(read()).toEqual(original);
+    await w.history.redoAsync();
+    expect(w.getSource(result.layer.sourceId)!.getBounds()).toEqual(expected);
+  },
+);
 
 it.each([
   ['geometry.dissolve', { field: 'ward' }, 'polygon', 2],
@@ -108,64 +109,68 @@ it.each([
   ['geometry.simplify', { percentage: 0.75, method: 'weighted', keepShapes: true }, 'polygon', 3],
   ['geometry.simplify', { interval: 0.01, method: 'dp', keepShapes: true }, 'polygon', 3],
   ['geometry.simplify', { percentage: 1, method: 'visvalingam', keepShapes: true }, 'polygon', 3],
-] as const)('executes %s with %j against native geometry and publishes one independently versioned result', async (id, options, type, count) => {
-  const { w, read, input, commit } = await open();
-  const before = read();
-  const catalog = w.getSources().map((s) => s.id);
-  const { layer, kind } = (await w.operations.runDynamic(id, { input, options })) as {
-    layer: SourceLayerRef;
-    kind: string;
-  };
-  expect(kind).toBe('published');
-  expect(w.getSources()).toHaveLength(catalog.length + 1);
-  expect(catalog).not.toContain(layer.sourceId);
-  const observed = w.features.describe(layer);
-  expect(observed.geometryType).toBe(type);
-  if (count === undefined) expect(observed.count).toBeGreaterThan(0);
-  else expect(observed.count).toBe(count);
-  expect(
-    read(layer).every(
-      (x) => x.geometry && 'coordinates' in x.geometry && x.geometry.coordinates.length,
-    ),
-  ).toBeTruthy();
-  expect(read()).toEqual(before);
-  expect(commit).toHaveBeenCalledOnce();
-  expect(w.getSource(layer.sourceId)?.getCRS()).toEqual(CRSDefinitions.WebMercator);
-  const visible = read(layer);
-  await w.history.undoAsync();
-  expect(read()).toEqual(before);
-  expect(w.hasSource(layer.sourceId)).toBe(false);
-  await w.history.redoAsync();
-  expect(read(layer)).toEqual(visible);
-});
+] as const)(
+  'executes %s with %j against native geometry and publishes one independently versioned result',
+  async (id, options, type, count) => {
+    const { w, read, input, commit } = await open();
+    const before = read();
+    const catalog = w.getSources().map((s) => s.id);
+    const { layer, kind } = (await w.operations.runDynamic(id, { input, options })) as {
+      layer: SourceLayerRef;
+      kind: string;
+    };
+    expect(kind).toBe('published');
+    expect(w.getSources()).toHaveLength(catalog.length + 1);
+    expect(catalog).not.toContain(layer.sourceId);
+    const observed = w.features.describe(layer);
+    expect(observed.geometryType).toBe(type);
+    if (count === undefined) expect(observed.count).toBeGreaterThan(0);
+    else expect(observed.count).toBe(count);
+    expect(
+      read(layer).every(
+        (x) => x.geometry && 'coordinates' in x.geometry && x.geometry.coordinates.length,
+      ),
+    ).toBeTruthy();
+    expect(read()).toEqual(before);
+    expect(commit).toHaveBeenCalledOnce();
+    expect(w.getSource(layer.sourceId)?.getCRS()).toEqual(CRSDefinitions.WebMercator);
+    const visible = read(layer);
+    await w.history.undoAsync();
+    expect(read()).toEqual(before);
+    expect(w.hasSource(layer.sourceId)).toBe(false);
+    await w.history.redoAsync();
+    expect(read(layer)).toEqual(visible);
+  },
+);
 
-it.each([
-  1, 5,
-])('buffers projected point coordinates by %i native metres and leaves the source as a point', async (distance) => {
-  const geo = {
-    type: 'Feature',
-    id: 'station',
-    geometry: { type: 'Point', coordinates: [100, 90] },
-    properties: { text: 'station' },
-  };
-  const { w, input, target, read } = await open(geo);
-  const { layer } = await w.operations.run('geometry.buffer', {
-    input,
-    options: { distance, units: 'meters' },
-  });
-  const bounds = w.getSource(layer.sourceId)!.getBounds()!;
-  expect(w.getSource(target.sourceId)?.getBounds()).toEqual([100, 90, 100, 90]);
-  expect(w.features.describe(layer).geometryType).toBe('polygon');
-  expect(w.features.describe(target).geometryType).toBe('point');
-  for (const [index, expected] of [
-    100 - distance,
-    90 - distance,
-    100 + distance,
-    90 + distance,
-  ].entries())
-    expect(bounds[index]).toBeCloseTo(expected, 1);
-  expect(read(layer)[0].properties?.text).toBe('station');
-});
+it.each([1, 5])(
+  'buffers projected point coordinates by %i native metres and leaves the source as a point',
+  async (distance) => {
+    const geo = {
+      type: 'Feature',
+      id: 'station',
+      geometry: { type: 'Point', coordinates: [100, 90] },
+      properties: { text: 'station' },
+    };
+    const { w, input, target, read } = await open(geo);
+    const { layer } = await w.operations.run('geometry.buffer', {
+      input,
+      options: { distance, units: 'meters' },
+    });
+    const bounds = w.getSource(layer.sourceId)!.getBounds()!;
+    expect(w.getSource(target.sourceId)?.getBounds()).toEqual([100, 90, 100, 90]);
+    expect(w.features.describe(layer).geometryType).toBe('polygon');
+    expect(w.features.describe(target).geometryType).toBe('point');
+    for (const [index, expected] of [
+      100 - distance,
+      90 - distance,
+      100 + distance,
+      90 + distance,
+    ].entries())
+      expect(bounds[index]).toBeCloseTo(expected, 1);
+    expect(read(layer)[0].properties?.text).toBe('station');
+  },
+);
 
 it('undoes one replacement, preserves IDs despite display order, and reuses the same shape only for the selected row', async () => {
   const { w, input, target, read, feature } = await open();
@@ -262,37 +267,38 @@ it.each([
   ['geometry.simplify', { percentage: 1, method: 'arbitrary' }],
   ['geometry.simplify', { interval: 1, method: 'dp', weighting: 1 }],
   ['geometry.simplify', { percentage: 1, keepShapes: 1 }],
-] as const)('rejects invalid %s options %j before executing and keeps geometry and history pinned', async (id, options) => {
-  const { w, input, commit, target, read } = await open();
-  const state = read(),
-    version = w.features.snapshot(target);
-  await expect(w.operations.runDynamic(id, { input, options })).rejects.toThrow();
-  expect(commit).not.toHaveBeenCalled();
-  expect(read()).toEqual(state);
-  expect(w.features.snapshot(target)).toEqual(version);
-  expect(w.getSources()).toHaveLength(1);
-  expect(w.history.canUndo()).toBe(false);
-});
-
-it.each([
-  'geometry.erase',
-  'geometry.clip',
-  'geometry.union',
-  'geometry.mosaic',
-] as const)('checks the right operand of %s as another native polygon binding before dispatch', async (id) => {
-  const { w, load, input, target, read } = await open();
-  const other = await load('other', { type: 'Point', coordinates: [2, 8] });
-  await w.history.clear();
-  const original = read();
-  for (const mask of [
-    other,
-    target,
-    { sourceId: 'blocks', dataLayerId: 'missing' },
-    { sourceId: 'missing', dataLayerId: target.dataLayerId },
-  ]) {
-    await expect(w.operations.runDynamic(id, { input, options: { mask } })).rejects.toThrow();
-    expect(read()).toEqual(original);
-    expect(w.getSources()).toHaveLength(2);
+] as const)(
+  'rejects invalid %s options %j before executing and keeps geometry and history pinned',
+  async (id, options) => {
+    const { w, input, commit, target, read } = await open();
+    const state = read(),
+      version = w.features.snapshot(target);
+    await expect(w.operations.runDynamic(id, { input, options })).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+    expect(read()).toEqual(state);
+    expect(w.features.snapshot(target)).toEqual(version);
+    expect(w.getSources()).toHaveLength(1);
     expect(w.history.canUndo()).toBe(false);
-  }
-});
+  },
+);
+
+it.each(['geometry.erase', 'geometry.clip', 'geometry.union', 'geometry.mosaic'] as const)(
+  'checks the right operand of %s as another native polygon binding before dispatch',
+  async (id) => {
+    const { w, load, input, target, read } = await open();
+    const other = await load('other', { type: 'Point', coordinates: [2, 8] });
+    await w.history.clear();
+    const original = read();
+    for (const mask of [
+      other,
+      target,
+      { sourceId: 'blocks', dataLayerId: 'missing' },
+      { sourceId: 'missing', dataLayerId: target.dataLayerId },
+    ]) {
+      await expect(w.operations.runDynamic(id, { input, options: { mask } })).rejects.toThrow();
+      expect(read()).toEqual(original);
+      expect(w.getSources()).toHaveLength(2);
+      expect(w.history.canUndo()).toBe(false);
+    }
+  },
+);

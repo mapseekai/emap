@@ -121,27 +121,26 @@ describe('native joint topology', () => {
     validateVectorDataset(result);
   });
 
-  it.each([
-    'coordinates',
-    'lengths',
-    'references',
-  ])('rejects corrupted builder %s before publication', async (kind) => {
-    const staged = [stage('line', road)];
-    const operation = buildVectorDataset({
-      ...target,
-      staged,
-      builder: {
-        async build(inputs) {
-          const output = await adapters.topology.build(inputs);
-          if (kind === 'coordinates') output.arcs.yy[0] = Number.NaN;
-          if (kind === 'lengths') output.arcs.nn[0]++;
-          if (kind === 'references') output.shapesByLayer.get('line')!.arcIds[0] = -2;
-          return output;
+  it.each(['coordinates', 'lengths', 'references'])(
+    'rejects corrupted builder %s before publication',
+    async (kind) => {
+      const staged = [stage('line', road)];
+      const operation = buildVectorDataset({
+        ...target,
+        staged,
+        builder: {
+          async build(inputs) {
+            const output = await adapters.topology.build(inputs);
+            if (kind === 'coordinates') output.arcs.yy[0] = Number.NaN;
+            if (kind === 'lengths') output.arcs.nn[0]++;
+            if (kind === 'references') output.shapesByLayer.get('line')!.arcIds[0] = -2;
+            return output;
+          },
         },
-      },
-    });
-    await expect(operation).rejects.toThrow(/arc|vertex|coordinate/i);
-  });
+      });
+      await expect(operation).rejects.toThrow(/arc|vertex|coordinate/i);
+    },
+  );
   it('builds once across sources including a reversed shared edge, retains records and appends atomically', async () => {
     const build = vi.fn(adapters.topology.build);
     const dataset = await buildVectorDataset({

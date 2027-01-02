@@ -14,7 +14,6 @@ const cdnFiles = {
   'emap.js': 'core fixture\n',
   'emap.css': 'css fixture\n',
   'maplibre-gl-worker.mjs': 'worker fixture\n',
-  'maplibre-gl-shared.mjs': 'shared fixture\n',
 } as const;
 
 async function writeCdnFixture(root: string): Promise<string> {
@@ -53,7 +52,7 @@ describe('examples build routes', () => {
         context: { filename: string },
       ) => Array<{ tag: string; attrs?: Record<string, string>; injectTo?: string }>;
     };
-    const inputs = Object.values(config.build!.rollupOptions!.input as Record<string, string>);
+    const inputs = Object.values(config.build!.rolldownOptions!.input as Record<string, string>);
     expect(inputs.length).toBeGreaterThan(50);
     for (const input of inputs) {
       const tags = hook.handler(await readFile(input, 'utf8'), { filename: input });
@@ -251,37 +250,35 @@ describe('published examples CDN assets', () => {
         'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/emap.js',
         'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/emap.css',
         'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/maplibre-gl-worker.mjs',
-        'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/maplibre-gl-shared.mjs',
       ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 
-  it.each([
-    'latest',
-    '^0.5.0',
-    '0.5',
-  ])('rejects non-exact version %s before fetching', async (version) => {
-    const root = await mkdtemp(join(tmpdir(), 'emap-example-cdn-version-'));
+  it.each(['latest', '^0.5.0', '0.5'])(
+    'rejects non-exact version %s before fetching',
+    async (version) => {
+      const root = await mkdtemp(join(tmpdir(), 'emap-example-cdn-version-'));
 
-    try {
-      const distDir = await writeCdnFixture(root);
-      const { verifyCdnAssets } = await import('../../scripts/check-example-cdn.mjs');
+      try {
+        const distDir = await writeCdnFixture(root);
+        const { verifyCdnAssets } = await import('../../scripts/check-example-cdn.mjs');
 
-      await expect(
-        verifyCdnAssets({
-          version,
-          distDir,
-          fetchImpl: () => {
-            throw new Error('network must not be reached for an invalid version');
-          },
-        }),
-      ).rejects.toThrow(/exact package version/i);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+        await expect(
+          verifyCdnAssets({
+            version,
+            distDir,
+            fetchImpl: () => {
+              throw new Error('network must not be reached for an invalid version');
+            },
+          }),
+        ).rejects.toThrow(/exact package version/i);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('rejects an unavailable CDN asset with its status and URL', async () => {
     const root = await mkdtemp(join(tmpdir(), 'emap-example-cdn-404-'));

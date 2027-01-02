@@ -45,21 +45,20 @@ describe('TopoJSON precision', () => {
       expect(current.arcs?.xx.buffer).not.toBe(source.arcs?.xx.buffer);
     }
   });
-  it.each([
-    'geojson',
-    'shapefile',
-    'topojson',
-  ])('projects and exports full precision via %s without modifying the stored dataset', async (format) => {
-    const original = await cycle(await readVector(input, { id: 'original' }), 'topojson');
-    const projected = await projectVectorDataset(
-      original,
-      parseCRS(4326),
-      undefined,
-      defaultDataAdapters,
-    );
-    const exported = await cycle(projected, format);
-    check(exported);
-    check(await cycle(exported, 'topojson'));
-    check(original);
-  });
+  it.each(['geojson', 'shapefile', 'topojson'])(
+    'projects and exports full precision via %s without modifying the stored dataset',
+    async (format) => {
+      const original = await cycle(await readVector(input, { id: 'original' }), 'topojson');
+      const projected = await projectVectorDataset(
+        original,
+        parseCRS(4326),
+        undefined,
+        defaultDataAdapters,
+      );
+      const exported = await cycle(projected, format);
+      check(exported);
+      check(await cycle(exported, 'topojson'));
+      check(original);
+    },
+  );
 });

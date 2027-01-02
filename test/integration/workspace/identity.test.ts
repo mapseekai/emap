@@ -17,74 +17,74 @@ const points = {
 const asset = { kind: 'asset' as const, format: 'vector', path: 'owned-42' };
 
 describe('revocable mutation handles and durable identity', () => {
-  it.each([
-    'authorization',
-    'resolver',
-  ] as const)('ends a rolled back transaction without waiting for a late %s result', async (phase) => {
-    const entered = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    let requested: CancellationSignal | undefined;
-    const w = await createWorkspace({
-      preset: editorPreset,
-      async authorize({ action }) {
-        if (action === 'edit' && phase === 'authorization') {
+  it.each(['authorization', 'resolver'] as const)(
+    'ends a rolled back transaction without waiting for a late %s result',
+    async (phase) => {
+      const entered = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      let requested: CancellationSignal | undefined;
+      const w = await createWorkspace({
+        preset: editorPreset,
+        async authorize({ action }) {
+          if (action === 'edit' && phase === 'authorization') {
+            entered.resolve();
+            await finish.promise;
+          }
+          return true;
+        },
+        async datasetResolver({ signal }) {
+          requested = signal;
           entered.resolve();
           await finish.promise;
-        }
-        return true;
-      },
-      async datasetResolver({ signal }) {
-        requested = signal;
-        entered.resolve();
-        await finish.promise;
-        throw new Error('Late resolver response');
-      },
-    });
-    try {
-      await w.addSource('a', points);
-      await w.history.clear();
-      const target = {
-        sourceId: 'a',
-        dataLayerId: w.getSource('a')!.getLayers()[0].id,
-        featureId: 7,
-      };
-      const before = w.features.snapshot(target);
-      const commits = vi.fn();
-      w.on('commit', commits);
-      const tx = w.mutation.begin();
-      await tx.stage({ type: 'attribute.update', target, set: { name: 'staged' } });
-      const pending =
-        phase === 'authorization'
-          ? tx.commit()
-          : tx.stage({ type: 'dataset.replace', target: { datasetId: before.datasetId }, asset });
-      const result = pending.then(
-        () => 'published',
-        (error: unknown) =>
-          error instanceof Error && 'code' in error ? error.code : 'unclassified',
-      );
-      await entered.promise;
-      tx.rollback();
-      expect(
-        await Promise.race([
-          result,
-          new Promise((resolve) => setImmediate(() => resolve('still waiting'))),
-        ]),
-      ).toBe('CANCELLED');
-      if (phase === 'resolver') expect(requested?.aborted).toBe(true);
-      expect(w.getProperties(target)).toEqual({ name: 'old' });
-      expect(w.features.snapshot(target)).toEqual(before);
-      expect(commits).not.toHaveBeenCalled();
-      expect(w.history.canUndo()).toBe(false);
-      await w.removeSource('a');
-      finish.resolve();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(w.getSource('a')).toBeUndefined();
-      expect(commits).toHaveBeenCalledOnce();
-    } finally {
-      finish.resolve();
-      await w.dispose();
-    }
-  });
+          throw new Error('Late resolver response');
+        },
+      });
+      try {
+        await w.addSource('a', points);
+        await w.history.clear();
+        const target = {
+          sourceId: 'a',
+          dataLayerId: w.getSource('a')!.getLayers()[0].id,
+          featureId: 7,
+        };
+        const before = w.features.snapshot(target);
+        const commits = vi.fn();
+        w.on('commit', commits);
+        const tx = w.mutation.begin();
+        await tx.stage({ type: 'attribute.update', target, set: { name: 'staged' } });
+        const pending =
+          phase === 'authorization'
+            ? tx.commit()
+            : tx.stage({ type: 'dataset.replace', target: { datasetId: before.datasetId }, asset });
+        const result = pending.then(
+          () => 'published',
+          (error: unknown) =>
+            error instanceof Error && 'code' in error ? error.code : 'unclassified',
+        );
+        await entered.promise;
+        tx.rollback();
+        expect(
+          await Promise.race([
+            result,
+            new Promise((resolve) => setImmediate(() => resolve('still waiting'))),
+          ]),
+        ).toBe('CANCELLED');
+        if (phase === 'resolver') expect(requested?.aborted).toBe(true);
+        expect(w.getProperties(target)).toEqual({ name: 'old' });
+        expect(w.features.snapshot(target)).toEqual(before);
+        expect(commits).not.toHaveBeenCalled();
+        expect(w.history.canUndo()).toBe(false);
+        await w.removeSource('a');
+        finish.resolve();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(w.getSource('a')).toBeUndefined();
+        expect(commits).toHaveBeenCalledOnce();
+      } finally {
+        finish.resolve();
+        await w.dispose();
+      }
+    },
+  );
   it('does not recycle an inserted ID after undo, new branch, or snapshot restore', async () => {
     const w = await createWorkspace({
       preset: editorPreset,

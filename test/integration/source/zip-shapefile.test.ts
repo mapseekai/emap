@@ -92,91 +92,94 @@ function archive(entries: Record<string, Uint8Array>) {
 }
 const read = (entries: Record<string, Uint8Array>) => readVector(archive(entries), { id: 'zip' });
 describe('ZIP shapefiles', () => {
-  it.each([
-    false,
-    true,
-  ])('keeps independent names, attributes and arcs in one dataset (array %s)', async (array) => {
-    const file = archive({ ...(await shapefile('roads', 0)), ...(await shapefile('rivers', 10)) });
-    const data = await readVector(array ? [file] : file, { id: 'zip' });
-    expect(data.layers.map((layer) => layer.name)).toEqual(['roads', 'rivers']);
-    expect(data.layers.map((layer) => layer.data?.getRecords())).toEqual([
-      [{ label: 'roads' }],
-      [{ label: 'rivers' }],
-    ]);
-    expect(data.arcs?.nn).toEqual(Uint32Array.of(2, 2));
-    expect(
-      data.layers.map((layer) => layerToGeoJSON(layer, data.arcs).features[0].geometry),
-    ).toEqual([
-      {
-        type: 'LineString',
-        coordinates: [
-          [0, 0],
-          [1, 1],
-        ],
-      },
-      {
-        type: 'LineString',
-        coordinates: [
-          [10, 0],
-          [11, 1],
-        ],
-      },
-    ]);
-  });
-  it.each([
-    true,
-    false,
-  ])('applies equivalent declared CRS to missing PRJs (first missing %s)', async (missing) => {
-    const first = await shapefile('roads', 0);
-    const second = await shapefile('rivers', 10);
-    const third = await shapefile('rails', 20);
-    if (missing) delete first['roads.prj'];
-    third['rails.prj'] = strToU8(strFromU8(third['rails.prj']).replaceAll(',', ', '));
-    const data = await read({ ...first, ...second, ...third });
-    expect(data.layers).toHaveLength(3);
-    expect(data.info.crs?.coordinateSystem).toBe('EPSG:4326');
-  });
-  it.each([
-    false,
-    true,
-  ])('rejects conflicting .prj before replacing a source (reversed %s)', async (reversed) => {
-    const first = await shapefile('roads', 2, 'EPSG:3857');
-    const second = await shapefile('rivers', 4);
-    const w = await createWorkspace();
-    try {
-      await w.addSource('roads', { type: 'vector', data: archive(second) });
-      const before = await w.sources.exportSource('roads');
-      await expect(
-        w.addSource('mixed', {
-          type: 'vector',
-          data: archive(reversed ? { ...second, ...first } : { ...first, ...second }),
-        }),
-      ).rejects.toThrow(/conflicting CRS/i);
-      expect(w.getSource('mixed')).toBeUndefined();
-      expect(await w.sources.exportSource('roads')).toEqual(before);
-    } finally {
-      await w.dispose();
-    }
-  });
-  it.each([
-    'native',
-    'ESRI WKT1',
-  ])('compares %s and WKT2 projections and checks parameters', async (format) => {
-    const roads = await shapefile('roads', 2, 'EPSG:3857');
-    const rivers = await shapefile('rivers', 4, 'EPSG:3857');
-    if (format === 'ESRI WKT1') rivers['rivers.prj'] = strToU8(ESRI_WEB_MERCATOR_WKT1);
-    roads['roads.prj'] = strToU8(WEB_MERCATOR_WKT2);
-    const data = await read({ ...roads, ...rivers });
-    expect(data.info.crs?.coordinateSystem).toBe('EPSG:3857');
-    expect(data.layers).toHaveLength(2);
-    expect(data.arcs?.xx[0]).toBeCloseTo(222638.98, 2);
-    rivers['rivers.prj'] = strToU8(
-      WEB_MERCATOR_WKT2.replace('PARAMETER["False easting",0', 'PARAMETER["False easting",1234'),
-    );
-    await expect(read({ ...roads, ...rivers })).rejects.toThrow(
-      /conflicting CRS|projection|invalid/i,
-    );
-  });
+  it.each([false, true])(
+    'keeps independent names, attributes and arcs in one dataset (array %s)',
+    async (array) => {
+      const file = archive({
+        ...(await shapefile('roads', 0)),
+        ...(await shapefile('rivers', 10)),
+      });
+      const data = await readVector(array ? [file] : file, { id: 'zip' });
+      expect(data.layers.map((layer) => layer.name)).toEqual(['roads', 'rivers']);
+      expect(data.layers.map((layer) => layer.data?.getRecords())).toEqual([
+        [{ label: 'roads' }],
+        [{ label: 'rivers' }],
+      ]);
+      expect(data.arcs?.nn).toEqual(Uint32Array.of(2, 2));
+      expect(
+        data.layers.map((layer) => layerToGeoJSON(layer, data.arcs).features[0].geometry),
+      ).toEqual([
+        {
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, 1],
+          ],
+        },
+        {
+          type: 'LineString',
+          coordinates: [
+            [10, 0],
+            [11, 1],
+          ],
+        },
+      ]);
+    },
+  );
+  it.each([true, false])(
+    'applies equivalent declared CRS to missing PRJs (first missing %s)',
+    async (missing) => {
+      const first = await shapefile('roads', 0);
+      const second = await shapefile('rivers', 10);
+      const third = await shapefile('rails', 20);
+      if (missing) delete first['roads.prj'];
+      third['rails.prj'] = strToU8(strFromU8(third['rails.prj']).replaceAll(',', ', '));
+      const data = await read({ ...first, ...second, ...third });
+      expect(data.layers).toHaveLength(3);
+      expect(data.info.crs?.coordinateSystem).toBe('EPSG:4326');
+    },
+  );
+  it.each([false, true])(
+    'rejects conflicting .prj before replacing a source (reversed %s)',
+    async (reversed) => {
+      const first = await shapefile('roads', 2, 'EPSG:3857');
+      const second = await shapefile('rivers', 4);
+      const w = await createWorkspace();
+      try {
+        await w.addSource('roads', { type: 'vector', data: archive(second) });
+        const before = await w.sources.exportSource('roads');
+        await expect(
+          w.addSource('mixed', {
+            type: 'vector',
+            data: archive(reversed ? { ...second, ...first } : { ...first, ...second }),
+          }),
+        ).rejects.toThrow(/conflicting CRS/i);
+        expect(w.getSource('mixed')).toBeUndefined();
+        expect(await w.sources.exportSource('roads')).toEqual(before);
+      } finally {
+        await w.dispose();
+      }
+    },
+  );
+  it.each(['native', 'ESRI WKT1'])(
+    'compares %s and WKT2 projections and checks parameters',
+    async (format) => {
+      const roads = await shapefile('roads', 2, 'EPSG:3857');
+      const rivers = await shapefile('rivers', 4, 'EPSG:3857');
+      if (format === 'ESRI WKT1') rivers['rivers.prj'] = strToU8(ESRI_WEB_MERCATOR_WKT1);
+      roads['roads.prj'] = strToU8(WEB_MERCATOR_WKT2);
+      const data = await read({ ...roads, ...rivers });
+      expect(data.info.crs?.coordinateSystem).toBe('EPSG:3857');
+      expect(data.layers).toHaveLength(2);
+      expect(data.arcs?.xx[0]).toBeCloseTo(222638.98, 2);
+      rivers['rivers.prj'] = strToU8(
+        WEB_MERCATOR_WKT2.replace('PARAMETER["False easting",0', 'PARAMETER["False easting",1234'),
+      );
+      await expect(read({ ...roads, ...rivers })).rejects.toThrow(
+        /conflicting CRS|projection|invalid/i,
+      );
+    },
+  );
   it.each([
     ['axis', 'east,', 'west,'],
     ['axis order', 'ORDER[2]', 'ORDER[1]'],
@@ -186,14 +189,17 @@ describe('ZIP shapefiles', () => {
     ['projection', 'Popular Visualisation Pseudo Mercator', 'Transverse Mercator'],
     ['parameter', '"False northing",0', '"False northing",123'],
     ['authority', 'ID["EPSG",3857]', 'ID["EPSG",1234]'],
-  ])('rejects the same EPSG label with a different %s or conflicting authority', async (_case, before, after) => {
-    const roads = await shapefile('roads', 2, 'EPSG:3857');
-    const rivers = await shapefile('rivers', 4, 'EPSG:3857');
-    const content = WEB_MERCATOR_WKT2.replace(before, after);
-    expect(content).not.toBe(WEB_MERCATOR_WKT2);
-    rivers['rivers.prj'] = strToU8(content);
-    await expect(read({ ...roads, ...rivers })).rejects.toThrow(/conflicting CRS/i);
-  });
+  ])(
+    'rejects the same EPSG label with a different %s or conflicting authority',
+    async (_case, before, after) => {
+      const roads = await shapefile('roads', 2, 'EPSG:3857');
+      const rivers = await shapefile('rivers', 4, 'EPSG:3857');
+      const content = WEB_MERCATOR_WKT2.replace(before, after);
+      expect(content).not.toBe(WEB_MERCATOR_WKT2);
+      rivers['rivers.prj'] = strToU8(content);
+      await expect(read({ ...roads, ...rivers })).rejects.toThrow(/conflicting CRS/i);
+    },
+  );
   it('preserves a private projection definition carrying a misleading EPSG label', async () => {
     const roads = await shapefile('roads', 2, 'EPSG:3857');
     const custom = WEB_MERCATOR_WKT2.replace('"False northing",0', '"False northing",123');
@@ -220,23 +226,23 @@ describe('ZIP shapefiles', () => {
       read({ 'data.geojson': strToU8('{"type":"Point","coordinates":[0,0]}') }),
     ).rejects.toThrow(/No primary input file/i);
   });
-  it.each([
-    true,
-    false,
-  ])('pairs PRJs case-insensitively or preserves an undeclared CRS (has PRJ %s)', async (hasPrj) => {
-    const first = await shapefile('roads', 0);
-    const second = await shapefile('rivers', 10);
-    const prj = first['roads.prj'];
-    delete first['roads.prj'];
-    delete second['rivers.prj'];
-    const data = await read(
-      hasPrj
-        ? { 'rivers.PRJ': prj, ...first, ...second, 'roads.PRJ': prj }
-        : { ...first, ...second },
-    );
-    expect(data.layers.map((layer) => layer.name)).toEqual(['roads', 'rivers']);
-    expect(data.info.crs?.coordinateSystem).toBe(hasPrj ? 'EPSG:4326' : undefined);
-  });
+  it.each([true, false])(
+    'pairs PRJs case-insensitively or preserves an undeclared CRS (has PRJ %s)',
+    async (hasPrj) => {
+      const first = await shapefile('roads', 0);
+      const second = await shapefile('rivers', 10);
+      const prj = first['roads.prj'];
+      delete first['roads.prj'];
+      delete second['rivers.prj'];
+      const data = await read(
+        hasPrj
+          ? { 'rivers.PRJ': prj, ...first, ...second, 'roads.PRJ': prj }
+          : { ...first, ...second },
+      );
+      expect(data.layers.map((layer) => layer.name)).toEqual(['roads', 'rivers']);
+      expect(data.info.crs?.coordinateSystem).toBe(hasPrj ? 'EPSG:4326' : undefined);
+    },
+  );
 });
 
 it('checks compressed, expanded and entry limits independently, with exact boundaries allowed', async () => {
@@ -260,17 +266,15 @@ it('checks compressed, expanded and entry limits independently, with exact bound
   expect((await readVector([file], { id: 'accepted', zipLimits: relaxed })).layers).toHaveLength(1);
 });
 
-it.each([
-  'roads.shp',
-  'roads.prj',
-  'roads.dbf',
-  'roads.shx',
-])('detects ambiguous companion basename %s across directories', async (name) => {
-  const contents = await shapefile('roads', 0);
-  expect(contents[name]).toBeDefined();
-  const duplicate = { ['sub/' + name]: contents[name] };
-  await expect(read({ ...contents, ...duplicate })).rejects.toThrow(/duplicate.*basename/i);
-});
+it.each(['roads.shp', 'roads.prj', 'roads.dbf', 'roads.shx'])(
+  'detects ambiguous companion basename %s across directories',
+  async (name) => {
+    const contents = await shapefile('roads', 0);
+    expect(contents[name]).toBeDefined();
+    const duplicate = { ['sub/' + name]: contents[name] };
+    await expect(read({ ...contents, ...duplicate })).rejects.toThrow(/duplicate.*basename/i);
+  },
+);
 
 it('joins distinct archives with loose inputs and rejects repeated base files during staging', async () => {
   const roads = archive(await shapefile('roads', 0)),
@@ -283,35 +287,33 @@ it('joins distinct archives with loose inputs and rejects repeated base files du
   await expect(readVector([roads, roads], { id: 'dup' })).rejects.toThrow(/duplicate/i);
 });
 
-it.each([
-  'truncated',
-  'corrupt header',
-  'empty',
-  'invalid ratio',
-])('reports a malformed %s archive without replacing live geometry', async (mode) => {
-  const roads = await shapefile('roads', 1);
-  const good = archive(roads);
-  const bytes = new Uint8Array(await good.arrayBuffer());
-  const before = await readVector(good, { id: 'original' });
-  const original = structuredClone(before.arcs);
-  if (mode === 'corrupt header') bytes[0] = 2;
-  const file =
-    mode === 'empty'
-      ? archive({})
-      : mode === 'truncated'
-        ? new File([bytes.slice(0, 20)], 'short.zip')
-        : mode === 'corrupt header'
-          ? new File([bytes.slice(8)], 'broken.zip')
-          : good;
-  await expect(
-    readVector(file, {
-      id: 'new',
-      zipLimits: mode === 'invalid ratio' ? { maxRatio: -1 } : undefined,
-    }),
-  ).rejects.toThrow();
-  expect(before.arcs).toStrictEqual(original);
-  expect(before.layers[0].data?.getRecordAt(0)).toEqual({ label: 'roads' });
-});
+it.each(['truncated', 'corrupt header', 'empty', 'invalid ratio'])(
+  'reports a malformed %s archive without replacing live geometry',
+  async (mode) => {
+    const roads = await shapefile('roads', 1);
+    const good = archive(roads);
+    const bytes = new Uint8Array(await good.arrayBuffer());
+    const before = await readVector(good, { id: 'original' });
+    const original = structuredClone(before.arcs);
+    if (mode === 'corrupt header') bytes[0] = 2;
+    const file =
+      mode === 'empty'
+        ? archive({})
+        : mode === 'truncated'
+          ? new File([bytes.slice(0, 20)], 'short.zip')
+          : mode === 'corrupt header'
+            ? new File([bytes.slice(8)], 'broken.zip')
+            : good;
+    await expect(
+      readVector(file, {
+        id: 'new',
+        zipLimits: mode === 'invalid ratio' ? { maxRatio: -1 } : undefined,
+      }),
+    ).rejects.toThrow();
+    expect(before.arcs).toStrictEqual(original);
+    expect(before.layers[0].data?.getRecordAt(0)).toEqual({ label: 'roads' });
+  },
+);
 
 it('observes input cancellation before decompression and reports no partially loaded dataset', async () => {
   const roads = archive(await shapefile('roads', 0));
@@ -325,18 +327,16 @@ it('observes input cancellation before decompression and reports no partially lo
   expect(data.layers.map((layer) => layer.name)).toEqual(['rivers']);
 });
 
-it.each([
-  'zero',
-  'negative',
-  'fractional',
-  'NaN',
-] as const)('rejects a %s input budget before allocating companion bytes', async (kind) => {
-  const value = { zero: 0, negative: -1, fractional: 0.25, NaN: Number.NaN }[kind];
-  const zip = archive(await shapefile('valid', 0));
-  await expect(
-    readVector(zip, { id: 'roads', zipLimits: { maxCompressedBytes: value } }),
-  ).rejects.toThrow();
-});
+it.each(['zero', 'negative', 'fractional', 'NaN'] as const)(
+  'rejects a %s input budget before allocating companion bytes',
+  async (kind) => {
+    const value = { zero: 0, negative: -1, fractional: 0.25, NaN: Number.NaN }[kind];
+    const zip = archive(await shapefile('valid', 0));
+    await expect(
+      readVector(zip, { id: 'roads', zipLimits: { maxCompressedBytes: value } }),
+    ).rejects.toThrow();
+  },
+);
 
 it('accepts the default 2 GiB compressed budget only at the boundary, without allocating an oversized payload', async () => {
   const settings = resolveZipLimits(undefined);

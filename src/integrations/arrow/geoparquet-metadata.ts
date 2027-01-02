@@ -8,13 +8,7 @@
 
 /** Geometry encodings this module reads and writes. */
 export type GeoEncoding =
-  | 'WKB'
-  | 'point'
-  | 'linestring'
-  | 'polygon'
-  | 'multipoint'
-  | 'multilinestring'
-  | 'multipolygon';
+  'WKB' | 'point' | 'linestring' | 'polygon' | 'multipoint' | 'multilinestring' | 'multipolygon';
 
 /** Parsed `geo` metadata for one geometry column. */
 export interface GeoColumnMetadata {

@@ -85,27 +85,26 @@ describe('native Arrow bridge', () => {
       await w.dispose();
     }
   });
-  it.each([
-    'arrow',
-    'feather',
-    'arrows',
-  ])('accepts %s and exports both GeoArrow and GeoParquet via the file path', async (ext) => {
-    const seed = await annotated();
-    const data = await readVector(
-      new File(
-        [new Uint8Array(tableToIPC(seed, ext === 'arrows' ? 'stream' : 'file'))],
-        'roads.' + ext,
-      ),
-      { id: 'src' },
-    );
-    expect(data.layers[0].geometry_type).toBe('point');
-    for (const format of ['geoarrow', 'geoparquet']) {
-      const [file] = await writeVector(data, { format });
-      expect(file.content.byteLength).toBeGreaterThan(0);
-      const copy = await readVector(file.content, { id: 'copy' });
-      expect(copy.layers[0].data?.getRecordAt(0)).toEqual({ label: 'Road' });
-    }
-  });
+  it.each(['arrow', 'feather', 'arrows'])(
+    'accepts %s and exports both GeoArrow and GeoParquet via the file path',
+    async (ext) => {
+      const seed = await annotated();
+      const data = await readVector(
+        new File(
+          [new Uint8Array(tableToIPC(seed, ext === 'arrows' ? 'stream' : 'file'))],
+          'roads.' + ext,
+        ),
+        { id: 'src' },
+      );
+      expect(data.layers[0].geometry_type).toBe('point');
+      for (const format of ['geoarrow', 'geoparquet']) {
+        const [file] = await writeVector(data, { format });
+        expect(file.content.byteLength).toBeGreaterThan(0);
+        const copy = await readVector(file.content, { id: 'copy' });
+        expect(copy.layers[0].data?.getRecordAt(0)).toEqual({ label: 'Road' });
+      }
+    },
+  );
 });
 
 it('refuses non-string attribute annotations before constructing a table', async () => {

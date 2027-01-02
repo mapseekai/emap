@@ -41,42 +41,42 @@ const makeFile = (name: string, data: string | Uint8Array) =>
   new File([typeof data === 'string' ? data : new Uint8Array(data)], name);
 
 describe('file adapters', () => {
-  it.each([
-    'geometry-lod',
-    'symbol-labels',
-  ])('imports all spatial layers in the %s example through file and workspace entries', async (name) => {
-    const text = await readFile('packages/examples/public/fixtures/' + name + '.geojson', 'utf8');
-    const expected =
-      name === 'geometry-lod' ? ['polyline', 'polygon'] : ['point', 'polyline', 'polygon'];
-    const input = await readVector(makeFile(name + '.geojson', text), { ...opts, id: 'example' });
-    expect(input.layers.map((layer) => layer.geometry_type)).toEqual(expected);
-    expect(new Set(input.layers.map((layer) => layer.id)).size).toBe(expected.length);
-    const ids = input.layers.flatMap((layer) => Array.from(layer.featureIds));
-    expect(ids).toHaveLength(4);
-    expect(new Set(ids).size).toBe(4);
-    const reloaded = await readVector(makeFile(name + '.geojson', text), {
-      ...opts,
-      id: 'example',
-    });
-    const initial = new Set(ids);
-    for (const layer of reloaded.layers)
-      for (const id of layer.featureIds) expect(initial.has(id)).toBe(false);
-    for (const layer of input.layers) {
-      expect(layer.sourceId).toBe(opts.sourceId);
-      const features = layerToGeoJSON(layer, input.arcs).features;
-      expect(features.every((feature) => feature.geometry !== null)).toBe(true);
-    }
-    const workspace = await createWorkspace();
-    try {
-      await workspace.addSource('example', { type: 'vector', data: JSON.parse(text) });
-      const layers = workspace.getSource('example')!.getLayers();
-      expect(layers.map((layer) => layer.geometry_type)).toEqual(expected);
-      expect(layers.reduce((sum, layer) => sum + layer.featureCount, 0)).toBe(4);
-      expect(new Set(layers.map((layer) => layer.id)).size).toBe(expected.length);
-    } finally {
-      await workspace.dispose();
-    }
-  });
+  it.each(['geometry-lod', 'symbol-labels'])(
+    'imports all spatial layers in the %s example through file and workspace entries',
+    async (name) => {
+      const text = await readFile('packages/examples/public/fixtures/' + name + '.geojson', 'utf8');
+      const expected =
+        name === 'geometry-lod' ? ['polyline', 'polygon'] : ['point', 'polyline', 'polygon'];
+      const input = await readVector(makeFile(name + '.geojson', text), { ...opts, id: 'example' });
+      expect(input.layers.map((layer) => layer.geometry_type)).toEqual(expected);
+      expect(new Set(input.layers.map((layer) => layer.id)).size).toBe(expected.length);
+      const ids = input.layers.flatMap((layer) => Array.from(layer.featureIds));
+      expect(ids).toHaveLength(4);
+      expect(new Set(ids).size).toBe(4);
+      const reloaded = await readVector(makeFile(name + '.geojson', text), {
+        ...opts,
+        id: 'example',
+      });
+      const initial = new Set(ids);
+      for (const layer of reloaded.layers)
+        for (const id of layer.featureIds) expect(initial.has(id)).toBe(false);
+      for (const layer of input.layers) {
+        expect(layer.sourceId).toBe(opts.sourceId);
+        const features = layerToGeoJSON(layer, input.arcs).features;
+        expect(features.every((feature) => feature.geometry !== null)).toBe(true);
+      }
+      const workspace = await createWorkspace();
+      try {
+        await workspace.addSource('example', { type: 'vector', data: JSON.parse(text) });
+        const layers = workspace.getSource('example')!.getLayers();
+        expect(layers.map((layer) => layer.geometry_type)).toEqual(expected);
+        expect(layers.reduce((sum, layer) => sum + layer.featureCount, 0)).toBe(4);
+        expect(new Set(layers.map((layer) => layer.id)).size).toBe(expected.length);
+      } finally {
+        await workspace.dispose();
+      }
+    },
+  );
 
   it('preserves declared coordinates and stable identity across storage codecs', async () => {
     const point = {

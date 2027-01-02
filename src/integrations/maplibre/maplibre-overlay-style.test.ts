@@ -608,22 +608,25 @@ describe('loadMapLibreOverlayStyle', () => {
     [{ sources: { bad: null } }, 'style source "bad" must be an object'],
     [{ layers: [null] }, 'style layer at index 0 must be an object'],
     [{ sprite: [null] }, 'style sprite at index 0 must have string id and url'],
-  ])('rejects invalid style structure even with schema validation disabled', async (invalid, message) => {
-    const fetch = vi.fn().mockResolvedValue(
-      createResponse({
-        version: 8,
-        sources: {},
-        layers: [],
-        ...invalid,
-      }),
-    );
-    const options = { fetch, signal: new AbortController().signal, validateStyle: false };
+  ])(
+    'rejects invalid style structure even with schema validation disabled',
+    async (invalid, message) => {
+      const fetch = vi.fn().mockResolvedValue(
+        createResponse({
+          version: 8,
+          sources: {},
+          layers: [],
+          ...invalid,
+        }),
+      );
+      const options = { fetch, signal: new AbortController().signal, validateStyle: false };
 
-    await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(`MapLibre ${message}`);
-    await expect(loadMapLibreOverlayStyle(createStyleService(STYLE_URL), options)).rejects.toThrow(
-      `MapLibre overlay ${message}`,
-    );
-  });
+      await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(`MapLibre ${message}`);
+      await expect(
+        loadMapLibreOverlayStyle(createStyleService(STYLE_URL), options),
+      ).rejects.toThrow(`MapLibre overlay ${message}`);
+    },
+  );
 
   it.each(['basemap', 'overlay'] as const)('rejects invalid %s paint properties', async (kind) => {
     const fetch = vi.fn().mockResolvedValue(
@@ -702,23 +705,26 @@ describe('loadMapLibreOverlayStyle', () => {
   it.each([
     [{}, 'sources.extension.ordinary: "type" is required'],
     [{ type: 'vector', minzoom: true }, 'sources.extension.ordinary.minzoom: number expected'],
-  ])('validates ordinary sources with IDs prefixed by an extension source ID', async (source, message) => {
-    const options = {
-      signal: new AbortController().signal,
-      fetch: vi.fn().mockResolvedValue(
-        createResponse({
-          version: 8,
-          sources: {
-            extension: { type: 'runtime-tiles' },
-            'extension.ordinary': source,
-          },
-          layers: [],
-        }),
-      ),
-    };
+  ])(
+    'validates ordinary sources with IDs prefixed by an extension source ID',
+    async (source, message) => {
+      const options = {
+        signal: new AbortController().signal,
+        fetch: vi.fn().mockResolvedValue(
+          createResponse({
+            version: 8,
+            sources: {
+              extension: { type: 'runtime-tiles' },
+              'extension.ordinary': source,
+            },
+            layers: [],
+          }),
+        ),
+      };
 
-    await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(message);
-  });
+      await expect(loadMapLibreStyle(STYLE_URL, options)).rejects.toThrow(message);
+    },
+  );
 
   it('identifies a basemap style validation failure without attributing it to an overlay', async () => {
     await expect(
@@ -750,34 +756,35 @@ describe('loadMapLibreOverlayStyle', () => {
     await expect(loading).rejects.toBe(abortError);
   });
 
-  it.each([
-    'transform',
-    'fetch',
-    'json',
-  ] as const)('preserves an explicit null cancellation during %s', async (stage) => {
-    const controller = new AbortController();
-    const pending = new Promise<never>(() => {});
-    const response = createResponse(createFixture());
-    const transformRequest = vi.fn(() => (stage === 'transform' ? pending : { url: STYLE_URL }));
-    const fetch = vi.fn().mockReturnValue(stage === 'fetch' ? pending : Promise.resolve(response));
-    if (stage === 'json') vi.mocked(response.json).mockReturnValue(pending);
-    const loading = loadMapLibreOverlayStyle(createStyleService(STYLE_URL), {
-      signal: controller.signal,
-      transformRequest: transformRequest as never,
-      fetch,
-    });
-    const failure = expect(loading).rejects.toBe(null);
+  it.each(['transform', 'fetch', 'json'] as const)(
+    'preserves an explicit null cancellation during %s',
+    async (stage) => {
+      const controller = new AbortController();
+      const pending = new Promise<never>(() => {});
+      const response = createResponse(createFixture());
+      const transformRequest = vi.fn(() => (stage === 'transform' ? pending : { url: STYLE_URL }));
+      const fetch = vi
+        .fn()
+        .mockReturnValue(stage === 'fetch' ? pending : Promise.resolve(response));
+      if (stage === 'json') vi.mocked(response.json).mockReturnValue(pending);
+      const loading = loadMapLibreOverlayStyle(createStyleService(STYLE_URL), {
+        signal: controller.signal,
+        transformRequest: transformRequest as never,
+        fetch,
+      });
+      const failure = expect(loading).rejects.toBe(null);
 
-    await vi.waitFor(() => {
-      if (stage === 'transform') expect(transformRequest).toHaveBeenCalled();
-      else if (stage === 'fetch') expect(fetch).toHaveBeenCalled();
-      else expect(response.json).toHaveBeenCalled();
-    });
-    controller.abort(null);
+      await vi.waitFor(() => {
+        if (stage === 'transform') expect(transformRequest).toHaveBeenCalled();
+        else if (stage === 'fetch') expect(fetch).toHaveBeenCalled();
+        else expect(response.json).toHaveBeenCalled();
+      });
+      controller.abort(null);
 
-    await failure;
-    if (stage === 'transform') expect(fetch).not.toHaveBeenCalled();
-  });
+      await failure;
+      if (stage === 'transform') expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it('aborts a deferred Style transform with the caller AbortError', async () => {
     const controller = new AbortController();

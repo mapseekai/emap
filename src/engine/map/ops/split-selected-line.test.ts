@@ -110,28 +110,28 @@ describe('splitSelectedPolylines', () => {
     ]);
   });
 
-  it.each([
-    [[0, 0]],
-    [[10, 0]],
-  ] as const)('keeps an endpoint cutter (%j) as an on-path no-op', async (coordinates) => {
-    const adapter = getDefaultMapshaperAdapter();
-    const dataset = await importLines([
-      [
-        [0, 0],
-        [10, 0],
-      ],
-    ]);
+  it.each([[[0, 0]], [[10, 0]]] as const)(
+    'keeps an endpoint cutter (%j) as an on-path no-op',
+    async (coordinates) => {
+      const adapter = getDefaultMapshaperAdapter();
+      const dataset = await importLines([
+        [
+          [0, 0],
+          [10, 0],
+        ],
+      ]);
 
-    const result = splitSelectedPolylines(
-      dataset,
-      0,
-      new Set([0]),
-      { type: 'point', coordinates: [coordinates[0], coordinates[1]] },
-      adapter,
-    );
+      const result = splitSelectedPolylines(
+        dataset,
+        0,
+        new Set([0]),
+        { type: 'point', coordinates: [coordinates[0], coordinates[1]] },
+        adapter,
+      );
 
-    expect(result).toEqual([]);
-  });
+      expect(result).toEqual([]);
+    },
+  );
 
   it('rejects a visibly off-path point after one projection per segment', async () => {
     const baseAdapter = getDefaultMapshaperAdapter();

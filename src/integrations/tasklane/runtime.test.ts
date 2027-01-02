@@ -20,16 +20,12 @@ it.each<[EmapWorkerPool, number]>([
   expect(runtime.diagnostics().pools.find((pool) => pool.name === name)?.capacity).toBe(capacity);
 });
 
-it.each([
-  0,
-  -1,
-  1.5,
-  NaN,
-  Infinity,
-  Number.MAX_SAFE_INTEGER + 1,
-])('rejects invalid pool capacity %s', (geometry) => {
-  expect(() => createEmapWorkerRuntime({ sizes: { geometry } })).toThrow();
-});
+it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+  'rejects invalid pool capacity %s',
+  (geometry) => {
+    expect(() => createEmapWorkerRuntime({ sizes: { geometry } })).toThrow();
+  },
+);
 it('keeps fixed capacity by default and bounds opt-in adaptive GeoTIFF capacity without reclaiming primaries', async () => {
   TasklaneTestWorker.instances = [];
   vi.stubGlobal('Worker', TasklaneTestWorker);

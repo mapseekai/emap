@@ -8,34 +8,34 @@ function mountWithoutEditing(authorize?: EmapOptions['authorize']) {
   return mount({ preset: removePlugin(editorPreset, editingPlugin), authorize }, true);
 }
 
-it.each([
-  'vertex',
-  'draw',
-])('rolls back an editor installation blocked by a host-owned %s tool', async (id) => {
-  const map = await mountWithoutEditing();
-  const canvases = () => [...map.getContainer().querySelectorAll('canvas')];
-  const original = canvases();
-  const tools = map.interactions.list();
-  const release = map.interactions.register({ id });
-  map.interactions.activate(id);
-  const failed = map.use(editingPlugin);
-  await expect(failed.ready).rejects.toThrow();
-  expect(map.services.has('editing')).toBe(false);
-  expect.soft(map.interactions.list()).toEqual([...tools, id]);
-  expect(map.interactions.active()).toBe(id);
-  expect.soft(canvases()).toHaveLength(original.length);
+it.each(['vertex', 'draw'])(
+  'rolls back an editor installation blocked by a host-owned %s tool',
+  async (id) => {
+    const map = await mountWithoutEditing();
+    const canvases = () => [...map.getContainer().querySelectorAll('canvas')];
+    const original = canvases();
+    const tools = map.interactions.list();
+    const release = map.interactions.register({ id });
+    map.interactions.activate(id);
+    const failed = map.use(editingPlugin);
+    await expect(failed.ready).rejects.toThrow();
+    expect(map.services.has('editing')).toBe(false);
+    expect.soft(map.interactions.list()).toEqual([...tools, id]);
+    expect(map.interactions.active()).toBe(id);
+    expect.soft(canvases()).toHaveLength(original.length);
 
-  release();
-  const retry = map.use(editingPlugin);
-  await retry.ready;
-  expect(map.interactions.list()).toEqual([...tools, 'vertex', 'draw']);
-  expect(canvases()).toHaveLength(original.length + 1);
-  map.interactions.activate('draw');
-  await retry.dispose();
-  expect(map.interactions.list()).toEqual(tools);
-  expect(map.interactions.active()).toBeUndefined();
-  expect(canvases()).toEqual(original);
-});
+    release();
+    const retry = map.use(editingPlugin);
+    await retry.ready;
+    expect(map.interactions.list()).toEqual([...tools, 'vertex', 'draw']);
+    expect(canvases()).toHaveLength(original.length + 1);
+    map.interactions.activate('draw');
+    await retry.dispose();
+    expect(map.interactions.list()).toEqual(tools);
+    expect(map.interactions.active()).toBeUndefined();
+    expect(canvases()).toEqual(original);
+  },
+);
 
 it('releases the session if binding keyboard input fails after registration', async () => {
   const map = await mountWithoutEditing();

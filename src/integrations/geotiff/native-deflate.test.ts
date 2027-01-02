@@ -43,23 +43,24 @@ function fallback(): GeoTIFFDecoder {
 }
 
 describe('native DEFLATE decoder', () => {
-  it.each([
-    8, 32946,
-  ])('inflates TIFF DEFLATE code %i and reverses predictor 2 byte-for-byte', async (compression) => {
-    const original = Uint8Array.from({ length: 24 }, (_, i) => (i * 17 + 11) & 255),
-      predicted = predictor2Encode(original, 4, 2, 3),
-      compressed = deflateSync(predicted),
-      decoder = createNativeDeflateDecoder(compression, parameters, fallback()),
-      result = new Uint8Array(
-        await decoder.decode(
-          compressed.buffer.slice(
-            compressed.byteOffset,
-            compressed.byteOffset + compressed.byteLength,
+  it.each([8, 32946])(
+    'inflates TIFF DEFLATE code %i and reverses predictor 2 byte-for-byte',
+    async (compression) => {
+      const original = Uint8Array.from({ length: 24 }, (_, i) => (i * 17 + 11) & 255),
+        predicted = predictor2Encode(original, 4, 2, 3),
+        compressed = deflateSync(predicted),
+        decoder = createNativeDeflateDecoder(compression, parameters, fallback()),
+        result = new Uint8Array(
+          await decoder.decode(
+            compressed.buffer.slice(
+              compressed.byteOffset,
+              compressed.byteOffset + compressed.byteLength,
+            ),
           ),
-        ),
-      );
-    expect(result).toEqual(original);
-  });
+        );
+      expect(result).toEqual(original);
+    },
+  );
 
   it('rejects decoded output larger than the declared TIFF block without unsafe fallback', async () => {
     const upstream = fallback(),

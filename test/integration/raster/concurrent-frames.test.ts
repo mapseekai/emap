@@ -162,63 +162,63 @@ it('allows a slow sibling and queued edge tile to finish after a failed tile, th
   expect(pool.stats().leases).toBe(0);
 });
 
-it.each([
-  'dispose',
-  'hide',
-  'replace',
-] as const)('cancels uncooperative tile reads on %s without painting stale bytes', async (action) => {
-  const late = Promise.withResolvers<RasterRenderResult>();
-  const read = vi.fn().mockReturnValue(late.promise);
-  const pool = raster(read),
-    view = frame(pool, 1536);
-  const { scene, error, invalidate } = await mounted();
-  scene.render(view);
-  expect(read).toHaveBeenCalledTimes(4);
-  expect(pool.stats().leases).toBe(4);
-  const captured = read.mock.calls.map(([, signal]) => signal as AbortSignal);
-  if (action === 'dispose') scene.dispose();
-  else if (action === 'hide') scene.render({ ...view, layers: [] });
-  else
-    scene.render(
-      frame(
-        raster(async () => tile(25)),
-        128,
-      ),
+it.each(['dispose', 'hide', 'replace'] as const)(
+  'cancels uncooperative tile reads on %s without painting stale bytes',
+  async (action) => {
+    const late = Promise.withResolvers<RasterRenderResult>();
+    const read = vi.fn().mockReturnValue(late.promise);
+    const pool = raster(read),
+      view = frame(pool, 1536);
+    const { scene, error, invalidate } = await mounted();
+    scene.render(view);
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(pool.stats().leases).toBe(4);
+    const captured = read.mock.calls.map(([, signal]) => signal as AbortSignal);
+    if (action === 'dispose') scene.dispose();
+    else if (action === 'hide') scene.render({ ...view, layers: [] });
+    else
+      scene.render(
+        frame(
+          raster(async () => tile(25)),
+          128,
+        ),
+      );
+    await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
+    expect(captured.every((s) => s.aborted)).toBe(true);
+    expect(pool.stats().leases).toBe(0);
+    const count = invalidate.mock.calls.length;
+    late.resolve(tile(77));
+    await late.promise;
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(invalidate).toHaveBeenCalledTimes(count);
+    expect(write.mock.calls.map(([image]) => image.data[0])).toEqual(
+      action === 'replace' ? [25] : [],
     );
-  await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
-  expect(captured.every((s) => s.aborted)).toBe(true);
-  expect(pool.stats().leases).toBe(0);
-  const count = invalidate.mock.calls.length;
-  late.resolve(tile(77));
-  await late.promise;
-  await Promise.resolve();
-  expect(read).toHaveBeenCalledTimes(4);
-  expect(invalidate).toHaveBeenCalledTimes(count);
-  expect(write.mock.calls.map(([image]) => image.data[0])).toEqual(
-    action === 'replace' ? [25] : [],
-  );
-  expect(error).not.toHaveBeenCalled();
-});
+    expect(error).not.toHaveBeenCalled();
+  },
+);
 
-it.each([
-  0, 31, 127, 255,
-])('retains alpha %i in the exact RGBA upload and leaves provider storage untouched under a stretch', async (alpha) => {
-  const native = tile(19, alpha),
-    read = vi.fn(async () => native);
-  const pool = raster(read),
-    view = frame(pool, 256);
-  await drawRasterFrame(
-    context,
-    pool,
-    view,
-    { 'raster-brightness-min': 0.25, 'raster-brightness-max': 0.75 },
-    new AbortController().signal,
-  );
-  expect(write).toHaveBeenCalledOnce();
-  expect([...write.mock.calls[0][0].data.slice(0, 4)]).toEqual([73, 114, 164, alpha]);
-  expect([...native.rgba.slice(0, 4)]).toEqual([19, 100, 201, alpha]);
-  expect(pool.source.readWindow).not.toHaveBeenCalled();
-});
+it.each([0, 31, 127, 255])(
+  'retains alpha %i in the exact RGBA upload and leaves provider storage untouched under a stretch',
+  async (alpha) => {
+    const native = tile(19, alpha),
+      read = vi.fn(async () => native);
+    const pool = raster(read),
+      view = frame(pool, 256);
+    await drawRasterFrame(
+      context,
+      pool,
+      view,
+      { 'raster-brightness-min': 0.25, 'raster-brightness-max': 0.75 },
+      new AbortController().signal,
+    );
+    expect(write).toHaveBeenCalledOnce();
+    expect([...write.mock.calls[0][0].data.slice(0, 4)]).toEqual([73, 114, 164, alpha]);
+    expect([...native.rgba.slice(0, 4)]).toEqual([19, 100, 201, alpha]);
+    expect(pool.source.readWindow).not.toHaveBeenCalled();
+  },
+);
 it('starts sibling layers together and composites in stack order even when the top source resolves first', async () => {
   const lower = Promise.withResolvers<RasterRenderResult>(),
     upper = Promise.withResolvers<RasterRenderResult>();
@@ -342,217 +342,217 @@ it('limits concurrency, counts cropped edge cells once, and isolates current pla
   expect(pool.stats().leases).toBe(0);
 });
 
-it.each([
-  'background',
-  'foreground',
-  'hidden',
-  'removed',
-] as const)('composes geometry and a raster with exact immutable upload state when imagery is %s', async (position) => {
-  const mapHost = document.createElement('div'),
-    error = vi.fn(),
-    draw = vi.fn(),
-    forget = vi.fn(),
-    reads = vi.fn(async () => tile(128, 128));
-  const device: SceneGpuFactory = async () => ({
-    begin: () => true,
-    end: vi.fn(),
-    draw,
-    drawImage: draw,
-    forgetImage: forget,
-    stats: () => ({}),
-    enableTiming: vi.fn(),
-    available: true,
-    probeCompletion: () => ({ poll: () => 'complete', dispose: vi.fn() }),
-    dispose: vi.fn(),
-  });
-  const scene = new Scene(mapHost, 'webgpu', vi.fn(), error, device);
-  scenes.push(scene);
-  await scene.initialize();
-  const pool = raster(reads),
-    view = frame(pool, 256);
-  const points: DataLayer = {
-    id: 'people',
-    layout: 'XY',
-    name: 'people',
-    sourceId: 'houses',
-    geometry_type: 'point',
-    featureIds: ['a'],
-    shapes: {
-      xx: Float64Array.of(8),
-      yy: Float64Array.of(8),
-      featureOffsets: Uint32Array.of(0, 1),
-    },
-    data: createDataTable([{ city: 'sample' }]),
-  };
-  const index = new DatasetSpatialIndex({
-    kind: 'vector',
-    id: 'cities',
-    name: 'cities',
-    info: {},
-    layers: [points],
-  });
-  const entries = [
-    { index, layer: points, spec: { id: 'dots', source: 'houses', type: 'circle' as const } },
-  ];
-  const display = {
-    spec: {
-      id: 'elev',
-      type: 'raster' as const,
-      source: 'file',
-      paint: { opacity: 0.7, 'raster-resampling': 'nearest' as const },
-    },
-    pool,
-  };
-  const prepare = { ...view, layers: [display, ...entries] };
-  try {
-    scene.render(prepare);
-    await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
-    draw.mockClear();
-    scene.render(prepare);
-    expect(draw).toHaveBeenCalledTimes(2);
-    const [canvas] = draw.mock.calls[0];
-    expect(draw.mock.calls[0]).toEqual([canvas, prepare, 0.7, false, true]);
-    expect(draw.mock.calls[1][0]).toBe(index);
-    draw.mockClear();
-    const redraw = {
-      ...view,
-      layers:
-        position === 'background'
-          ? [display, ...entries]
-          : position === 'foreground'
-            ? [...entries, display]
-            : position === 'hidden'
-              ? [
-                  {
-                    ...display,
-                    spec: { ...display.spec, layout: { visibility: 'none' as const } },
-                  },
-                  ...entries,
-                ]
-              : entries,
+it.each(['background', 'foreground', 'hidden', 'removed'] as const)(
+  'composes geometry and a raster with exact immutable upload state when imagery is %s',
+  async (position) => {
+    const mapHost = document.createElement('div'),
+      error = vi.fn(),
+      draw = vi.fn(),
+      forget = vi.fn(),
+      reads = vi.fn(async () => tile(128, 128));
+    const device: SceneGpuFactory = async () => ({
+      begin: () => true,
+      end: vi.fn(),
+      draw,
+      drawImage: draw,
+      forgetImage: forget,
+      stats: () => ({}),
+      enableTiming: vi.fn(),
+      available: true,
+      probeCompletion: () => ({ poll: () => 'complete', dispose: vi.fn() }),
+      dispose: vi.fn(),
+    });
+    const scene = new Scene(mapHost, 'webgpu', vi.fn(), error, device);
+    scenes.push(scene);
+    await scene.initialize();
+    const pool = raster(reads),
+      view = frame(pool, 256);
+    const points: DataLayer = {
+      id: 'people',
+      layout: 'XY',
+      name: 'people',
+      sourceId: 'houses',
+      geometry_type: 'point',
+      featureIds: ['a'],
+      shapes: {
+        xx: Float64Array.of(8),
+        yy: Float64Array.of(8),
+        featureOffsets: Uint32Array.of(0, 1),
+      },
+      data: createDataTable([{ city: 'sample' }]),
     };
-    scene.render(redraw);
-    expect(reads).toHaveBeenCalledOnce();
-    if (position === 'foreground' || position === 'background') {
-      expect(draw.mock.calls.map(([entry]) => entry)).toEqual(
-        position === 'foreground' ? [index, canvas] : [canvas, index],
-      );
-      expect(forget).not.toHaveBeenCalled();
+    const index = new DatasetSpatialIndex({
+      kind: 'vector',
+      id: 'cities',
+      name: 'cities',
+      info: {},
+      layers: [points],
+    });
+    const entries = [
+      { index, layer: points, spec: { id: 'dots', source: 'houses', type: 'circle' as const } },
+    ];
+    const display = {
+      spec: {
+        id: 'elev',
+        type: 'raster' as const,
+        source: 'file',
+        paint: { opacity: 0.7, 'raster-resampling': 'nearest' as const },
+      },
+      pool,
+    };
+    const prepare = { ...view, layers: [display, ...entries] };
+    try {
+      scene.render(prepare);
+      await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
+      draw.mockClear();
+      scene.render(prepare);
+      expect(draw).toHaveBeenCalledTimes(2);
+      const [canvas] = draw.mock.calls[0];
+      expect(draw.mock.calls[0]).toEqual([canvas, prepare, 0.7, false, true]);
+      expect(draw.mock.calls[1][0]).toBe(index);
+      draw.mockClear();
+      const redraw = {
+        ...view,
+        layers:
+          position === 'background'
+            ? [display, ...entries]
+            : position === 'foreground'
+              ? [...entries, display]
+              : position === 'hidden'
+                ? [
+                    {
+                      ...display,
+                      spec: { ...display.spec, layout: { visibility: 'none' as const } },
+                    },
+                    ...entries,
+                  ]
+                : entries,
+      };
+      scene.render(redraw);
+      expect(reads).toHaveBeenCalledOnce();
+      if (position === 'foreground' || position === 'background') {
+        expect(draw.mock.calls.map(([entry]) => entry)).toEqual(
+          position === 'foreground' ? [index, canvas] : [canvas, index],
+        );
+        expect(forget).not.toHaveBeenCalled();
+        expect(scene.rasterStats()).toMatchObject({
+          cachedTiles: 1,
+          committedFrames: 1,
+          presentedTiles: 1,
+        });
+      } else {
+        expect(draw).toHaveBeenCalledExactlyOnceWith(
+          index,
+          points,
+          expect.objectContaining({ box: view.box }),
+          expect.objectContaining({ radius: 4 }),
+        );
+        expect(forget).toHaveBeenCalledExactlyOnceWith(canvas);
+        expect(canvas.width).toBe(0);
+        expect(scene.rasterStats().cachedTiles).toBe(0);
+      }
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      scene.dispose();
+      index.dispose();
+    }
+  },
+);
+
+it.each([1, 2, 3])(
+  'paints %i ready siblings in a single map invalidation interval before the last delayed read',
+  async (released) => {
+    const jobs = Array.from({ length: 4 }, () => Promise.withResolvers<RasterRenderResult>());
+    let i = 0;
+    const pool = raster(() => jobs[i++].promise);
+    const view = frame(pool, 512, 512);
+    const queued = new Map<number, FrameRequestCallback>();
+    let next = 0,
+      scheduled: number | undefined;
+    const request = vi.fn(() => {
+      if (scheduled !== undefined) return;
+      scheduled = ++next;
+      queued.set(scheduled, () => {
+        scheduled = undefined;
+        scene.render(view);
+      });
+    });
+    const scene = new Scene(document.createElement('div'), 'canvas2d', request, vi.fn());
+    scenes.push(scene);
+    await scene.initialize();
+    scene.render(view);
+    expect(i).toBe(4);
+    for (let job = 0; job < released; job++) jobs[job].resolve(tile(job));
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(released));
+    expect(composite).not.toHaveBeenCalled();
+    expect(queued.size).toBe(1);
+    const present = () => {
+      for (const [id, run] of [...queued]) {
+        queued.delete(id);
+        run(0);
+      }
+    };
+    present();
+    expect(scene.rasterStats()).toMatchObject({
+      presentedTiles: released,
+      pendingFrames: 1,
+      committedFrames: 0,
+    });
+    expect(composite).toHaveBeenCalledOnce();
+    for (let job = released; job < 4; job++) jobs[job].resolve(tile(job));
+    await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
+    expect(queued.size).toBe(1);
+    present();
+    present();
+    expect(scene.rasterStats()).toMatchObject({
+      presentedTiles: 4,
+      committedFrames: 1,
+      cachedTiles: 4,
+      readRequests: 4,
+    });
+    expect(composite).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([1, 2, 4, 8, 16])(
+  'retains exactly one owner and bounded CPU storage across %i interrupted projected previews',
+  async (laps) => {
+    const data = tile(25, 0),
+      read = vi.fn(async () => data);
+    const pool = raster(read);
+    const { scene, error } = await mounted(),
+      reference = frame(pool, 256);
+    scene.render(reference);
+    await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
+    scene.render(reference);
+    let old = composite.mock.calls.at(-1)![0];
+    for (let i = 1; i <= laps; i++) {
+      const fresh = {
+        ...reference,
+        box: [i * 0.01, i * 0.01, 16 + i * 0.01, 16 + i * 0.01] as const,
+      };
+      for (let j = 0; j < 5; j++) scene.render({ ...fresh, interacting: true });
+      expect(read).toHaveBeenCalledTimes(i);
+      const preview = composite.mock.calls.at(-1)![0];
+      expect(preview.width).toBe(256);
+      scene.render(fresh);
+      expect(preview.width).toBe(0);
+      expect(old.width).toBe(0);
+      await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
+      scene.render(fresh);
+      old = composite.mock.calls.at(-1)![0];
+      expect(old.width).toBe(256);
       expect(scene.rasterStats()).toMatchObject({
         cachedTiles: 1,
-        committedFrames: 1,
-        presentedTiles: 1,
+        presentedTiles: i + 1,
+        committedFrames: i + 1,
       });
-    } else {
-      expect(draw).toHaveBeenCalledExactlyOnceWith(
-        index,
-        points,
-        expect.objectContaining({ box: view.box }),
-        expect.objectContaining({ radius: 4 }),
-      );
-      expect(forget).toHaveBeenCalledExactlyOnceWith(canvas);
-      expect(canvas.width).toBe(0);
-      expect(scene.rasterStats().cachedTiles).toBe(0);
+      expect(pool.stats()).toMatchObject({ leases: 0, bytes: 0 });
     }
+    expect(read).toHaveBeenCalledTimes(1 + laps);
     expect(error).not.toHaveBeenCalled();
-  } finally {
+    expect([...write.mock.calls.at(-1)![0].data.slice(0, 4)]).toEqual([25, 100, 201, 0]);
     scene.dispose();
-    index.dispose();
-  }
-});
-
-it.each([
-  1, 2, 3,
-])('paints %i ready siblings in a single map invalidation interval before the last delayed read', async (released) => {
-  const jobs = Array.from({ length: 4 }, () => Promise.withResolvers<RasterRenderResult>());
-  let i = 0;
-  const pool = raster(() => jobs[i++].promise);
-  const view = frame(pool, 512, 512);
-  const queued = new Map<number, FrameRequestCallback>();
-  let next = 0,
-    scheduled: number | undefined;
-  const request = vi.fn(() => {
-    if (scheduled !== undefined) return;
-    scheduled = ++next;
-    queued.set(scheduled, () => {
-      scheduled = undefined;
-      scene.render(view);
-    });
-  });
-  const scene = new Scene(document.createElement('div'), 'canvas2d', request, vi.fn());
-  scenes.push(scene);
-  await scene.initialize();
-  scene.render(view);
-  expect(i).toBe(4);
-  for (let job = 0; job < released; job++) jobs[job].resolve(tile(job));
-  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(released));
-  expect(composite).not.toHaveBeenCalled();
-  expect(queued.size).toBe(1);
-  const present = () => {
-    for (const [id, run] of [...queued]) {
-      queued.delete(id);
-      run(0);
-    }
-  };
-  present();
-  expect(scene.rasterStats()).toMatchObject({
-    presentedTiles: released,
-    pendingFrames: 1,
-    committedFrames: 0,
-  });
-  expect(composite).toHaveBeenCalledOnce();
-  for (let job = released; job < 4; job++) jobs[job].resolve(tile(job));
-  await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
-  expect(queued.size).toBe(1);
-  present();
-  present();
-  expect(scene.rasterStats()).toMatchObject({
-    presentedTiles: 4,
-    committedFrames: 1,
-    cachedTiles: 4,
-    readRequests: 4,
-  });
-  expect(composite).toHaveBeenCalledTimes(2);
-});
-
-it.each([
-  1, 2, 4, 8, 16,
-])('retains exactly one owner and bounded CPU storage across %i interrupted projected previews', async (laps) => {
-  const data = tile(25, 0),
-    read = vi.fn(async () => data);
-  const pool = raster(read);
-  const { scene, error } = await mounted(),
-    reference = frame(pool, 256);
-  scene.render(reference);
-  await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
-  scene.render(reference);
-  let old = composite.mock.calls.at(-1)![0];
-  for (let i = 1; i <= laps; i++) {
-    const fresh = {
-      ...reference,
-      box: [i * 0.01, i * 0.01, 16 + i * 0.01, 16 + i * 0.01] as const,
-    };
-    for (let j = 0; j < 5; j++) scene.render({ ...fresh, interacting: true });
-    expect(read).toHaveBeenCalledTimes(i);
-    const preview = composite.mock.calls.at(-1)![0];
-    expect(preview.width).toBe(256);
-    scene.render(fresh);
-    expect(preview.width).toBe(0);
-    expect(old.width).toBe(0);
-    await vi.waitFor(() => expect(scene.rasterStats().pendingFrames).toBe(0));
-    scene.render(fresh);
-    old = composite.mock.calls.at(-1)![0];
-    expect(old.width).toBe(256);
-    expect(scene.rasterStats()).toMatchObject({
-      cachedTiles: 1,
-      presentedTiles: i + 1,
-      committedFrames: i + 1,
-    });
-    expect(pool.stats()).toMatchObject({ leases: 0, bytes: 0 });
-  }
-  expect(read).toHaveBeenCalledTimes(1 + laps);
-  expect(error).not.toHaveBeenCalled();
-  expect([...write.mock.calls.at(-1)![0].data.slice(0, 4)]).toEqual([25, 100, 201, 0]);
-  scene.dispose();
-  expect(old.height).toBe(0);
-});
+    expect(old.height).toBe(0);
+  },
+);

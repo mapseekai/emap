@@ -269,31 +269,31 @@ describe('runRelationTool', () => {
       existingColumns: { duckdb_intersects: false, duckdb_intersects_1: false },
       resolvedColumn: 'duckdb_intersects_2',
     },
-  ])('uses $resolvedColumn when the requested column exists', async ({
-    existingColumns,
-    resolvedColumn,
-  }) => {
-    const input = await inputDataset();
-    const records = input.layers[0]?.data?.getRecords?.();
-    if (records?.[0]) {
-      Object.assign(records[0], existingColumns);
-    }
-    const mask = await maskDataset();
-    const resultTable = toArrowTable(await attributeResultDataset(), {
-      encoding: 'wkb',
-    });
-    const runtime = new FakeRuntime(resultTable);
+  ])(
+    'uses $resolvedColumn when the requested column exists',
+    async ({ existingColumns, resolvedColumn }) => {
+      const input = await inputDataset();
+      const records = input.layers[0]?.data?.getRecords?.();
+      if (records?.[0]) {
+        Object.assign(records[0], existingColumns);
+      }
+      const mask = await maskDataset();
+      const resultTable = toArrowTable(await attributeResultDataset(), {
+        encoding: 'wkb',
+      });
+      const runtime = new FakeRuntime(resultTable);
 
-    await runRelationTool(
-      input,
-      mask,
-      { outputColumn: 'duckdb_intersects' },
-      INTERSECTS_ATTRIBUTE_SPEC,
-      runtime,
-    );
+      await runRelationTool(
+        input,
+        mask,
+        { outputColumn: 'duckdb_intersects' },
+        INTERSECTS_ATTRIBUTE_SPEC,
+        runtime,
+      );
 
-    expect(runtime.connection.queries[0]).toContain(`AS "${resolvedColumn}"`);
-  });
+      expect(runtime.connection.queries[0]).toContain(`AS "${resolvedColumn}"`);
+    },
+  );
 
   it('rejects empty output columns', async () => {
     const input = await inputDataset();

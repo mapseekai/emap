@@ -87,26 +87,27 @@ async function targetFor(name: string) {
   const ref = (featureId: number) => ({ ...layer, featureId });
   return { w, layer, ref };
 }
-it.each(
-  fields,
-)('distinguishes own data from inherited or absent %s on update and undo', async (key) => {
-  const { w, ref } = await targetFor(key);
-  const row = () => w.getProperties(ref(0));
-  expect(Object.hasOwn(row(), key)).toBe(false);
-  await w.attributes.update(ref(0), { [key]: 'new' });
-  expect(Object.hasOwn(row(), key)).toBe(true);
-  expect(row()[key]).toBe('new');
-  expect(w.getProperties(ref(1))[key]).toBe('original');
-  await w.history.undoAsync();
-  expect(Object.hasOwn(row(), key)).toBe(false);
-  expect(w.getProperties(ref(1))[key]).toBe('original');
-  await w.history.redoAsync();
-  expect(row()[key]).toBe('new');
-  await w.attributes.update(ref(0), {}, [key]);
-  expect(Object.hasOwn(row(), key)).toBe(false);
-  await w.history.undoAsync();
-  expect(row()[key]).toBe('new');
-});
+it.each(fields)(
+  'distinguishes own data from inherited or absent %s on update and undo',
+  async (key) => {
+    const { w, ref } = await targetFor(key);
+    const row = () => w.getProperties(ref(0));
+    expect(Object.hasOwn(row(), key)).toBe(false);
+    await w.attributes.update(ref(0), { [key]: 'new' });
+    expect(Object.hasOwn(row(), key)).toBe(true);
+    expect(row()[key]).toBe('new');
+    expect(w.getProperties(ref(1))[key]).toBe('original');
+    await w.history.undoAsync();
+    expect(Object.hasOwn(row(), key)).toBe(false);
+    expect(w.getProperties(ref(1))[key]).toBe('original');
+    await w.history.redoAsync();
+    expect(row()[key]).toBe('new');
+    await w.attributes.update(ref(0), {}, [key]);
+    expect(Object.hasOwn(row(), key)).toBe(false);
+    await w.history.undoAsync();
+    expect(row()[key]).toBe('new');
+  },
+);
 
 it.each(fields)('fills the declared default for the literal key %s on new records', async (key) => {
   const { w, layer: target } = await targetFor('existing');

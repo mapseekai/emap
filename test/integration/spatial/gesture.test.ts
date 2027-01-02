@@ -77,63 +77,59 @@ describe('exclusive tool input', () => {
       await map.dispose();
     }
   });
-  it.each([
-    'pointercancel',
-    'lostpointercapture',
-    'pointerup',
-  ])('balances a drag and wheel overlap on %s', async (type) => {
-    const { map, canvas, send } = await mounted();
-    vi.useFakeTimers();
-    try {
-      map.tools.disable('gesture');
-      const starts = vi.fn(),
-        ends = vi.fn();
-      map.on('interactionstart', starts);
-      map.on('interactionend', ends);
-      send('pointerdown');
-      canvas.dispatchEvent(
-        Object.assign(new MouseEvent('pointermove', { clientX: 40, clientY: 30 }), {
-          pointerId: 1,
-        }),
-      );
-      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX: 40, clientY: 30 }));
-      vi.advanceTimersByTime(200);
-      expect(starts).toHaveBeenCalledOnce();
-      expect(ends).not.toHaveBeenCalled();
-      send(type);
-      expect(ends).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-      await map.dispose();
-    }
-  });
-  it.each([
-    'Escape',
-    'pointercancel',
-    'lostpointercapture',
-    'replacement',
-    'programmatic',
-  ])('ends an in-flight gesture exactly once on %s', async (action) => {
-    const { map, canvas, cancel, pointerUp, release, send, click } = await mounted();
-    try {
-      if (action === 'Escape')
-        canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      else if (action === 'replacement') {
-        map.tools.register({ id: 'replacement', click });
-        map.tools.activate('replacement');
-      } else if (action === 'programmatic') map.tools.cancel();
-      else send(action);
-      send('lostpointercapture');
-      send('pointerup');
-      send('click');
-      expect(release).toHaveBeenCalledExactlyOnceWith(1);
-      expect(cancel).toHaveBeenCalledOnce();
-      expect(pointerUp).not.toHaveBeenCalled();
-      expect(click).not.toHaveBeenCalled();
-    } finally {
-      await map.dispose();
-    }
-  });
+  it.each(['pointercancel', 'lostpointercapture', 'pointerup'])(
+    'balances a drag and wheel overlap on %s',
+    async (type) => {
+      const { map, canvas, send } = await mounted();
+      vi.useFakeTimers();
+      try {
+        map.tools.disable('gesture');
+        const starts = vi.fn(),
+          ends = vi.fn();
+        map.on('interactionstart', starts);
+        map.on('interactionend', ends);
+        send('pointerdown');
+        canvas.dispatchEvent(
+          Object.assign(new MouseEvent('pointermove', { clientX: 40, clientY: 30 }), {
+            pointerId: 1,
+          }),
+        );
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX: 40, clientY: 30 }));
+        vi.advanceTimersByTime(200);
+        expect(starts).toHaveBeenCalledOnce();
+        expect(ends).not.toHaveBeenCalled();
+        send(type);
+        expect(ends).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+        await map.dispose();
+      }
+    },
+  );
+  it.each(['Escape', 'pointercancel', 'lostpointercapture', 'replacement', 'programmatic'])(
+    'ends an in-flight gesture exactly once on %s',
+    async (action) => {
+      const { map, canvas, cancel, pointerUp, release, send, click } = await mounted();
+      try {
+        if (action === 'Escape')
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        else if (action === 'replacement') {
+          map.tools.register({ id: 'replacement', click });
+          map.tools.activate('replacement');
+        } else if (action === 'programmatic') map.tools.cancel();
+        else send(action);
+        send('lostpointercapture');
+        send('pointerup');
+        send('click');
+        expect(release).toHaveBeenCalledExactlyOnceWith(1);
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(pointerUp).not.toHaveBeenCalled();
+        expect(click).not.toHaveBeenCalled();
+      } finally {
+        await map.dispose();
+      }
+    },
+  );
   it('ignores other pointers, even during navigation configuration changes', async () => {
     const { map, send, cancel, pointerUp, release } = await mounted();
     try {

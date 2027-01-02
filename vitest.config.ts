@@ -1,4 +1,4 @@
-import sources from './tsconfig.test.json';
+import sources from './tsconfig.test.json' with { type: 'json' };
 import { fileURLToPath } from 'node:url';
 import { defaultExclude, defineConfig } from 'vitest/config';
 

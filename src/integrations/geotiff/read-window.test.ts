@@ -23,27 +23,30 @@ describe('native numeric window assembly', () => {
     [32, 2],
     [32, 3],
     [64, 3],
-  ] as const)('matches upstream for %i-bit sample format %i and nonaligned band order', async (bits, sampleFormat) => {
-    const input = await image({
-      bits,
-      sampleFormat,
-      bands: 3,
-      width: 9,
-      height: 7,
-      compression: 'deflate',
-      pixelValue: (x, y, b) => b * 25 + x * 3 + y,
-    });
-    const request = { level: 0, window: [1, 2, 8, 6] as const, samples: [2, 0] };
-    const expected = await input.readRasters({
-      window: [...request.window],
-      samples: [...request.samples],
-      interleave: false,
-    });
-    const actual = await readNumericWindow(input, request);
-    expect(actual.width).toBe(7);
-    expect(actual.height).toBe(4);
-    expect(actual.data).toEqual(Array.from(expected));
-  });
+  ] as const)(
+    'matches upstream for %i-bit sample format %i and nonaligned band order',
+    async (bits, sampleFormat) => {
+      const input = await image({
+        bits,
+        sampleFormat,
+        bands: 3,
+        width: 9,
+        height: 7,
+        compression: 'deflate',
+        pixelValue: (x, y, b) => b * 25 + x * 3 + y,
+      });
+      const request = { level: 0, window: [1, 2, 8, 6] as const, samples: [2, 0] };
+      const expected = await input.readRasters({
+        window: [...request.window],
+        samples: [...request.samples],
+        interleave: false,
+      });
+      const actual = await readNumericWindow(input, request);
+      expect(actual.width).toBe(7);
+      expect(actual.height).toBe(4);
+      expect(actual.data).toEqual(Array.from(expected));
+    },
+  );
   it('decodes TIFF Compression 32946 through the same DEFLATE fast path', async () => {
     const input = await image({
       width: 9,
@@ -146,62 +149,64 @@ describe('native numeric window assembly', () => {
 });
 
 describe('upload-ready original texture samples', () => {
-  it.each([
-    8, 16,
-  ] as const)('preserves all %i-bit integer samples without creating main-thread planes', async (bits) => {
-    const input = await image({
-      bits,
-      bands: 3,
-      width: 9,
-      height: 7,
-      compression: 'deflate',
-      pixelValue: (x, y, b) => b * 40 + x + y,
-    });
-    const request = { level: 0, window: [1, 1, 8, 6] as const, samples: [0, 1, 2] };
-    const original = await readNumericWindow(input, request),
-      packed = await readTextureWindow(input, request);
-    expect(packed.bits).toBe(bits);
-    for (let i = 0; i < packed.width * packed.height; i++) {
-      for (let b = 0; b < 3; b++) expect(packed.data[i * 4 + b]).toBe(original.data[b][i]);
-      expect(packed.data[i * 4 + 3]).toBe(0);
-    }
-  });
-  it.each([
-    1, 2,
-  ] as const)('assembles physical blocks directly with planar configuration %i and at most two decodes', async (planar) => {
-    const input = await image({ bits: 16, bands: 3, width: 8, height: 8 });
-    input.isTiled = true;
-    input.planarConfiguration = planar;
-    vi.spyOn(input, 'getTileWidth').mockReturnValue(4);
-    vi.spyOn(input, 'getTileHeight').mockReturnValue(4);
-    vi.spyOn(input, 'getBlockHeight').mockReturnValue(4);
-    let active = 0,
-      peak = 0;
-    vi.spyOn(input, 'getTileOrStrip').mockImplementation(async (x, y, sample) => {
-      active++;
-      peak = Math.max(peak, active);
-      await new Promise((r) => setTimeout(r, 1));
-      active--;
-      const channels = planar === 1 ? 3 : 1,
-        data = new Uint16Array(16 * channels);
-      for (let j = 0; j < 4; j++)
-        for (let i = 0; i < 4; i++)
-          for (let b = 0; b < channels; b++)
-            data[(j * 4 + i) * channels + b] =
-              100 * (planar === 1 ? b : sample) + (x * 4 + i) * 10 + y * 4 + j;
-      return { x, y, sample, data: data.buffer };
-    });
-    const result = await readTextureWindow(input, {
-      level: 0,
-      window: [1, 2, 7, 8],
-      samples: [0, 1, 2],
-    });
-    for (let y = 0; y < 6; y++)
-      for (let x = 0; x < 6; x++)
-        for (let b = 0; b < 3; b++)
-          expect(result.data[(y * 6 + x) * 4 + b]).toBe(b * 100 + (x + 1) * 10 + y + 2);
-    expect(peak).toBeLessThanOrEqual(2);
-  });
+  it.each([8, 16] as const)(
+    'preserves all %i-bit integer samples without creating main-thread planes',
+    async (bits) => {
+      const input = await image({
+        bits,
+        bands: 3,
+        width: 9,
+        height: 7,
+        compression: 'deflate',
+        pixelValue: (x, y, b) => b * 40 + x + y,
+      });
+      const request = { level: 0, window: [1, 1, 8, 6] as const, samples: [0, 1, 2] };
+      const original = await readNumericWindow(input, request),
+        packed = await readTextureWindow(input, request);
+      expect(packed.bits).toBe(bits);
+      for (let i = 0; i < packed.width * packed.height; i++) {
+        for (let b = 0; b < 3; b++) expect(packed.data[i * 4 + b]).toBe(original.data[b][i]);
+        expect(packed.data[i * 4 + 3]).toBe(0);
+      }
+    },
+  );
+  it.each([1, 2] as const)(
+    'assembles physical blocks directly with planar configuration %i and at most two decodes',
+    async (planar) => {
+      const input = await image({ bits: 16, bands: 3, width: 8, height: 8 });
+      input.isTiled = true;
+      input.planarConfiguration = planar;
+      vi.spyOn(input, 'getTileWidth').mockReturnValue(4);
+      vi.spyOn(input, 'getTileHeight').mockReturnValue(4);
+      vi.spyOn(input, 'getBlockHeight').mockReturnValue(4);
+      let active = 0,
+        peak = 0;
+      vi.spyOn(input, 'getTileOrStrip').mockImplementation(async (x, y, sample) => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((r) => setTimeout(r, 1));
+        active--;
+        const channels = planar === 1 ? 3 : 1,
+          data = new Uint16Array(16 * channels);
+        for (let j = 0; j < 4; j++)
+          for (let i = 0; i < 4; i++)
+            for (let b = 0; b < channels; b++)
+              data[(j * 4 + i) * channels + b] =
+                100 * (planar === 1 ? b : sample) + (x * 4 + i) * 10 + y * 4 + j;
+        return { x, y, sample, data: data.buffer };
+      });
+      const result = await readTextureWindow(input, {
+        level: 0,
+        window: [1, 2, 7, 8],
+        samples: [0, 1, 2],
+      });
+      for (let y = 0; y < 6; y++)
+        for (let x = 0; x < 6; x++)
+          for (let b = 0; b < 3; b++)
+            expect(result.data[(y * 6 + x) * 4 + b]).toBe(b * 100 + (x + 1) * 10 + y + 2);
+      expect(peak).toBeLessThanOrEqual(2);
+    },
+  );
   it('rejects reordered channels and a packed-output overrun', async () => {
     const input = await image({ bits: 16, bands: 3 });
     await expect(

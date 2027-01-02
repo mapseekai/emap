@@ -353,18 +353,19 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
     expect(data.layers.map((layer) => layer.data?.getRecords?.()[0].fid)).toEqual([1, 1, 1, 2]);
     expect(data.layers[0].data?.getRecords?.()[0]).not.toBe(data.layers[1].data?.getRecords?.()[0]);
   });
-  it.each([
-    1001, 2001, 3001,
-  ])('rejects lossy GeoPackage geometry %i before publication', async (type) => {
-    const bytes = await fixtureGeoPackage([
-      {
-        name: 'z',
-        type: 'POINT',
-        rows: [row(gpkg(wkb(type, type === 3001 ? [1, 2, 3, 4] : [1, 2, 3])))],
-      },
-    ]);
-    await expect(importGeoPackage(bytes, await options())).rejects.toThrow('Z/M');
-  });
+  it.each([1001, 2001, 3001])(
+    'rejects lossy GeoPackage geometry %i before publication',
+    async (type) => {
+      const bytes = await fixtureGeoPackage([
+        {
+          name: 'z',
+          type: 'POINT',
+          rows: [row(gpkg(wkb(type, type === 3001 ? [1, 2, 3, 4] : [1, 2, 3])))],
+        },
+      ]);
+      await expect(importGeoPackage(bytes, await options())).rejects.toThrow('Z/M');
+    },
+  );
   it('handles quoted identifiers, reserved fields and rehydrates transferable native structures', async () => {
     const bytes = await fixtureGeoPackage([
       {
@@ -458,29 +459,29 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
       await w.dispose();
     }
   });
-  it.each([
-    'scan',
-    'decode',
-  ])('aborts a public %s import with the caller reason and permits retry', async (phase) => {
-    const bytes = await multiple();
-    const controller = new AbortController();
-    const reason = new Error('Caller cancelled the import');
-    const config = { id: 'src', geoPackageWasmUrl: await testGeoPackageWasmUrl() };
-    const phases: string[] = [];
-    await expect(
-      readVector(bytes, {
-        ...config,
-        signal: controller.signal,
-        geoPackage: {
-          onProgress(event) {
-            phases.push(event.phase);
-            if (event.phase === phase) controller.abort(reason);
+  it.each(['scan', 'decode'])(
+    'aborts a public %s import with the caller reason and permits retry',
+    async (phase) => {
+      const bytes = await multiple();
+      const controller = new AbortController();
+      const reason = new Error('Caller cancelled the import');
+      const config = { id: 'src', geoPackageWasmUrl: await testGeoPackageWasmUrl() };
+      const phases: string[] = [];
+      await expect(
+        readVector(bytes, {
+          ...config,
+          signal: controller.signal,
+          geoPackage: {
+            onProgress(event) {
+              phases.push(event.phase);
+              if (event.phase === phase) controller.abort(reason);
+            },
           },
-        },
-      }),
-    ).rejects.toBe(reason);
-    expect(phases[0]).toBe('scan');
-    expect(phases.at(-1)).toBe(phase);
-    expect((await readVector(bytes, config)).layers).toHaveLength(4);
-  });
+        }),
+      ).rejects.toBe(reason);
+      expect(phases[0]).toBe('scan');
+      expect(phases.at(-1)).toBe(phase);
+      expect((await readVector(bytes, config)).layers).toHaveLength(4);
+    },
+  );
 });

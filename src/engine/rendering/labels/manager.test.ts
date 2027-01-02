@@ -180,29 +180,30 @@ describe('asynchronous owner-bound labels', () => {
     expect(restored.labels[0].raster).toBe(original.raster);
     f.manager.dispose();
   });
-  it.each([
-    6, 12, 16, 64, 96,
-  ])('keeps %spx labels readable when zooming far out without enlarging smaller configured fonts', async (fontSize) => {
-    const f = fixture();
-    Object.assign(f.binding.options, { fontSize });
-    const camera = new AffineTransform(0.001, 0.001, 400, 300);
-    f.manager.request([f.binding], camera, 800, 600, 1, false, 0.001);
-    await f.manager.settled();
-    const full = f.manager.request([f.binding], camera, 800, 600, 1, false, 0.001);
-    expect(full.labels.length).toBeGreaterThan(0);
-    for (const label of full.labels)
-      expect((label.scale ?? 1) * fontSize).toBeCloseTo(Math.min(12, fontSize));
-    const next = camera.clone();
-    next.scale(0.1, 400, 300);
-    const preview = f.manager.preview(next, 800, 600, 0.0001);
-    expect(preview.labels.length).toBeGreaterThan(0);
-    for (const label of preview.labels) {
-      expect((label.scale ?? 1) * fontSize).toBeCloseTo(Math.min(12, fontSize));
-      const [, y] = next.project(...label.anchor!);
-      expect(label.y + (label.raster.height * (label.scale ?? 1)) / 2).toBeCloseTo(y - 7);
-    }
-    f.manager.dispose();
-  });
+  it.each([6, 12, 16, 64, 96])(
+    'keeps %spx labels readable when zooming far out without enlarging smaller configured fonts',
+    async (fontSize) => {
+      const f = fixture();
+      Object.assign(f.binding.options, { fontSize });
+      const camera = new AffineTransform(0.001, 0.001, 400, 300);
+      f.manager.request([f.binding], camera, 800, 600, 1, false, 0.001);
+      await f.manager.settled();
+      const full = f.manager.request([f.binding], camera, 800, 600, 1, false, 0.001);
+      expect(full.labels.length).toBeGreaterThan(0);
+      for (const label of full.labels)
+        expect((label.scale ?? 1) * fontSize).toBeCloseTo(Math.min(12, fontSize));
+      const next = camera.clone();
+      next.scale(0.1, 400, 300);
+      const preview = f.manager.preview(next, 800, 600, 0.0001);
+      expect(preview.labels.length).toBeGreaterThan(0);
+      for (const label of preview.labels) {
+        expect((label.scale ?? 1) * fontSize).toBeCloseTo(Math.min(12, fontSize));
+        const [, y] = next.project(...label.anchor!);
+        expect(label.y + (label.raster.height * (label.scale ?? 1)) / 2).toBeCloseTo(y - 7);
+      }
+      f.manager.dispose();
+    },
+  );
   it('draws an available label first and replaces it when a higher-priority range arrives', async () => {
     const delayed = Promise.withResolvers<Response>();
     const fetchGlyphs = vi.fn((url: string) =>
@@ -241,103 +242,101 @@ describe('asynchronous owner-bound labels', () => {
     }
   });
 
-  it.each([
-    'fresh',
-    'cached',
-  ] as const)('recovers %s missing ranges on a stationary view', async (state) => {
-    vi.useFakeTimers();
-    let available = false;
-    const fetchGlyphs = vi.fn(async (url: string) => {
-      if (!available) return new Response(null, { status: 404 });
-      return new Response(glyphFixture(url.endsWith('/0-255.pbf') ? '0-255' : '19968-20223'));
-    });
-    vi.stubGlobal('fetch', fetchGlyphs);
-    const store = new GlyphStore(glyphSource, vi.fn());
-    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
-    f.binding.layer.shapes = [[[150, 150]]];
-    const binding = { ...f.binding, options: { text: 'A上' } };
-    try {
-      if (state === 'cached') {
-        const { signal } = new AbortController();
-        await Promise.all([
-          store.load(['NotoCJK'], 65, signal),
-          store.load(['NotoCJK'], 19978, signal),
-        ]);
-      }
-      f.manager.request([binding], view, 800, 600, 1);
-      await vi.advanceTimersByTimeAsync(10);
-      await f.manager.settled();
-      expect(f.manager.placements).toEqual([]);
-      expect(f.manager.stats.pending).toBe(false);
-      const retryTimers = vi.getTimerCount();
-      await vi.advanceTimersByTimeAsync(59_000);
-      expect(fetchGlyphs).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(2_000);
-      await f.manager.settled();
-      expect(f.manager.placements).toEqual([]);
-      expect(fetchGlyphs).toHaveBeenCalledTimes(4);
+  it.each(['fresh', 'cached'] as const)(
+    'recovers %s missing ranges on a stationary view',
+    async (state) => {
+      vi.useFakeTimers();
+      let available = false;
+      const fetchGlyphs = vi.fn(async (url: string) => {
+        if (!available) return new Response(null, { status: 404 });
+        return new Response(glyphFixture(url.endsWith('/0-255.pbf') ? '0-255' : '19968-20223'));
+      });
+      vi.stubGlobal('fetch', fetchGlyphs);
+      const store = new GlyphStore(glyphSource, vi.fn());
+      const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+      f.binding.layer.shapes = [[[150, 150]]];
+      const binding = { ...f.binding, options: { text: 'A上' } };
+      try {
+        if (state === 'cached') {
+          const { signal } = new AbortController();
+          await Promise.all([
+            store.load(['NotoCJK'], 65, signal),
+            store.load(['NotoCJK'], 19978, signal),
+          ]);
+        }
+        f.manager.request([binding], view, 800, 600, 1);
+        await vi.advanceTimersByTimeAsync(10);
+        await f.manager.settled();
+        expect(f.manager.placements).toEqual([]);
+        expect(f.manager.stats.pending).toBe(false);
+        const retryTimers = vi.getTimerCount();
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect(fetchGlyphs).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(2_000);
+        await f.manager.settled();
+        expect(f.manager.placements).toEqual([]);
+        expect(fetchGlyphs).toHaveBeenCalledTimes(4);
 
-      available = true;
-      await vi.advanceTimersByTimeAsync(60_000);
-      await f.manager.settled();
-      expect(f.manager.placements.map(({ text }) => text)).toEqual(['A上']);
-      expect(fetchGlyphs).toHaveBeenCalledTimes(6);
-      expect(retryTimers).toBe(1);
-    } finally {
-      f.manager.dispose();
-      store.dispose();
-    }
-  });
-
-  it.each([
-    'view change',
-    'source change',
-    'clear',
-    'disposal',
-  ] as const)('retires a scheduled glyph retry on %s', async (reason) => {
-    vi.useFakeTimers();
-    const fetchGlyphs = vi
-      .fn(async () => new Response(glyphFixture('0-255')))
-      .mockResolvedValueOnce(new Response(null, { status: 404 }));
-    vi.stubGlobal('fetch', fetchGlyphs);
-    const store = new GlyphStore(glyphSource, vi.fn());
-    const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
-    f.binding.layer.shapes = [[[150, 150]]];
-    const binding = { ...f.binding, options: { text: 'A' } };
-    try {
-      f.manager.request([binding], view, 800, 600, 1);
-      await vi.advanceTimersByTimeAsync(10);
-      await f.manager.settled();
-      expect(vi.getTimerCount()).toBe(1);
-      switch (reason) {
-        case 'view change':
-          f.manager.request([binding], new AffineTransform(1, 1, 5000, 5000), 800, 600, 1);
-          break;
-        case 'source change':
-          store.setSource({ url: glyphSource.url.replace('glyphs.', 'replacement.') });
-          f.manager.request([binding], view, 800, 600, 1);
-          break;
-        case 'clear':
-          f.manager.clear();
-          break;
-        case 'disposal':
-          f.manager.dispose();
-          break;
+        available = true;
+        await vi.advanceTimersByTimeAsync(60_000);
+        await f.manager.settled();
+        expect(f.manager.placements.map(({ text }) => text)).toEqual(['A上']);
+        expect(fetchGlyphs).toHaveBeenCalledTimes(6);
+        expect(retryTimers).toBe(1);
+      } finally {
+        f.manager.dispose();
+        store.dispose();
       }
-      await vi.advanceTimersByTimeAsync(10);
-      await f.manager.settled();
-      expect(vi.getTimerCount()).toBe(0);
-      const requests = reason === 'source change' ? 2 : 1;
-      expect(fetchGlyphs).toHaveBeenCalledTimes(requests);
-      const layouts = f.manager.stats.layouts;
-      await vi.advanceTimersByTimeAsync(61_000);
-      expect(fetchGlyphs).toHaveBeenCalledTimes(requests);
-      expect(f.manager.stats.layouts).toBe(layouts);
-    } finally {
-      f.manager.dispose();
-      store.dispose();
-    }
-  });
+    },
+  );
+
+  it.each(['view change', 'source change', 'clear', 'disposal'] as const)(
+    'retires a scheduled glyph retry on %s',
+    async (reason) => {
+      vi.useFakeTimers();
+      const fetchGlyphs = vi
+        .fn(async () => new Response(glyphFixture('0-255')))
+        .mockResolvedValueOnce(new Response(null, { status: 404 }));
+      vi.stubGlobal('fetch', fetchGlyphs);
+      const store = new GlyphStore(glyphSource, vi.fn());
+      const f = fixture(new SdfLabelAtlas(store, ['NotoCJK'], document));
+      f.binding.layer.shapes = [[[150, 150]]];
+      const binding = { ...f.binding, options: { text: 'A' } };
+      try {
+        f.manager.request([binding], view, 800, 600, 1);
+        await vi.advanceTimersByTimeAsync(10);
+        await f.manager.settled();
+        expect(vi.getTimerCount()).toBe(1);
+        switch (reason) {
+          case 'view change':
+            f.manager.request([binding], new AffineTransform(1, 1, 5000, 5000), 800, 600, 1);
+            break;
+          case 'source change':
+            store.setSource({ url: glyphSource.url.replace('glyphs.', 'replacement.') });
+            f.manager.request([binding], view, 800, 600, 1);
+            break;
+          case 'clear':
+            f.manager.clear();
+            break;
+          case 'disposal':
+            f.manager.dispose();
+            break;
+        }
+        await vi.advanceTimersByTimeAsync(10);
+        await f.manager.settled();
+        expect(vi.getTimerCount()).toBe(0);
+        const requests = reason === 'source change' ? 2 : 1;
+        expect(fetchGlyphs).toHaveBeenCalledTimes(requests);
+        const layouts = f.manager.stats.layouts;
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(fetchGlyphs).toHaveBeenCalledTimes(requests);
+        expect(f.manager.stats.layouts).toBe(layouts);
+      } finally {
+        f.manager.dispose();
+        store.dispose();
+      }
+    },
+  );
 
   it('keeps one request when a layer stops waiting for a range another layer shares', async () => {
     const delayed = Promise.withResolvers<Response>();
@@ -414,41 +413,41 @@ describe('asynchronous owner-bound labels', () => {
     }
   });
 
-  it.each([
-    'measure',
-    'get',
-  ] as const)('isolates a layer whose atlas %s fails and retries a repaired configuration', async (stage) => {
-    const f = fixture();
-    const original = f.atlas[stage].bind(f.atlas);
-    vi.spyOn(f.atlas, stage).mockImplementation((text, options, dpr) => {
-      if (options.fontStack?.includes('broken')) throw new Error('Font failed');
-      return original(text, options, dpr) as ReturnType<typeof f.atlas.get>;
-    });
-    const bad = {
-      ...f.binding,
-      id: 'bad-font',
-      options: {
-        text: 'bad',
-        fontStack: ['broken'],
-        priority: 100,
-        offset: [0, 30] as const,
-      },
-    };
-    f.manager.request([f.binding, bad], view, 800, 600, 1);
-    await f.manager.settled();
-    const frame = f.manager.request([f.binding, bad], view, 800, 600, 1);
-    expect(frame.labels.map((l) => l.ownerId)).toEqual(['cities', 'cities']);
-    expect(f.manager.stats.placed).toBe(2);
-    expect(f.manager.stats.pending).toBe(false);
-    expect(f.report).toHaveBeenCalledTimes(1);
-    expect(f.report.mock.calls[0][0].message).toContain('bad-font');
-    bad.options.fontStack = ['ready'];
-    f.manager.request([f.binding, bad], view, 800, 600, 1);
-    await f.manager.settled();
-    expect(f.manager.placements.some((l) => l.ownerId === 'bad-font')).toBe(true);
-    expect(f.report).toHaveBeenCalledTimes(1);
-    f.manager.dispose();
-  });
+  it.each(['measure', 'get'] as const)(
+    'isolates a layer whose atlas %s fails and retries a repaired configuration',
+    async (stage) => {
+      const f = fixture();
+      const original = f.atlas[stage].bind(f.atlas);
+      vi.spyOn(f.atlas, stage).mockImplementation((text, options, dpr) => {
+        if (options.fontStack?.includes('broken')) throw new Error('Font failed');
+        return original(text, options, dpr) as ReturnType<typeof f.atlas.get>;
+      });
+      const bad = {
+        ...f.binding,
+        id: 'bad-font',
+        options: {
+          text: 'bad',
+          fontStack: ['broken'],
+          priority: 100,
+          offset: [0, 30] as const,
+        },
+      };
+      f.manager.request([f.binding, bad], view, 800, 600, 1);
+      await f.manager.settled();
+      const frame = f.manager.request([f.binding, bad], view, 800, 600, 1);
+      expect(frame.labels.map((l) => l.ownerId)).toEqual(['cities', 'cities']);
+      expect(f.manager.stats.placed).toBe(2);
+      expect(f.manager.stats.pending).toBe(false);
+      expect(f.report).toHaveBeenCalledTimes(1);
+      expect(f.report.mock.calls[0][0].message).toContain('bad-font');
+      bad.options.fontStack = ['ready'];
+      f.manager.request([f.binding, bad], view, 800, 600, 1);
+      await f.manager.settled();
+      expect(f.manager.placements.some((l) => l.ownerId === 'bad-font')).toBe(true);
+      expect(f.report).toHaveBeenCalledTimes(1);
+      f.manager.dispose();
+    },
+  );
   it('labels features, reuses an unchanged frame and atlas, and never changes data', async () => {
     const f = fixture(),
       before = JSON.stringify(f.binding.dataset);
@@ -679,45 +678,45 @@ it('bounds index builds and full-view queries, and finds later chunks after pann
   expect(f.report).not.toHaveBeenCalled();
 });
 
-it.each([
-  'mask',
-  'empty text',
-] as const)('does not spend the candidate budget on %s exclusions', async (exclusion) => {
-  const f = fixture(),
-    count = 33000;
-  f.binding.layer.shapes = Array.from({ length: count }, () => [[100, 100]]);
-  f.binding.layer.data = {
-    getRecordAt: (id: number) => ({
-      name: exclusion === 'empty text' && id < 32768 ? '' : String(id),
-    }),
-  };
-  Object.assign(f.binding.options, { maxLabels: 1 });
-  if (exclusion === 'mask') {
-    const mask = new Uint8Array(count);
-    mask.fill(1, 32768);
-    Object.assign(f.binding, { mask });
-  }
-  const frame = await prepare(f);
-  expect(frame.labels.map((l) => l.featureId)).toEqual([32768]);
-  expect(f.manager.stats.candidates).toBe(232);
-  expect(f.report).not.toHaveBeenCalled();
-  f.manager.dispose();
-});
+it.each(['mask', 'empty text'] as const)(
+  'does not spend the candidate budget on %s exclusions',
+  async (exclusion) => {
+    const f = fixture(),
+      count = 33000;
+    f.binding.layer.shapes = Array.from({ length: count }, () => [[100, 100]]);
+    f.binding.layer.data = {
+      getRecordAt: (id: number) => ({
+        name: exclusion === 'empty text' && id < 32768 ? '' : String(id),
+      }),
+    };
+    Object.assign(f.binding.options, { maxLabels: 1 });
+    if (exclusion === 'mask') {
+      const mask = new Uint8Array(count);
+      mask.fill(1, 32768);
+      Object.assign(f.binding, { mask });
+    }
+    const frame = await prepare(f);
+    expect(frame.labels.map((l) => l.featureId)).toEqual([32768]);
+    expect(f.manager.stats.candidates).toBe(232);
+    expect(f.report).not.toHaveBeenCalled();
+    f.manager.dispose();
+  },
+);
 
-it.each([
-  true,
-  false,
-])('only materializes fallback records when indexed access is unavailable: %s', async (indexed) => {
-  const f = fixture(),
-    getRecords = vi.fn(() => records);
-  f.binding.layer.data = {
-    getRecords,
-    ...(indexed ? { getRecordAt: (id: number) => records[id] } : {}),
-  };
-  expect((await prepare(f)).labels).toHaveLength(2);
-  expect(getRecords).toHaveBeenCalledTimes(indexed ? 0 : 1);
-  f.manager.dispose();
-});
+it.each([true, false])(
+  'only materializes fallback records when indexed access is unavailable: %s',
+  async (indexed) => {
+    const f = fixture(),
+      getRecords = vi.fn(() => records);
+    f.binding.layer.data = {
+      getRecords,
+      ...(indexed ? { getRecordAt: (id: number) => records[id] } : {}),
+    };
+    expect((await prepare(f)).labels).toHaveLength(2);
+    expect(getRecords).toHaveBeenCalledTimes(indexed ? 0 : 1);
+    f.manager.dispose();
+  },
+);
 
 it('keeps global priority across chunks and layers with bounded sorting and per-layer placement quotas', async () => {
   const f = fixture(),

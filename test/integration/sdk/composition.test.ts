@@ -18,37 +18,35 @@ function probe(position?: ControlPosition) {
   } satisfies MapControl;
   return { element, control };
 }
-it.each([
-  'top-left',
-  'top-right',
-  'bottom-left',
-  'bottom-right',
-] as const)('owns a %s control from attachment through teardown', async (position) => {
-  const map = await mount();
-  const { control, element } = probe(position);
-  expect(map.addControl(control)).toBe(map);
-  expect(control.onAdd).toHaveBeenCalledWith(map);
-  const parent = element.parentElement!;
-  expect(parent.classList.contains('emap-ctrl-' + position)).toBe(true);
-  expect(parent.parentElement).toBe(map.getContainer());
-  expect(parent.style.pointerEvents).toBe('none');
-  expect(element.style.pointerEvents).toBe('auto');
-  expect(() => map.addControl(control)).toThrow(
-    expect.objectContaining({ code: 'RESOURCE_IN_USE' }),
-  );
-  expect(control.onAdd).toHaveBeenCalledOnce();
-  expect(map.removeControl(control)).toBe(map);
-  expect(control.onRemove).toHaveBeenCalledWith(map);
-  expect(element.isConnected).toBe(false);
-  expect(parent.isConnected).toBe(false);
-  map.removeControl(control);
-  expect(control.onRemove).toHaveBeenCalledOnce();
-  map.addControl(control, 'bottom-left');
-  expect(element.parentElement?.className).toBe('emap-ctrl-bottom-left');
-  await map.dispose();
-  expect(control.onRemove).toHaveBeenCalledTimes(2);
-  expect(element.isConnected).toBe(false);
-});
+it.each(['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const)(
+  'owns a %s control from attachment through teardown',
+  async (position) => {
+    const map = await mount();
+    const { control, element } = probe(position);
+    expect(map.addControl(control)).toBe(map);
+    expect(control.onAdd).toHaveBeenCalledWith(map);
+    const parent = element.parentElement!;
+    expect(parent.classList.contains('emap-ctrl-' + position)).toBe(true);
+    expect(parent.parentElement).toBe(map.getContainer());
+    expect(parent.style.pointerEvents).toBe('none');
+    expect(element.style.pointerEvents).toBe('auto');
+    expect(() => map.addControl(control)).toThrow(
+      expect.objectContaining({ code: 'RESOURCE_IN_USE' }),
+    );
+    expect(control.onAdd).toHaveBeenCalledOnce();
+    expect(map.removeControl(control)).toBe(map);
+    expect(control.onRemove).toHaveBeenCalledWith(map);
+    expect(element.isConnected).toBe(false);
+    expect(parent.isConnected).toBe(false);
+    map.removeControl(control);
+    expect(control.onRemove).toHaveBeenCalledOnce();
+    map.addControl(control, 'bottom-left');
+    expect(element.parentElement?.className).toBe('emap-ctrl-bottom-left');
+    await map.dispose();
+    expect(control.onRemove).toHaveBeenCalledTimes(2);
+    expect(element.isConnected).toBe(false);
+  },
+);
 
 it('maintains sibling order and releases only the empty control corner', async () => {
   const map = await mount();

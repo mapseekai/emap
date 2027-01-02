@@ -20,7 +20,7 @@ function readExample(id: string): string {
 }
 
 it('registers only the two split distance routes in the Vite build inputs', () => {
-  const input = viteConfig.build?.rollupOptions?.input;
+  const input = viteConfig.build?.rolldownOptions?.input;
   if (!input || Array.isArray(input) || typeof input === 'string') {
     throw new Error('Expected keyed example build inputs');
   }

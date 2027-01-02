@@ -341,38 +341,39 @@ const bound = {
 };
 
 describeDuckDbIntegration('DuckDB-Wasm overlay integration', () => {
-  it.each([
-    false,
-    true,
-  ])('clips with a freshly drawn mask in either direction (reverse=%s), including redo and persistence', async (reverse) => {
-    const { map, target, draw, dataset } = await createPolygonDrawing();
-    const points: [number, number][] = [
-      [0, 0],
-      [5, 0],
-      [5, 10],
-      [0, 10],
-    ];
-    await draw(reverse ? points.reverse() : points);
-    const input = await polygonDataset('EPSG:4326');
-    for (let cycle = 0; cycle < 2; cycle++) {
-      const result = await bound.intersect(input, await dataset());
-      expect(result.layers[0]?.shapes).toHaveLength(1);
-      expect(records(result)).toEqual([{ id: 1, name: 'keep' }]);
-      expect(firstRingCoordinateKeys(result)).toEqual(
-        expect.arrayContaining(['0,0', '5,0', '5,10', '0,10']),
-      );
-      const adapter = getDefaultMapshaperAdapter();
-      const file = adapter.exportFileContent(result, { format: 'topojson' })[0]!;
-      const reopened = await adapter.runImport('-i result.topojson', {
-        'result.topojson': String(file.content),
-      });
-      expect(reopened.layers[0]?.shapes).toHaveLength(1);
-      expect(records(reopened)).toEqual([{ id: 1, name: 'keep' }]);
-      expect(await map.undoAsync()).toBe(true);
-      expect(map.features.ids(target).items).toEqual([]);
-      expect(await map.redoAsync()).toBe(true);
-    }
-  }, 60_000);
+  it.each([false, true])(
+    'clips with a freshly drawn mask in either direction (reverse=%s), including redo and persistence',
+    async (reverse) => {
+      const { map, target, draw, dataset } = await createPolygonDrawing();
+      const points: [number, number][] = [
+        [0, 0],
+        [5, 0],
+        [5, 10],
+        [0, 10],
+      ];
+      await draw(reverse ? points.reverse() : points);
+      const input = await polygonDataset('EPSG:4326');
+      for (let cycle = 0; cycle < 2; cycle++) {
+        const result = await bound.intersect(input, await dataset());
+        expect(result.layers[0]?.shapes).toHaveLength(1);
+        expect(records(result)).toEqual([{ id: 1, name: 'keep' }]);
+        expect(firstRingCoordinateKeys(result)).toEqual(
+          expect.arrayContaining(['0,0', '5,0', '5,10', '0,10']),
+        );
+        const adapter = getDefaultMapshaperAdapter();
+        const file = adapter.exportFileContent(result, { format: 'topojson' })[0]!;
+        const reopened = await adapter.runImport('-i result.topojson', {
+          'result.topojson': String(file.content),
+        });
+        expect(reopened.layers[0]?.shapes).toHaveLength(1);
+        expect(records(reopened)).toEqual([{ id: 1, name: 'keep' }]);
+        expect(await map.undoAsync()).toBe(true);
+        expect(map.features.ids(target).items).toEqual([]);
+        expect(await map.redoAsync()).toBe(true);
+      }
+    },
+    60_000,
+  );
 
   it('clips polygon geometry with the mask, preserves input attributes, and inherits input CRS', async () => {
     const input = await polygonDataset('EPSG:26910');
@@ -412,35 +413,37 @@ describeDuckDbIntegration('DuckDB-Wasm overlay integration', () => {
     expect(firstRingCoordinateKeys(result)).toHaveLength(5);
   }, 60_000);
 
-  it.each([
-    false,
-    true,
-  ])('returns zero rows with the requested layer name for intersection with an empty mask (indexed=%s)', async (indexed) => {
-    const input = await polygonDataset();
-    const mask = await emptyMaskDataset(indexed);
+  it.each([false, true])(
+    'returns zero rows with the requested layer name for intersection with an empty mask (indexed=%s)',
+    async (indexed) => {
+      const input = await polygonDataset();
+      const mask = await emptyMaskDataset(indexed);
 
-    const result = await bound.intersect(input, mask, {
-      outputLayer: 'empty_intersection',
-    });
+      const result = await bound.intersect(input, mask, {
+        outputLayer: 'empty_intersection',
+      });
 
-    expect(result.layers[0]?.name).toBe('empty_intersection');
-    expect(result.layers[0]?.shapes ?? []).toEqual([]);
-    expect(records(result)).toEqual([]);
-  }, 60_000);
+      expect(result.layers[0]?.name).toBe('empty_intersection');
+      expect(result.layers[0]?.shapes ?? []).toEqual([]);
+      expect(records(result)).toEqual([]);
+    },
+    60_000,
+  );
 
-  it.each([
-    false,
-    true,
-  ])('keeps non-null input rows with the requested layer name for difference with an empty mask (indexed=%s)', async (indexed) => {
-    const input = await polygonDataset();
-    const mask = await emptyMaskDataset(indexed);
+  it.each([false, true])(
+    'keeps non-null input rows with the requested layer name for difference with an empty mask (indexed=%s)',
+    async (indexed) => {
+      const input = await polygonDataset();
+      const mask = await emptyMaskDataset(indexed);
 
-    const result = await bound.difference(input, mask, {
-      outputLayer: 'empty_difference',
-    });
+      const result = await bound.difference(input, mask, {
+        outputLayer: 'empty_difference',
+      });
 
-    expect(result.layers[0]?.name).toBe('empty_difference');
-    expect(result.layers[0]?.shapes).toHaveLength(1);
-    expect(records(result)).toEqual([{ id: 1, name: 'keep' }]);
-  }, 60_000);
+      expect(result.layers[0]?.name).toBe('empty_difference');
+      expect(result.layers[0]?.shapes).toHaveLength(1);
+      expect(records(result)).toEqual([{ id: 1, name: 'keep' }]);
+    },
+    60_000,
+  );
 });

@@ -47,61 +47,62 @@ it.each([
   'district,other',
   ['district'],
   ['district', null],
-])('rejects invalid fields for analysis and attribute writes before any publication %#', async (field) => {
-  const { w, layer, commit } = await setup();
-  const before = w.features.describe(layer);
-  for (const op of ['features.sort', 'features.unique', 'layers.split']) {
-    await expect(w.operations.runDynamic(op, { layer, field })).rejects.toThrow();
-  }
-  await expect(
-    w.operations.runDynamic('geometry.dissolve', {
+])(
+  'rejects invalid fields for analysis and attribute writes before any publication %#',
+  async (field) => {
+    const { w, layer, commit } = await setup();
+    const before = w.features.describe(layer);
+    for (const op of ['features.sort', 'features.unique', 'layers.split']) {
+      await expect(w.operations.runDynamic(op, { layer, field })).rejects.toThrow();
+    }
+    await expect(
+      w.operations.runDynamic('geometry.dissolve', {
+        input: { type: 'layer', ref: layer },
+        options: { field },
+      }),
+    ).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+    expect(w.features.describe(layer)).toEqual(before);
+    expect(w.history.canUndo()).toBe(false);
+    expect(w.getProperties({ ...layer, featureId: 1 })).toEqual({
+      district: 'north',
+      'C,D': 'mixed',
+      '*': 'literal',
+    });
+  },
+);
+
+it.each(['*', 'C,D', 'district'])(
+  'uses the literal field %s when splitting rows without parsing command arguments',
+  async (field) => {
+    const { w, layer, commit } = await setup();
+    const copy = await w.operations.run('layers.split', { layer, field });
+    expect(copy.layers).toHaveLength(1);
+    expect(w.features.page(copy.layers[0]).items[0].properties).toEqual({
+      district: 'north',
+      'C,D': 'mixed',
+      '*': 'literal',
+    });
+    expect(commit).toHaveBeenCalledOnce();
+    expect(w.features.describe(layer).count).toBe(1);
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(w.getSource(copy.sourceId)).toBeUndefined();
+  },
+);
+
+it.each(['district', 'C,D', '*'] as const)(
+  'runs native dissolve for a literal %s field through a private analysis output',
+  async (field) => {
+    const { w, layer, commit } = await setup();
+    const output = await w.operations.run('geometry.dissolve', {
       input: { type: 'layer', ref: layer },
       options: { field },
-    }),
-  ).rejects.toThrow();
-  expect(commit).not.toHaveBeenCalled();
-  expect(w.features.describe(layer)).toEqual(before);
-  expect(w.history.canUndo()).toBe(false);
-  expect(w.getProperties({ ...layer, featureId: 1 })).toEqual({
-    district: 'north',
-    'C,D': 'mixed',
-    '*': 'literal',
-  });
-});
-
-it.each([
-  '*',
-  'C,D',
-  'district',
-])('uses the literal field %s when splitting rows without parsing command arguments', async (field) => {
-  const { w, layer, commit } = await setup();
-  const copy = await w.operations.run('layers.split', { layer, field });
-  expect(copy.layers).toHaveLength(1);
-  expect(w.features.page(copy.layers[0]).items[0].properties).toEqual({
-    district: 'north',
-    'C,D': 'mixed',
-    '*': 'literal',
-  });
-  expect(commit).toHaveBeenCalledOnce();
-  expect(w.features.describe(layer).count).toBe(1);
-  expect(await w.history.undoAsync()).toBe(true);
-  expect(w.getSource(copy.sourceId)).toBeUndefined();
-});
-
-it.each([
-  'district',
-  'C,D',
-  '*',
-] as const)('runs native dissolve for a literal %s field through a private analysis output', async (field) => {
-  const { w, layer, commit } = await setup();
-  const output = await w.operations.run('geometry.dissolve', {
-    input: { type: 'layer', ref: layer },
-    options: { field },
-  });
-  expect(w.features.describe(output.layer)).toMatchObject({ count: 1, geometryType: 'polygon' });
-  expect(w.features.page(output.layer).items[0].properties).toEqual({
-    [field]: w.getProperties({ ...layer, featureId: 1 })[field],
-  });
-  expect(commit).toHaveBeenCalledOnce();
-  expect(w.features.describe(layer).fields).toHaveLength(3);
-});
+    });
+    expect(w.features.describe(output.layer)).toMatchObject({ count: 1, geometryType: 'polygon' });
+    expect(w.features.page(output.layer).items[0].properties).toEqual({
+      [field]: w.getProperties({ ...layer, featureId: 1 })[field],
+    });
+    expect(commit).toHaveBeenCalledOnce();
+    expect(w.features.describe(layer).fields).toHaveLength(3);
+  },
+);

@@ -388,143 +388,144 @@ it('moves one shared boundary for both maps and reopens each display against the
   expect(reopened.features.describe(historic).snapshot).toEqual(beforeHistory);
 });
 
-it.each([
-  'read-only',
-  'edit denied',
-  'unreadable',
-] as const)('rejects a boundary move atomically when its line is %s', async (mode) => {
-  let restricted = false;
-  const workspace = await project({
-    authorize: ({ action, instanceId, sourceIds }) => {
-      if (!restricted || instanceId !== 'left' || !sourceIds?.includes(EDGES)) return true;
-      if (mode === 'unreadable') return false;
-      return mode !== 'edit denied' || action !== 'edit';
-    },
-  });
-  const { west, east, boundary, vertex } = await districts(workspace, {
-    ...line(EDGES, BOUNDARY, 'C'),
-    readOnly: mode === 'read-only',
-  });
-  const { left, right } = await maps(workspace);
-  left.addLayer({ id: 'readable-districts', source: AREAS, type: 'fill' });
-  const snapshot = left.features.snapshot(west);
-  const draft = {
-    feature: west,
-    vertex,
-    snapshot,
-    coordinate: MIDPOINT,
-    displayCrs: left.getDisplayCRS(),
-  };
-  await workspace.history.clear();
-  const commits: CommitResult[] = [];
-  left.on('commit', (event) => {
-    commits.push(event);
-  });
-  const held = left.getSource(EDGES);
-  expect(held?.getLayers()).toHaveLength(1);
-  restricted = true;
-  await workspace.invalidateAccess();
-  if (mode === 'unreadable') {
-    const save = left.workspace.services.require('persistence');
-    await expect(save.save(EDGES)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-    await expect(save.exportCopy(EDGES)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-    expect(() => save.status(EDGES)).toThrowError(
-      expect.objectContaining({ code: 'ACCESS_DENIED' }),
-    );
-    await workspace.use(computePlugin).ready;
-    await workspace.use(analysisPlugin).ready;
-    const approve = vi.fn(() => true);
-    await expect(
-      invokeAgentTool(
+it.each(['read-only', 'edit denied', 'unreadable'] as const)(
+  'rejects a boundary move atomically when its line is %s',
+  async (mode) => {
+    let restricted = false;
+    const workspace = await project({
+      authorize: ({ action, instanceId, sourceIds }) => {
+        if (!restricted || instanceId !== 'left' || !sourceIds?.includes(EDGES)) return true;
+        if (mode === 'unreadable') return false;
+        return mode !== 'edit denied' || action !== 'edit';
+      },
+    });
+    const { west, east, boundary, vertex } = await districts(workspace, {
+      ...line(EDGES, BOUNDARY, 'C'),
+      readOnly: mode === 'read-only',
+    });
+    const { left, right } = await maps(workspace);
+    left.addLayer({ id: 'readable-districts', source: AREAS, type: 'fill' });
+    const snapshot = left.features.snapshot(west);
+    const draft = {
+      feature: west,
+      vertex,
+      snapshot,
+      coordinate: MIDPOINT,
+      displayCrs: left.getDisplayCRS(),
+    };
+    await workspace.history.clear();
+    const commits: CommitResult[] = [];
+    left.on('commit', (event) => {
+      commits.push(event);
+    });
+    const held = left.getSource(EDGES);
+    expect(held?.getLayers()).toHaveLength(1);
+    restricted = true;
+    await workspace.invalidateAccess();
+    if (mode === 'unreadable') {
+      const save = left.workspace.services.require('persistence');
+      await expect(save.save(EDGES)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+      await expect(save.exportCopy(EDGES)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+      expect(() => save.status(EDGES)).toThrowError(
+        expect.objectContaining({ code: 'ACCESS_DENIED' }),
+      );
+      await workspace.use(computePlugin).ready;
+      await workspace.use(analysisPlugin).ready;
+      const approve = vi.fn(() => true);
+      await expect(
+        invokeAgentTool(
+          left.operations,
+          {
+            id: 'features.range',
+            version: 1,
+            input: {
+              layer: { sourceId: EDGES, dataLayerId: boundary.dataLayerId },
+              bounds: [99, 29, 103, 34],
+            },
+          },
+          { authorize: approve },
+        ),
+      ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+      const denied = await invokeAgentTool(
         left.operations,
         {
-          id: 'features.range',
+          id: 'layers.rename',
           version: 1,
-          input: {
-            layer: { sourceId: EDGES, dataLayerId: boundary.dataLayerId },
-            bounds: [99, 29, 103, 34],
-          },
+          input: { layer: { sourceId: EDGES, dataLayerId: boundary.dataLayerId }, name: 'blocked' },
         },
         { authorize: approve },
-      ),
+      ).catch((error: unknown) => error);
+      expect(denied).toMatchObject({ code: 'ACCESS_DENIED' });
+      expect(JSON.stringify(denied)).not.toContain(EDGES);
+      expect(JSON.stringify(denied)).not.toContain(boundary.dataLayerId);
+      expect(approve).not.toHaveBeenCalled();
+      expect(left.getSource(EDGES)).toBeUndefined();
+      expect(() => held?.getLayers()).toThrowError(
+        expect.objectContaining({ code: 'ACCESS_DENIED' }),
+      );
+      expect(() => left.topology.inspect(vertex)).toThrowError(
+        expect.objectContaining({ code: 'ACCESS_DENIED' }),
+      );
+      await expect(left.sources.exportSource(EDGES)).rejects.toMatchObject({
+        code: 'ACCESS_DENIED',
+      });
+      const exported = new TextDecoder().decode(await left.sources.exportSource(AREAS));
+      expect(JSON.parse(exported)).toMatchObject({ features: [{ id: 'A' }, { id: 'B' }] });
+      expect(exported).not.toContain(EDGES);
+    }
+    await expect(left.editing.beginVertex(draft)).rejects.toMatchObject({
+      code: 'ACCESS_DENIED',
+      message: expect.not.stringContaining(EDGES),
+    });
+    expect(left.editing.previewing).toBe(false);
+    await expect(
+      left.mutation.apply({
+        base: [snapshot],
+        changes: [{ type: 'vertex.move', target: vertex, coordinate: MOVED }],
+      }),
     ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-    const denied = await invokeAgentTool(
-      left.operations,
-      {
-        id: 'layers.rename',
-        version: 1,
-        input: { layer: { sourceId: EDGES, dataLayerId: boundary.dataLayerId }, name: 'blocked' },
-      },
-      { authorize: approve },
-    ).catch((error: unknown) => error);
-    expect(denied).toMatchObject({ code: 'ACCESS_DENIED' });
-    expect(JSON.stringify(denied)).not.toContain(EDGES);
-    expect(JSON.stringify(denied)).not.toContain(boundary.dataLayerId);
-    expect(approve).not.toHaveBeenCalled();
-    expect(left.getSource(EDGES)).toBeUndefined();
-    expect(() => held?.getLayers()).toThrowError(
-      expect.objectContaining({ code: 'ACCESS_DENIED' }),
-    );
-    expect(() => left.topology.inspect(vertex)).toThrowError(
-      expect.objectContaining({ code: 'ACCESS_DENIED' }),
-    );
-    await expect(left.sources.exportSource(EDGES)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-    const exported = new TextDecoder().decode(await left.sources.exportSource(AREAS));
-    expect(JSON.parse(exported)).toMatchObject({ features: [{ id: 'A' }, { id: 'B' }] });
-    expect(exported).not.toContain(EDGES);
-  }
-  await expect(left.editing.beginVertex(draft)).rejects.toMatchObject({
-    code: 'ACCESS_DENIED',
-    message: expect.not.stringContaining(EDGES),
-  });
-  expect(left.editing.previewing).toBe(false);
-  await expect(
-    left.mutation.apply({
-      base: [snapshot],
-      changes: [{ type: 'vertex.move', target: vertex, coordinate: MOVED }],
-    }),
-  ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-  expect(right.features.snapshot(west)).toEqual(snapshot);
-  expect(right.topology.inspect(vertex).coordinate).toEqual(MIDPOINT);
-  expect(left.canUndo()).toBe(false);
-  expect(commits).toEqual([]);
-  expect(workspace.persistence.status(AREAS).pending).toBe(false);
-  expect(workspace.persistence.status(EDGES).pending).toBe(false);
-  if (mode === 'read-only') {
-    const eastGeometry = right.features.get(east, { geometry: true }).geometry;
-    const lineGeometry = right.features.get(boundary, { geometry: true }).geometry;
-    await left.mutation.apply({
-      base: [snapshot],
-      changes: [{ type: 'feature.translate', target: west, ids: ['A'], delta: [-0.5, 0] }],
-    });
-    expect(right.features.bounds(west)).toEqual([99.5, 30, 100.5, 32]);
-    expect(right.features.get(east, { geometry: true }).geometry).toEqual(eastGeometry);
-    expect(right.features.get(boundary, { geometry: true }).geometry).toEqual(lineGeometry);
-    expect(workspace.persistence.status(EDGES).pending).toBe(false);
-    expect(await left.undoAsync()).toBe(true);
-    expect(right.features.bounds(west)).toEqual([100, 30, 101, 32]);
-    const shared = right.topology.parts(boundary)[0][0];
-    expect(right.topology.owners(shared)).toEqual(expect.arrayContaining([west, east, boundary]));
-  }
-  if (mode === 'unreadable') {
-    await workspace.mutation.apply({
-      base: [snapshot],
-      changes: [{ type: 'vertex.move', target: vertex, coordinate: MOVED }],
-    });
+    expect(right.features.snapshot(west)).toEqual(snapshot);
+    expect(right.topology.inspect(vertex).coordinate).toEqual(MIDPOINT);
     expect(left.canUndo()).toBe(false);
-    expect(workspace.history.canUndo()).toBe(true);
-    expect(await left.history.peek('undo')).toBeUndefined();
-    expect(await workspace.history.peek('undo')).toBeDefined();
-    expect(commits).toHaveLength(1);
-    expect(commits[0].impact.sourceIds).toEqual([AREAS]);
-    expect(JSON.stringify(commits)).not.toContain(EDGES);
-    expect(JSON.stringify(commits)).not.toContain(boundary.dataLayerId);
-    expect(await left.undoAsync()).toBe(false);
-    expect(left.canRedo()).toBe(false);
-    expect(commits).toHaveLength(1);
-    expect(right.topology.inspect(vertex).coordinate).toEqual(MOVED);
-  }
-});
+    expect(commits).toEqual([]);
+    expect(workspace.persistence.status(AREAS).pending).toBe(false);
+    expect(workspace.persistence.status(EDGES).pending).toBe(false);
+    if (mode === 'read-only') {
+      const eastGeometry = right.features.get(east, { geometry: true }).geometry;
+      const lineGeometry = right.features.get(boundary, { geometry: true }).geometry;
+      await left.mutation.apply({
+        base: [snapshot],
+        changes: [{ type: 'feature.translate', target: west, ids: ['A'], delta: [-0.5, 0] }],
+      });
+      expect(right.features.bounds(west)).toEqual([99.5, 30, 100.5, 32]);
+      expect(right.features.get(east, { geometry: true }).geometry).toEqual(eastGeometry);
+      expect(right.features.get(boundary, { geometry: true }).geometry).toEqual(lineGeometry);
+      expect(workspace.persistence.status(EDGES).pending).toBe(false);
+      expect(await left.undoAsync()).toBe(true);
+      expect(right.features.bounds(west)).toEqual([100, 30, 101, 32]);
+      const shared = right.topology.parts(boundary)[0][0];
+      expect(right.topology.owners(shared)).toEqual(expect.arrayContaining([west, east, boundary]));
+    }
+    if (mode === 'unreadable') {
+      await workspace.mutation.apply({
+        base: [snapshot],
+        changes: [{ type: 'vertex.move', target: vertex, coordinate: MOVED }],
+      });
+      expect(left.canUndo()).toBe(false);
+      expect(workspace.history.canUndo()).toBe(true);
+      expect(await left.history.peek('undo')).toBeUndefined();
+      expect(await workspace.history.peek('undo')).toBeDefined();
+      expect(commits).toHaveLength(1);
+      expect(commits[0].impact.sourceIds).toEqual([AREAS]);
+      expect(JSON.stringify(commits)).not.toContain(EDGES);
+      expect(JSON.stringify(commits)).not.toContain(boundary.dataLayerId);
+      expect(await left.undoAsync()).toBe(false);
+      expect(left.canRedo()).toBe(false);
+      expect(commits).toHaveLength(1);
+      expect(right.topology.inspect(vertex).coordinate).toEqual(MOVED);
+    }
+  },
+);
 
 it('retains linked and cached layer identities through disconnection, conflict, rebind and save', async () => {
   const assets = new MemoryAssetStore();
@@ -581,107 +582,107 @@ it('retains linked and cached layer identities through disconnection, conflict, 
   expect(close).toHaveBeenCalledTimes(2);
 });
 
-it.each([
-  0,
-  null,
-  Number.NaN,
-])('keeps a read-only raster with noData %s across restore and isolates sample windows', async (noData) => {
-  const assets = new MemoryAssetStore();
-  const { pixels, register } = elevationGrid(noData);
-  const workspace = await project({ assets, preset: undefined });
-  expect(workspace.services.has('mutation')).toBe(false);
-  register(workspace);
-  await workspace.addSource('grid', {
-    type: 'raster',
-    resources: [{ connectionId: 'imagery', resourceId: 'dem', mode: 'linked' }],
-  });
-  const query = { level: 0, window: [0, 0, 2, 1] as const, samples: [0] };
-  const id = workspace.rasters.describe('grid').id;
-  expect(id).not.toBe('grid');
-  expect(id).not.toBe(workspace.sources.getVersion('grid').generation);
-  const data = await workspace.rasters.readWindow('grid', query);
-  data.data[0][1] = 99;
-  const archive = await workspace.snapshot.capture();
-  await workspace.dispose();
-  const reopened = await project({ assets });
-  register(reopened);
-  await reopened.snapshot.restore(archive);
-  const { left, right } = await maps(reopened);
-  expect(right.services.has('editing')).toBe(false);
-  for (const map of [left, right]) {
-    if (!map.services.has('raster')) await map.use(rasterDisplayPlugin).ready;
-    map.addLayer({ type: 'raster', source: 'grid', id: 'height' });
-  }
-  const version = reopened.sources.getVersion('grid');
-  await reopened.use(computePlugin).ready;
-  await reopened.use(analysisPlugin).ready;
-  left.raster.setStyle('height', { opacity: 0.4, bands: [0], stretch: 'minmax' });
-  right.raster.setStyle('height', { opacity: 0.7, bands: [0], stretch: 'none' });
-  const scene = await left.snapshot.capture();
-  expect(scene.layers[0]).toMatchObject({ paint: { opacity: 0.4, stretch: 'minmax' } });
-  await right.setDisplayCRS('EPSG:3857');
-  expect(right.getDisplayCRS().coordinateSystem).toEqual('EPSG:3857');
-  expect(left.getDisplayCRS().coordinateSystem).toBe('EPSG:4490');
-  expect(right.getLayer('height')).toMatchObject({ paint: { opacity: 0.7, stretch: 'none' } });
-  left.raster.setStyle('height', { opacity: 0.1 });
-  await left.snapshot.restore(scene);
-  expect(left.getLayer('height')).toMatchObject({ paint: { opacity: 0.4, stretch: 'minmax' } });
-  expect(right.getLayer('height')).toMatchObject({ paint: { opacity: 0.7, stretch: 'none' } });
-  const metadata = reopened.rasters.describe('grid');
-  expect(metadata.id).toBe(id);
-  expect(archive.datasets).toMatchObject([{ kind: 'raster', id, sourceId: 'grid' }]);
-  expect((await reopened.snapshot.capture()).datasets).toEqual(archive.datasets);
-  expect(metadata).toMatchObject({
-    readOnly: true,
-    bands: [{ noData }],
-    origin: [100, 31],
-    resolution: [1, -1],
-  });
-  expect(await left.can('edit', { source: 'grid' })).toBe(false);
-  await reopened.history.clear();
-  const commits = vi.fn();
-  reopened.on('commit', commits);
-  const request = {
-    id: 'layers.rename',
-    version: 1,
-    input: { layer: { sourceId: 'grid', dataLayerId: metadata.id }, name: 'writable' },
-  };
-  await expect(left.operations.submit(request).result).rejects.toMatchObject({
-    code: 'READ_ONLY_DATASET',
-  });
-  const authorize = vi.fn(() => true);
-  await expect(invokeAgentTool(left.operations, request, { authorize })).rejects.toMatchObject({
-    code: 'READ_ONLY_DATASET',
-  });
-  expect(authorize).not.toHaveBeenCalled();
-  for (const operation of [
-    () => reopened.persistence.save('grid'),
-    () => reopened.persistence.saveAs('grid', { connectionId: 'imagery', resourceId: 'retarget' }),
-    () => reopened.persistence.exportCopy('grid'),
-  ])
-    await expect(operation()).rejects.toMatchObject({ code: 'READ_ONLY_DATASET' });
+it.each([0, null, Number.NaN])(
+  'keeps a read-only raster with noData %s across restore and isolates sample windows',
+  async (noData) => {
+    const assets = new MemoryAssetStore();
+    const { pixels, register } = elevationGrid(noData);
+    const workspace = await project({ assets, preset: undefined });
+    expect(workspace.services.has('mutation')).toBe(false);
+    register(workspace);
+    await workspace.addSource('grid', {
+      type: 'raster',
+      resources: [{ connectionId: 'imagery', resourceId: 'dem', mode: 'linked' }],
+    });
+    const query = { level: 0, window: [0, 0, 2, 1] as const, samples: [0] };
+    const id = workspace.rasters.describe('grid').id;
+    expect(id).not.toBe('grid');
+    expect(id).not.toBe(workspace.sources.getVersion('grid').generation);
+    const data = await workspace.rasters.readWindow('grid', query);
+    data.data[0][1] = 99;
+    const archive = await workspace.snapshot.capture();
+    await workspace.dispose();
+    const reopened = await project({ assets });
+    register(reopened);
+    await reopened.snapshot.restore(archive);
+    const { left, right } = await maps(reopened);
+    expect(right.services.has('editing')).toBe(false);
+    for (const map of [left, right]) {
+      if (!map.services.has('raster')) await map.use(rasterDisplayPlugin).ready;
+      map.addLayer({ type: 'raster', source: 'grid', id: 'height' });
+    }
+    const version = reopened.sources.getVersion('grid');
+    await reopened.use(computePlugin).ready;
+    await reopened.use(analysisPlugin).ready;
+    left.raster.setStyle('height', { opacity: 0.4, bands: [0], stretch: 'minmax' });
+    right.raster.setStyle('height', { opacity: 0.7, bands: [0], stretch: 'none' });
+    const scene = await left.snapshot.capture();
+    expect(scene.layers[0]).toMatchObject({ paint: { opacity: 0.4, stretch: 'minmax' } });
+    await right.setDisplayCRS('EPSG:3857');
+    expect(right.getDisplayCRS().coordinateSystem).toEqual('EPSG:3857');
+    expect(left.getDisplayCRS().coordinateSystem).toBe('EPSG:4490');
+    expect(right.getLayer('height')).toMatchObject({ paint: { opacity: 0.7, stretch: 'none' } });
+    left.raster.setStyle('height', { opacity: 0.1 });
+    await left.snapshot.restore(scene);
+    expect(left.getLayer('height')).toMatchObject({ paint: { opacity: 0.4, stretch: 'minmax' } });
+    expect(right.getLayer('height')).toMatchObject({ paint: { opacity: 0.7, stretch: 'none' } });
+    const metadata = reopened.rasters.describe('grid');
+    expect(metadata.id).toBe(id);
+    expect(archive.datasets).toMatchObject([{ kind: 'raster', id, sourceId: 'grid' }]);
+    expect((await reopened.snapshot.capture()).datasets).toEqual(archive.datasets);
+    expect(metadata).toMatchObject({
+      readOnly: true,
+      bands: [{ noData }],
+      origin: [100, 31],
+      resolution: [1, -1],
+    });
+    expect(await left.can('edit', { source: 'grid' })).toBe(false);
+    await reopened.history.clear();
+    const commits = vi.fn();
+    reopened.on('commit', commits);
+    const request = {
+      id: 'layers.rename',
+      version: 1,
+      input: { layer: { sourceId: 'grid', dataLayerId: metadata.id }, name: 'writable' },
+    };
+    await expect(left.operations.submit(request).result).rejects.toMatchObject({
+      code: 'READ_ONLY_DATASET',
+    });
+    const authorize = vi.fn(() => true);
+    await expect(invokeAgentTool(left.operations, request, { authorize })).rejects.toMatchObject({
+      code: 'READ_ONLY_DATASET',
+    });
+    expect(authorize).not.toHaveBeenCalled();
+    for (const operation of [
+      () => reopened.persistence.save('grid'),
+      () =>
+        reopened.persistence.saveAs('grid', { connectionId: 'imagery', resourceId: 'retarget' }),
+      () => reopened.persistence.exportCopy('grid'),
+    ])
+      await expect(operation()).rejects.toMatchObject({ code: 'READ_ONLY_DATASET' });
 
-  await expect(
-    left.mutation.apply({
-      base: [],
-      changes: [{ type: 'layer.delete', target: { sourceId: 'grid', dataLayerId: metadata.id } }],
-    }),
-  ).rejects.toMatchObject({ code: 'READ_ONLY_DATASET' });
-  expect(reopened.sources.getVersion('grid')).toEqual(version);
-  expect(reopened.rasters.describe('grid')).toEqual(metadata);
-  expect(commits).not.toHaveBeenCalled();
-  expect(left.canUndo()).toBe(false);
-  expect((await right.rasters.readWindow('grid', query)).data[0]).toEqual(Uint8Array.of(0, 7));
-  await left.dispose();
-  await expect(reopened.connections.close('imagery')).rejects.toMatchObject({
-    code: 'RESOURCE_IN_USE',
-  });
-  expect((await right.rasters.readWindow('grid', query)).data[0]).toEqual(Uint8Array.of(0, 7));
-  expect(pixels).toEqual(Uint8Array.of(0, 7));
-  await right.dispose();
-  await reopened.removeSource('grid');
-  await expect(reopened.connections.close('imagery')).resolves.toBeUndefined();
-});
+    await expect(
+      left.mutation.apply({
+        base: [],
+        changes: [{ type: 'layer.delete', target: { sourceId: 'grid', dataLayerId: metadata.id } }],
+      }),
+    ).rejects.toMatchObject({ code: 'READ_ONLY_DATASET' });
+    expect(reopened.sources.getVersion('grid')).toEqual(version);
+    expect(reopened.rasters.describe('grid')).toEqual(metadata);
+    expect(commits).not.toHaveBeenCalled();
+    expect(left.canUndo()).toBe(false);
+    expect((await right.rasters.readWindow('grid', query)).data[0]).toEqual(Uint8Array.of(0, 7));
+    await left.dispose();
+    await expect(reopened.connections.close('imagery')).rejects.toMatchObject({
+      code: 'RESOURCE_IN_USE',
+    });
+    expect((await right.rasters.readWindow('grid', query)).data[0]).toEqual(Uint8Array.of(0, 7));
+    expect(pixels).toEqual(Uint8Array.of(0, 7));
+    await right.dispose();
+    await reopened.removeSource('grid');
+    await expect(reopened.connections.close('imagery')).resolves.toBeUndefined();
+  },
+);
 
 it('publishes no partial batch when its explicit same-CRS target disappears after preflight', async () => {
   const workspace = await project({
@@ -891,55 +892,54 @@ it('round trips an independent raster ID and rejects changed band metadata befor
   }
 });
 
-it.each([
-  undefined,
-  0,
-  Number.NaN,
-])('preserves actual TIFF coverage and sampled statistics with NoData %s', async (noData) => {
-  const bytes = makeRasterFixture({
-    width: 8,
-    height: 8,
-    bits: 32,
-    sampleFormat: 3,
-    bands: 1,
-    noData,
-    pixelValue: (x, y) => (y === 0 && x === 0 ? (noData ?? 0) : 7),
-  });
-  const assets = new MemoryAssetStore();
-  const { register } = elevationGrid(null);
-  const open = async (w: Workspace) => {
-    const reader = await GeoTIFFReader.open(new File([bytes], 'dem.tif'));
-    onTestFinished(() => reader.dispose());
-    register(w, reader);
-    return reader;
-  };
-  const coverage = async (w: Workspace, reader: GeoTIFFReader) => {
-    const info = w.rasters.describe('grid');
-    const [band] = info.bands;
-    expect(band.noData).toBe(noData ?? null);
-    expect(band.statistics?.count).toBe(noData === undefined ? 64 : 63);
-    const metadata = { ...reader.metadata, noData: band.noData };
-    const plan = planRasterTile(metadata, info.bounds, (x, y) => [x, y], {}, 8);
-    if (!plan) throw new Error('Expected visible grid');
-    const samples = await w.rasters.readWindow('grid', plan.request);
-    const rgba = colorizeRasterTile(metadata, plan, samples);
-    const mask = rgba.filter((_, index) => index % 4 === 3);
-    expect(mask[0]).toBe(noData === undefined ? 255 : 0);
-    expect(mask.slice(1)).toEqual(new Uint8ClampedArray(63).fill(255));
-    return { mask, info };
-  };
-  const original = await project({ assets });
-  const before = await open(original);
-  await original.addSource('grid', {
-    type: 'raster',
-    resources: [{ connectionId: 'imagery', resourceId: 'dem', mode: 'linked' }],
-  });
-  const expected = await coverage(original, before);
-  const manifest = await original.snapshot.capture();
-  await original.dispose();
-  const restored = await project({ assets });
-  const after = await open(restored);
-  await restored.snapshot.restore(JSON.parse(JSON.stringify(manifest)));
-  expect(await coverage(restored, after)).toEqual(expected);
-  await restored.dispose();
-});
+it.each([undefined, 0, Number.NaN])(
+  'preserves actual TIFF coverage and sampled statistics with NoData %s',
+  async (noData) => {
+    const bytes = makeRasterFixture({
+      width: 8,
+      height: 8,
+      bits: 32,
+      sampleFormat: 3,
+      bands: 1,
+      noData,
+      pixelValue: (x, y) => (y === 0 && x === 0 ? (noData ?? 0) : 7),
+    });
+    const assets = new MemoryAssetStore();
+    const { register } = elevationGrid(null);
+    const open = async (w: Workspace) => {
+      const reader = await GeoTIFFReader.open(new File([bytes], 'dem.tif'));
+      onTestFinished(() => reader.dispose());
+      register(w, reader);
+      return reader;
+    };
+    const coverage = async (w: Workspace, reader: GeoTIFFReader) => {
+      const info = w.rasters.describe('grid');
+      const [band] = info.bands;
+      expect(band.noData).toBe(noData ?? null);
+      expect(band.statistics?.count).toBe(noData === undefined ? 64 : 63);
+      const metadata = { ...reader.metadata, noData: band.noData };
+      const plan = planRasterTile(metadata, info.bounds, (x, y) => [x, y], {}, 8);
+      if (!plan) throw new Error('Expected visible grid');
+      const samples = await w.rasters.readWindow('grid', plan.request);
+      const rgba = colorizeRasterTile(metadata, plan, samples);
+      const mask = rgba.filter((_, index) => index % 4 === 3);
+      expect(mask[0]).toBe(noData === undefined ? 255 : 0);
+      expect(mask.slice(1)).toEqual(new Uint8ClampedArray(63).fill(255));
+      return { mask, info };
+    };
+    const original = await project({ assets });
+    const before = await open(original);
+    await original.addSource('grid', {
+      type: 'raster',
+      resources: [{ connectionId: 'imagery', resourceId: 'dem', mode: 'linked' }],
+    });
+    const expected = await coverage(original, before);
+    const manifest = await original.snapshot.capture();
+    await original.dispose();
+    const restored = await project({ assets });
+    const after = await open(restored);
+    await restored.snapshot.restore(JSON.parse(JSON.stringify(manifest)));
+    expect(await coverage(restored, after)).toEqual(expected);
+    await restored.dispose();
+  },
+);

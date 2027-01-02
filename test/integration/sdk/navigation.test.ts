@@ -103,30 +103,30 @@ it('rejects invalid navigation before interrupting the previous animation', asyn
   expect(map.getCamera()).toEqual({ center: [9, 5], scale: 4 });
 });
 
-it.each([
-  'pointerdown',
-  'Escape',
-  'blur',
-  'detached host',
-])('hands navigation back on %s before the next frame', async (reason) => {
-  const map = await mount();
-  animate();
-  const canvas = map.getContainer().querySelector('canvas')!;
-  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);
-  canvas.setPointerCapture = vi.fn();
-  canvas.hasPointerCapture = () => false;
-  canvas.focus();
-  map.jumpTo({ center: [0, 0], scale: 4 }).flyTo({ center: [25, 15], scale: 8 }, 200);
-  vi.advanceTimersByTime(48);
-  const before = map.getCamera();
-  if (reason === 'pointerdown')
-    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, clientY: 100, button: 0 }));
-  if (reason === 'Escape') canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-  if (reason === 'blur') canvas.blur();
-  if (reason === 'detached host') map.getContainer().remove();
-  vi.advanceTimersByTime(240);
-  expect(map.getCamera()).toEqual(before);
-});
+it.each(['pointerdown', 'Escape', 'blur', 'detached host'])(
+  'hands navigation back on %s before the next frame',
+  async (reason) => {
+    const map = await mount();
+    animate();
+    const canvas = map.getContainer().querySelector('canvas')!;
+    canvas.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);
+    canvas.setPointerCapture = vi.fn();
+    canvas.hasPointerCapture = () => false;
+    canvas.focus();
+    map.jumpTo({ center: [0, 0], scale: 4 }).flyTo({ center: [25, 15], scale: 8 }, 200);
+    vi.advanceTimersByTime(48);
+    const before = map.getCamera();
+    if (reason === 'pointerdown')
+      canvas.dispatchEvent(
+        new MouseEvent('pointerdown', { clientX: 100, clientY: 100, button: 0 }),
+      );
+    if (reason === 'Escape') canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    if (reason === 'blur') canvas.blur();
+    if (reason === 'detached host') map.getContainer().remove();
+    vi.advanceTimersByTime(240);
+    expect(map.getCamera()).toEqual(before);
+  },
+);
 
 it('cancels one map immediately on disposal and lets the other camera in the same workspace finish', async () => {
   const workspace = await createWorkspace({ preset: viewerPreset });

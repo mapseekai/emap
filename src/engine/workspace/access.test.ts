@@ -50,31 +50,30 @@ it('deduplicates affected scopes and denies a failed policy', async () => {
   });
   expect(requested).toEqual([['a', 'b']]);
 });
-it.each([
-  'forgotten',
-  'denied',
-  'allowed',
-])('observes only the latest %s read decision for each source', async (next) => {
-  let finish!: (value: boolean) => void;
-  const stale = new Promise<boolean>((resolve) => {
-    finish = resolve;
-  });
-  let first = true;
-  const access = new AccessPolicy(({ sourceIds }) => {
-    if (sourceIds?.[0] === 'other') return true;
-    if (first) {
-      first = false;
-      return stale;
-    }
-    return next === 'allowed';
-  });
-  const reader = access.attach({ readOnly: true, editing: false });
-  const prior = access.refresh(['lots', 'other']);
-  if (next === 'forgotten') access.forget(['lots']);
-  else await access.refresh(['lots']);
-  finish(next !== 'allowed');
-  await prior;
-  expect(reader.readable('lots')).toBe(next === 'allowed');
-  expect(reader.readable('other')).toBe(true);
-  access.dispose();
-});
+it.each(['forgotten', 'denied', 'allowed'])(
+  'observes only the latest %s read decision for each source',
+  async (next) => {
+    let finish!: (value: boolean) => void;
+    const stale = new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+    let first = true;
+    const access = new AccessPolicy(({ sourceIds }) => {
+      if (sourceIds?.[0] === 'other') return true;
+      if (first) {
+        first = false;
+        return stale;
+      }
+      return next === 'allowed';
+    });
+    const reader = access.attach({ readOnly: true, editing: false });
+    const prior = access.refresh(['lots', 'other']);
+    if (next === 'forgotten') access.forget(['lots']);
+    else await access.refresh(['lots']);
+    finish(next !== 'allowed');
+    await prior;
+    expect(reader.readable('lots')).toBe(next === 'allowed');
+    expect(reader.readable('other')).toBe(true);
+    access.dispose();
+  },
+);

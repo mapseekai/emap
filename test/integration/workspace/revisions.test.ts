@@ -126,33 +126,33 @@ it('counts only net changes in a shared dataset receipt and in independent layer
   expect(w.features.describe(a).attributeRevision).toBe(previous.attributeRevision);
   expect(w.getProperties(b).name).toBe('b');
 });
-it.each([
-  'feature.translate',
-  'feature.replace',
-] as const)('refreshes a warm spatial index on %s, undo and redo', async (type) => {
-  const w = await setup();
-  await w.addSource('a', item('a'));
-  const a = ref(w);
-  const { catalog } = w.ctx.workspaceData;
-  function matches() {
-    const { dataset, layer } = catalog.state.layers.exact('a', a.dataLayerId);
-    return catalog.index(dataset).search(layer, [10, 0, 12, 2]);
-  }
-  expect(matches()).toEqual([]);
-  await w.mutation.apply({
-    base: [w.features.snapshot(a)],
-    changes: [
-      type === 'feature.translate'
-        ? { type, target: a, ids: [7], delta: [10, 0] }
-        : { type, target: a, geometry: { type: 'Point', coordinates: [11, 1] } },
-    ],
-  });
-  expect(matches()).toEqual([0]);
-  await w.history.undoAsync();
-  expect(matches()).toEqual([]);
-  await w.history.redoAsync();
-  expect(matches()).toEqual([0]);
-});
+it.each(['feature.translate', 'feature.replace'] as const)(
+  'refreshes a warm spatial index on %s, undo and redo',
+  async (type) => {
+    const w = await setup();
+    await w.addSource('a', item('a'));
+    const a = ref(w);
+    const { catalog } = w.ctx.workspaceData;
+    function matches() {
+      const { dataset, layer } = catalog.state.layers.exact('a', a.dataLayerId);
+      return catalog.index(dataset).search(layer, [10, 0, 12, 2]);
+    }
+    expect(matches()).toEqual([]);
+    await w.mutation.apply({
+      base: [w.features.snapshot(a)],
+      changes: [
+        type === 'feature.translate'
+          ? { type, target: a, ids: [7], delta: [10, 0] }
+          : { type, target: a, geometry: { type: 'Point', coordinates: [11, 1] } },
+      ],
+    });
+    expect(matches()).toEqual([0]);
+    await w.history.undoAsync();
+    expect(matches()).toEqual([]);
+    await w.history.redoAsync();
+    expect(matches()).toEqual([0]);
+  },
+);
 
 it('moves arc query bounds with translated features', async () => {
   const w = await setup();
@@ -175,33 +175,34 @@ it('moves arc query bounds with translated features', async () => {
   expect(matches()).toEqual([0]);
 });
 
-it.each([
-  false,
-  true,
-])('checks the new neighbor before merging endpoints with edit permission %s', async (allowed) => {
-  const w = await setup({
-    authorize: ({ action, sourceIds }) => action !== 'edit' || allowed || !sourceIds?.includes('b'),
-  });
-  await w.addSources([item('a', 0), item('b', 3)]);
-  const a = ref(w);
-  const target = w.topology.vertex(w.topology.parts(a)[0][0], 1);
-  const snapshot = w.features.snapshot(a);
-  const result = w.mutation.apply({
-    base: [snapshot],
-    changes: [{ type: 'vertex.move', target, coordinate: [3, 0] }],
-  });
-  if (!allowed) {
-    await expect(result).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-    expect(w.features.snapshot(a)).toEqual(snapshot);
-    expect(w.topology.inspect(target).owners).toHaveLength(1);
-    return;
-  }
-  await expect(result).resolves.toMatchObject({ changed: true });
-  expect(() => w.topology.inspect(target)).toThrow();
-  expect(w.topology.inspect(w.topology.vertex(w.topology.parts(a)[0][0], 1)).owners).toHaveLength(
-    2,
-  );
-});
+it.each([false, true])(
+  'checks the new neighbor before merging endpoints with edit permission %s',
+  async (allowed) => {
+    const w = await setup({
+      authorize: ({ action, sourceIds }) =>
+        action !== 'edit' || allowed || !sourceIds?.includes('b'),
+    });
+    await w.addSources([item('a', 0), item('b', 3)]);
+    const a = ref(w);
+    const target = w.topology.vertex(w.topology.parts(a)[0][0], 1);
+    const snapshot = w.features.snapshot(a);
+    const result = w.mutation.apply({
+      base: [snapshot],
+      changes: [{ type: 'vertex.move', target, coordinate: [3, 0] }],
+    });
+    if (!allowed) {
+      await expect(result).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+      expect(w.features.snapshot(a)).toEqual(snapshot);
+      expect(w.topology.inspect(target).owners).toHaveLength(1);
+      return;
+    }
+    await expect(result).resolves.toMatchObject({ changed: true });
+    expect(() => w.topology.inspect(target)).toThrow();
+    expect(w.topology.inspect(w.topology.vertex(w.topology.parts(a)[0][0], 1)).owners).toHaveLength(
+      2,
+    );
+  },
+);
 
 it('preserves the generation of existing records and releases only closed transactions on undo', async () => {
   const w = await setup({ authorize: () => true });

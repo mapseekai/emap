@@ -25,32 +25,41 @@ describe('local GeoTIFF source', () => {
     [16, 3, 1200, Float32Array],
     [32, 3, 1200.5, Float32Array],
     [64, 3, -1200.125, Float64Array],
-  ] as const)('auto-stretches %i-bit format %i while preserving original samples', async (bits, sampleFormat, offset, ArrayType) => {
-    const input = file({
-      bits,
-      sampleFormat,
-      bands: 1,
-      compression: 'deflate',
-      pixelValue: (x, y) => offset + x * 2 + y * 4,
-    });
-    const source = await GeoTIFFReader.open(input);
-    expect(source.metadata.statistics?.[0]).toMatchObject({
-      min: offset,
-      max: offset + 42,
-      count: 64,
-      approximate: false,
-    });
-    const result = await source.readWindow({ level: 0, window: [0, 0, 8, 8], samples: [0] });
-    expect(result.data[0]).toBeInstanceOf(ArrayType);
-    expect(result.data[0][0]).toBe(offset);
-    const plan = planRasterTile(source.metadata, source.metadata.bounds, (x, y) => [x, y], {}, 8)!;
-    const rgba = colorizeRasterTile(source.metadata, plan, result);
-    expect(rgba[0]).toBe(0);
-    expect(rgba[rgba.length - 4]).toBe(255);
-    expect(result.data[0][0]).toBe(offset);
-    expect(rgba[3]).toBe(255);
-    source.dispose();
-  });
+  ] as const)(
+    'auto-stretches %i-bit format %i while preserving original samples',
+    async (bits, sampleFormat, offset, ArrayType) => {
+      const input = file({
+        bits,
+        sampleFormat,
+        bands: 1,
+        compression: 'deflate',
+        pixelValue: (x, y) => offset + x * 2 + y * 4,
+      });
+      const source = await GeoTIFFReader.open(input);
+      expect(source.metadata.statistics?.[0]).toMatchObject({
+        min: offset,
+        max: offset + 42,
+        count: 64,
+        approximate: false,
+      });
+      const result = await source.readWindow({ level: 0, window: [0, 0, 8, 8], samples: [0] });
+      expect(result.data[0]).toBeInstanceOf(ArrayType);
+      expect(result.data[0][0]).toBe(offset);
+      const plan = planRasterTile(
+        source.metadata,
+        source.metadata.bounds,
+        (x, y) => [x, y],
+        {},
+        8,
+      )!;
+      const rgba = colorizeRasterTile(source.metadata, plan, result);
+      expect(rgba[0]).toBe(0);
+      expect(rgba[rgba.length - 4]).toBe(255);
+      expect(result.data[0][0]).toBe(offset);
+      expect(rgba[3]).toBe(255);
+      source.dispose();
+    },
+  );
   it('sizes bounded row-striped cumulative I/O from the requested strip working set', async () => {
     const source = await GeoTIFFReader.open(file({ bits: 16, bands: 3, compression: 'deflate' }));
     const level = source.metadata.levels[0];
@@ -370,25 +379,25 @@ describe('external overview sample compatibility', () => {
       source.dispose();
     }
   });
-  it.each([
-    false,
-    true,
-  ])('rejects an unusable explicit .ovr even with internal overviews=%s', async (internal) => {
-    const original = file({ overviews: internal ? [2] : [] }, 'external.tif');
-    const overviewFile = file(
-      { width: 4, height: 4, bits: 16, subfileType: 1, scaleFactor: 2 },
-      'external.tif.ovr',
-    );
-    const decode = vi.spyOn(GeoTIFFImage.prototype, 'readRasters');
-    try {
-      await expect(GeoTIFFReader.open(original, { overviewFile })).rejects.toMatchObject({
-        code: 'OVERVIEW_MISMATCH',
-      });
-      expect(decode).not.toHaveBeenCalled();
-    } finally {
-      decode.mockRestore();
-    }
-  });
+  it.each([false, true])(
+    'rejects an unusable explicit .ovr even with internal overviews=%s',
+    async (internal) => {
+      const original = file({ overviews: internal ? [2] : [] }, 'external.tif');
+      const overviewFile = file(
+        { width: 4, height: 4, bits: 16, subfileType: 1, scaleFactor: 2 },
+        'external.tif.ovr',
+      );
+      const decode = vi.spyOn(GeoTIFFImage.prototype, 'readRasters');
+      try {
+        await expect(GeoTIFFReader.open(original, { overviewFile })).rejects.toMatchObject({
+          code: 'OVERVIEW_MISMATCH',
+        });
+        expect(decode).not.toHaveBeenCalled();
+      } finally {
+        decode.mockRestore();
+      }
+    },
+  );
   it('does not reinterpret grayscale alpha as an RGB color channel', async () => {
     const original = file({ photometric: 1, extraSamples: [0, 2] }, 'external.tif');
     const overviewFile = file(

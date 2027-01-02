@@ -127,16 +127,14 @@ describe('DuckDB spatial example runner', () => {
       operationNames,
     );
   });
-  it.each([
-    ...geometryPages,
-    ...attributePages,
-    ...relationPages,
-    ...newOperationPages,
-  ])('mounts %s with its fixed %s operation', async (id, operation) => {
-    const mount = vi.fn(async () => {});
-    await executePage(id, mount);
-    expect(mount).toHaveBeenCalledExactlyOnceWith({ id, operation });
-  });
+  it.each([...geometryPages, ...attributePages, ...relationPages, ...newOperationPages])(
+    'mounts %s with its fixed %s operation',
+    async (id, operation) => {
+      const mount = vi.fn(async () => {});
+      await executePage(id, mount);
+      expect(mount).toHaveBeenCalledExactlyOnceWith({ id, operation });
+    },
+  );
   it.each(attributePages)('%s exposes only universal runner controls', async (id) => {
     const html = await readFile(resolve(`packages/examples/examples/${id}/index.html`), 'utf8');
     const page = new DOMParser().parseFromString(html, 'text/html');
@@ -408,28 +406,30 @@ describe('DuckDB spatial example runner', () => {
     expect(page.querySelector('#mask-layer')).toBeNull();
   });
 
-  it.each(
-    duckDbSpatialOperationDefinitions,
-  )('$operation maps to the registered tool with compatible parameters', (definition) => {
-    const request = spatialRequest(definition, {
-      mode: 'attribute',
-      distance: 30,
-      field: 'key',
-      joinField: 'other',
-      predicate: 'intersects',
-      crs: 'EPSG:3857',
-      tolerance: 1,
-    });
-    const tool = duckDbToolbox.require(request.tool);
-    expect(tool.inputs).toHaveLength(definition.controls.mask ? 2 : 1);
-    expect(
-      Object.keys(request.params ?? {}).every((key) =>
-        tool.parameters.some((param) => param.name === key),
-      ),
-    ).toBe(true);
-    for (const p of tool.parameters) if (p.required) expect(request.params?.[p.name]).toBeDefined();
-    if (definition.controls.relationMode || definition.operation === 'distance')
-      expect(request.params?.predicate).toBe(definition.operation);
-    else expect(request.tool).toBe(definition.operation);
-  });
+  it.each(duckDbSpatialOperationDefinitions)(
+    '$operation maps to the registered tool with compatible parameters',
+    (definition) => {
+      const request = spatialRequest(definition, {
+        mode: 'attribute',
+        distance: 30,
+        field: 'key',
+        joinField: 'other',
+        predicate: 'intersects',
+        crs: 'EPSG:3857',
+        tolerance: 1,
+      });
+      const tool = duckDbToolbox.require(request.tool);
+      expect(tool.inputs).toHaveLength(definition.controls.mask ? 2 : 1);
+      expect(
+        Object.keys(request.params ?? {}).every((key) =>
+          tool.parameters.some((param) => param.name === key),
+        ),
+      ).toBe(true);
+      for (const p of tool.parameters)
+        if (p.required) expect(request.params?.[p.name]).toBeDefined();
+      if (definition.controls.relationMode || definition.operation === 'distance')
+        expect(request.params?.predicate).toBe(definition.operation);
+      else expect(request.tool).toBe(definition.operation);
+    },
+  );
 });

@@ -627,7 +627,7 @@ async function compare(framesPerTrial = 60, screenMode = false) {
         cssViewport: [width, height],
         dpr,
         deviceViewport: [renderers.glCanvas.width, renderers.glCanvas.height],
-        lumaVersion: '10.0.0',
+        lumaVersion: '10.0.7',
         gpu: renderers.gpu.deviceInfo,
       },
       scene: {

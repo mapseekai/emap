@@ -124,8 +124,7 @@ export interface CommitResult {
   readonly impact: ChangeImpact;
 }
 export type CommitOutcome =
-  | { readonly changed: false }
-  | { readonly changed: true; readonly result: CommitResult };
+  { readonly changed: false } | { readonly changed: true; readonly result: CommitResult };
 
 /** A bounded view of a single feature. Release when the consumer finishes reading. */
 export interface FeatureChangeLease {
@@ -161,9 +160,7 @@ export interface Transaction {
 }
 /** Void or successful work can commit. A failed result rolls the transaction back. */
 export type TransactionResult =
-  | void
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: unknown };
+  void | { readonly ok: true } | { readonly ok: false; readonly error: unknown };
 
 export interface MutationService {
   advanced(input: AdvancedEdit, signal?: CancellationSignal): Promise<CommitOutcome>;

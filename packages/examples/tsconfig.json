@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.browser.json",
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "moduleResolution": "bundler",
     "noEmit": true,
     "types": [

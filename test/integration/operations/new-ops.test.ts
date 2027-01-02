@@ -29,42 +29,42 @@ async function fixture() {
   return { w, layer, input, commit };
 }
 
-it.each([
-  'geometry.clip',
-  'geometry.erase',
-] as const)('publishes the actual %s bounding box result without mutating the input', async (id) => {
-  const { w, input, layer, commit } = await fixture();
-  const source = w.features.describe(layer);
-  const result = await w.operations.run(id, { input, options: { bbox: [-1, -1, 4, 11] } });
-  expect(w.getSource(result.layer.sourceId)?.getBounds()).toEqual(
-    id === 'geometry.clip' ? [0, 0, 4, 10] : [4, 0, 10, 10],
-  );
-  expect(w.features.page(result.layer).items[0].properties).toEqual({ district: 'west' });
-  expect(w.features.describe(layer)).toEqual(source);
-  expect(w.getSource('area')?.getBounds()).toEqual([0, 0, 10, 10]);
-  expect(commit).toHaveBeenCalledOnce();
-});
-
-it.each([
-  'geometry.clip',
-  'geometry.erase',
-] as const)('rejects ambiguous and inverted masks before %s publication', async (id) => {
-  const { w, input, layer, commit } = await fixture();
-  for (const options of [
-    {},
-    { bbox: [0, 0, 10, 10], mask: layer },
-    { bbox: [4, 0, 4, 1] },
-    { bbox: [0, 1, 4, 0] },
-    { bbox: [1, 2, 3] },
-    { bbox: [1, 2, Infinity, 4] },
-    { bbox: '1,2,3,4' },
-    { bbox: [1, 2, 3, 4], cleanup: true },
-  ]) {
-    await expect(w.operations.runDynamic(id, { input, options })).rejects.toThrow();
-    expect(commit).not.toHaveBeenCalled();
+it.each(['geometry.clip', 'geometry.erase'] as const)(
+  'publishes the actual %s bounding box result without mutating the input',
+  async (id) => {
+    const { w, input, layer, commit } = await fixture();
+    const source = w.features.describe(layer);
+    const result = await w.operations.run(id, { input, options: { bbox: [-1, -1, 4, 11] } });
+    expect(w.getSource(result.layer.sourceId)?.getBounds()).toEqual(
+      id === 'geometry.clip' ? [0, 0, 4, 10] : [4, 0, 10, 10],
+    );
+    expect(w.features.page(result.layer).items[0].properties).toEqual({ district: 'west' });
+    expect(w.features.describe(layer)).toEqual(source);
     expect(w.getSource('area')?.getBounds()).toEqual([0, 0, 10, 10]);
-  }
-});
+    expect(commit).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['geometry.clip', 'geometry.erase'] as const)(
+  'rejects ambiguous and inverted masks before %s publication',
+  async (id) => {
+    const { w, input, layer, commit } = await fixture();
+    for (const options of [
+      {},
+      { bbox: [0, 0, 10, 10], mask: layer },
+      { bbox: [4, 0, 4, 1] },
+      { bbox: [0, 1, 4, 0] },
+      { bbox: [1, 2, 3] },
+      { bbox: [1, 2, Infinity, 4] },
+      { bbox: '1,2,3,4' },
+      { bbox: [1, 2, 3, 4], cleanup: true },
+    ]) {
+      await expect(w.operations.runDynamic(id, { input, options })).rejects.toThrow();
+      expect(commit).not.toHaveBeenCalled();
+      expect(w.getSource('area')?.getBounds()).toEqual([0, 0, 10, 10]);
+    }
+  },
+);
 
 it('preserves stable IDs for a same-layer affine and rejects stale selections and restricted publication', async () => {
   const { w, layer, input, commit } = await fixture();

@@ -116,19 +116,18 @@ describe('DuckDB attribute operations', () => {
     });
   });
 
-  it.each(projectedCases)('$name can opt out of geographic CRS rejection', async ({
-    helper,
-    fn,
-    column,
-  }) => {
-    const dataset = await polygonDataset('EPSG:4326');
-    const runtime = await runtimeFor(dataset);
+  it.each(projectedCases)(
+    '$name can opt out of geographic CRS rejection',
+    async ({ helper, fn, column }) => {
+      const dataset = await polygonDataset('EPSG:4326');
+      const runtime = await runtimeFor(dataset);
 
-    await helper(dataset, { failOnGeographicCrs: false }, runtime);
+      await helper(dataset, { failOnGeographicCrs: false }, runtime);
 
-    expect(runtime.ensureSpatialCalls).toBe(1);
-    expect(runtime.connection.queries[0]).toContain(`${fn}("geometry") AS "${column}"`);
-  });
+      expect(runtime.ensureSpatialCalls).toBe(1);
+      expect(runtime.connection.queries[0]).toContain(`${fn}("geometry") AS "${column}"`);
+    },
+  );
 
   const geographicCases = [
     {
@@ -181,19 +180,18 @@ describe('DuckDB attribute operations', () => {
     },
   ];
 
-  it.each(geographicCases)('$name runs without geographic CRS rejection', async ({
-    helper,
-    expression,
-    column,
-  }) => {
-    const dataset = await polygonDataset('EPSG:4326');
-    const runtime = await runtimeFor(dataset);
+  it.each(geographicCases)(
+    '$name runs without geographic CRS rejection',
+    async ({ helper, expression, column }) => {
+      const dataset = await polygonDataset('EPSG:4326');
+      const runtime = await runtimeFor(dataset);
 
-    await helper(dataset, { outputLayer: 'attrs' }, runtime);
+      await helper(dataset, { outputLayer: 'attrs' }, runtime);
 
-    expect(runtime.ensureSpatialCalls).toBe(1);
-    expect(runtime.connection.queries[0]).toContain(`${expression} AS "${column}"`);
-  });
+      expect(runtime.ensureSpatialCalls).toBe(1);
+      expect(runtime.connection.queries[0]).toContain(`${expression} AS "${column}"`);
+    },
+  );
 
   it('uses caller-provided output column names', async () => {
     const dataset = await polygonDataset();

@@ -941,78 +941,91 @@ describe('MapLibreServiceManager basemap style coordinator', () => {
   it.each([
     ['source', 'emap-overlay:openfreemap-bright:land'],
     ['layer', 'emap-overlay:openfreemap-bright:land'],
-  ] as const)('rejects a composite style when an expected %s handle is missing', async (kind, id) => {
-    const fetchStyle = vi.fn(async () => new Response(JSON.stringify(brightStyle)));
-    const { manager } = createManager([objectBasemap], { fetchStyle });
-    const basemap = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await basemap;
-    const errors: Array<{ phase: string; serviceId: string | undefined }> = [];
-    const statuses: string[] = [];
-    manager.on('error', (event) => errors.push({ phase: event.phase, serviceId: event.serviceId }));
-    manager.on('change', (event) => {
-      if (event.serviceId === 'openfreemap-bright' && event.reason === 'status' && event.state) {
-        statuses.push(event.state.status);
-      }
-    });
-    if (kind === 'source') map.omittedSources.add(id);
-    else map.omittedLayers.add(id);
+  ] as const)(
+    'rejects a composite style when an expected %s handle is missing',
+    async (kind, id) => {
+      const fetchStyle = vi.fn(async () => new Response(JSON.stringify(brightStyle)));
+      const { manager } = createManager([objectBasemap], { fetchStyle });
+      const basemap = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await basemap;
+      const errors: Array<{ phase: string; serviceId: string | undefined }> = [];
+      const statuses: string[] = [];
+      manager.on('error', (event) =>
+        errors.push({ phase: event.phase, serviceId: event.serviceId }),
+      );
+      manager.on('change', (event) => {
+        if (event.serviceId === 'openfreemap-bright' && event.reason === 'status' && event.state) {
+          statuses.push(event.state.status);
+        }
+      });
+      if (kind === 'source') map.omittedSources.add(id);
+      else map.omittedLayers.add(id);
 
-    const addition = manager.addService({
-      id: 'openfreemap-bright',
-      name: 'OpenFreeMap Bright',
-      role: 'overlay',
-      visible: true,
-      style: 'https://tiles.openfreemap.org/styles/bright',
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'style overlay was not composed');
-    map.emit('style.load');
+      const addition = manager.addService({
+        id: 'openfreemap-bright',
+        name: 'OpenFreeMap Bright',
+        role: 'overlay',
+        visible: true,
+        style: 'https://tiles.openfreemap.org/styles/bright',
+      });
+      await waitForCondition(
+        () => map.setStyleCalls.length === 1,
+        'style overlay was not composed',
+      );
+      map.emit('style.load');
 
-    await expect(addition).rejects.toThrow(`MapLibre overlay ${kind} "${id}" was not composed`);
-    expect(errors).toEqual([{ phase: kind, serviceId: 'openfreemap-bright' }]);
-    expect(statuses).not.toContain('ready');
-    expect(manager.getServiceState('openfreemap-bright')).toMatchObject({ status: 'error' });
-  });
+      await expect(addition).rejects.toThrow(`MapLibre overlay ${kind} "${id}" was not composed`);
+      expect(errors).toEqual([{ phase: kind, serviceId: 'openfreemap-bright' }]);
+      expect(statuses).not.toContain('ready');
+      expect(manager.getServiceState('openfreemap-bright')).toMatchObject({ status: 'error' });
+    },
+  );
 
   it.each([
     ['paint', () => Response.json(invalidPaintStyle), 'fill-opacity'],
     ['HTTP', () => new Response(null, { status: 503 }), 'HTTP 503'],
     ['version', () => Response.json({ ...EMPTY_STYLE, version: 7 }), 'version 8'],
-  ])('attributes a refetched basemap %s failure to the basemap and retains its rendered style', async (_kind, response, diagnostic) => {
-    const { manager } = createManager([{ ...objectBasemap, id: 'initial' }, base], {
-      fetchStyle: async () => response(),
-    });
-    FakeMap.urlStyles.set(base.style, objectBasemap.style);
-    const initial = manager.setBasemap('initial');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initial;
+  ])(
+    'attributes a refetched basemap %s failure to the basemap and retains its rendered style',
+    async (_kind, response, diagnostic) => {
+      const { manager } = createManager([{ ...objectBasemap, id: 'initial' }, base], {
+        fetchStyle: async () => response(),
+      });
+      FakeMap.urlStyles.set(base.style, objectBasemap.style);
+      const initial = manager.setBasemap('initial');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initial;
 
-    const selection = manager.setBasemap(base.id);
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'URL basemap did not apply');
-    map.emit('style.load');
-    await selection;
-    expect(map.getLayer('base-fill')).toBeDefined();
+      const selection = manager.setBasemap(base.id);
+      await waitForCondition(() => map.setStyleCalls.length === 1, 'URL basemap did not apply');
+      map.emit('style.load');
+      await selection;
+      expect(map.getLayer('base-fill')).toBeDefined();
 
-    const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
-    manager.on('error', ({ serviceId, phase, fatal }) => errors.push({ serviceId, phase, fatal }));
-    await expect(
-      manager.addService({
-        id: 'bright',
-        name: 'Bright',
-        role: 'overlay',
-        visible: true,
-        style: brightStyle,
-      }),
-    ).rejects.toThrow(diagnostic);
+      const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
+      manager.on('error', ({ serviceId, phase, fatal }) =>
+        errors.push({ serviceId, phase, fatal }),
+      );
+      await expect(
+        manager.addService({
+          id: 'bright',
+          name: 'Bright',
+          role: 'overlay',
+          visible: true,
+          style: brightStyle,
+        }),
+      ).rejects.toThrow(diagnostic);
 
-    expect(errors).toEqual([{ serviceId: base.id, phase: 'style', fatal: true }]);
-    expect(manager.getServiceState(base.id)).toMatchObject({ active: true, status: 'ready' });
-    expect(manager.getServiceState('bright')).toMatchObject({ active: false, status: 'error' });
-    expect(map.getLayer('base-fill')).toBeDefined();
-    expect(map.setStyleCalls).toHaveLength(1);
-  });
+      expect(errors).toEqual([{ serviceId: base.id, phase: 'style', fatal: true }]);
+      expect(manager.getServiceState(base.id)).toMatchObject({ active: true, status: 'ready' });
+      expect(manager.getServiceState('bright')).toMatchObject({ active: false, status: 'error' });
+      expect(map.getLayer('base-fill')).toBeDefined();
+      expect(map.setStyleCalls).toHaveLength(1);
+    },
+  );
 
   it('honors disabled validation for both URL styles in a composite', async () => {
     const layer = {
@@ -1139,47 +1152,49 @@ describe('MapLibreServiceManager basemap style coordinator', () => {
     expect(map.layerOrder).toEqual(['roads-line']);
   });
 
-  it.each([
-    true,
-    false,
-  ])('detaches overlays before a style switch and reconciles registry order (rebuild=%s)', async (rebuildOnSetStyle) => {
-    const { manager } = createManager([base, roads, traffic]);
-    FakeMap.rebuildOnSetStyle = rebuildOnSetStyle;
-    const roadsActivation = manager.setOverlayVisibility('roads', true);
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await roadsActivation;
-    await manager.setOverlayVisibility('traffic', true);
-    map.sources.set('unmanaged', { id: 'unmanaged' });
-    map.layers.set('unmanaged-layer', { id: 'unmanaged-layer' });
-    map.layerOrder.unshift('unmanaged-layer');
-    map.operations.length = 0;
+  it.each([true, false])(
+    'detaches overlays before a style switch and reconciles registry order (rebuild=%s)',
+    async (rebuildOnSetStyle) => {
+      const { manager } = createManager([base, roads, traffic]);
+      FakeMap.rebuildOnSetStyle = rebuildOnSetStyle;
+      const roadsActivation = manager.setOverlayVisibility('roads', true);
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await roadsActivation;
+      await manager.setOverlayVisibility('traffic', true);
+      map.sources.set('unmanaged', { id: 'unmanaged' });
+      map.layers.set('unmanaged-layer', { id: 'unmanaged-layer' });
+      map.layerOrder.unshift('unmanaged-layer');
+      map.operations.length = 0;
 
-    const switchRequest = manager.setBasemap('light');
+      const switchRequest = manager.setBasemap('light');
 
-    expect(map.operations.slice(-1)).toEqual(['setStyle']);
-    expect(map.resourceSnapshots.at(-1)).toEqual({
-      sources: ['unmanaged'],
-      layers: ['unmanaged-layer'],
-    });
-    expect(map.operations.slice(0, -1)).toEqual([
-      'removeLayer:traffic-line',
-      'removeLayer:traffic-casing',
-      'removeLayer:roads-line',
-      'removeSource:roads',
-      'removeSource:traffic',
-    ]);
-    map.emit('style.load');
-    await switchRequest;
+      expect(map.operations.slice(-1)).toEqual(['setStyle']);
+      expect(map.resourceSnapshots.at(-1)).toEqual({
+        sources: ['unmanaged'],
+        layers: ['unmanaged-layer'],
+      });
+      expect(map.operations.slice(0, -1)).toEqual([
+        'removeLayer:traffic-line',
+        'removeLayer:traffic-casing',
+        'removeLayer:roads-line',
+        'removeSource:roads',
+        'removeSource:traffic',
+      ]);
+      map.emit('style.load');
+      await switchRequest;
 
-    expect(map.layerOrder.filter((id) => id !== 'unmanaged-layer')).toEqual([
-      'roads-line',
-      'traffic-casing',
-      'traffic-line',
-    ]);
-    expect(map.operations.filter((operation) => operation === 'addSource:roads')).toHaveLength(1);
-    expect(map.operations.filter((operation) => operation === 'addSource:traffic')).toHaveLength(1);
-  });
+      expect(map.layerOrder.filter((id) => id !== 'unmanaged-layer')).toEqual([
+        'roads-line',
+        'traffic-casing',
+        'traffic-line',
+      ]);
+      expect(map.operations.filter((operation) => operation === 'addSource:roads')).toHaveLength(1);
+      expect(map.operations.filter((operation) => operation === 'addSource:traffic')).toHaveLength(
+        1,
+      );
+    },
+  );
 
   it('serializes rapid requests and commits only the latest desired revision', async () => {
     const { manager } = createManager([base, dark, streets]);
@@ -1708,38 +1723,38 @@ describe('MapLibreServiceManager style failures and transactional mutations', ()
     { rebuild: true, phase: 'layer' as const },
     { rebuild: false, phase: 'source' as const },
     { rebuild: false, phase: 'layer' as const },
-  ])('reports a transactional $phase collision after base load (rebuild=$rebuild)', async ({
-    rebuild,
-    phase,
-  }) => {
-    const { manager } = createManager(
-      [base, dark, { ...roads, visible: true }, { ...labels, visible: true }],
-      { defaultBasemap: 'light' },
-    );
-    FakeMap.rebuildOnSetStyle = rebuild;
-    const initialization = manager.initialize();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initialization;
-    const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
-    manager.on('error', (event) =>
-      errors.push({ serviceId: event.serviceId, phase: event.phase, fatal: event.fatal }),
-    );
+  ])(
+    'reports a transactional $phase collision after base load (rebuild=$rebuild)',
+    async ({ rebuild, phase }) => {
+      const { manager } = createManager(
+        [base, dark, { ...roads, visible: true }, { ...labels, visible: true }],
+        { defaultBasemap: 'light' },
+      );
+      FakeMap.rebuildOnSetStyle = rebuild;
+      const initialization = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initialization;
+      const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
+      manager.on('error', (event) =>
+        errors.push({ serviceId: event.serviceId, phase: event.phase, fatal: event.fatal }),
+      );
 
-    const switchRequest = manager.setBasemap('dark');
-    if (phase === 'source') map.addSource('roads', roads.sources.roads);
-    else map.addLayer(roads.layers[0]);
-    map.emit('style.load');
-    await switchRequest;
+      const switchRequest = manager.setBasemap('dark');
+      if (phase === 'source') map.addSource('roads', roads.sources.roads);
+      else map.addLayer(roads.layers[0]);
+      map.emit('style.load');
+      await switchRequest;
 
-    expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'error' });
-    expect(manager.getServiceState('labels')).toMatchObject({ active: true, status: 'ready' });
-    expect(errors).toEqual([{ serviceId: 'roads', phase, fatal: true }]);
-    expect(map.layers.has('labels-symbol')).toBe(true);
-    expect(map.sources.has('labels')).toBe(true);
-    if (phase === 'source') expect(map.getSource('roads')).toBeDefined();
-    else expect(map.getLayer('roads-line')).toBeDefined();
-  });
+      expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'error' });
+      expect(manager.getServiceState('labels')).toMatchObject({ active: true, status: 'ready' });
+      expect(errors).toEqual([{ serviceId: 'roads', phase, fatal: true }]);
+      expect(map.layers.has('labels-symbol')).toBe(true);
+      expect(map.sources.has('labels')).toBe(true);
+      if (phase === 'source') expect(map.getSource('roads')).toBeDefined();
+      else expect(map.getLayer('roads-line')).toBeDefined();
+    },
+  );
 
   it('publishes a failed selection then restores the valid last-ready basemap in order', async () => {
     const { manager } = createManager([base, dark, { ...roads, visible: true }], {
@@ -1807,56 +1822,60 @@ describe('MapLibreServiceManager style failures and transactional mutations', ()
     { origin: 'native error', failOff: true, failClear: false },
     { origin: 'native error', failOff: false, failClear: true },
     { origin: 'synchronous apply', failOff: true, failClear: true },
-  ])('reports failed-style cleanup errors ($origin, off=$failOff, clear=$failClear)', async ({
-    origin,
-    failOff,
-    failClear,
-  }) => {
-    const { manager } = createManager([base, dark]);
-    const initial = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initial;
-
-    const primary = new Error('Dark style failed');
-    const offError = new Error('Style listener detach failed');
-    const clearError = new Error('Native style clear failed');
-    const errors = vi.fn();
-    manager.on('error', errors);
-    if (failOff) {
-      const off = map.off.bind(map);
-      vi.spyOn(map, 'off').mockImplementationOnce((type, listener) => {
-        off(type, listener);
-        throw offError;
-      });
-    }
-    const setStyle = map.setStyle.bind(map);
-    const styles = vi.spyOn(map, 'setStyle').mockImplementation((style, options) => {
-      if (style === null && failClear) throw clearError;
-      setStyle(style, options);
-    });
-
-    try {
-      if (origin === 'synchronous apply') map.nextSetStyleError = primary;
-      const failed = manager.setBasemap('dark').catch((error: unknown) => error);
-      if (origin === 'native error') map.emit('error', { error: primary });
-
-      await expect(failed).resolves.toBe(primary);
-      expect(styles.mock.calls.map(([style]) => style)).toEqual([dark.style, null, base.style]);
-      const cleanupErrors = [...(failOff ? [offError] : []), ...(failClear ? [clearError] : [])];
-      expect(errors.mock.calls.map(([event]) => event)).toEqual([
-        expect.objectContaining({ serviceId: 'dark', phase: 'style', fatal: true, error: primary }),
-        ...cleanupErrors.map((error) =>
-          expect.objectContaining({ phase: 'lifecycle', fatal: false, error }),
-        ),
-      ]);
+  ])(
+    'reports failed-style cleanup errors ($origin, off=$failOff, clear=$failClear)',
+    async ({ origin, failOff, failClear }) => {
+      const { manager } = createManager([base, dark]);
+      const initial = manager.setBasemap('light');
+      const map = await waitForFakeMap();
       map.emit('style.load');
-      await manager.setBasemap('light');
-      expect(manager.getServiceState('light')).toMatchObject({ active: true, status: 'ready' });
-    } finally {
-      manager.destroy();
-    }
-  });
+      await initial;
+
+      const primary = new Error('Dark style failed');
+      const offError = new Error('Style listener detach failed');
+      const clearError = new Error('Native style clear failed');
+      const errors = vi.fn();
+      manager.on('error', errors);
+      if (failOff) {
+        const off = map.off.bind(map);
+        vi.spyOn(map, 'off').mockImplementationOnce((type, listener) => {
+          off(type, listener);
+          throw offError;
+        });
+      }
+      const setStyle = map.setStyle.bind(map);
+      const styles = vi.spyOn(map, 'setStyle').mockImplementation((style, options) => {
+        if (style === null && failClear) throw clearError;
+        setStyle(style, options);
+      });
+
+      try {
+        if (origin === 'synchronous apply') map.nextSetStyleError = primary;
+        const failed = manager.setBasemap('dark').catch((error: unknown) => error);
+        if (origin === 'native error') map.emit('error', { error: primary });
+
+        await expect(failed).resolves.toBe(primary);
+        expect(styles.mock.calls.map(([style]) => style)).toEqual([dark.style, null, base.style]);
+        const cleanupErrors = [...(failOff ? [offError] : []), ...(failClear ? [clearError] : [])];
+        expect(errors.mock.calls.map(([event]) => event)).toEqual([
+          expect.objectContaining({
+            serviceId: 'dark',
+            phase: 'style',
+            fatal: true,
+            error: primary,
+          }),
+          ...cleanupErrors.map((error) =>
+            expect.objectContaining({ phase: 'lifecycle', fatal: false, error }),
+          ),
+        ]);
+        map.emit('style.load');
+        await manager.setBasemap('light');
+        expect(manager.getServiceState('light')).toMatchObject({ active: true, status: 'ready' });
+      } finally {
+        manager.destroy();
+      }
+    },
+  );
 
   it('finishes a delivered recovery when detaching its style listener still throws', async () => {
     const { manager } = createManager([base, dark]);
@@ -1892,70 +1911,72 @@ describe('MapLibreServiceManager style failures and transactional mutations', ()
     }
   });
 
-  it.each([
-    'select while detaching',
-    'select while clearing',
-    'destroy while detaching',
-  ] as const)('keeps failed-style cleanup scoped when callbacks %s', async (action) => {
-    const { manager } = createManager([base, dark, streets]);
-    const initial = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initial;
+  it.each(['select while detaching', 'select while clearing', 'destroy while detaching'] as const)(
+    'keeps failed-style cleanup scoped when callbacks %s',
+    async (action) => {
+      const { manager } = createManager([base, dark, streets]);
+      const initial = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initial;
 
-    const primary = new Error('Dark style failed');
-    const cleanup = new Error('Reentrant native cleanup failed');
-    const errors = vi.fn();
-    manager.on('error', errors);
-    const failed = manager.setBasemap('dark').catch((error: unknown) => error);
-    const obsoleteLoad = map.captureStyleLoadListener();
-    let latest: Promise<unknown> | undefined;
-    const selectLatest = () => {
-      latest = manager.setBasemap('streets').catch((error: unknown) => error);
-    };
+      const primary = new Error('Dark style failed');
+      const cleanup = new Error('Reentrant native cleanup failed');
+      const errors = vi.fn();
+      manager.on('error', errors);
+      const failed = manager.setBasemap('dark').catch((error: unknown) => error);
+      const obsoleteLoad = map.captureStyleLoadListener();
+      let latest: Promise<unknown> | undefined;
+      const selectLatest = () => {
+        latest = manager.setBasemap('streets').catch((error: unknown) => error);
+      };
 
-    if (action === 'select while clearing') {
-      const setStyle = map.setStyle.bind(map);
-      vi.spyOn(map, 'setStyle').mockImplementation((style, options) => {
-        if (style !== null) return setStyle(style, options);
-        selectLatest();
-        setStyle(null, options);
-        throw cleanup;
-      });
-    } else {
-      const off = map.off.bind(map);
-      vi.spyOn(map, 'off').mockImplementationOnce((type, listener) => {
-        off(type, listener);
-        if (action === 'destroy while detaching') manager.destroy();
-        else selectLatest();
-        throw cleanup;
-      });
-    }
-
-    try {
-      map.emit('error', { error: primary });
-      expect(map.setStyleCalls).toEqual(
-        action === 'destroy while detaching' ? [dark.style] : [dark.style, null, streets.style],
-      );
-      await expect(failed).resolves.toBe(primary);
-      expect(errors).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ phase: 'lifecycle', fatal: false, error: cleanup }),
-      );
-
-      if (action === 'destroy while detaching') {
-        expect(manager.getMapLibreMap()).toBeNull();
-        expect(map.removed).toBe(true);
+      if (action === 'select while clearing') {
+        const setStyle = map.setStyle.bind(map);
+        vi.spyOn(map, 'setStyle').mockImplementation((style, options) => {
+          if (style !== null) return setStyle(style, options);
+          selectLatest();
+          setStyle(null, options);
+          throw cleanup;
+        });
       } else {
-        obsoleteLoad();
-        expect(manager.getServiceState('streets')).toMatchObject({ status: 'loading' });
-        map.emit('style.load');
-        await expect(latest).resolves.toBeUndefined();
-        expect(manager.getServiceState('streets')).toMatchObject({ active: true, status: 'ready' });
+        const off = map.off.bind(map);
+        vi.spyOn(map, 'off').mockImplementationOnce((type, listener) => {
+          off(type, listener);
+          if (action === 'destroy while detaching') manager.destroy();
+          else selectLatest();
+          throw cleanup;
+        });
       }
-    } finally {
-      manager.destroy();
-    }
-  });
+
+      try {
+        map.emit('error', { error: primary });
+        expect(map.setStyleCalls).toEqual(
+          action === 'destroy while detaching' ? [dark.style] : [dark.style, null, streets.style],
+        );
+        await expect(failed).resolves.toBe(primary);
+        expect(errors).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ phase: 'lifecycle', fatal: false, error: cleanup }),
+        );
+
+        if (action === 'destroy while detaching') {
+          expect(manager.getMapLibreMap()).toBeNull();
+          expect(map.removed).toBe(true);
+        } else {
+          obsoleteLoad();
+          expect(manager.getServiceState('streets')).toMatchObject({ status: 'loading' });
+          map.emit('style.load');
+          await expect(latest).resolves.toBeUndefined();
+          expect(manager.getServiceState('streets')).toMatchObject({
+            active: true,
+            status: 'ready',
+          });
+        }
+      } finally {
+        manager.destroy();
+      }
+    },
+  );
 
   it('does not clear a replacement style when the obsolete apply throws after its error event', async () => {
     const { manager } = createManager([base, dark]);
@@ -2141,43 +2162,43 @@ describe('MapLibreServiceManager style failures and transactional mutations', ()
     }
   });
 
-  it.each([
-    'remove',
-    'update',
-    'readd',
-  ] as const)('recovers blank when the last-ready definition becomes invalid through $s', async (mutation) => {
-    const { manager } = createManager([base, dark]);
-    const activation = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await activation;
-    const failed = manager.setBasemap('dark').catch((error: unknown) => error);
-    const replacement = {
-      ...base,
-      name: 'Unproven light',
-      style: 'https://example.test/unproven-light.json',
-    };
-    if (mutation === 'remove') await manager.removeService('light');
-    else if (mutation === 'update') await manager.updateService('light', replacement);
-    else {
-      await manager.removeService('light');
-      await manager.addService(replacement);
-    }
+  it.each(['remove', 'update', 'readd'] as const)(
+    'recovers blank when the last-ready definition becomes invalid through $s',
+    async (mutation) => {
+      const { manager } = createManager([base, dark]);
+      const activation = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await activation;
+      const failed = manager.setBasemap('dark').catch((error: unknown) => error);
+      const replacement = {
+        ...base,
+        name: 'Unproven light',
+        style: 'https://example.test/unproven-light.json',
+      };
+      if (mutation === 'remove') await manager.removeService('light');
+      else if (mutation === 'update') await manager.updateService('light', replacement);
+      else {
+        await manager.removeService('light');
+        await manager.addService(replacement);
+      }
 
-    const styleError = new Error('dark failed after invalidation');
-    map.emit('error', { error: styleError });
-    await waitForCondition(() => {
-      const style = map.setStyleCalls.at(-1);
-      return typeof style === 'object' && style !== null;
-    }, 'blank recovery did not start after invalidating last-ready basemap');
-    map.emit('style.load');
+      const styleError = new Error('dark failed after invalidation');
+      map.emit('error', { error: styleError });
+      await waitForCondition(() => {
+        const style = map.setStyleCalls.at(-1);
+        return typeof style === 'object' && style !== null;
+      }, 'blank recovery did not start after invalidating last-ready basemap');
+      map.emit('style.load');
 
-    await expect(failed).resolves.toBe(styleError);
-    expect(manager.getServiceState('dark')).toMatchObject({ active: false, status: 'error' });
-    if (mutation === 'remove') expect(manager.getServiceState('light')).toBeUndefined();
-    else expect(manager.getServiceState('light')).toMatchObject({ active: false, status: 'idle' });
-    expect(map.setStyleCalls).not.toContain(replacement.style);
-  });
+      await expect(failed).resolves.toBe(styleError);
+      expect(manager.getServiceState('dark')).toMatchObject({ active: false, status: 'error' });
+      if (mutation === 'remove') expect(manager.getServiceState('light')).toBeUndefined();
+      else
+        expect(manager.getServiceState('light')).toMatchObject({ active: false, status: 'idle' });
+      expect(map.setStyleCalls).not.toContain(replacement.style);
+    },
+  );
 
   it('provides tile error attribution before source error transitions', async () => {
     const { manager } = createManager([roads]);
@@ -2258,55 +2279,57 @@ describe('MapLibreServiceManager coordinator review regressions', () => {
     { trigger: 'error' as const, action: 'remove' as const },
     { trigger: 'status' as const, action: 'remove' as const },
     { trigger: 'basemap' as const, action: 'remove' as const },
-  ])('lets a reentrant $action from the fatal $trigger event supersede failed publication', async ({
-    trigger,
-    action,
-  }) => {
-    const { manager } = createManager([base, dark]);
-    const activation = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await activation;
-    const failed = manager.setBasemap('dark').catch((error: unknown) => error);
-    const events: string[] = [];
-    let actionPromise: Promise<void> | undefined;
-    let invoked = false;
-    const runAction = () => {
-      if (invoked) return;
-      invoked = true;
-      actionPromise = action === 'clear' ? manager.setBasemap(null) : manager.removeService('dark');
-    };
-    manager.on('error', (event) => {
-      if (event.serviceId !== 'dark') return;
-      events.push('error');
-      if (trigger === 'error') runAction();
-    });
-    manager.on('change', (event) => {
-      if (event.serviceId !== 'dark' || !event.state) return;
-      if (event.reason === 'status' || event.reason === 'basemap') {
-        events.push(event.reason);
-        if (event.reason === trigger && event.state.status === 'error') runAction();
-      }
-    });
-    const styleError = new Error('dark failed reentrantly');
-    const callCount = map.setStyleCalls.length;
+  ])(
+    'lets a reentrant $action from the fatal $trigger event supersede failed publication',
+    async ({ trigger, action }) => {
+      const { manager } = createManager([base, dark]);
+      const activation = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await activation;
+      const failed = manager.setBasemap('dark').catch((error: unknown) => error);
+      const events: string[] = [];
+      let actionPromise: Promise<void> | undefined;
+      let invoked = false;
+      const runAction = () => {
+        if (invoked) return;
+        invoked = true;
+        actionPromise =
+          action === 'clear' ? manager.setBasemap(null) : manager.removeService('dark');
+      };
+      manager.on('error', (event) => {
+        if (event.serviceId !== 'dark') return;
+        events.push('error');
+        if (trigger === 'error') runAction();
+      });
+      manager.on('change', (event) => {
+        if (event.serviceId !== 'dark' || !event.state) return;
+        if (event.reason === 'status' || event.reason === 'basemap') {
+          events.push(event.reason);
+          if (event.reason === trigger && event.state.status === 'error') runAction();
+        }
+      });
+      const styleError = new Error('dark failed reentrantly');
+      const callCount = map.setStyleCalls.length;
 
-    map.emit('error', { error: styleError });
-    await actionPromise;
-    await Promise.resolve();
-    const callsAfterFailure = map.setStyleCalls.slice(callCount);
-    if (map.styleLoading) map.emit('style.load');
+      map.emit('error', { error: styleError });
+      await actionPromise;
+      await Promise.resolve();
+      const callsAfterFailure = map.setStyleCalls.slice(callCount);
+      if (map.styleLoading) map.emit('style.load');
 
-    await expect(failed).resolves.toBe(styleError);
-    expect(invoked).toBe(true);
-    expect(callsAfterFailure).toEqual([null]);
-    const triggerIndex = events.indexOf(trigger);
-    expect(triggerIndex).toBeGreaterThanOrEqual(0);
-    expect(events.slice(triggerIndex + 1)).toEqual([]);
-    if (action === 'remove') expect(manager.getServiceState('dark')).toBeUndefined();
-    else expect(manager.getServiceState('dark')).toMatchObject({ active: false, status: 'error' });
-    expect(manager.getServiceState('light')).toMatchObject({ active: false });
-  });
+      await expect(failed).resolves.toBe(styleError);
+      expect(invoked).toBe(true);
+      expect(callsAfterFailure).toEqual([null]);
+      const triggerIndex = events.indexOf(trigger);
+      expect(triggerIndex).toBeGreaterThanOrEqual(0);
+      expect(events.slice(triggerIndex + 1)).toEqual([]);
+      if (action === 'remove') expect(manager.getServiceState('dark')).toBeUndefined();
+      else
+        expect(manager.getServiceState('dark')).toMatchObject({ active: false, status: 'error' });
+      expect(manager.getServiceState('light')).toMatchObject({ active: false });
+    },
+  );
 
   it('updates a suspended active basemap without reprojecting the host', async () => {
     const { host, manager } = createManager([base, { ...roads, visible: true }], {
@@ -2339,57 +2362,58 @@ describe('MapLibreServiceManager coordinator review regressions', () => {
     expect((map.options.container as HTMLElement).hidden).toBe(true);
   });
 
-  it.each([
-    'clear',
-    'remove',
-  ] as const)('$s a suspended active basemap with a visible overlay without reprojecting', async (action) => {
-    const { host, manager } = createManager([base, { ...roads, visible: true }], {
-      defaultBasemap: 'light',
-    });
-    const initialization = manager.initialize();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initialization;
-    host.setCRS('epsg:4326');
-    host.emit('crschange');
-    host.reproject.mockClear();
-    const previousCalls = map.setStyleCalls.length;
+  it.each(['clear', 'remove'] as const)(
+    '$s a suspended active basemap with a visible overlay without reprojecting',
+    async (action) => {
+      const { host, manager } = createManager([base, { ...roads, visible: true }], {
+        defaultBasemap: 'light',
+      });
+      const initialization = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initialization;
+      host.setCRS('epsg:4326');
+      host.emit('crschange');
+      host.reproject.mockClear();
+      const previousCalls = map.setStyleCalls.length;
 
-    const mutation = action === 'clear' ? manager.setBasemap(null) : manager.removeService('light');
-    await waitForCondition(
-      () => host.reproject.mock.calls.length > 0 || map.setStyleCalls.length > previousCalls,
-      'suspended basemap deactivation did not start',
-    );
+      const mutation =
+        action === 'clear' ? manager.setBasemap(null) : manager.removeService('light');
+      await waitForCondition(
+        () => host.reproject.mock.calls.length > 0 || map.setStyleCalls.length > previousCalls,
+        'suspended basemap deactivation did not start',
+      );
 
-    expect(host.reproject).not.toHaveBeenCalled();
-    expect(map.setStyleCalls.at(-1)).toEqual({ version: 8, sources: {}, layers: [] });
-    map.emit('style.load');
-    await mutation;
-    expect((map.options.container as HTMLElement).hidden).toBe(true);
-    if (action === 'remove') expect(manager.getServiceState('light')).toBeUndefined();
-    else expect(manager.getServiceState('light')).toMatchObject({ active: false });
-  });
+      expect(host.reproject).not.toHaveBeenCalled();
+      expect(map.setStyleCalls.at(-1)).toEqual({ version: 8, sources: {}, layers: [] });
+      map.emit('style.load');
+      await mutation;
+      expect((map.options.container as HTMLElement).hidden).toBe(true);
+      if (action === 'remove') expect(manager.getServiceState('light')).toBeUndefined();
+      else expect(manager.getServiceState('light')).toMatchObject({ active: false });
+    },
+  );
 
-  it.each([
-    'layer',
-    'source',
-  ] as const)('preserves a managed $s detachment failure phase and owner before switching styles', async (phase) => {
-    const { manager } = createManager([base, traffic]);
-    const map = await activateOverlay(manager, 'traffic');
-    const error = new Error(`${phase} detach failed`);
-    map.removeFailures.set(phase === 'layer' ? 'layer:traffic-line' : 'source:traffic', error);
-    const errors: Array<{ serviceId?: string; phase: string; error: Error }> = [];
-    manager.on('error', (event) =>
-      errors.push({ serviceId: event.serviceId, phase: event.phase, error: event.error }),
-    );
-    const callCount = map.setStyleCalls.length;
+  it.each(['layer', 'source'] as const)(
+    'preserves a managed $s detachment failure phase and owner before switching styles',
+    async (phase) => {
+      const { manager } = createManager([base, traffic]);
+      const map = await activateOverlay(manager, 'traffic');
+      const error = new Error(`${phase} detach failed`);
+      map.removeFailures.set(phase === 'layer' ? 'layer:traffic-line' : 'source:traffic', error);
+      const errors: Array<{ serviceId?: string; phase: string; error: Error }> = [];
+      manager.on('error', (event) =>
+        errors.push({ serviceId: event.serviceId, phase: event.phase, error: event.error }),
+      );
+      const callCount = map.setStyleCalls.length;
 
-    const selection = manager.setBasemap('light').catch((value: unknown) => value);
+      const selection = manager.setBasemap('light').catch((value: unknown) => value);
 
-    await expect(selection).resolves.toBe(error);
-    expect(errors).toEqual([{ serviceId: 'traffic', phase, error }]);
-    expect(map.setStyleCalls).toHaveLength(callCount);
-  });
+      await expect(selection).resolves.toBe(error);
+      expect(errors).toEqual([{ serviceId: 'traffic', phase, error }]);
+      expect(map.setStyleCalls).toHaveLength(callCount);
+    },
+  );
 
   it.each([
     { trigger: 'status' as const, action: 'clear' as const },
@@ -2398,119 +2422,122 @@ describe('MapLibreServiceManager coordinator review regressions', () => {
     { trigger: 'status' as const, action: 'remove' as const },
     { trigger: 'basemap' as const, action: 'remove' as const },
     { trigger: 'error' as const, action: 'remove' as const },
-  ])('does not restore a committed basemap after detachment $trigger listener $action', async ({
-    trigger,
-    action,
-  }) => {
-    const { manager } = createManager([base, dark, { ...traffic, visible: true }], {
-      defaultBasemap: 'light',
-    });
-    const initialization = manager.initialize();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initialization;
-    const detachError = new Error('traffic detach failed reentrantly');
-    map.removeFailures.set('layer:traffic-line', detachError);
-    const events: string[] = [];
-    let actionPromise: Promise<void> | undefined;
-    let invoked = false;
-    const runAction = () => {
-      if (invoked) return;
-      invoked = true;
-      actionPromise =
-        action === 'clear' ? manager.setBasemap(null) : manager.removeService('light');
-    };
-    manager.on('change', (event) => {
-      if ((event.reason !== 'status' && event.reason !== 'basemap') || !event.state) return;
-      events.push(`${event.reason}:${event.serviceId}:${event.state.active}:${event.state.status}`);
-      if (
-        event.serviceId === 'dark' &&
-        event.reason === trigger &&
-        event.state.status === 'error'
-      ) {
-        runAction();
-      }
-    });
-    manager.on('error', (event) => {
-      events.push(`error:${event.serviceId}:${event.phase}`);
-      if (trigger === 'error' && event.serviceId === 'traffic') runAction();
-    });
+  ])(
+    'does not restore a committed basemap after detachment $trigger listener $action',
+    async ({ trigger, action }) => {
+      const { manager } = createManager([base, dark, { ...traffic, visible: true }], {
+        defaultBasemap: 'light',
+      });
+      const initialization = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initialization;
+      const detachError = new Error('traffic detach failed reentrantly');
+      map.removeFailures.set('layer:traffic-line', detachError);
+      const events: string[] = [];
+      let actionPromise: Promise<void> | undefined;
+      let invoked = false;
+      const runAction = () => {
+        if (invoked) return;
+        invoked = true;
+        actionPromise =
+          action === 'clear' ? manager.setBasemap(null) : manager.removeService('light');
+      };
+      manager.on('change', (event) => {
+        if ((event.reason !== 'status' && event.reason !== 'basemap') || !event.state) return;
+        events.push(
+          `${event.reason}:${event.serviceId}:${event.state.active}:${event.state.status}`,
+        );
+        if (
+          event.serviceId === 'dark' &&
+          event.reason === trigger &&
+          event.state.status === 'error'
+        ) {
+          runAction();
+        }
+      });
+      manager.on('error', (event) => {
+        events.push(`error:${event.serviceId}:${event.phase}`);
+        if (trigger === 'error' && event.serviceId === 'traffic') runAction();
+      });
 
-    const selection = manager.setBasemap('dark').catch((error: unknown) => error);
-    expect(invoked).toBe(true);
-    expect(actionPromise).toBeDefined();
-    expect(map.setStyleCalls.at(-1)).toEqual({ version: 8, sources: {}, layers: [] });
-    map.emit('style.load');
-    await actionPromise;
+      const selection = manager.setBasemap('dark').catch((error: unknown) => error);
+      expect(invoked).toBe(true);
+      expect(actionPromise).toBeDefined();
+      expect(map.setStyleCalls.at(-1)).toEqual({ version: 8, sources: {}, layers: [] });
+      map.emit('style.load');
+      await actionPromise;
 
-    await expect(selection).resolves.toBe(detachError);
-    expect(events).not.toContain('basemap:light:true:ready');
-    expect(events).not.toContain('status:light:true:ready');
-    expect(manager.getServiceState('dark')).toMatchObject({ active: false, status: 'error' });
-    if (action === 'remove') expect(manager.getServiceState('light')).toBeUndefined();
-    else expect(manager.getServiceState('light')).toMatchObject({ active: false });
-  });
+      await expect(selection).resolves.toBe(detachError);
+      expect(events).not.toContain('basemap:light:true:ready');
+      expect(events).not.toContain('status:light:true:ready');
+      expect(manager.getServiceState('dark')).toMatchObject({ active: false, status: 'error' });
+      if (action === 'remove') expect(manager.getServiceState('light')).toBeUndefined();
+      else expect(manager.getServiceState('light')).toMatchObject({ active: false });
+    },
+  );
 
-  it.each([
-    'status',
-    'basemap',
-    'error',
-  ] as const)('admits a later committed basemap after detachment %s listener removes the failed basemap', async (trigger) => {
-    const { manager } = createManager([base, dark, { ...traffic, visible: true }], {
-      defaultBasemap: 'light',
-    });
-    const initialization = manager.initialize();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initialization;
-    const detachError = new Error('traffic detach failed before removing dark');
-    map.removeFailures.set('layer:traffic-line', detachError);
-    const events: string[] = [];
-    let triggerIndex = -1;
-    let removal: Promise<void> | undefined;
-    const removeFailed = () => {
-      if (removal) return;
-      triggerIndex = events.length - 1;
-      removal = manager.removeService('dark');
-    };
-    manager.on('change', (event) => {
-      if ((event.reason !== 'status' && event.reason !== 'basemap') || !event.state) return;
-      events.push(`${event.reason}:${event.serviceId}:${event.state.active}:${event.state.status}`);
-      if (
-        event.serviceId === 'dark' &&
-        event.reason === trigger &&
-        event.state.status === 'error'
-      ) {
-        removeFailed();
-      }
-    });
-    manager.on('error', (event) => {
-      events.push(`error:${event.serviceId}:${event.phase}`);
-      if (trigger === 'error' && event.serviceId === 'traffic') removeFailed();
-    });
+  it.each(['status', 'basemap', 'error'] as const)(
+    'admits a later committed basemap after detachment %s listener removes the failed basemap',
+    async (trigger) => {
+      const { manager } = createManager([base, dark, { ...traffic, visible: true }], {
+        defaultBasemap: 'light',
+      });
+      const initialization = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initialization;
+      const detachError = new Error('traffic detach failed before removing dark');
+      map.removeFailures.set('layer:traffic-line', detachError);
+      const events: string[] = [];
+      let triggerIndex = -1;
+      let removal: Promise<void> | undefined;
+      const removeFailed = () => {
+        if (removal) return;
+        triggerIndex = events.length - 1;
+        removal = manager.removeService('dark');
+      };
+      manager.on('change', (event) => {
+        if ((event.reason !== 'status' && event.reason !== 'basemap') || !event.state) return;
+        events.push(
+          `${event.reason}:${event.serviceId}:${event.state.active}:${event.state.status}`,
+        );
+        if (
+          event.serviceId === 'dark' &&
+          event.reason === trigger &&
+          event.state.status === 'error'
+        ) {
+          removeFailed();
+        }
+      });
+      manager.on('error', (event) => {
+        events.push(`error:${event.serviceId}:${event.phase}`);
+        if (trigger === 'error' && event.serviceId === 'traffic') removeFailed();
+      });
 
-    const selection = manager.setBasemap('dark').catch((error: unknown) => error);
-    await removal;
-    await expect(selection).resolves.toBe(detachError);
+      const selection = manager.setBasemap('dark').catch((error: unknown) => error);
+      await removal;
+      await expect(selection).resolves.toBe(detachError);
 
-    expect(triggerIndex).toBeGreaterThanOrEqual(0);
-    expect(events.slice(triggerIndex + 1)).toEqual([]);
-    expect(manager.getServiceState('dark')).toBeUndefined();
-    expect(manager.getServiceState('light')).toMatchObject({ active: false });
-    const callCount = map.setStyleCalls.length;
+      expect(triggerIndex).toBeGreaterThanOrEqual(0);
+      expect(events.slice(triggerIndex + 1)).toEqual([]);
+      expect(manager.getServiceState('dark')).toBeUndefined();
+      expect(manager.getServiceState('light')).toMatchObject({ active: false });
+      const callCount = map.setStyleCalls.length;
 
-    const later = manager.setBasemap('light');
-    expect(map.setStyleCalls).toHaveLength(callCount + 1);
-    expect(map.setStyleCalls.at(-1)).toBe(base.style);
-    map.emit('style.load');
-    await later;
+      const later = manager.setBasemap('light');
+      expect(map.setStyleCalls).toHaveLength(callCount + 1);
+      expect(map.setStyleCalls.at(-1)).toBe(base.style);
+      map.emit('style.load');
+      await later;
 
-    expect(manager.getServiceState('light')).toEqual({
-      id: 'light',
-      active: true,
-      status: 'ready',
-    });
-  });
+      expect(manager.getServiceState('light')).toEqual({
+        id: 'light',
+        active: true,
+        status: 'ready',
+      });
+    },
+  );
 
   it('publishes one fatal style error when a requested blank style fails, then recovers', async () => {
     const { manager } = createManager([base, { ...roads, visible: true }], {
@@ -2910,63 +2937,66 @@ describe('MapLibreServiceManager lazy host lifecycle', () => {
     manager.destroy();
   });
 
-  it.each([
-    'in teardown',
-    'during the replacement import',
-  ])('continues the latest basemap selected %s after setup fails', async (timing) => {
-    const { host, loadMapLibre, manager } = createManager([base, dark, streets]);
-    const attach = host.on.getMockImplementation();
-    const detach = host.off.getMockImplementation();
-    host.on.mockImplementation((type, listener) => {
-      attach?.(type, listener);
-      if (type === 'resize' && FakeMap.instances.length === 1) {
-        throw new Error('resize subscription failed');
-      }
-    });
-    let superseded: Promise<unknown> | undefined;
-    let latest: Promise<unknown> | undefined;
-    const selectLatest = () => manager.setBasemap(streets.id).catch((error: unknown) => error);
-    host.off.mockImplementationOnce((type, listener) => {
-      detach?.(type, listener);
-      superseded = manager.setBasemap(dark.id).catch((error: unknown) => error);
-      if (timing === 'in teardown') latest = selectLatest();
-    });
-    const retryModule = deferred<typeof import('maplibre-gl')>();
-    let releasedBeforeRetry = false;
-    loadMapLibre.mockResolvedValueOnce(fakeModule()).mockImplementationOnce(() => {
-      releasedBeforeRetry =
-        FakeMap.instances[0]?.removed === true &&
-        host.getCanvasContainer().querySelector('.emap-maplibre') === null;
-      return retryModule.promise;
-    });
-
-    try {
-      await expect(manager.setBasemap(base.id)).rejects.toMatchObject({ name: 'AbortError' });
-      const failedMap = await waitForFakeMap();
-      expect(failedMap.setStyleCalls).toEqual([]);
-      await waitForCondition(
-        () => loadMapLibre.mock.calls.length === 2,
-        'Replacement basemap did not start after teardown',
-      );
-      expect(releasedBeforeRetry).toBe(true);
-      if (timing === 'during the replacement import') latest = selectLatest();
-      await expect(superseded).resolves.toMatchObject({ name: 'AbortError' });
-
-      retryModule.resolve(fakeModule());
-      const replacement = await waitForFakeMap(1);
-      expect(replacement.options.style).toBe(streets.style);
-      expect(manager.getServiceState(streets.id)).toMatchObject({
-        active: true,
-        status: 'loading',
+  it.each(['in teardown', 'during the replacement import'])(
+    'continues the latest basemap selected %s after setup fails',
+    async (timing) => {
+      const { host, loadMapLibre, manager } = createManager([base, dark, streets]);
+      const attach = host.on.getMockImplementation();
+      const detach = host.off.getMockImplementation();
+      host.on.mockImplementation((type, listener) => {
+        attach?.(type, listener);
+        if (type === 'resize' && FakeMap.instances.length === 1) {
+          throw new Error('resize subscription failed');
+        }
       });
-      replacement.emit('style.load');
-      await expect(latest).resolves.toBeUndefined();
-      expect(manager.getMapLibreMap()).toBe(replacement);
-      expect(manager.getServiceState(streets.id)).toMatchObject({ active: true, status: 'ready' });
-    } finally {
-      manager.destroy();
-    }
-  });
+      let superseded: Promise<unknown> | undefined;
+      let latest: Promise<unknown> | undefined;
+      const selectLatest = () => manager.setBasemap(streets.id).catch((error: unknown) => error);
+      host.off.mockImplementationOnce((type, listener) => {
+        detach?.(type, listener);
+        superseded = manager.setBasemap(dark.id).catch((error: unknown) => error);
+        if (timing === 'in teardown') latest = selectLatest();
+      });
+      const retryModule = deferred<typeof import('maplibre-gl')>();
+      let releasedBeforeRetry = false;
+      loadMapLibre.mockResolvedValueOnce(fakeModule()).mockImplementationOnce(() => {
+        releasedBeforeRetry =
+          FakeMap.instances[0]?.removed === true &&
+          host.getCanvasContainer().querySelector('.emap-maplibre') === null;
+        return retryModule.promise;
+      });
+
+      try {
+        await expect(manager.setBasemap(base.id)).rejects.toMatchObject({ name: 'AbortError' });
+        const failedMap = await waitForFakeMap();
+        expect(failedMap.setStyleCalls).toEqual([]);
+        await waitForCondition(
+          () => loadMapLibre.mock.calls.length === 2,
+          'Replacement basemap did not start after teardown',
+        );
+        expect(releasedBeforeRetry).toBe(true);
+        if (timing === 'during the replacement import') latest = selectLatest();
+        await expect(superseded).resolves.toMatchObject({ name: 'AbortError' });
+
+        retryModule.resolve(fakeModule());
+        const replacement = await waitForFakeMap(1);
+        expect(replacement.options.style).toBe(streets.style);
+        expect(manager.getServiceState(streets.id)).toMatchObject({
+          active: true,
+          status: 'loading',
+        });
+        replacement.emit('style.load');
+        await expect(latest).resolves.toBeUndefined();
+        expect(manager.getMapLibreMap()).toBe(replacement);
+        expect(manager.getServiceState(streets.id)).toMatchObject({
+          active: true,
+          status: 'ready',
+        });
+      } finally {
+        manager.destroy();
+      }
+    },
+  );
 });
 
 describe('MapLibreServiceManager overlay rendering', () => {
@@ -3179,89 +3209,88 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(map.layers.size).toBe(0);
   });
 
-  it.each([
-    'loader',
-    'reproject',
-    'constructor',
-  ] as const)('publishes one lifecycle failure for initial %s setup rejection', async (failure) => {
-    FakeMap.instances.length = 0;
-    FakeMap.constructorError = null;
-    FakeMap.constructorCalls = 0;
-    const host = createHost(failure === 'reproject' ? 'epsg:4326' : 'webmercator');
-    const setupError = new Error(`${failure} setup failed`);
-    if (failure === 'reproject') host.reproject.mockRejectedValueOnce(setupError);
-    if (failure === 'constructor') FakeMap.constructorError = setupError;
-    const loadMapLibre = vi.fn(async () => {
-      if (failure === 'loader') throw setupError;
-      return fakeModule();
-    });
-    const manager = createMapLibreServiceManager(
-      host,
-      { services: [{ ...roads, visible: true }] },
-      loadMapLibre,
-    );
-    const statuses: string[] = [];
-    const errors: Array<{ serviceId?: string; phase: string; message: string }> = [];
-    manager.on('change', (event) => {
-      if (event.reason === 'status' && event.state) statuses.push(event.state.status);
-    });
-    manager.on('error', (event) =>
-      errors.push({
-        serviceId: event.serviceId,
-        phase: event.phase,
-        message: event.error.message,
-      }),
-    );
+  it.each(['loader', 'reproject', 'constructor'] as const)(
+    'publishes one lifecycle failure for initial %s setup rejection',
+    async (failure) => {
+      FakeMap.instances.length = 0;
+      FakeMap.constructorError = null;
+      FakeMap.constructorCalls = 0;
+      const host = createHost(failure === 'reproject' ? 'epsg:4326' : 'webmercator');
+      const setupError = new Error(`${failure} setup failed`);
+      if (failure === 'reproject') host.reproject.mockRejectedValueOnce(setupError);
+      if (failure === 'constructor') FakeMap.constructorError = setupError;
+      const loadMapLibre = vi.fn(async () => {
+        if (failure === 'loader') throw setupError;
+        return fakeModule();
+      });
+      const manager = createMapLibreServiceManager(
+        host,
+        { services: [{ ...roads, visible: true }] },
+        loadMapLibre,
+      );
+      const statuses: string[] = [];
+      const errors: Array<{ serviceId?: string; phase: string; message: string }> = [];
+      manager.on('change', (event) => {
+        if (event.reason === 'status' && event.state) statuses.push(event.state.status);
+      });
+      manager.on('error', (event) =>
+        errors.push({
+          serviceId: event.serviceId,
+          phase: event.phase,
+          message: event.error.message,
+        }),
+      );
 
-    await expect(manager.initialize()).rejects.toBe(setupError);
+      await expect(manager.initialize()).rejects.toBe(setupError);
 
-    expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'error' });
-    expect(statuses).toEqual(['error']);
-    expect(errors).toEqual([
-      { serviceId: 'roads', phase: 'lifecycle', message: `${failure} setup failed` },
-    ]);
-  });
+      expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'error' });
+      expect(statuses).toEqual(['error']);
+      expect(errors).toEqual([
+        { serviceId: 'roads', phase: 'lifecycle', message: `${failure} setup failed` },
+      ]);
+    },
+  );
 
-  it.each([
-    'Error',
-    'AbortError',
-  ])('reports a shared initialization %s to an active overlay update', async (name) => {
-    const { host, manager } = createManager([{ ...roads, visible: true }], { crs: 'epsg:4326' });
-    const projection = deferred<void>();
-    host.reproject.mockReturnValueOnce(projection.promise);
-    const initialization = manager.initialize().catch((error: unknown) => error);
-    await waitForCondition(
-      () => host.reproject.mock.calls.length === 1,
-      'projection did not start',
-    );
-    const observerError = new Error('status observer failed');
-    const failures: Array<{ error: Error; fatal: boolean }> = [];
-    manager.on('change', (event) => {
-      if (event.reason === 'status' && event.state?.status === 'error') throw observerError;
-    });
-    manager.on('error', (event) => failures.push({ error: event.error, fatal: event.fatal }));
+  it.each(['Error', 'AbortError'])(
+    'reports a shared initialization %s to an active overlay update',
+    async (name) => {
+      const { host, manager } = createManager([{ ...roads, visible: true }], { crs: 'epsg:4326' });
+      const projection = deferred<void>();
+      host.reproject.mockReturnValueOnce(projection.promise);
+      const initialization = manager.initialize().catch((error: unknown) => error);
+      await waitForCondition(
+        () => host.reproject.mock.calls.length === 1,
+        'projection did not start',
+      );
+      const observerError = new Error('status observer failed');
+      const failures: Array<{ error: Error; fatal: boolean }> = [];
+      manager.on('change', (event) => {
+        if (event.reason === 'status' && event.state?.status === 'error') throw observerError;
+      });
+      manager.on('error', (event) => failures.push({ error: event.error, fatal: event.fatal }));
 
-    const update = manager
-      .updateService('roads', { ...roads, name: 'New name' })
-      .catch((error: unknown) => error);
-    const setupError =
-      name === 'AbortError'
-        ? new DOMException('initial overlay projection failed', name)
-        : new Error('initial overlay projection failed');
-    projection.reject(setupError);
-    await expect(initialization).resolves.toBe(setupError);
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await expect(update).resolves.toBe(setupError);
+      const update = manager
+        .updateService('roads', { ...roads, name: 'New name' })
+        .catch((error: unknown) => error);
+      const setupError =
+        name === 'AbortError'
+          ? new DOMException('initial overlay projection failed', name)
+          : new Error('initial overlay projection failed');
+      projection.reject(setupError);
+      await expect(initialization).resolves.toBe(setupError);
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await expect(update).resolves.toBe(setupError);
 
-    expect(failures).toEqual([
-      { error: setupError, fatal: true },
-      { error: observerError, fatal: false },
-    ]);
-    expect(manager.getServices()).toEqual([{ ...roads, visible: true }]);
-    expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'ready' });
-    expect(map.layerOrder).toEqual(['roads-line']);
-  });
+      expect(failures).toEqual([
+        { error: setupError, fatal: true },
+        { error: observerError, fatal: false },
+      ]);
+      expect(manager.getServices()).toEqual([{ ...roads, visible: true }]);
+      expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'ready' });
+      expect(map.layerOrder).toEqual(['roads-line']);
+    },
+  );
 
   it('updates an overlay after another initial overlay fails on a ready style', async () => {
     const { manager } = createManager([
@@ -3495,52 +3524,52 @@ describe('MapLibreServiceManager overlay rendering', () => {
     ]);
   });
 
-  it.each([
-    'hide',
-    'remove',
-  ] as const)('keeps current initial overlays ready when a status listener %ss a later overlay', async (action) => {
-    const { manager } = createManager([
-      { ...roads, visible: true },
-      { ...traffic, visible: true },
-    ]);
-    const trafficStatuses: string[] = [];
-    let reentrant: Promise<void> | undefined;
-    manager.on('change', (event) => {
-      if (event.serviceId === 'traffic' && event.reason === 'status' && event.state) {
-        trafficStatuses.push(event.state.status);
-      }
-      if (
-        !reentrant &&
-        event.serviceId === 'roads' &&
-        event.reason === 'status' &&
-        event.state?.status === 'loading'
-      ) {
-        reentrant =
-          action === 'hide'
-            ? manager.setOverlayVisibility('traffic', false)
-            : manager.removeService('traffic');
-      }
-    });
-
-    const initialization = manager.initialize();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initialization;
-    await reentrant;
-
-    expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'ready' });
-    expect(map.layerOrder).toEqual(['roads-line']);
-    if (action === 'hide') {
-      expect(manager.getServiceState('traffic')).toMatchObject({
-        active: false,
-        status: 'ready',
+  it.each(['hide', 'remove'] as const)(
+    'keeps current initial overlays ready when a status listener %ss a later overlay',
+    async (action) => {
+      const { manager } = createManager([
+        { ...roads, visible: true },
+        { ...traffic, visible: true },
+      ]);
+      const trafficStatuses: string[] = [];
+      let reentrant: Promise<void> | undefined;
+      manager.on('change', (event) => {
+        if (event.serviceId === 'traffic' && event.reason === 'status' && event.state) {
+          trafficStatuses.push(event.state.status);
+        }
+        if (
+          !reentrant &&
+          event.serviceId === 'roads' &&
+          event.reason === 'status' &&
+          event.state?.status === 'loading'
+        ) {
+          reentrant =
+            action === 'hide'
+              ? manager.setOverlayVisibility('traffic', false)
+              : manager.removeService('traffic');
+        }
       });
-      expect(trafficStatuses.filter((status) => status === 'loading')).toHaveLength(1);
-    } else {
-      expect(manager.getServiceState('traffic')).toBeUndefined();
-      expect(trafficStatuses).toEqual([]);
-    }
-  });
+
+      const initialization = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initialization;
+      await reentrant;
+
+      expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'ready' });
+      expect(map.layerOrder).toEqual(['roads-line']);
+      if (action === 'hide') {
+        expect(manager.getServiceState('traffic')).toMatchObject({
+          active: false,
+          status: 'ready',
+        });
+        expect(trafficStatuses.filter((status) => status === 'loading')).toHaveLength(1);
+      } else {
+        expect(manager.getServiceState('traffic')).toBeUndefined();
+        expect(trafficStatuses).toEqual([]);
+      }
+    },
+  );
 
   it('keeps sibling overlays ready while removing target layers in reverse order before sources', async () => {
     const { manager } = createManager([traffic, labels]);
@@ -3651,54 +3680,54 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(manager.getServiceState('roads')).toMatchObject({ active: true, status: 'ready' });
   });
 
-  it.each([
-    'import',
-    'reprojection',
-  ] as const)('lets an active update take over pending %s setup', async (setup) => {
-    FakeMap.instances.length = 0;
-    const host = createHost(setup === 'reprojection' ? 'epsg:4326' : 'webmercator');
-    const moduleLoad = deferred<typeof import('maplibre-gl')>();
-    const projection = deferred<void>();
-    if (setup === 'reprojection') {
-      host.reproject.mockImplementation(async (nextCrs: string) => {
-        await projection.promise;
-        host.setCRS(nextCrs);
+  it.each(['import', 'reprojection'] as const)(
+    'lets an active update take over pending %s setup',
+    async (setup) => {
+      FakeMap.instances.length = 0;
+      const host = createHost(setup === 'reprojection' ? 'epsg:4326' : 'webmercator');
+      const moduleLoad = deferred<typeof import('maplibre-gl')>();
+      const projection = deferred<void>();
+      if (setup === 'reprojection') {
+        host.reproject.mockImplementation(async (nextCrs: string) => {
+          await projection.promise;
+          host.setCRS(nextCrs);
+        });
+      }
+      const loadMapLibre = vi.fn(() =>
+        setup === 'import' ? moduleLoad.promise : Promise.resolve(fakeModule()),
+      );
+      const manager = createMapLibreServiceManager(host, {}, loadMapLibre);
+      const updatedRoads = {
+        ...roads,
+        name: 'Updated roads',
+        layers: [{ id: 'roads-updated', type: 'line' as const, source: 'roads' }],
+      };
+
+      const addition = manager
+        .addService({ ...roads, visible: true })
+        .catch((error: unknown) => error);
+      await Promise.resolve();
+      const update = manager.updateService('roads', updatedRoads).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      if (setup === 'import') moduleLoad.resolve(fakeModule());
+      else projection.resolve();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+
+      await expect(addition).resolves.toMatchObject({ name: 'AbortError' });
+      await expect(update).resolves.toBeUndefined();
+      expect(manager.getServices()).toEqual([updatedRoads]);
+      expect(manager.getServiceState('roads')).toEqual({
+        id: 'roads',
+        active: true,
+        status: 'ready',
       });
-    }
-    const loadMapLibre = vi.fn(() =>
-      setup === 'import' ? moduleLoad.promise : Promise.resolve(fakeModule()),
-    );
-    const manager = createMapLibreServiceManager(host, {}, loadMapLibre);
-    const updatedRoads = {
-      ...roads,
-      name: 'Updated roads',
-      layers: [{ id: 'roads-updated', type: 'line' as const, source: 'roads' }],
-    };
-
-    const addition = manager
-      .addService({ ...roads, visible: true })
-      .catch((error: unknown) => error);
-    await Promise.resolve();
-    const update = manager.updateService('roads', updatedRoads).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    if (setup === 'import') moduleLoad.resolve(fakeModule());
-    else projection.resolve();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-
-    await expect(addition).resolves.toMatchObject({ name: 'AbortError' });
-    await expect(update).resolves.toBeUndefined();
-    expect(manager.getServices()).toEqual([updatedRoads]);
-    expect(manager.getServiceState('roads')).toEqual({
-      id: 'roads',
-      active: true,
-      status: 'ready',
-    });
-    expect(map.layerOrder).toEqual(['roads-updated']);
-    if (setup === 'reprojection') expect(host.reproject).toHaveBeenCalledTimes(1);
-  });
+      expect(map.layerOrder).toEqual(['roads-updated']);
+      if (setup === 'reprojection') expect(host.reproject).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('joins initialization reprojection before applying an active update', async () => {
     FakeMap.instances.length = 0;
@@ -3937,59 +3966,59 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(errors).toEqual([{ phase: 'layer', message: 'replacement layer failed' }]);
   });
 
-  it.each([
-    'source',
-    'layer',
-  ] as const)('cleans up and can reshow an overlay hidden during native %s insertion', async (kind) => {
-    const { manager } = createManager([base, traffic], { defaultBasemap: 'light' });
-    const initialization = manager.initialize();
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initialization;
+  it.each(['source', 'layer'] as const)(
+    'cleans up and can reshow an overlay hidden during native %s insertion',
+    async (kind) => {
+      const { manager } = createManager([base, traffic], { defaultBasemap: 'light' });
+      const initialization = manager.initialize();
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initialization;
 
-    let hide: Promise<unknown> | undefined;
-    const hideDuringInstallation = (): void => {
-      hide ??= manager.setOverlayVisibility('traffic', false).catch((error: unknown) => error);
-    };
-    const removeSource = map.removeSource.bind(map);
-    vi.spyOn(map, 'removeSource').mockImplementation((id) => {
-      if (id === 'traffic' && traffic.layers.some((layer) => map.getLayer(layer.id))) {
-        map.emit('error', { error: new Error('Cannot remove a source used by a layer') });
-        return;
+      let hide: Promise<unknown> | undefined;
+      const hideDuringInstallation = (): void => {
+        hide ??= manager.setOverlayVisibility('traffic', false).catch((error: unknown) => error);
+      };
+      const removeSource = map.removeSource.bind(map);
+      vi.spyOn(map, 'removeSource').mockImplementation((id) => {
+        if (id === 'traffic' && traffic.layers.some((layer) => map.getLayer(layer.id))) {
+          map.emit('error', { error: new Error('Cannot remove a source used by a layer') });
+          return;
+        }
+        removeSource(id);
+      });
+      if (kind === 'source') {
+        const addSource = map.addSource.bind(map);
+        vi.spyOn(map, 'addSource').mockImplementation((id, source) => {
+          addSource(id, source);
+          if (id === 'traffic') hideDuringInstallation();
+        });
+      } else {
+        const addLayer = map.addLayer.bind(map);
+        vi.spyOn(map, 'addLayer').mockImplementation((layer, beforeId) => {
+          addLayer(layer, beforeId);
+          if (layer.id === 'traffic-casing') hideDuringInstallation();
+        });
       }
-      removeSource(id);
-    });
-    if (kind === 'source') {
-      const addSource = map.addSource.bind(map);
-      vi.spyOn(map, 'addSource').mockImplementation((id, source) => {
-        addSource(id, source);
-        if (id === 'traffic') hideDuringInstallation();
-      });
-    } else {
-      const addLayer = map.addLayer.bind(map);
-      vi.spyOn(map, 'addLayer').mockImplementation((layer, beforeId) => {
-        addLayer(layer, beforeId);
-        if (layer.id === 'traffic-casing') hideDuringInstallation();
-      });
-    }
 
-    await expect(manager.setOverlayVisibility('traffic', true)).rejects.toMatchObject({
-      name: 'AbortError',
-    });
-    expect(hide).toBeDefined();
-    await expect(hide).resolves.toBeUndefined();
-    expect(manager.getServiceState('traffic')).toMatchObject({ active: false, status: 'ready' });
-    expect(map.getSource('traffic')).toBeUndefined();
-    expect(map.layerOrder).toEqual([]);
+      await expect(manager.setOverlayVisibility('traffic', true)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(hide).toBeDefined();
+      await expect(hide).resolves.toBeUndefined();
+      expect(manager.getServiceState('traffic')).toMatchObject({ active: false, status: 'ready' });
+      expect(map.getSource('traffic')).toBeUndefined();
+      expect(map.layerOrder).toEqual([]);
 
-    await manager.setOverlayVisibility('traffic', true);
-    expect(manager.getServiceState('traffic')).toMatchObject({ active: true, status: 'ready' });
-    expect(map.getSource('traffic')).toBeDefined();
-    expect(map.layerOrder).toEqual(['traffic-casing', 'traffic-line']);
-    await manager.setOverlayVisibility('traffic', false);
-    expect(map.getSource('traffic')).toBeUndefined();
-    expect(map.layerOrder).toEqual([]);
-  });
+      await manager.setOverlayVisibility('traffic', true);
+      expect(manager.getServiceState('traffic')).toMatchObject({ active: true, status: 'ready' });
+      expect(map.getSource('traffic')).toBeDefined();
+      expect(map.layerOrder).toEqual(['traffic-casing', 'traffic-line']);
+      await manager.setOverlayVisibility('traffic', false);
+      expect(map.getSource('traffic')).toBeUndefined();
+      expect(map.layerOrder).toEqual([]);
+    },
+  );
 
   it('continues partial-install rollback after cleanup failures and retries the retained resources', async () => {
     const { manager } = createManager([
@@ -4049,23 +4078,25 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(errors).toEqual([{ phase: 'style', fatal: true, serviceId: 'roads' }]);
   });
 
-  it.each([
-    'source',
-    'layer',
-  ] as const)('emits one fatal %s error for an unmanaged resource collision', async (phase) => {
-    const { manager } = createManager([roads]);
-    const errors: Array<{ phase: string; fatal: boolean }> = [];
-    manager.on('error', (event) => errors.push({ phase: event.phase, fatal: event.fatal }));
-    const activation = manager.setOverlayVisibility('roads', true).catch((error: unknown) => error);
-    const map = await waitForFakeMap();
-    if (phase === 'source') map.addSource('roads', roads.sources.roads);
-    else map.addLayer(roads.layers[0]);
+  it.each(['source', 'layer'] as const)(
+    'emits one fatal %s error for an unmanaged resource collision',
+    async (phase) => {
+      const { manager } = createManager([roads]);
+      const errors: Array<{ phase: string; fatal: boolean }> = [];
+      manager.on('error', (event) => errors.push({ phase: event.phase, fatal: event.fatal }));
+      const activation = manager
+        .setOverlayVisibility('roads', true)
+        .catch((error: unknown) => error);
+      const map = await waitForFakeMap();
+      if (phase === 'source') map.addSource('roads', roads.sources.roads);
+      else map.addLayer(roads.layers[0]);
 
-    map.emit('style.load');
+      map.emit('style.load');
 
-    await expect(activation).resolves.toBeInstanceOf(Error);
-    expect(errors).toEqual([{ phase, fatal: true }]);
-  });
+      await expect(activation).resolves.toBeInstanceOf(Error);
+      expect(errors).toEqual([{ phase, fatal: true }]);
+    },
+  );
 
   it.each([
     { phase: 'source' as const, key: 'source:roads', mode: 'event' as const },
@@ -5048,84 +5079,90 @@ describe('MapLibreServiceManager overlay rendering', () => {
       }),
       'style',
     ],
-  ])('attributes a committed basemap %s failure after a style overlay update to the basemap', async (_kind, details, phase) => {
-    const basemap = {
-      ...objectBasemap,
-      style: {
-        version: 8,
-        sprite: [{ id: 'base-sprite', url: 'https://example.test/base-sprite' }],
-        glyphs: 'https://example.test/base/{fontstack}/{range}.pbf',
-        sources: {
-          'base-source': {
-            type: 'video',
-            urls: ['https://example.test/base-video.mp4'],
-            coordinates: [
-              [0, 0],
-              [1, 0],
-              [1, 1],
-              [0, 1],
-            ],
+  ])(
+    'attributes a committed basemap %s failure after a style overlay update to the basemap',
+    async (_kind, details, phase) => {
+      const basemap = {
+        ...objectBasemap,
+        style: {
+          version: 8,
+          sprite: [{ id: 'base-sprite', url: 'https://example.test/base-sprite' }],
+          glyphs: 'https://example.test/base/{fontstack}/{range}.pbf',
+          sources: {
+            'base-source': {
+              type: 'video',
+              urls: ['https://example.test/base-video.mp4'],
+              coordinates: [
+                [0, 0],
+                [1, 0],
+                [1, 1],
+                [0, 1],
+              ],
+            },
           },
+          layers: [{ id: 'base-layer', type: 'fill', source: 'base-source' }],
         },
-        layers: [{ id: 'base-layer', type: 'fill', source: 'base-source' }],
-      },
-    } satisfies MapLibreService;
-    const transformRequest = vi.fn((url: string) => ({
-      url: `https://proxy.example.test/?url=${encodeURIComponent(String(url))}`,
-    }));
-    const { manager } = createManager([basemap], {
-      mapOptions: { transformRequest: transformRequest as never },
-    });
-    const initial = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initial;
-    const addition = manager.addService({
-      id: 'bright',
-      name: 'Bright',
-      role: 'overlay',
-      visible: true,
-      style: { ...brightStyle, glyphs: undefined },
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'overlay was not composed');
-    map.emit('style.load');
-    await addition;
+      } satisfies MapLibreService;
+      const transformRequest = vi.fn((url: string) => ({
+        url: `https://proxy.example.test/?url=${encodeURIComponent(String(url))}`,
+      }));
+      const { manager } = createManager([basemap], {
+        mapOptions: { transformRequest: transformRequest as never },
+      });
+      const initial = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initial;
+      const addition = manager.addService({
+        id: 'bright',
+        name: 'Bright',
+        role: 'overlay',
+        visible: true,
+        style: { ...brightStyle, glyphs: undefined },
+      });
+      await waitForCondition(() => map.setStyleCalls.length === 1, 'overlay was not composed');
+      map.emit('style.load');
+      await addition;
 
-    const update = manager.updateService('bright', {
-      id: 'bright',
-      name: 'Updated bright',
-      role: 'overlay',
-      visible: true,
-      style: {
-        ...brightStyle,
-        glyphs: undefined,
-        sources: {
-          replacement: { type: 'vector', url: 'https://example.test/replacement.json' },
+      const update = manager.updateService('bright', {
+        id: 'bright',
+        name: 'Updated bright',
+        role: 'overlay',
+        visible: true,
+        style: {
+          ...brightStyle,
+          glyphs: undefined,
+          sources: {
+            replacement: { type: 'vector', url: 'https://example.test/replacement.json' },
+          },
+          layers: [{ id: 'replacement', type: 'line', source: 'replacement' }],
         },
-        layers: [{ id: 'replacement', type: 'line', source: 'replacement' }],
-      },
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 2, 'overlay update was not composed');
-    map.emit('style.load');
-    await update;
+      });
+      await waitForCondition(
+        () => map.setStyleCalls.length === 2,
+        'overlay update was not composed',
+      );
+      map.emit('style.load');
+      await update;
 
-    const events: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
-    const basemapStates: string[] = [];
-    manager.on('error', (event) =>
-      events.push({ serviceId: event.serviceId, phase: event.phase, fatal: event.fatal }),
-    );
-    manager.on('change', (event) => {
-      if (event.serviceId === 'light' && event.reason === 'status' && event.state) {
-        basemapStates.push(event.state.status);
-      }
-    });
-    const errorDetails = typeof details === 'function' ? await details(map) : details;
-    map.emit('error', { error: new Error('committed basemap resource failed'), ...errorDetails });
+      const events: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
+      const basemapStates: string[] = [];
+      manager.on('error', (event) =>
+        events.push({ serviceId: event.serviceId, phase: event.phase, fatal: event.fatal }),
+      );
+      manager.on('change', (event) => {
+        if (event.serviceId === 'light' && event.reason === 'status' && event.state) {
+          basemapStates.push(event.state.status);
+        }
+      });
+      const errorDetails = typeof details === 'function' ? await details(map) : details;
+      map.emit('error', { error: new Error('committed basemap resource failed'), ...errorDetails });
 
-    expect(events[0]).toEqual({ serviceId: 'light', phase, fatal: true });
-    expect(basemapStates).toContain('error');
-    expect(manager.getServiceState('bright')).toMatchObject({ status: 'ready' });
-  });
+      expect(events[0]).toEqual({ serviceId: 'light', phase, fatal: true });
+      expect(basemapStates).toContain('error');
+      expect(manager.getServiceState('bright')).toMatchObject({ status: 'ready' });
+    },
+  );
 
   it('attributes a transformed overlay sprite request to an existing overlay during a basemap recomposition', async () => {
     const dark = { ...objectBasemap, id: 'dark', name: 'Dark' } as const;
@@ -5272,67 +5309,70 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(manager.getServiceState('bright')).toMatchObject({ active: false, status: 'error' });
   });
 
-  it.each([
-    'before',
-    'after',
-  ] as const)('ignores a transformed stale committed resource error requested %s the replacement style', async (start) => {
-    const transform = deferred<{ url: string }>();
-    const transformRequest = vi.fn(() => transform.promise);
-    const oldStyle = {
-      ...brightStyle,
-      sources: { old: { type: 'vector' as const, url: 'https://old.example.test/tiles.json' } },
-      layers: [{ id: 'old', type: 'fill' as const, source: 'old' }],
-    } as const satisfies maplibregl.StyleSpecification;
-    const currentStyle = {
-      ...brightStyle,
-      sources: {
-        current: { type: 'vector' as const, url: 'https://current.example.test/tiles.json' },
-      },
-      layers: [{ id: 'current', type: 'fill' as const, source: 'current' }],
-    } as const satisfies maplibregl.StyleSpecification;
-    const { manager } = createManager([objectBasemap], {
-      mapOptions: { transformRequest },
-    });
-    const basemap = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await basemap;
-    const addition = manager.addService({
-      id: 'bright',
-      name: 'Bright',
-      role: 'overlay',
-      visible: true,
-      style: oldStyle,
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'old style was not composed');
-    map.emit('style.load');
-    await addition;
-    const requestOldSource = () =>
-      map.options.transformRequest?.(oldStyle.sources.old.url, SOURCE_RESOURCE);
-    const pendingTransform = start === 'before' ? requestOldSource() : undefined;
-    const update = manager.updateService('bright', {
-      id: 'bright',
-      name: 'Bright',
-      role: 'overlay',
-      visible: true,
-      style: currentStyle,
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 2, 'current style was not composed');
-    map.emit('style.load');
-    await update;
+  it.each(['before', 'after'] as const)(
+    'ignores a transformed stale committed resource error requested %s the replacement style',
+    async (start) => {
+      const transform = deferred<{ url: string }>();
+      const transformRequest = vi.fn(() => transform.promise);
+      const oldStyle = {
+        ...brightStyle,
+        sources: { old: { type: 'vector' as const, url: 'https://old.example.test/tiles.json' } },
+        layers: [{ id: 'old', type: 'fill' as const, source: 'old' }],
+      } as const satisfies maplibregl.StyleSpecification;
+      const currentStyle = {
+        ...brightStyle,
+        sources: {
+          current: { type: 'vector' as const, url: 'https://current.example.test/tiles.json' },
+        },
+        layers: [{ id: 'current', type: 'fill' as const, source: 'current' }],
+      } as const satisfies maplibregl.StyleSpecification;
+      const { manager } = createManager([objectBasemap], {
+        mapOptions: { transformRequest },
+      });
+      const basemap = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await basemap;
+      const addition = manager.addService({
+        id: 'bright',
+        name: 'Bright',
+        role: 'overlay',
+        visible: true,
+        style: oldStyle,
+      });
+      await waitForCondition(() => map.setStyleCalls.length === 1, 'old style was not composed');
+      map.emit('style.load');
+      await addition;
+      const requestOldSource = () =>
+        map.options.transformRequest?.(oldStyle.sources.old.url, SOURCE_RESOURCE);
+      const pendingTransform = start === 'before' ? requestOldSource() : undefined;
+      const update = manager.updateService('bright', {
+        id: 'bright',
+        name: 'Bright',
+        role: 'overlay',
+        visible: true,
+        style: currentStyle,
+      });
+      await waitForCondition(
+        () => map.setStyleCalls.length === 2,
+        'current style was not composed',
+      );
+      map.emit('style.load');
+      await update;
 
-    const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
-    manager.on('error', (event) => errors.push(event));
-    const result = pendingTransform ?? requestOldSource();
-    const rewrittenOldSource = 'https://proxy.example.test/stale-source';
-    transform.resolve({ url: rewrittenOldSource });
-    await expect(result).resolves.toEqual({ url: rewrittenOldSource });
-    map.emit('error', { error: new Error('stale source failed'), url: rewrittenOldSource });
+      const errors: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
+      manager.on('error', (event) => errors.push(event));
+      const result = pendingTransform ?? requestOldSource();
+      const rewrittenOldSource = 'https://proxy.example.test/stale-source';
+      transform.resolve({ url: rewrittenOldSource });
+      await expect(result).resolves.toEqual({ url: rewrittenOldSource });
+      map.emit('error', { error: new Error('stale source failed'), url: rewrittenOldSource });
 
-    expect(errors).toMatchObject([{ phase: 'lifecycle', fatal: false }]);
-    expect(errors[0].serviceId).toBeUndefined();
-    expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
-  });
+      expect(errors).toMatchObject([{ phase: 'lifecycle', fatal: false }]);
+      expect(errors[0].serviceId).toBeUndefined();
+      expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
+    },
+  );
 
   it.each([
     {
@@ -5345,61 +5385,67 @@ describe('MapLibreServiceManager overlay rendering', () => {
       style: { ...brightStyle, glyphs: 'https://other-fonts.test/{fontstack}/{range}.pbf' },
       diagnostic: 'glyphs URL conflicts',
     },
-  ])('reports one style-overlay error and restores its style when $stage fails', async ({
-    style,
-    diagnostic,
-  }) => {
-    const glyphBasemap = {
-      ...objectBasemap,
-      style: { ...objectBasemap.style, glyphs: brightStyle.glyphs },
-    } as const;
-    const { manager } = createManager([glyphBasemap], {
-      fetchStyle: async () => Response.json(invalidPaintStyle),
-    });
-    const basemap = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await basemap;
-    const addition = manager.addService({
-      id: 'bright',
-      name: 'Bright',
-      role: 'overlay',
-      visible: true,
-      style: brightStyle,
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'initial style was not composed');
-    map.emit('style.load');
-    await addition;
-
-    const errors = vi.fn();
-    manager.on('error', errors);
-    const failedUpdate = manager
-      .updateService('bright', {
+  ])(
+    'reports one style-overlay error and restores its style when $stage fails',
+    async ({ style, diagnostic }) => {
+      const glyphBasemap = {
+        ...objectBasemap,
+        style: { ...objectBasemap.style, glyphs: brightStyle.glyphs },
+      } as const;
+      const { manager } = createManager([glyphBasemap], {
+        fetchStyle: async () => Response.json(invalidPaintStyle),
+      });
+      const basemap = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await basemap;
+      const addition = manager.addService({
         id: 'bright',
-        name: 'Replacement',
+        name: 'Bright',
         role: 'overlay',
         visible: true,
-        style,
-      })
-      .catch((error: unknown) => error);
-    await waitForCondition(() => map.setStyleCalls.length === 2, 'rollback style was not composed');
-    map.emit('style.load');
-    const failure = await failedUpdate;
-    expect(failure).toMatchObject({ message: expect.stringContaining(diagnostic) });
-    expect(errors).toHaveBeenCalledExactlyOnceWith({
-      type: 'error',
-      serviceId: 'bright',
-      phase: 'style',
-      error: failure,
-      fatal: true,
-    });
-    expect(manager.getServices().find((service) => service.id === 'bright')).toMatchObject({
-      name: 'Bright',
-      style: brightStyle,
-    });
-    expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
-    expect(map.layers.has('emap-overlay:bright:land')).toBe(true);
-  });
+        style: brightStyle,
+      });
+      await waitForCondition(
+        () => map.setStyleCalls.length === 1,
+        'initial style was not composed',
+      );
+      map.emit('style.load');
+      await addition;
+
+      const errors = vi.fn();
+      manager.on('error', errors);
+      const failedUpdate = manager
+        .updateService('bright', {
+          id: 'bright',
+          name: 'Replacement',
+          role: 'overlay',
+          visible: true,
+          style,
+        })
+        .catch((error: unknown) => error);
+      await waitForCondition(
+        () => map.setStyleCalls.length === 2,
+        'rollback style was not composed',
+      );
+      map.emit('style.load');
+      const failure = await failedUpdate;
+      expect(failure).toMatchObject({ message: expect.stringContaining(diagnostic) });
+      expect(errors).toHaveBeenCalledExactlyOnceWith({
+        type: 'error',
+        serviceId: 'bright',
+        phase: 'style',
+        error: failure,
+        fatal: true,
+      });
+      expect(manager.getServices().find((service) => service.id === 'bright')).toMatchObject({
+        name: 'Bright',
+        style: brightStyle,
+      });
+      expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
+      expect(map.layers.has('emap-overlay:bright:land')).toBe(true);
+    },
+  );
 
   it('style overlay removal removes its sprite and sole glyph URL', async () => {
     const style = {
@@ -5772,49 +5818,58 @@ describe('MapLibreServiceManager overlay rendering', () => {
     ['resource URL', { resourceUrl: 'https://tiles.openfreemap.org/land.json' }],
     ['sprite ID', { spriteId: 'emap-overlay:one:default' }],
     ['glyph URL', { glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf' }],
-  ])('attributes an applied %s failure to the non-triggering style overlay', async (_kind, details) => {
-    const { manager } = createManager([objectBasemap]);
-    const initial = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await initial;
-    const first = manager.addService({
-      id: 'one',
-      name: 'One',
-      role: 'overlay',
-      visible: true,
-      style: brightStyle,
-    });
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'first overlay was not composed');
-    map.emit('style.load');
-    await first;
-
-    const events: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
-    manager.on('error', (event) =>
-      events.push({ serviceId: event.serviceId, phase: event.phase, fatal: event.fatal }),
-    );
-    const second = manager
-      .addService({
-        id: 'two',
-        name: 'Two',
+  ])(
+    'attributes an applied %s failure to the non-triggering style overlay',
+    async (_kind, details) => {
+      const { manager } = createManager([objectBasemap]);
+      const initial = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await initial;
+      const first = manager.addService({
+        id: 'one',
+        name: 'One',
         role: 'overlay',
         visible: true,
-        style: {
-          ...brightStyle,
-          glyphs: undefined,
-          sources: {
-            second: { type: 'vector', url: 'https://example.test/second.json' },
-          },
-          layers: [{ id: 'second', type: 'line', source: 'second' }],
-        },
-      })
-      .catch((error: unknown) => error);
-    await waitForCondition(() => map.setStyleCalls.length === 2, 'second overlay was not composed');
-    map.emit('error', { error: new Error('non-trigger overlay resource failed'), ...details });
+        style: brightStyle,
+      });
+      await waitForCondition(
+        () => map.setStyleCalls.length === 1,
+        'first overlay was not composed',
+      );
+      map.emit('style.load');
+      await first;
 
-    await expect(second).resolves.toBeInstanceOf(Error);
-    expect(events[0]).toEqual({ serviceId: 'one', phase: 'style', fatal: true });
-  });
+      const events: Array<{ serviceId?: string; phase: string; fatal: boolean }> = [];
+      manager.on('error', (event) =>
+        events.push({ serviceId: event.serviceId, phase: event.phase, fatal: event.fatal }),
+      );
+      const second = manager
+        .addService({
+          id: 'two',
+          name: 'Two',
+          role: 'overlay',
+          visible: true,
+          style: {
+            ...brightStyle,
+            glyphs: undefined,
+            sources: {
+              second: { type: 'vector', url: 'https://example.test/second.json' },
+            },
+            layers: [{ id: 'second', type: 'line', source: 'second' }],
+          },
+        })
+        .catch((error: unknown) => error);
+      await waitForCondition(
+        () => map.setStyleCalls.length === 2,
+        'second overlay was not composed',
+      );
+      map.emit('error', { error: new Error('non-trigger overlay resource failed'), ...details });
+
+      await expect(second).resolves.toBeInstanceOf(Error);
+      expect(events[0]).toEqual({ serviceId: 'one', phase: 'style', fatal: true });
+    },
+  );
 
   it('attributes applied composite style errors to the trigger overlay', async () => {
     const { manager } = createManager([objectBasemap]);
@@ -5866,40 +5921,43 @@ describe('MapLibreServiceManager overlay rendering', () => {
       async () => new Response(JSON.stringify({ version: 7, sources: {}, layers: [] })),
       'version',
     ],
-  ])('publishes one fatal style error for %s overlay fetch failures', async (_kind, fetchResult, message) => {
-    const { manager } = createManager(
-      [
-        {
-          id: 'bright',
-          name: 'Bright',
-          role: 'overlay',
-          style: 'https://example.test/bright.json',
-        },
-      ],
-      { fetchStyle: vi.fn(fetchResult) },
-    );
-    const errors: Array<{ serviceId?: string; phase: string; fatal: boolean; message: string }> =
-      [];
-    manager.on('error', (event) =>
-      errors.push({
-        serviceId: event.serviceId,
-        phase: event.phase,
-        fatal: event.fatal,
-        message: event.error.message,
-      }),
-    );
+  ])(
+    'publishes one fatal style error for %s overlay fetch failures',
+    async (_kind, fetchResult, message) => {
+      const { manager } = createManager(
+        [
+          {
+            id: 'bright',
+            name: 'Bright',
+            role: 'overlay',
+            style: 'https://example.test/bright.json',
+          },
+        ],
+        { fetchStyle: vi.fn(fetchResult) },
+      );
+      const errors: Array<{ serviceId?: string; phase: string; fatal: boolean; message: string }> =
+        [];
+      manager.on('error', (event) =>
+        errors.push({
+          serviceId: event.serviceId,
+          phase: event.phase,
+          fatal: event.fatal,
+          message: event.error.message,
+        }),
+      );
 
-    await expect(manager.setOverlayVisibility('bright', true)).rejects.toThrow(message);
-    expect(errors).toEqual([
-      expect.objectContaining({
-        serviceId: 'bright',
-        phase: 'style',
-        fatal: true,
-        message: expect.stringContaining(message),
-      }),
-    ]);
-    expect(manager.getServiceState('bright')).toMatchObject({ status: 'error' });
-  });
+      await expect(manager.setOverlayVisibility('bright', true)).rejects.toThrow(message);
+      expect(errors).toEqual([
+        expect.objectContaining({
+          serviceId: 'bright',
+          phase: 'style',
+          fatal: true,
+          message: expect.stringContaining(message),
+        }),
+      ]);
+      expect(manager.getServiceState('bright')).toMatchObject({ status: 'error' });
+    },
+  );
 
   it('destroy aborts style overlay fetches without stale events', async () => {
     const fetchStarted = deferred<void>();
@@ -6064,51 +6122,51 @@ describe('MapLibreServiceManager overlay rendering', () => {
     expect(manager.getServiceState('bright')).toMatchObject({ active: true, status: 'ready' });
   });
 
-  it.each([
-    'first-first',
-    'second-first',
-  ] as const)('readies concurrent style overlays when deferred fetches resolve %s', async (order) => {
-    const firstFetch = deferred<Response>();
-    const secondFetch = deferred<Response>();
-    const fetchStyle = vi.fn((url: Parameters<typeof fetch>[0]) =>
-      String(url).endsWith('/one.json') ? firstFetch.promise : secondFetch.promise,
-    );
-    const { manager } = createManager([objectBasemap], { fetchStyle });
-    const baseRequest = manager.setBasemap('light');
-    const map = await waitForFakeMap();
-    map.emit('style.load');
-    await baseRequest;
-    const errors: Error[] = [];
-    manager.on('error', (event) => errors.push(event.error));
-    const one = manager.addService({
-      id: 'one',
-      name: 'One',
-      role: 'overlay',
-      visible: true,
-      style: 'https://example.test/one.json',
-    });
-    const two = manager.addService({
-      id: 'two',
-      name: 'Two',
-      role: 'overlay',
-      visible: true,
-      style: 'https://example.test/two.json',
-    });
+  it.each(['first-first', 'second-first'] as const)(
+    'readies concurrent style overlays when deferred fetches resolve %s',
+    async (order) => {
+      const firstFetch = deferred<Response>();
+      const secondFetch = deferred<Response>();
+      const fetchStyle = vi.fn((url: Parameters<typeof fetch>[0]) =>
+        String(url).endsWith('/one.json') ? firstFetch.promise : secondFetch.promise,
+      );
+      const { manager } = createManager([objectBasemap], { fetchStyle });
+      const baseRequest = manager.setBasemap('light');
+      const map = await waitForFakeMap();
+      map.emit('style.load');
+      await baseRequest;
+      const errors: Error[] = [];
+      manager.on('error', (event) => errors.push(event.error));
+      const one = manager.addService({
+        id: 'one',
+        name: 'One',
+        role: 'overlay',
+        visible: true,
+        style: 'https://example.test/one.json',
+      });
+      const two = manager.addService({
+        id: 'two',
+        name: 'Two',
+        role: 'overlay',
+        visible: true,
+        style: 'https://example.test/two.json',
+      });
 
-    if (order === 'first-first') {
-      firstFetch.resolve(new Response(JSON.stringify(brightStyle)));
-      secondFetch.resolve(new Response(JSON.stringify(brightStyle)));
-    } else {
-      secondFetch.resolve(new Response(JSON.stringify(brightStyle)));
-      firstFetch.resolve(new Response(JSON.stringify(brightStyle)));
-    }
-    await waitForCondition(() => map.setStyleCalls.length === 1, 'composite style did not start');
-    map.emit('style.load');
-    await Promise.all([one, two]);
-    expect(manager.getServiceState('one')).toMatchObject({ active: true, status: 'ready' });
-    expect(manager.getServiceState('two')).toMatchObject({ active: true, status: 'ready' });
-    expect(errors.filter((error) => error.name === 'AbortError')).toEqual([]);
-  });
+      if (order === 'first-first') {
+        firstFetch.resolve(new Response(JSON.stringify(brightStyle)));
+        secondFetch.resolve(new Response(JSON.stringify(brightStyle)));
+      } else {
+        secondFetch.resolve(new Response(JSON.stringify(brightStyle)));
+        firstFetch.resolve(new Response(JSON.stringify(brightStyle)));
+      }
+      await waitForCondition(() => map.setStyleCalls.length === 1, 'composite style did not start');
+      map.emit('style.load');
+      await Promise.all([one, two]);
+      expect(manager.getServiceState('one')).toMatchObject({ active: true, status: 'ready' });
+      expect(manager.getServiceState('two')).toMatchObject({ active: true, status: 'ready' });
+      expect(errors.filter((error) => error.name === 'AbortError')).toEqual([]);
+    },
+  );
 
   it('does not emit an unrelated lifecycle error while rolling back a failed composite style', async () => {
     const conflictingBasemap = {

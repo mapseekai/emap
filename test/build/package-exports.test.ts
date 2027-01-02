@@ -197,26 +197,27 @@ describe('published plugin architecture subpaths', () => {
       ),
     ).toEqual([]);
   }, 30_000);
-  it.each([
-    false,
-    true,
-  ])('checks the strict DuckDB declaration with optional WASM installed: %s', (wasmInstalled) => {
-    const { consumerFile, packageDirectory } = createConsumerPackage();
-    installDeclarations(
-      packageDirectory,
-      wasmInstalled ? ['apache-arrow', '@duckdb/duckdb-wasm'] : ['apache-arrow'],
-    );
-    expect(
-      consumerDiagnostics(
-        consumerFile,
-        `
+  it.each([false, true])(
+    'checks the strict DuckDB declaration with optional WASM installed: %s',
+    (wasmInstalled) => {
+      const { consumerFile, packageDirectory } = createConsumerPackage();
+      installDeclarations(
+        packageDirectory,
+        wasmInstalled ? ['apache-arrow', '@duckdb/duckdb-wasm'] : ['apache-arrow'],
+      );
+      expect(
+        consumerDiagnostics(
+          consumerFile,
+          `
       import { createDuckDbRuntimeFromJsDelivr } from '@mapseekai/emap/duckdb';
       const runtime = await createDuckDbRuntimeFromJsDelivr();
       await runtime.close?.();
     `,
-      ),
-    ).toEqual([]);
-  }, 30_000);
+        ),
+      ).toEqual([]);
+    },
+    30_000,
+  );
 
   it('checks the opt-in basemap with the host MapLibre installation', () => {
     const { consumerFile, packageDirectory } = createConsumerPackage();

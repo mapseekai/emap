@@ -53,59 +53,61 @@ it('binds a source payload before initial publication, then paints only after co
   await expect(map.sources.confirmSource(plan)).rejects.toMatchObject({ code: 'STALE_REFERENCE' });
   expect(publish).toHaveBeenCalledOnce();
 });
-it.each([
-  'record',
-  'field',
-  'geometry',
-  'deletion',
-  'ordering',
-] as const)('rejects an already prepared projection after a competing %s edit and preserves the winning selection, display and history state', async (kind) => {
-  const { map, publish, plan, target, ref } = await stage();
-  const change = {
-    record: { type: 'attribute.update', target: ref('a'), set: { name: 'edited' } },
-    field: { type: 'field.rename', target, fields: { name: 'subject' } },
-    geometry: { type: 'feature.translate', target, ids: ['b'], delta: [2, 1] as [number, number] },
-    deletion: { type: 'feature.delete', target: ref('c') },
-    ordering: { type: 'feature.reorder', target, ids: ['c', 'b', 'a'] },
-  } as const;
-  await map.mutation.apply({ base: [map.features.snapshot(target)], changes: [change[kind]] });
-  const actual = map.features.page(target, { geometry: true }).items;
-  const token = map.sources.getVersion('cities');
-  publish.mockClear();
-  await expect(map.sources.confirmSource(plan)).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
-  expect(map.getSource('projected')).toBeUndefined();
-  expect(map.sources.isCurrent(token)).toBe(true);
-  expect(map.features.page(target, { geometry: true }).items).toEqual(actual);
-  expect(map.getLayer('dots')).toMatchObject(layer());
-  expect(map.selection.getAll()).toEqual([ref('a')]);
-  expect(map.highlight.getAll()).toEqual([ref('b')]);
-  expect(publish).not.toHaveBeenCalled();
-  expect(await map.undoAsync()).toBe(true);
-  expect(map.getProperties(ref('a'))).toEqual({ name: 'left', population: 8 });
-  expect(map.features.ids(target).items).toEqual(['a', 'b', 'c']);
-  expect(map.canUndo()).toBe(false);
-});
-it.each([
-  'cancel',
-  'invalidation',
-  'caller',
-  'disposed',
-] as const)('rejects stale source staging on %s while publishing no transient source shell', async (reason) => {
-  const { workspace, map, plan, publish } = await stage();
-  const observer = await mount({ workspace, readOnly: false });
-  if (reason === 'cancel') map.sources.cancelPlan(plan.planId);
-  if (reason === 'invalidation') await workspace.invalidateAccess();
-  if (reason === 'disposed') await map.dispose();
-  publish.mockClear();
-  const actor = reason === 'caller' ? observer : map;
-  await expect(async () => actor.sources.confirmSource(plan)).rejects.toThrow();
-  expect(observer.hasSource('projected')).toBe(false);
-  expect(publish).not.toHaveBeenCalled();
-  if (reason === 'caller') {
-    await map.sources.confirmSource(plan);
-    expect(observer.hasSource('projected')).toBe(true);
-  }
-});
+it.each(['record', 'field', 'geometry', 'deletion', 'ordering'] as const)(
+  'rejects an already prepared projection after a competing %s edit and preserves the winning selection, display and history state',
+  async (kind) => {
+    const { map, publish, plan, target, ref } = await stage();
+    const change = {
+      record: { type: 'attribute.update', target: ref('a'), set: { name: 'edited' } },
+      field: { type: 'field.rename', target, fields: { name: 'subject' } },
+      geometry: {
+        type: 'feature.translate',
+        target,
+        ids: ['b'],
+        delta: [2, 1] as [number, number],
+      },
+      deletion: { type: 'feature.delete', target: ref('c') },
+      ordering: { type: 'feature.reorder', target, ids: ['c', 'b', 'a'] },
+    } as const;
+    await map.mutation.apply({ base: [map.features.snapshot(target)], changes: [change[kind]] });
+    const actual = map.features.page(target, { geometry: true }).items;
+    const token = map.sources.getVersion('cities');
+    publish.mockClear();
+    await expect(map.sources.confirmSource(plan)).rejects.toMatchObject({
+      code: 'VERSION_CONFLICT',
+    });
+    expect(map.getSource('projected')).toBeUndefined();
+    expect(map.sources.isCurrent(token)).toBe(true);
+    expect(map.features.page(target, { geometry: true }).items).toEqual(actual);
+    expect(map.getLayer('dots')).toMatchObject(layer());
+    expect(map.selection.getAll()).toEqual([ref('a')]);
+    expect(map.highlight.getAll()).toEqual([ref('b')]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(await map.undoAsync()).toBe(true);
+    expect(map.getProperties(ref('a'))).toEqual({ name: 'left', population: 8 });
+    expect(map.features.ids(target).items).toEqual(['a', 'b', 'c']);
+    expect(map.canUndo()).toBe(false);
+  },
+);
+it.each(['cancel', 'invalidation', 'caller', 'disposed'] as const)(
+  'rejects stale source staging on %s while publishing no transient source shell',
+  async (reason) => {
+    const { workspace, map, plan, publish } = await stage();
+    const observer = await mount({ workspace, readOnly: false });
+    if (reason === 'cancel') map.sources.cancelPlan(plan.planId);
+    if (reason === 'invalidation') await workspace.invalidateAccess();
+    if (reason === 'disposed') await map.dispose();
+    publish.mockClear();
+    const actor = reason === 'caller' ? observer : map;
+    await expect(async () => actor.sources.confirmSource(plan)).rejects.toThrow();
+    expect(observer.hasSource('projected')).toBe(false);
+    expect(publish).not.toHaveBeenCalled();
+    if (reason === 'caller') {
+      await map.sources.confirmSource(plan);
+      expect(observer.hasSource('projected')).toBe(true);
+    }
+  },
+);
 it('refuses a source removal prepared before an additional visible reference was attached', async () => {
   const { map, target, ref } = await stage();
   const plan = await map.sources.preflightRemoveSource('cities');

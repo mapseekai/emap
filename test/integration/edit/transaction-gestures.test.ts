@@ -9,52 +9,50 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each([
-  'undo',
-  'redo',
-  'commit',
-  'dispose target',
-])('retires an active vertex preview on %s without replaying a late pointer release', async (action) => {
-  const map = await mount({}, true);
-  const { ref, target } = await locations(map);
-  map.addLayer(layer());
-  const { send } = canvasInput(map);
-  map.editing.setTarget(target);
-  map.tools.activate('vertex');
-  await map.history.clear();
-  await map.attributes.update(ref('c'), { name: 'changed' });
-  if (action === 'redo') await map.undoAsync();
-  const commit = vi.fn();
-  map.on('commit', commit);
-  vi.advanceTimersToNextFrame();
-  send('pointerdown', [0, 0]);
-  await vi.waitFor(() => expect(map.editing.previewing).toBe(true));
-  send('pointermove', [2, 3]);
-  expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
-  switch (action) {
-    case 'undo':
-      await map.undoAsync();
-      break;
-    case 'redo':
-      await map.redoAsync();
-      break;
-    case 'commit':
-      await map.mutation.transaction(async (tx) => {
-        await tx.stage({ type: 'layer.rename', target, name: 'Renamed' });
-        expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
-      });
-      break;
-    case 'dispose target':
-      map.editing.setTarget(undefined);
-      break;
-  }
-  expect(map.editing.previewing).toBe(false);
-  send('pointerup', [2, 3]);
-  vi.advanceTimersToNextFrame();
-  expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
-  expect(map.getProperties(ref('c')).name).toBe(action === 'undo' ? 'middle' : 'changed');
-  expect(commit).toHaveBeenCalledTimes(action === 'dispose target' ? 0 : 1);
-});
+it.each(['undo', 'redo', 'commit', 'dispose target'])(
+  'retires an active vertex preview on %s without replaying a late pointer release',
+  async (action) => {
+    const map = await mount({}, true);
+    const { ref, target } = await locations(map);
+    map.addLayer(layer());
+    const { send } = canvasInput(map);
+    map.editing.setTarget(target);
+    map.tools.activate('vertex');
+    await map.history.clear();
+    await map.attributes.update(ref('c'), { name: 'changed' });
+    if (action === 'redo') await map.undoAsync();
+    const commit = vi.fn();
+    map.on('commit', commit);
+    vi.advanceTimersToNextFrame();
+    send('pointerdown', [0, 0]);
+    await vi.waitFor(() => expect(map.editing.previewing).toBe(true));
+    send('pointermove', [2, 3]);
+    expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+    switch (action) {
+      case 'undo':
+        await map.undoAsync();
+        break;
+      case 'redo':
+        await map.redoAsync();
+        break;
+      case 'commit':
+        await map.mutation.transaction(async (tx) => {
+          await tx.stage({ type: 'layer.rename', target, name: 'Renamed' });
+          expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+        });
+        break;
+      case 'dispose target':
+        map.editing.setTarget(undefined);
+        break;
+    }
+    expect(map.editing.previewing).toBe(false);
+    send('pointerup', [2, 3]);
+    vi.advanceTimersToNextFrame();
+    expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+    expect(map.getProperties(ref('c')).name).toBe(action === 'undo' ? 'middle' : 'changed');
+    expect(commit).toHaveBeenCalledTimes(action === 'dispose target' ? 0 : 1);
+  },
+);
 
 it('discards a paused draw on source revision change and blocks trailing keyboard input', async () => {
   const map = await mount({}, true);

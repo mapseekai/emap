@@ -106,29 +106,30 @@ function triangleArea(vertices: Float32Array, indices: Uint16Array | Uint32Array
 }
 
 describe('Canvas paths and device-independent triangulation', () => {
-  it.each([
-    1, 2, 99, 100, 101, 255, 1024,
-  ])('paints %i superimposed translucent features independently without parity cancellation or shared outlines', (n) => {
-    const { api, draw, painter, calls, prepare } = paths(
-      [rectangle(1, 1, 5)],
-      Array.from({ length: n }, () => [0]),
-    );
-    draw({ fill: '#112233', stroke: '#223344', opacity: 0.35 });
-    expect(api.beginPath).toHaveBeenCalledTimes(n);
-    expect(api.moveTo).toHaveBeenCalledTimes(n);
-    expect(api.lineTo).toHaveBeenCalledTimes(4 * n);
-    expect(api.closePath).toHaveBeenCalledTimes(n);
-    expect(api.fill).toHaveBeenCalledTimes(n);
-    expect(api.stroke).toHaveBeenCalledTimes(n);
-    expect(api.fill.mock.calls.every(([rule]) => rule === 'evenodd')).toBe(true);
-    expect(calls).toEqual(Array.from({ length: n }, () => ['#112233', '#223344']).flat());
-    expect(painter.stats()).toEqual({ rows: n, vertices: n * 5, draws: n });
-    const [fill, outline] = prepare({ fill: '#112233', stroke: '#223344', opacity: 0.35 });
-    expect(fill.count).toBe(n * 6);
-    expect(triangleArea(fill.vertices, fill.indices!)).toBe(25 * n);
-    expect(outline.kind).toBe('path');
-    expect(api.restore).toHaveBeenCalledOnce();
-  });
+  it.each([1, 2, 99, 100, 101, 255, 1024])(
+    'paints %i superimposed translucent features independently without parity cancellation or shared outlines',
+    (n) => {
+      const { api, draw, painter, calls, prepare } = paths(
+        [rectangle(1, 1, 5)],
+        Array.from({ length: n }, () => [0]),
+      );
+      draw({ fill: '#112233', stroke: '#223344', opacity: 0.35 });
+      expect(api.beginPath).toHaveBeenCalledTimes(n);
+      expect(api.moveTo).toHaveBeenCalledTimes(n);
+      expect(api.lineTo).toHaveBeenCalledTimes(4 * n);
+      expect(api.closePath).toHaveBeenCalledTimes(n);
+      expect(api.fill).toHaveBeenCalledTimes(n);
+      expect(api.stroke).toHaveBeenCalledTimes(n);
+      expect(api.fill.mock.calls.every(([rule]) => rule === 'evenodd')).toBe(true);
+      expect(calls).toEqual(Array.from({ length: n }, () => ['#112233', '#223344']).flat());
+      expect(painter.stats()).toEqual({ rows: n, vertices: n * 5, draws: n });
+      const [fill, outline] = prepare({ fill: '#112233', stroke: '#223344', opacity: 0.35 });
+      expect(fill.count).toBe(n * 6);
+      expect(triangleArea(fill.vertices, fill.indices!)).toBe(25 * n);
+      expect(outline.kind).toBe('path');
+      expect(api.restore).toHaveBeenCalledOnce();
+    },
+  );
   it.each([
     [0, 1],
     [~0, 1],
@@ -136,67 +137,75 @@ describe('Canvas paths and device-independent triangulation', () => {
     [~0, ~1],
     [1, 0],
     [~1, ~0],
-  ])('keeps a complete hole and both directed parts in one feature for references %j, %j', (shell, hole) => {
-    const { api, draw, prepare } = paths([rectangle(1, 1, 8), rectangle(3, 3, 4)], [[shell, hole]]);
-    draw();
-    expect(api.beginPath).toHaveBeenCalledOnce();
-    expect(api.closePath).toHaveBeenCalledTimes(2);
-    expect(api.fill).toHaveBeenCalledExactlyOnceWith('evenodd');
-    expect(api.stroke).toHaveBeenCalledOnce();
-    expect(api.moveTo.mock.calls).toEqual(
-      [shell, hole].map((id) => ((id < 0 ? ~id : id) === 0 ? [10, 90] : [30, 70])),
-    );
-    expect(api.lineTo.mock.calls[0]).toEqual(
-      (shell < 0 ? ~shell : shell) === 0
-        ? shell < 0
-          ? [10, 10]
-          : [90, 90]
-        : shell < 0
-          ? [30, 30]
-          : [70, 70],
-    );
-    const [fill, border] = prepare();
-    expect(fill.indices).toHaveLength(24);
-    expect(triangleArea(fill.vertices, fill.indices!)).toBe(48);
-    expect(border.memberRanges?.length).toBe(6);
-  });
-  it.each([
-    0, 0.00000002, 0.000001, 0.25,
-  ])('keeps native origin precision, shell and hole parity around a large offset and source-sized island %s', (offset) => {
-    const x = 1e7 + 0.17 + offset;
-    const { prepare, draw, api } = paths(
-      [rectangle(x, x, 4), rectangle(x + 1, x + 1, 2), rectangle(x + 1.1, x + 1.1, 0.01)],
-      [[0, ~1, 2]],
-    );
-    const [fill] = prepare();
-    expect(triangleArea(fill.vertices, fill.indices!)).toBeCloseTo(12.0001, 5);
-    draw({}, { ...view, box: [x, x, x + 10, x + 10] });
-    expect(api.fill).toHaveBeenCalledOnce();
-    expect(api.moveTo.mock.calls).toHaveLength(3);
-    expect(api.moveTo.mock.calls.at(-1)?.[0]).toBeCloseTo(11, 5);
-  });
-  it.each([
-    0, 0.01, 0.5, 1,
-  ])('restores independent fill and outline alpha for %s even when drawing throws', (alpha) => {
-    const { api, draw } = paths([rectangle(0, 0, 5)]);
-    const opacity: number[] = [];
-    api.globalAlpha = 0.75;
-    api.fill.mockImplementation(() => opacity.push(api.globalAlpha));
-    api.stroke.mockImplementation(() => opacity.push(api.globalAlpha));
-    draw({ opacity: alpha, strokeOpacity: 0.25 });
-    expect(opacity).toEqual([alpha, 0.25]);
-    expect(api.globalAlpha).toBe(0.75);
-    const error = new Error('blocked path');
-    api.lineTo.mockImplementationOnce(() => {
-      throw error;
-    });
-    expect(() => draw({ opacity: alpha, strokeOpacity: 0.25 })).toThrow(error);
-    expect(api.restore).toHaveBeenCalledTimes(2);
-    expect(api.globalAlpha).toBe(0.75);
-    draw({ fill: 'none', stroke: 'none' });
-    expect(api.fill).toHaveBeenCalledOnce();
-    expect(api.stroke).toHaveBeenCalledOnce();
-  });
+  ])(
+    'keeps a complete hole and both directed parts in one feature for references %j, %j',
+    (shell, hole) => {
+      const { api, draw, prepare } = paths(
+        [rectangle(1, 1, 8), rectangle(3, 3, 4)],
+        [[shell, hole]],
+      );
+      draw();
+      expect(api.beginPath).toHaveBeenCalledOnce();
+      expect(api.closePath).toHaveBeenCalledTimes(2);
+      expect(api.fill).toHaveBeenCalledExactlyOnceWith('evenodd');
+      expect(api.stroke).toHaveBeenCalledOnce();
+      expect(api.moveTo.mock.calls).toEqual(
+        [shell, hole].map((id) => ((id < 0 ? ~id : id) === 0 ? [10, 90] : [30, 70])),
+      );
+      expect(api.lineTo.mock.calls[0]).toEqual(
+        (shell < 0 ? ~shell : shell) === 0
+          ? shell < 0
+            ? [10, 10]
+            : [90, 90]
+          : shell < 0
+            ? [30, 30]
+            : [70, 70],
+      );
+      const [fill, border] = prepare();
+      expect(fill.indices).toHaveLength(24);
+      expect(triangleArea(fill.vertices, fill.indices!)).toBe(48);
+      expect(border.memberRanges?.length).toBe(6);
+    },
+  );
+  it.each([0, 0.00000002, 0.000001, 0.25])(
+    'keeps native origin precision, shell and hole parity around a large offset and source-sized island %s',
+    (offset) => {
+      const x = 1e7 + 0.17 + offset;
+      const { prepare, draw, api } = paths(
+        [rectangle(x, x, 4), rectangle(x + 1, x + 1, 2), rectangle(x + 1.1, x + 1.1, 0.01)],
+        [[0, ~1, 2]],
+      );
+      const [fill] = prepare();
+      expect(triangleArea(fill.vertices, fill.indices!)).toBeCloseTo(12.0001, 5);
+      draw({}, { ...view, box: [x, x, x + 10, x + 10] });
+      expect(api.fill).toHaveBeenCalledOnce();
+      expect(api.moveTo.mock.calls).toHaveLength(3);
+      expect(api.moveTo.mock.calls.at(-1)?.[0]).toBeCloseTo(11, 5);
+    },
+  );
+  it.each([0, 0.01, 0.5, 1])(
+    'restores independent fill and outline alpha for %s even when drawing throws',
+    (alpha) => {
+      const { api, draw } = paths([rectangle(0, 0, 5)]);
+      const opacity: number[] = [];
+      api.globalAlpha = 0.75;
+      api.fill.mockImplementation(() => opacity.push(api.globalAlpha));
+      api.stroke.mockImplementation(() => opacity.push(api.globalAlpha));
+      draw({ opacity: alpha, strokeOpacity: 0.25 });
+      expect(opacity).toEqual([alpha, 0.25]);
+      expect(api.globalAlpha).toBe(0.75);
+      const error = new Error('blocked path');
+      api.lineTo.mockImplementationOnce(() => {
+        throw error;
+      });
+      expect(() => draw({ opacity: alpha, strokeOpacity: 0.25 })).toThrow(error);
+      expect(api.restore).toHaveBeenCalledTimes(2);
+      expect(api.globalAlpha).toBe(0.75);
+      draw({ fill: 'none', stroke: 'none' });
+      expect(api.fill).toHaveBeenCalledOnce();
+      expect(api.stroke).toHaveBeenCalledOnce();
+    },
+  );
   it.each([
     { fill: 'none' },
     { stroke: 'none' },
@@ -214,93 +223,98 @@ describe('Canvas paths and device-independent triangulation', () => {
     );
     expect(api.save.mock.calls).toHaveLength(api.restore.mock.calls.length);
   });
-  it.each([
-    true,
-    false,
-  ])('packs the same fill triangles, path flags and measured distances for mixed paint in either direction (%s)', (reverse) => {
-    const x = 17800001.123456;
-    const ring = rectangle(x, 0, 6);
-    const data = paths(
-      [
-        ring,
-        rectangle(x + 1, 1, 1),
-        rectangle(x + 9, 1, 0.01),
+  it.each([true, false])(
+    'packs the same fill triangles, path flags and measured distances for mixed paint in either direction (%s)',
+    (reverse) => {
+      const x = 17800001.123456;
+      const ring = rectangle(x, 0, 6);
+      const data = paths(
         [
-          [0, 0],
-          [5, 0],
-          [1, 1],
-          [0, 4],
-          [0, 0],
+          ring,
+          rectangle(x + 1, 1, 1),
+          rectangle(x + 9, 1, 0.01),
+          [
+            [0, 0],
+            [5, 0],
+            [1, 1],
+            [0, 4],
+            [0, 0],
+          ],
+          [
+            [1, 1],
+            [5, 5],
+            [5, 1],
+            [1, 5],
+            [1, 1],
+          ],
+          [
+            [0, 0],
+            [2, 3],
+            [4, 0],
+            [0, 0],
+          ],
+          [
+            [0, 0],
+            [1, 0],
+            [2, 0],
+            [0, 0],
+          ],
         ],
-        [
-          [1, 1],
-          [5, 5],
-          [5, 1],
-          [1, 5],
-          [1, 1],
-        ],
-        [
-          [0, 0],
-          [2, 3],
-          [4, 0],
-          [0, 0],
-        ],
-        [
-          [0, 0],
-          [1, 0],
-          [2, 0],
-          [0, 0],
-        ],
-      ],
-      [[0, ~1], [], [reverse ? ~2 : 2], [3], [4], [~5], [6], [reverse ? ~0 : 0]],
-    );
-    const { dataset, layer, index } = data;
-    const style = { dash: [8, 4] };
-    const layout = index.partition(layer, true);
-    const [base, path] = datasetGeometry(dataset, layer, layout, 0, style);
-    const [mixed] = datasetGeometry(dataset, layer, layout, 0, { ...style, interleave: true });
-    const triangles: string[] = [],
-      expected: string[] = [],
-      outline: number[][] = [];
-    const key = (...xyz: number[][]) =>
-      xyz
-        .map((v) => v.join(','))
-        .sort()
-        .join('|');
-    const vertex = (buffer: Float32Array, at: number) => [...buffer.subarray(at, at + 4)];
-    for (let i = 0; i < base.indices!.length; i += 3) {
-      const tri = [...base.indices!.subarray(i, i + 3)].map((id) => vertex(base.vertices, 4 * id));
-      expected.push(key(...tri));
-    }
-    const segment = (buffer: Float32Array, at: number) => [
-      ...vertex(buffer, at),
-      ...buffer.subarray(at + 7, at + 18),
-      ...vertex(buffer, at + 21),
-    ];
-    const visibleSegments: number[][] = [];
-    for (let i = 0; i < path.count; i++) {
-      const at = i * 7;
-      if (path.vertices[at + 13] !== 4) visibleSegments.push(segment(path.vertices, at));
-    }
-    for (let i = 0; i < mixed.count; i++) {
-      const at = i * 7,
-        flag = mixed.vertices[at + 13];
-      if (flag === 4) continue;
-      if (flag < 4) {
-        outline.push(segment(mixed.vertices, at));
-        continue;
+        [[0, ~1], [], [reverse ? ~2 : 2], [3], [4], [~5], [6], [reverse ? ~0 : 0]],
+      );
+      const { dataset, layer, index } = data;
+      const style = { dash: [8, 4] };
+      const layout = index.partition(layer, true);
+      const [base, path] = datasetGeometry(dataset, layer, layout, 0, style);
+      const [mixed] = datasetGeometry(dataset, layer, layout, 0, { ...style, interleave: true });
+      const triangles: string[] = [],
+        expected: string[] = [],
+        outline: number[][] = [];
+      const key = (...xyz: number[][]) =>
+        xyz
+          .map((v) => v.join(','))
+          .sort()
+          .join('|');
+      const vertex = (buffer: Float32Array, at: number) => [...buffer.subarray(at, at + 4)];
+      for (let i = 0; i < base.indices!.length; i += 3) {
+        const tri = [...base.indices!.subarray(i, i + 3)].map((id) =>
+          vertex(base.vertices, 4 * id),
+        );
+        expected.push(key(...tri));
       }
-      const [a, b, c, d] = [0, 7, 14, 21].map((k) => vertex(mixed.vertices, at + k));
-      if (flag === 9) triangles.push(key(a, b, d), key(d, b, c));
-      else {
-        expect(flag).toBe(8);
-        triangles.push(key(a, b, c));
+      const segment = (buffer: Float32Array, at: number) => [
+        ...vertex(buffer, at),
+        ...buffer.subarray(at + 7, at + 18),
+        ...vertex(buffer, at + 21),
+      ];
+      const visibleSegments: number[][] = [];
+      for (let i = 0; i < path.count; i++) {
+        const at = i * 7;
+        if (path.vertices[at + 13] !== 4) visibleSegments.push(segment(path.vertices, at));
       }
-    }
-    expect(triangles.sort()).toEqual(expected.sort());
-    expect(mixed.polygon).toEqual({ triangles: expected.length, segments: visibleSegments.length });
-    expect(outline).toEqual(visibleSegments);
-  });
+      for (let i = 0; i < mixed.count; i++) {
+        const at = i * 7,
+          flag = mixed.vertices[at + 13];
+        if (flag === 4) continue;
+        if (flag < 4) {
+          outline.push(segment(mixed.vertices, at));
+          continue;
+        }
+        const [a, b, c, d] = [0, 7, 14, 21].map((k) => vertex(mixed.vertices, at + k));
+        if (flag === 9) triangles.push(key(a, b, d), key(d, b, c));
+        else {
+          expect(flag).toBe(8);
+          triangles.push(key(a, b, c));
+        }
+      }
+      expect(triangles.sort()).toEqual(expected.sort());
+      expect(mixed.polygon).toEqual({
+        triangles: expected.length,
+        segments: visibleSegments.length,
+      });
+      expect(outline).toEqual(visibleSegments);
+    },
+  );
   it('visits only selected rows, culls distant features, preserves exact fractional endpoints and resets painted dash state', () => {
     const fixture = paths([
       rectangle(-20, 1, 1),
@@ -456,60 +470,64 @@ describe('bounded directional stroke generation', () => {
     style.expandSymbols(1);
     expect(style.batches().find((p) => p.arrow)?.rows).toEqual([1]);
   });
-  it.each([
-    1, -1,
-  ])('reverses the tangent for signed direction %i and clips million-pixel hidden segments before expansion', (direction) => {
-    const { draw, api } = paths(
-      [
+  it.each([1, -1])(
+    'reverses the tangent for signed direction %i and clips million-pixel hidden segments before expansion',
+    (direction) => {
+      const { draw, api } = paths(
         [
-          [-1e6, 5],
-          [1e6, 5],
+          [
+            [-1e6, 5],
+            [1e6, 5],
+          ],
         ],
-      ],
-      [[direction === 1 ? 0 : ~0]],
-      'polyline',
-    );
-    draw({ arrow: { spacing: 32, size: 6 }, strokeWidth: 3 });
-    const moves = api.moveTo.mock.calls,
-      segments = api.lineTo.mock.calls;
-    expect(moves.length).toBeGreaterThan(6);
-    expect(moves.length).toBeLessThan(25);
-    expect(segments).toHaveLength(moves.length);
-    const tips = moves.filter(([x, y], i) => x === moves[i + 1]?.[0] && y === moves[i + 1]?.[1]);
-    expect(tips.length).toBeGreaterThan(2);
-    for (const [x, y] of tips) {
-      expect(x).toBeGreaterThanOrEqual(-6);
-      expect(x).toBeLessThanOrEqual(106);
-      expect(y).toBe(50);
-      const [u, v] = segments[moves.findIndex(([px, py]) => x === px && y === py)];
-      expect((x - u) * direction).toBeGreaterThan(0);
-      expect(Math.hypot(x - u, y - v)).toBeCloseTo(6);
-    }
-  });
-  it.each([
-    0.125, 0.75, 1, 2, 8,
-  ])('keeps tangent spacing and tip size fixed across zoom %s', (zoom) => {
-    const { api, draw } = paths(
-      [
+        [[direction === 1 ? 0 : ~0]],
+        'polyline',
+      );
+      draw({ arrow: { spacing: 32, size: 6 }, strokeWidth: 3 });
+      const moves = api.moveTo.mock.calls,
+        segments = api.lineTo.mock.calls;
+      expect(moves.length).toBeGreaterThan(6);
+      expect(moves.length).toBeLessThan(25);
+      expect(segments).toHaveLength(moves.length);
+      const tips = moves.filter(([x, y], i) => x === moves[i + 1]?.[0] && y === moves[i + 1]?.[1]);
+      expect(tips.length).toBeGreaterThan(2);
+      for (const [x, y] of tips) {
+        expect(x).toBeGreaterThanOrEqual(-6);
+        expect(x).toBeLessThanOrEqual(106);
+        expect(y).toBe(50);
+        const [u, v] = segments[moves.findIndex(([px, py]) => x === px && y === py)];
+        expect((x - u) * direction).toBeGreaterThan(0);
+        expect(Math.hypot(x - u, y - v)).toBeCloseTo(6);
+      }
+    },
+  );
+  it.each([0.125, 0.75, 1, 2, 8])(
+    'keeps tangent spacing and tip size fixed across zoom %s',
+    (zoom) => {
+      const { api, draw } = paths(
         [
-          [0, 0],
-          [10000, 0],
+          [
+            [0, 0],
+            [10000, 0],
+          ],
         ],
-      ],
-      [[0]],
-      'polyline',
-    );
-    draw(
-      { arrow: { size: 7, spacing: 25 } },
-      { ...view, box: [0, -5 / zoom, 10 / zoom, 5 / zoom] },
-    );
-    const tips = api.moveTo.mock.calls.filter(([x], i) => x === api.moveTo.mock.calls[i + 1]?.[0]);
-    expect(tips).toHaveLength(4);
-    for (const [i, [x, y]] of tips.entries()) {
-      expect(x).toBeCloseTo(i * 25 + 19.5);
-      expect(y).toBe(50);
-    }
-  });
+        [[0]],
+        'polyline',
+      );
+      draw(
+        { arrow: { size: 7, spacing: 25 } },
+        { ...view, box: [0, -5 / zoom, 10 / zoom, 5 / zoom] },
+      );
+      const tips = api.moveTo.mock.calls.filter(
+        ([x], i) => x === api.moveTo.mock.calls[i + 1]?.[0],
+      );
+      expect(tips).toHaveLength(4);
+      for (const [i, [x, y]] of tips.entries()) {
+        expect(x).toBeCloseTo(i * 25 + 19.5);
+        expect(y).toBe(50);
+      }
+    },
+  );
   it('advances the phase across reversed arcs, repeated vertices and multi-part restarts', () => {
     const { api, draw } = paths(
       [
@@ -546,80 +564,79 @@ describe('bounded directional stroke generation', () => {
 });
 
 describe('world-anchored simplification during camera movement', () => {
-  it.each([
-    1, 1.25, 2, 3,
-  ])('retains the same prepared native rows over pans at DPR %s with half-pixel display error or less', (dpr) => {
-    const { arcs, index, draw, api } = paths(
-      [
+  it.each([1, 1.25, 2, 3])(
+    'retains the same prepared native rows over pans at DPR %s with half-pixel display error or less',
+    (dpr) => {
+      const { arcs, index, draw, api } = paths(
         [
-          [0, 0],
-          [0.002, 0.001],
-          [0.003, 0.002],
-          [0.4, 0.3],
-          [0.5, 0.3],
-          [3, 2],
+          [
+            [0, 0],
+            [0.002, 0.001],
+            [0.003, 0.002],
+            [0.4, 0.3],
+            [0.5, 0.3],
+            [3, 2],
+          ],
         ],
-      ],
-      [[0]],
-      'polyline',
-    );
-    const geometry = new DisplayGeometry();
-    geometry.setScreenFiltering(true);
-    const original = arcs!.xx.slice();
-    for (const scale of [0.0001, 0.1, 1, 100, 1e6]) {
-      const wide = {
-        width: 400,
-        height: 300,
-        box: [0, 0, 400 / scale, 300 / scale] as const,
-        pixelRatio: dpr,
-      };
-      const moved = {
-        ...wide,
-        box: [0.125, -0.125, 400 / scale + 0.125, 300 / scale - 0.125] as const,
-      };
-      const first = geometry.resolve(index, wide);
-      const second = geometry.resolve(index, moved);
-      expect(second.omitted).toEqual(first.omitted);
-      expect(second.display.threshold).toBe(first.display.threshold);
-      expect(geometry.resolve(index, moved)).toBe(second);
-      expect(first.display.threshold).toBe(0);
-      expect(first.display.original).toBe(6);
-      for (const [i, coordinate] of arcs!.xx.entries())
-        if (first.omitted?.[i]) {
-          const cell = Math.round(coordinate * scale);
-          expect(Math.abs(coordinate * scale - cell)).toBeLessThanOrEqual(0.5);
-        }
-      draw({ omitted: first.omitted }, wide);
-      expect(api.moveTo).toHaveBeenCalled();
-    }
-    expect(arcs!.xx).toEqual(original);
-  });
-  it.each([
-    -0.1,
-    NaN,
-    Infinity,
-    -Infinity,
-  ])('rejects invalid threshold %s without invalidating the prior generation or crossing between maps', (tolerance) => {
-    const { index } = paths(
-      [
+        [[0]],
+        'polyline',
+      );
+      const geometry = new DisplayGeometry();
+      geometry.setScreenFiltering(true);
+      const original = arcs!.xx.slice();
+      for (const scale of [0.0001, 0.1, 1, 100, 1e6]) {
+        const wide = {
+          width: 400,
+          height: 300,
+          box: [0, 0, 400 / scale, 300 / scale] as const,
+          pixelRatio: dpr,
+        };
+        const moved = {
+          ...wide,
+          box: [0.125, -0.125, 400 / scale + 0.125, 300 / scale - 0.125] as const,
+        };
+        const first = geometry.resolve(index, wide);
+        const second = geometry.resolve(index, moved);
+        expect(second.omitted).toEqual(first.omitted);
+        expect(second.display.threshold).toBe(first.display.threshold);
+        expect(geometry.resolve(index, moved)).toBe(second);
+        expect(first.display.threshold).toBe(0);
+        expect(first.display.original).toBe(6);
+        for (const [i, coordinate] of arcs!.xx.entries())
+          if (first.omitted?.[i]) {
+            const cell = Math.round(coordinate * scale);
+            expect(Math.abs(coordinate * scale - cell)).toBeLessThanOrEqual(0.5);
+          }
+        draw({ omitted: first.omitted }, wide);
+        expect(api.moveTo).toHaveBeenCalled();
+      }
+      expect(arcs!.xx).toEqual(original);
+    },
+  );
+  it.each([-0.1, NaN, Infinity, -Infinity])(
+    'rejects invalid threshold %s without invalidating the prior generation or crossing between maps',
+    (tolerance) => {
+      const { index } = paths(
         [
-          [0, 0],
-          [0.5, 0.00001],
-          [1, 0],
+          [
+            [0, 0],
+            [0.5, 0.00001],
+            [1, 0],
+          ],
         ],
-      ],
-      [[0]],
-      'polyline',
-    );
-    const a = new DisplayGeometry(),
-      b = new DisplayGeometry();
-    a.setLod({ pixelTolerance: 0.5 });
-    const small = a.resolve(index, view);
-    expect(small.display).toMatchObject({ original: 3, displayed: 2, threshold: 0.05 });
-    expect(() => a.setLod({ pixelTolerance: tolerance })).toThrow();
-    expect(a.resolve(index, view)).toBe(small);
-    expect(b.resolve(index, view).display.displayed).toBe(3);
-    a.setLod(false);
-    expect(a.resolve(index, view).display.displayed).toBe(3);
-  });
+        [[0]],
+        'polyline',
+      );
+      const a = new DisplayGeometry(),
+        b = new DisplayGeometry();
+      a.setLod({ pixelTolerance: 0.5 });
+      const small = a.resolve(index, view);
+      expect(small.display).toMatchObject({ original: 3, displayed: 2, threshold: 0.05 });
+      expect(() => a.setLod({ pixelTolerance: tolerance })).toThrow();
+      expect(a.resolve(index, view)).toBe(small);
+      expect(b.resolve(index, view).display.displayed).toBe(3);
+      a.setLod(false);
+      expect(a.resolve(index, view).display.displayed).toBe(3);
+    },
+  );
 });

@@ -89,96 +89,92 @@ function published(map: MapInstance) {
   return done.promise;
 }
 
-it.each([
-  'point',
-  'polyline',
-  'polygon',
-] as const)('publishes a %s sketch through actual canvas input and reuses its stable ID on redo', async (type) => {
-  const { map, target, click, send, key } = await sketch(type);
-  const original = map.features.get({ ...target, featureId: 100 }, { geometry: true });
-  const changes = vi.fn();
-  map.on('commit', changes);
-  const committed = published(map);
-  click([0, 0]);
-  if (type !== 'point') {
-    click([2, 1]);
-    expect(key('Backspace')).toBe(true);
-    click([3, 3]);
-    if (type === 'polygon') {
-      click([3, 0]);
-      send('dblclick', [3, 0]);
-    } else expect(key('Enter')).toBe(true);
-  }
-  await committed;
-  expect(changes).toHaveBeenCalledOnce();
-  expect(map.editing.previewing).toBe(false);
-  const ids = map.features.ids(target).items;
-  expect(ids).toHaveLength(2);
-  const added = { ...target, featureId: ids[1] };
-  const output = map.features.get(added, { geometry: true }).geometry;
-  if (type === 'point')
-    expect(output).toMatchObject({ type: 'Point', coordinates: [0, expect.closeTo(0)] });
-  else if (type === 'polyline')
-    expect(output).toMatchObject({
-      type: 'LineString',
-      coordinates: [
-        [0, expect.closeTo(0)],
-        [3, 3],
-      ],
-    });
-  else
-    expect(output).toMatchObject({
-      type: 'Polygon',
-      coordinates: [expect.arrayContaining([[3, 3]])],
-    });
-  expect(map.features.get({ ...target, featureId: 100 }, { geometry: true }).geometry).toEqual(
-    original.geometry,
-  );
-  expect(await map.undoAsync()).toBe(true);
-  expect(map.features.ids(target).items).toEqual([100]);
-  expect(await map.redoAsync()).toBe(true);
-  expect(map.features.get(added, { geometry: true }).geometry).toEqual(output);
-});
+it.each(['point', 'polyline', 'polygon'] as const)(
+  'publishes a %s sketch through actual canvas input and reuses its stable ID on redo',
+  async (type) => {
+    const { map, target, click, send, key } = await sketch(type);
+    const original = map.features.get({ ...target, featureId: 100 }, { geometry: true });
+    const changes = vi.fn();
+    map.on('commit', changes);
+    const committed = published(map);
+    click([0, 0]);
+    if (type !== 'point') {
+      click([2, 1]);
+      expect(key('Backspace')).toBe(true);
+      click([3, 3]);
+      if (type === 'polygon') {
+        click([3, 0]);
+        send('dblclick', [3, 0]);
+      } else expect(key('Enter')).toBe(true);
+    }
+    await committed;
+    expect(changes).toHaveBeenCalledOnce();
+    expect(map.editing.previewing).toBe(false);
+    const ids = map.features.ids(target).items;
+    expect(ids).toHaveLength(2);
+    const added = { ...target, featureId: ids[1] };
+    const output = map.features.get(added, { geometry: true }).geometry;
+    if (type === 'point')
+      expect(output).toMatchObject({ type: 'Point', coordinates: [0, expect.closeTo(0)] });
+    else if (type === 'polyline')
+      expect(output).toMatchObject({
+        type: 'LineString',
+        coordinates: [
+          [0, expect.closeTo(0)],
+          [3, 3],
+        ],
+      });
+    else
+      expect(output).toMatchObject({
+        type: 'Polygon',
+        coordinates: [expect.arrayContaining([[3, 3]])],
+      });
+    expect(map.features.get({ ...target, featureId: 100 }, { geometry: true }).geometry).toEqual(
+      original.geometry,
+    );
+    expect(await map.undoAsync()).toBe(true);
+    expect(map.features.ids(target).items).toEqual([100]);
+    expect(await map.redoAsync()).toBe(true);
+    expect(map.features.get(added, { geometry: true }).geometry).toEqual(output);
+  },
+);
 
-it.each([
-  'Escape',
-  'replacement',
-  'control removal',
-  'target change',
-  'dispose',
-])('discards the active sketch on %s without a publication', async (action) => {
-  const { map, control, target, click, key } = await sketch('polygon');
-  const editing = map.editing;
-  const snapshot = map.features.snapshot(target);
-  const commit = vi.fn();
-  map.on('commit', commit);
-  click([0, 1]);
-  click([2, 4]);
-  expect(editing.previewing).toBe(true);
-  switch (action) {
-    case 'Escape':
-      key('Escape');
-      break;
-    case 'replacement':
-      map.tools.activate('select');
-      break;
-    case 'control removal':
-      map.removeControl(control);
-      break;
-    case 'target change':
-      editing.setTarget(undefined);
-      break;
-    case 'dispose':
-      await map.dispose();
-      break;
-  }
-  if (action !== 'dispose') {
-    expect(editing.previewing).toBe(false);
-    expect(map.features.snapshot(target)).toEqual(snapshot);
-    expect(map.history.canUndo()).toBe(false);
-  }
-  expect(commit).not.toHaveBeenCalled();
-});
+it.each(['Escape', 'replacement', 'control removal', 'target change', 'dispose'])(
+  'discards the active sketch on %s without a publication',
+  async (action) => {
+    const { map, control, target, click, key } = await sketch('polygon');
+    const editing = map.editing;
+    const snapshot = map.features.snapshot(target);
+    const commit = vi.fn();
+    map.on('commit', commit);
+    click([0, 1]);
+    click([2, 4]);
+    expect(editing.previewing).toBe(true);
+    switch (action) {
+      case 'Escape':
+        key('Escape');
+        break;
+      case 'replacement':
+        map.tools.activate('select');
+        break;
+      case 'control removal':
+        map.removeControl(control);
+        break;
+      case 'target change':
+        editing.setTarget(undefined);
+        break;
+      case 'dispose':
+        await map.dispose();
+        break;
+    }
+    if (action !== 'dispose') {
+      expect(editing.previewing).toBe(false);
+      expect(map.features.snapshot(target)).toEqual(snapshot);
+      expect(map.history.canUndo()).toBe(false);
+    }
+    expect(commit).not.toHaveBeenCalled();
+  },
+);
 
 it('rejects a premature line completion and permits correction without an empty history step', async () => {
   const { map, target, click, key } = await sketch('polyline');
@@ -198,70 +194,66 @@ it('rejects a premature line completion and permits correction without an empty 
   expect(map.features.ids(target).items).toHaveLength(2);
 });
 
-it.each([
-  'Escape',
-  'pointercancel',
-  'lostpointercapture',
-  'replace tool',
-  'disable',
-  'commit',
-])('keeps native coordinates isolated during a draft and handles %s', async (action) => {
-  const map = await mount({}, true);
-  const { ref, target } = await locations(map);
-  map.addLayer(layer());
-  const { send, key, captured } = canvasInput(map);
-  map.editing.setTarget(target);
-  map.tools.activate('vertex');
-  const before = map.features.snapshot(target);
-  const move: XY = [2, 3];
-  await map.history.clear();
-  send('pointerdown', [0, 0]);
-  await vi.waitFor(() => expect(map.editing.previewing).toBe(true));
-  send('pointermove', move);
-  expect(captured.has(1)).toBe(true);
-  expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
-  expect(map.features.snapshot(target)).toEqual(before);
-  expect(map.canUndo()).toBe(false);
-  switch (action) {
-    case 'Escape':
-      key('Escape');
-      break;
-    case 'pointercancel':
-    case 'lostpointercapture':
-      send(action, move);
-      break;
-    case 'replace tool':
-      map.tools.activate('select');
-      break;
-    case 'disable':
-      map.tools.disable('vertex');
-      break;
-    case 'commit': {
-      const event = published(map);
-      send('pointerup', move);
-      await event;
-      break;
-    }
-  }
-  send('pointerup', move);
-  expect(map.editing.previewing).toBe(false);
-  expect(captured.size).toBe(0);
-  if (action !== 'commit') {
+it.each(['Escape', 'pointercancel', 'lostpointercapture', 'replace tool', 'disable', 'commit'])(
+  'keeps native coordinates isolated during a draft and handles %s',
+  async (action) => {
+    const map = await mount({}, true);
+    const { ref, target } = await locations(map);
+    map.addLayer(layer());
+    const { send, key, captured } = canvasInput(map);
+    map.editing.setTarget(target);
+    map.tools.activate('vertex');
+    const before = map.features.snapshot(target);
+    const move: XY = [2, 3];
+    await map.history.clear();
+    send('pointerdown', [0, 0]);
+    await vi.waitFor(() => expect(map.editing.previewing).toBe(true));
+    send('pointermove', move);
+    expect(captured.has(1)).toBe(true);
+    expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
     expect(map.features.snapshot(target)).toEqual(before);
     expect(map.canUndo()).toBe(false);
-    return;
-  }
-  vi.advanceTimersToNextFrame();
-  expect(map.features.bounds(ref('c'))).toEqual([2, 3, 2, 3]);
-  expect(map.queryRenderedFeatures(map.project(0, 0), 1)).toHaveLength(0);
-  expect(map.queryRenderedFeatures(map.project(...move), 1)).toContainEqual(
-    expect.objectContaining({ feature: ref('c') }),
-  );
-  expect(await map.undoAsync()).toBe(true);
-  expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
-  expect(await map.redoAsync()).toBe(true);
-  expect(map.features.bounds(ref('c'))).toEqual([2, 3, 2, 3]);
-});
+    switch (action) {
+      case 'Escape':
+        key('Escape');
+        break;
+      case 'pointercancel':
+      case 'lostpointercapture':
+        send(action, move);
+        break;
+      case 'replace tool':
+        map.tools.activate('select');
+        break;
+      case 'disable':
+        map.tools.disable('vertex');
+        break;
+      case 'commit': {
+        const event = published(map);
+        send('pointerup', move);
+        await event;
+        break;
+      }
+    }
+    send('pointerup', move);
+    expect(map.editing.previewing).toBe(false);
+    expect(captured.size).toBe(0);
+    if (action !== 'commit') {
+      expect(map.features.snapshot(target)).toEqual(before);
+      expect(map.canUndo()).toBe(false);
+      return;
+    }
+    vi.advanceTimersToNextFrame();
+    expect(map.features.bounds(ref('c'))).toEqual([2, 3, 2, 3]);
+    expect(map.queryRenderedFeatures(map.project(0, 0), 1)).toHaveLength(0);
+    expect(map.queryRenderedFeatures(map.project(...move), 1)).toContainEqual(
+      expect.objectContaining({ feature: ref('c') }),
+    );
+    expect(await map.undoAsync()).toBe(true);
+    expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+    expect(await map.redoAsync()).toBe(true);
+    expect(map.features.bounds(ref('c'))).toEqual([2, 3, 2, 3]);
+  },
+);
 
 it('rejects out-of-scope sketch, selection and vertex requests using stable layer identities', async () => {
   const map = await mount({}, true);

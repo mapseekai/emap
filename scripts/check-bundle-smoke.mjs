@@ -8,7 +8,6 @@ const requiredBundles = [
   'dist/emap.mjs',
   'dist/emap.js',
   'dist/maplibre-gl-worker.mjs',
-  'dist/maplibre-gl-shared.mjs',
   'dist/maplibre-gl-LICENSE.txt',
   'dist/emap-worker.js',
   'dist/emap-geometry-worker.js',

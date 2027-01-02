@@ -81,15 +81,14 @@ it('sends each arc once and keeps signed arc zero, empty rows, IDs, thresholds, 
   ]);
 });
 
-it.each([
-  'XYZ',
-  'XYM',
-  'XYZM',
-] as const)('rejects unsupported %s before emitting any XY data', (layout) => {
-  const source = native();
-  source.layers[0]!.layout = layout;
-  expect(() => datasetFrames(source, { snapshot: 'a/1', limit: 1 }).next()).toThrow('layout');
-});
+it.each(['XYZ', 'XYM', 'XYZM'] as const)(
+  'rejects unsupported %s before emitting any XY data',
+  (layout) => {
+    const source = native();
+    source.layers[0]!.layout = layout;
+    expect(() => datasetFrames(source, { snapshot: 'a/1', limit: 1 }).next()).toThrow('layout');
+  },
+);
 
 it('rejects ordinate columns mislabeled as XY while retaining simplification thresholds', () => {
   const source = native();

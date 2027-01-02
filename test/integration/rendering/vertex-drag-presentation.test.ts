@@ -175,95 +175,98 @@ it.each([
   'repeated',
   'stationary',
   'cancel',
-] as const)('preserves a complete stacked frame across shared-vertex %s and replay', async (kind) => {
-  const { map, output, read, canvas, send, held, api, calls, errors, overlay } = await editor();
-  try {
-    const before = read();
-    const hit = map.editing.nearestVertex(map.project(0, 1))!;
-    expect(map.topology.inspect(hit.vertex).owners).toHaveLength(2);
-    const pressed = kind === 'off-center' ? 0.04 : 0;
-    send('pointermove', pressed, 1);
-    send('pointerdown', pressed, 1);
-    expect(held.has(1)).toBe(true);
-    if (kind !== 'stationary' && kind !== 'release only') {
-      send('pointermove', 0.2, 0.8);
-      send('pointermove', 0.5, 0.5);
-      if (kind === 'return' || kind === 'repeated') send('pointermove', 0, 1);
-      if (kind === 'repeated') send('pointermove', 0.5, 0.5);
-      await vi.waitFor(() => {
-        output.flush();
-        expect(overlay()).toBeDefined();
-      });
-      const [preview, brush] = overlay()!;
-      expect(preview).not.toBe(canvas);
-      expect([preview.width, preview.height]).toEqual([600, 450]);
-      expect(brush.api.setTransform).toHaveBeenCalledWith(1.5, 0, 0, 1.5, 0, 0);
-      const target = kind === 'return' ? map.project(0, 1) : map.project(0.5, 0.5);
-      expect(brush.api.arc).toHaveBeenCalledWith(...target, 5, 0, Math.PI * 2);
-      expect(
-        [...brush.api.moveTo.mock.calls, ...brush.api.lineTo.mock.calls].filter(
-          ([x, y]) => x === target[0] && y === target[1],
-        ).length,
-      ).toBeGreaterThanOrEqual(2);
-      expect(brush.api.stroke).toHaveBeenCalledTimes(3);
-      expect(brush.api.strokeStyle).toBe('black');
-      expect(brush.calls).toContain('#ea580c');
-      expect(read()).toEqual(before);
-      expect(map.canUndo()).toBe(false);
-      expect(map.editing.previewing).toBe(true);
-      expect(calls).toEqual([]);
-    }
-    if (kind === 'cancel') canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    const reset = kind === 'stationary' || kind === 'return' || kind === 'cancel';
-    send('pointerup', reset ? 0 : 0.5, reset ? 1 : 0.5);
-    expect(held.size).toBe(0);
-    await vi.waitFor(() => expect(map.editing.previewing).toBe(false));
-    expect(canvas.style.clipPath).toBe('');
-    output.flush();
-    expect(errors).not.toHaveBeenCalled();
-    if (reset) {
-      expect(read()).toEqual(before);
-      expect(map.canUndo()).toBe(false);
-      expect(calls).toEqual([]);
-      return;
-    }
-    expect(map.canUndo()).toBe(true);
-    const after = read();
-    expect(
-      map.topology.inspect(map.editing.nearestVertex(map.project(0.5, 0.5))!.vertex).owners,
-    ).toHaveLength(2);
-    for (let i = 0; i < 2; i++) {
-      expect(after[i].feature).toEqual(before[i].feature);
-      expect(after[i].properties).toEqual(before[i].properties);
-      expect(after[i].geometry).not.toEqual(before[i].geometry);
-    }
-    const verify = (x: number, y: number) => {
+] as const)(
+  'preserves a complete stacked frame across shared-vertex %s and replay',
+  async (kind) => {
+    const { map, output, read, canvas, send, held, api, calls, errors, overlay } = await editor();
+    try {
+      const before = read();
+      const hit = map.editing.nearestVertex(map.project(0, 1))!;
+      expect(map.topology.inspect(hit.vertex).owners).toHaveLength(2);
+      const pressed = kind === 'off-center' ? 0.04 : 0;
+      send('pointermove', pressed, 1);
+      send('pointerdown', pressed, 1);
+      expect(held.has(1)).toBe(true);
+      if (kind !== 'stationary' && kind !== 'release only') {
+        send('pointermove', 0.2, 0.8);
+        send('pointermove', 0.5, 0.5);
+        if (kind === 'return' || kind === 'repeated') send('pointermove', 0, 1);
+        if (kind === 'repeated') send('pointermove', 0.5, 0.5);
+        await vi.waitFor(() => {
+          output.flush();
+          expect(overlay()).toBeDefined();
+        });
+        const [preview, brush] = overlay()!;
+        expect(preview).not.toBe(canvas);
+        expect([preview.width, preview.height]).toEqual([600, 450]);
+        expect(brush.api.setTransform).toHaveBeenCalledWith(1.5, 0, 0, 1.5, 0, 0);
+        const target = kind === 'return' ? map.project(0, 1) : map.project(0.5, 0.5);
+        expect(brush.api.arc).toHaveBeenCalledWith(...target, 5, 0, Math.PI * 2);
+        expect(
+          [...brush.api.moveTo.mock.calls, ...brush.api.lineTo.mock.calls].filter(
+            ([x, y]) => x === target[0] && y === target[1],
+          ).length,
+        ).toBeGreaterThanOrEqual(2);
+        expect(brush.api.stroke).toHaveBeenCalledTimes(3);
+        expect(brush.api.strokeStyle).toBe('black');
+        expect(brush.calls).toContain('#ea580c');
+        expect(read()).toEqual(before);
+        expect(map.canUndo()).toBe(false);
+        expect(map.editing.previewing).toBe(true);
+        expect(calls).toEqual([]);
+      }
+      if (kind === 'cancel') canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      const reset = kind === 'stationary' || kind === 'return' || kind === 'cancel';
+      send('pointerup', reset ? 0 : 0.5, reset ? 1 : 0.5);
+      expect(held.size).toBe(0);
+      await vi.waitFor(() => expect(map.editing.previewing).toBe(false));
+      expect(canvas.style.clipPath).toBe('');
       output.flush();
-      expect(calls.splice(0)).toEqual(['#4488bb', '#101010', '#4488bb', '#101010', '#aa1188']);
-      const paths = [...api.moveTo.mock.calls.slice(-3), ...api.lineTo.mock.calls.slice(-9)];
-      const [u, v] = map.project(x, y);
-      expect(paths.filter(([px, py]) => px === u && py === v).length).toBeGreaterThanOrEqual(2);
-      expect(map.queryRenderedFeatures(map.project(-1, 0))[0]).toMatchObject({
-        layer: { layerId: 'parcels' },
-      });
-      expect(map.queryRenderedFeatures(map.project(0, 2))[0]).toMatchObject({
-        layer: { layerId: 'over' },
-      });
-    };
-    verify(0.5, 0.5);
-    expect(await map.undoAsync()).toBe(true);
-    expect(read()).toEqual(before);
-    verify(0, 1);
-    expect(map.canUndo()).toBe(false);
-    expect(await map.redoAsync()).toBe(true);
-    expect(read()).toEqual(after);
-    verify(0.5, 0.5);
-  } finally {
-    await map.dispose();
-  }
-  expect(output.pending.size).toBe(0);
-  expect(canvas.width).toBe(0);
-});
+      expect(errors).not.toHaveBeenCalled();
+      if (reset) {
+        expect(read()).toEqual(before);
+        expect(map.canUndo()).toBe(false);
+        expect(calls).toEqual([]);
+        return;
+      }
+      expect(map.canUndo()).toBe(true);
+      const after = read();
+      expect(
+        map.topology.inspect(map.editing.nearestVertex(map.project(0.5, 0.5))!.vertex).owners,
+      ).toHaveLength(2);
+      for (let i = 0; i < 2; i++) {
+        expect(after[i].feature).toEqual(before[i].feature);
+        expect(after[i].properties).toEqual(before[i].properties);
+        expect(after[i].geometry).not.toEqual(before[i].geometry);
+      }
+      const verify = (x: number, y: number) => {
+        output.flush();
+        expect(calls.splice(0)).toEqual(['#4488bb', '#101010', '#4488bb', '#101010', '#aa1188']);
+        const paths = [...api.moveTo.mock.calls.slice(-3), ...api.lineTo.mock.calls.slice(-9)];
+        const [u, v] = map.project(x, y);
+        expect(paths.filter(([px, py]) => px === u && py === v).length).toBeGreaterThanOrEqual(2);
+        expect(map.queryRenderedFeatures(map.project(-1, 0))[0]).toMatchObject({
+          layer: { layerId: 'parcels' },
+        });
+        expect(map.queryRenderedFeatures(map.project(0, 2))[0]).toMatchObject({
+          layer: { layerId: 'over' },
+        });
+      };
+      verify(0.5, 0.5);
+      expect(await map.undoAsync()).toBe(true);
+      expect(read()).toEqual(before);
+      verify(0, 1);
+      expect(map.canUndo()).toBe(false);
+      expect(await map.redoAsync()).toBe(true);
+      expect(read()).toEqual(after);
+      verify(0.5, 0.5);
+    } finally {
+      await map.dispose();
+    }
+    expect(output.pending.size).toBe(0);
+    expect(canvas.width).toBe(0);
+  },
+);
 it('follows a fractional-DPR resize during a live drag and tears down both backing stores with a pending overlay', async () => {
   const { map, output, send, canvas, overlay } = await editor();
   try {

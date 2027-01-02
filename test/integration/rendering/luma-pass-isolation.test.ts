@@ -97,56 +97,56 @@ describe.each(['webgl2', 'webgpu'] as const)('%s native dataset command passes',
       index.dispose();
     }
   });
-  it.each([
-    'native',
-    'replacement',
-  ])('keeps the first %s recovery frame on the device even after the draw deadline', async (mode) => {
-    const { scene, frame, port, now, index, create } = await fixture(renderer);
-    try {
-      scene.render(frame);
-      const restored = mode === 'native' ? port : deviceProbe();
-      if (mode === 'native') create.mock.calls[0][1]();
-      else {
-        create.mockResolvedValueOnce(restored.gpu);
-        await scene.recoverDevice();
-      }
-      restored.drawMesh.mockClear();
-      const draw = restored.drawMesh.getMockImplementation();
-      restored.drawMesh.mockImplementation((...args) => {
-        now.mockReturnValue(8);
-        return draw?.(...args);
-      });
-      expect(scene.queryPixel(50, 50)).toEqual([]);
-      expect(scene.render(frame)).toBe(true);
-      expect(restored.drawImage).not.toHaveBeenCalled();
-      expect(restored.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual([
-        'fill',
-        'path',
-        'path',
-      ]);
-      expect(scene.queryPixel(50, 50)).toHaveLength(1);
-      expect(scene.render(frame)).toBe(true);
-      expect(scene.queryPixel(50, 50)).toHaveLength(1);
-      expect(scene.stats()).toMatchObject({ foregroundFallbacks: 0 });
-      const fresh = parcels();
+  it.each(['native', 'replacement'])(
+    'keeps the first %s recovery frame on the device even after the draw deadline',
+    async (mode) => {
+      const { scene, frame, port, now, index, create } = await fixture(renderer);
       try {
-        now.mockReturnValue(0);
-        const layers = frame.layers.map((layer) => ({
-          ...layer,
-          index: fresh.index,
-          layer: layer.spec.type === 'fill' ? fresh.area : fresh.borders,
-        }));
-        expect(scene.render({ ...frame, layers })).toBe(true);
-        expect(restored.drawImage).toHaveBeenCalledOnce();
-        expect(scene.stats()).toMatchObject({ foregroundFallbacks: 1 });
+        scene.render(frame);
+        const restored = mode === 'native' ? port : deviceProbe();
+        if (mode === 'native') create.mock.calls[0][1]();
+        else {
+          create.mockResolvedValueOnce(restored.gpu);
+          await scene.recoverDevice();
+        }
+        restored.drawMesh.mockClear();
+        const draw = restored.drawMesh.getMockImplementation();
+        restored.drawMesh.mockImplementation((...args) => {
+          now.mockReturnValue(8);
+          return draw?.(...args);
+        });
+        expect(scene.queryPixel(50, 50)).toEqual([]);
+        expect(scene.render(frame)).toBe(true);
+        expect(restored.drawImage).not.toHaveBeenCalled();
+        expect(restored.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual([
+          'fill',
+          'path',
+          'path',
+        ]);
+        expect(scene.queryPixel(50, 50)).toHaveLength(1);
+        expect(scene.render(frame)).toBe(true);
+        expect(scene.queryPixel(50, 50)).toHaveLength(1);
+        expect(scene.stats()).toMatchObject({ foregroundFallbacks: 0 });
+        const fresh = parcels();
+        try {
+          now.mockReturnValue(0);
+          const layers = frame.layers.map((layer) => ({
+            ...layer,
+            index: fresh.index,
+            layer: layer.spec.type === 'fill' ? fresh.area : fresh.borders,
+          }));
+          expect(scene.render({ ...frame, layers })).toBe(true);
+          expect(restored.drawImage).toHaveBeenCalledOnce();
+          expect(scene.stats()).toMatchObject({ foregroundFallbacks: 1 });
+        } finally {
+          fresh.index.dispose();
+        }
       } finally {
-        fresh.index.dispose();
+        scene.dispose();
+        index.dispose();
       }
-    } finally {
-      scene.dispose();
-      index.dispose();
-    }
-  });
+    },
+  );
   it('preserves stack order, sets DPR only when necessary and reuses the same meshes across navigation', async () => {
     const { scene, port, create, frame, index } = await fixture(renderer);
     try {
@@ -192,49 +192,51 @@ describe.each(['webgl2', 'webgpu'] as const)('%s native dataset command passes',
     }
     expect(port.dispose).toHaveBeenCalledOnce();
   });
-  it.each([
-    'early upload',
-    'late upload',
-    'early submission',
-    'late submission',
-  ] as const)('ends an interrupted frame and recovers without stale identity after %s', async (failure) => {
-    const { scene, port, frame, index, report } = await fixture(renderer);
-    const error = new Error('draw failure');
-    try {
-      scene.render(frame);
-      expect(scene.queryPixel(50, 50)).toHaveLength(1);
-      const good = port.drawMesh.mock.calls.slice(0, 2).map(([mesh]) => mesh);
-      const late = failure.startsWith('late');
-      const stage = failure.endsWith('upload') ? port.createMesh : port.drawMesh;
-      if (failure.endsWith('upload')) {
-        index.update(index.dataset);
-        if (late)
-          port.createMesh.mockImplementationOnce((buffer) =>
-            GpuRenderer.prototype.createMesh.call(port.gpu, buffer),
-          );
-      } else if (late) port.drawMesh.mockImplementationOnce(() => undefined);
-      stage.mockImplementationOnce(() => {
-        throw error;
-      });
-      const before = port.end.mock.calls.length;
-      expect(() => scene.render(frame)).toThrow(error);
-      expect(scene.queryPixel(50, 50)).toEqual([]);
-      expect(port.end).toHaveBeenCalledTimes(before + 1);
-      if (failure.endsWith('upload')) expect(port.gpu.stats.liveBufferBytes).toBe(0);
-      expect(report).not.toHaveBeenCalled();
-      port.drawMesh.mockClear();
-      scene.render(frame);
-      expect(port.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path', 'path']);
-      expect(scene.queryPixel(50, 50)).toHaveLength(1);
-      if (failure.endsWith('submission'))
-        expect(port.drawMesh.mock.calls.slice(0, 2).map(([mesh]) => mesh)).toEqual(good);
-      expect(scene.stats()).toMatchObject({ frames: 2, chunks: 2 });
-    } finally {
-      scene.dispose();
-      index.dispose();
-    }
-    expect(port.gpu.stats.liveBufferBytes).toBe(0);
-  });
+  it.each(['early upload', 'late upload', 'early submission', 'late submission'] as const)(
+    'ends an interrupted frame and recovers without stale identity after %s',
+    async (failure) => {
+      const { scene, port, frame, index, report } = await fixture(renderer);
+      const error = new Error('draw failure');
+      try {
+        scene.render(frame);
+        expect(scene.queryPixel(50, 50)).toHaveLength(1);
+        const good = port.drawMesh.mock.calls.slice(0, 2).map(([mesh]) => mesh);
+        const late = failure.startsWith('late');
+        const stage = failure.endsWith('upload') ? port.createMesh : port.drawMesh;
+        if (failure.endsWith('upload')) {
+          index.update(index.dataset);
+          if (late)
+            port.createMesh.mockImplementationOnce((buffer) =>
+              GpuRenderer.prototype.createMesh.call(port.gpu, buffer),
+            );
+        } else if (late) port.drawMesh.mockImplementationOnce(() => undefined);
+        stage.mockImplementationOnce(() => {
+          throw error;
+        });
+        const before = port.end.mock.calls.length;
+        expect(() => scene.render(frame)).toThrow(error);
+        expect(scene.queryPixel(50, 50)).toEqual([]);
+        expect(port.end).toHaveBeenCalledTimes(before + 1);
+        if (failure.endsWith('upload')) expect(port.gpu.stats.liveBufferBytes).toBe(0);
+        expect(report).not.toHaveBeenCalled();
+        port.drawMesh.mockClear();
+        scene.render(frame);
+        expect(port.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual([
+          'fill',
+          'path',
+          'path',
+        ]);
+        expect(scene.queryPixel(50, 50)).toHaveLength(1);
+        if (failure.endsWith('submission'))
+          expect(port.drawMesh.mock.calls.slice(0, 2).map(([mesh]) => mesh)).toEqual(good);
+        expect(scene.stats()).toMatchObject({ frames: 2, chunks: 2 });
+      } finally {
+        scene.dispose();
+        index.dispose();
+      }
+      expect(port.gpu.stats.liveBufferBytes).toBe(0);
+    },
+  );
   it('does not publish the last transform during a lost begin, and reuploads only after re-acquisition', async () => {
     const { scene, port, frame, create, index, invalidate } = await fixture(renderer);
     try {
@@ -449,306 +451,312 @@ describe('visibility and polygon ownership', () => {
       index.dispose();
     }
   });
-  it.each([
-    1, 2, 3, 5, 9, 17, 33,
-  ])('prepares %i neighboring partitions exactly once across alternating pans and a distant jump', async (count) => {
-    const { area, index, painter, draw, createMesh, destroy } = await livePainter(count * 1024);
-    try {
-      const layout = index.partition(area);
-      const zoom = (i: number) => ({ ...box, box: [i * 1024 + 10, 0, i * 1024 + 20, 1] as const });
-      const basis = draw({}, zoom(0));
-      expect(basis.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
-      for (let k = 0; k < count; k++) {
-        const packet = draw({}, zoom(k));
-        expect(packet).toHaveLength(2);
-        expect(packet[0][0].count).toBe(1024 * 6);
-        expect(packet[1][0].count).toBe(1024 * 7 - 3);
-        expect(createMesh).toHaveBeenCalledTimes((k + 1) * 2);
-        expect(draw({}, zoom(0))).toEqual(basis);
-        expect(destroy).not.toHaveBeenCalled();
-      }
-      expect(layout.offsets).toHaveLength(count + 1);
-      expect(painter.stats()).toMatchObject({
-        builds: count,
-        hits: count + 1,
-        chunks: count,
-        evictions: 0,
-      });
-      const hidden = draw({}, { ...box, box: [-100, -100, -50, -50] });
-      expect(hidden).toEqual([]);
-      expect(createMesh).toHaveBeenCalledTimes(count * 2);
-      expect(destroy).toHaveBeenCalledTimes(count * 2);
-      expect(painter.stats().residentBytes).toBe(0);
-      const again = draw({}, zoom(0));
-      expect(again.map(([mesh]) => mesh.kind)).toEqual(basis.map(([mesh]) => mesh.kind));
-      expect(again[0][0]).not.toBe(basis[0][0]);
-      expect(createMesh).toHaveBeenCalledTimes(count * 2 + 2);
-    } finally {
-      painter.dispose();
-      index.dispose();
-    }
-    expect(destroy).toHaveBeenCalledTimes(count * 2 + 2);
-  });
-  it.each([
-    0, 0.05, 0.25, 0.5, 0.75, 1,
-  ])('preserves source-order alpha %s and recomputes paint from current draw arguments', async (opacity) => {
-    const { draw, index, painter, createMesh } = await livePainter();
-    try {
-      const style = { opacity, strokeOpacity: 0.25, strokeWidth: 3, dash: [4, 3] };
-      const original = draw(style);
-      expect(original.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
-      expect(original[0][1].color[3]).toBe(opacity);
-      expect(original[1][1]).toMatchObject({
-        width: 3,
-        dash: [4, 3],
-        color: [32 / 255, 64 / 255, 96 / 255, 0.25],
-      });
-      style.opacity = 1 - opacity;
-      style.dash[1] = 10;
-      const replacement = draw(style);
-      expect(replacement[0][0]).toBe(original[0][0]);
-      expect(replacement[1][0]).toBe(original[1][0]);
-      expect(replacement[0][1].color[3]).toBe(1 - opacity);
-      expect(replacement[1][1].dash).toEqual([4, 10]);
-      expect(createMesh).toHaveBeenCalledTimes(2);
-      expect(draw({ opacity: 0 })).toEqual([]);
-      expect(painter.stats()).toMatchObject({ residentBytes: 0, chunks: 0 });
-    } finally {
-      painter.dispose();
-      index.dispose();
-    }
-  });
-  it.each(
-    [[0], [1], [0, 1], [1, 0], [0, 1, 0], []].map((selection) => ({ selection })),
-  )('honors feature selector %j in its own draw slot and keeps fill and reversed outline aligned', async ({
-    selection,
-  }) => {
-    const { draw, index, painter, inputs, stats } = await livePainter();
-    try {
-      const draws = draw({ rows: selection });
-      if (!selection.length) {
-        expect(draws).toEqual([]);
-        expect(inputs).toEqual([]);
-        return;
-      }
-      expect(draws.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
-      const [fill, border] = inputs;
-      expect(fill.count).toBe(selection.length * 6);
-      expect(border.memberRanges).toHaveLength(selection.length * 3);
-      for (const [slot, id] of selection.entries()) {
-        const group = [...fill.indices!.subarray(slot * 6, slot * 6 + 6)];
-        const xx = group.map((at) => fill.vertices[at * 4] + fill.vertices[at * 4 + 2]);
-        expect([Math.min(...xx), Math.max(...xx)]).toEqual([id, id + 1]);
-      }
-      expect(stats.liveBufferBytes).toBe(0);
-      expect(painter.stats().residentBytes).toBe(0);
-    } finally {
-      painter.dispose();
-      index.dispose();
-    }
-  });
-  it.each([
-    17, 100, 1000, 1001, 1501, 3000, 8193,
-  ])('presents all %i translucent adjacent parcels once, with no invisible join or unbounded expansion', async (n) => {
-    const { draw, index, painter, inputs, stats } = await livePainter(n);
-    try {
-      const render = () => draw({ opacity: 0.3 }, { ...box, box: [0, 0, n, 1] });
-      let packets = render();
-      while (!packets.length) {
-        await vi.waitFor(() => expect(painter.stats().preparedBytes).toBeGreaterThan(0));
-        packets = render();
-      }
-      const fills = inputs.filter((packet) => packet.kind === 'fill');
-      const edges = inputs.filter((packet) => packet.kind === 'path');
-      expect(packets).toHaveLength(2 * Math.ceil(n / 1024));
-      expect(packets.every(([mesh], i) => mesh.kind === (i % 2 ? 'path' : 'fill'))).toBe(true);
-      expect(fills.reduce((sum, g) => sum + g.count, 0)).toBe(n * 6);
-      expect(Math.max(...fills.map((g) => g.vertices.length))).toBeLessThanOrEqual(5 * 4 * 1024);
-      expect(edges.reduce((sum, g) => sum + (g.memberRanges?.length ?? 0) / 3, 0)).toBe(n);
-      expect(stats.liveBufferBytes).toBeGreaterThan(0);
-      const coordinates = new Set<number>();
-      for (const g of fills) {
-        for (let i = 0; i < g.indices!.length; i += 6) {
-          const ids = Array.from(g.indices!.subarray(i, i + 6));
-          const bounds = ids.map((k) => g.vertices[k * 4] + g.vertices[k * 4 + 2]);
-          const left = Math.min(...bounds);
-          expect(Math.max(...bounds) - left).toBe(1);
-          expect(coordinates.has(left)).toBe(false);
-          coordinates.add(left);
+  it.each([1, 2, 3, 5, 9, 17, 33])(
+    'prepares %i neighboring partitions exactly once across alternating pans and a distant jump',
+    async (count) => {
+      const { area, index, painter, draw, createMesh, destroy } = await livePainter(count * 1024);
+      try {
+        const layout = index.partition(area);
+        const zoom = (i: number) => ({
+          ...box,
+          box: [i * 1024 + 10, 0, i * 1024 + 20, 1] as const,
+        });
+        const basis = draw({}, zoom(0));
+        expect(basis.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
+        for (let k = 0; k < count; k++) {
+          const packet = draw({}, zoom(k));
+          expect(packet).toHaveLength(2);
+          expect(packet[0][0].count).toBe(1024 * 6);
+          expect(packet[1][0].count).toBe(1024 * 7 - 3);
+          expect(createMesh).toHaveBeenCalledTimes((k + 1) * 2);
+          expect(draw({}, zoom(0))).toEqual(basis);
+          expect(destroy).not.toHaveBeenCalled();
         }
+        expect(layout.offsets).toHaveLength(count + 1);
+        expect(painter.stats()).toMatchObject({
+          builds: count,
+          hits: count + 1,
+          chunks: count,
+          evictions: 0,
+        });
+        const hidden = draw({}, { ...box, box: [-100, -100, -50, -50] });
+        expect(hidden).toEqual([]);
+        expect(createMesh).toHaveBeenCalledTimes(count * 2);
+        expect(destroy).toHaveBeenCalledTimes(count * 2);
+        expect(painter.stats().residentBytes).toBe(0);
+        const again = draw({}, zoom(0));
+        expect(again.map(([mesh]) => mesh.kind)).toEqual(basis.map(([mesh]) => mesh.kind));
+        expect(again[0][0]).not.toBe(basis[0][0]);
+        expect(createMesh).toHaveBeenCalledTimes(count * 2 + 2);
+      } finally {
+        painter.dispose();
+        index.dispose();
       }
-      expect(coordinates.size).toBe(n);
-      const reused = draw({ opacity: 0.3 }, { ...box, box: [0, 0, n, 1] });
-      for (const [i, [mesh]] of reused.entries()) expect(mesh).toBe(packets[i][0]);
-    } finally {
-      painter.dispose();
-      index.dispose();
-    }
-  });
-  it.each([
-    1, 3, 20, 128,
-  ])('coalesces %i edits of one reversed boundary and atomically refreshes both owners without touching an unrelated partition', async (edits) => {
-    const { draw, index, painter, arcs, dataset, update, destroy } = await livePainter(2300);
-    try {
-      const screen = { ...box, box: [0, 0, 2300, 1] as const };
-      let baseline = draw({ opacity: 0.5 }, screen);
-      while (!baseline.length) {
-        await vi.waitFor(() => expect(painter.stats().preparedBytes).toBeGreaterThan(0));
-        baseline = draw({ opacity: 0.5 }, screen);
+      expect(destroy).toHaveBeenCalledTimes(count * 2 + 2);
+    },
+  );
+  it.each([0, 0.05, 0.25, 0.5, 0.75, 1])(
+    'preserves source-order alpha %s and recomputes paint from current draw arguments',
+    async (opacity) => {
+      const { draw, index, painter, createMesh } = await livePainter();
+      try {
+        const style = { opacity, strokeOpacity: 0.25, strokeWidth: 3, dash: [4, 3] };
+        const original = draw(style);
+        expect(original.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
+        expect(original[0][1].color[3]).toBe(opacity);
+        expect(original[1][1]).toMatchObject({
+          width: 3,
+          dash: [4, 3],
+          color: [32 / 255, 64 / 255, 96 / 255, 0.25],
+        });
+        style.opacity = 1 - opacity;
+        style.dash[1] = 10;
+        const replacement = draw(style);
+        expect(replacement[0][0]).toBe(original[0][0]);
+        expect(replacement[1][0]).toBe(original[1][0]);
+        expect(replacement[0][1].color[3]).toBe(1 - opacity);
+        expect(replacement[1][1].dash).toEqual([4, 10]);
+        expect(createMesh).toHaveBeenCalledTimes(2);
+        expect(draw({ opacity: 0 })).toEqual([]);
+        expect(painter.stats()).toMatchObject({ residentBytes: 0, chunks: 0 });
+      } finally {
+        painter.dispose();
+        index.dispose();
       }
-      const beforeHits = painter.stats().hits;
-      const first = arcs.ii[1024];
-      for (let n = 0; n < edits; n++) {
-        arcs.xx[first] += 0.00001;
-        refreshArcBounds(arcs, 1024);
-        index.update(dataset, { arcs: [1024] });
+    },
+  );
+  it.each([[0], [1], [0, 1], [1, 0], [0, 1, 0], []].map((selection) => ({ selection })))(
+    'honors feature selector %j in its own draw slot and keeps fill and reversed outline aligned',
+    async ({ selection }) => {
+      const { draw, index, painter, inputs, stats } = await livePainter();
+      try {
+        const draws = draw({ rows: selection });
+        if (!selection.length) {
+          expect(draws).toEqual([]);
+          expect(inputs).toEqual([]);
+          return;
+        }
+        expect(draws.map(([mesh]) => mesh.kind)).toEqual(['fill', 'path']);
+        const [fill, border] = inputs;
+        expect(fill.count).toBe(selection.length * 6);
+        expect(border.memberRanges).toHaveLength(selection.length * 3);
+        for (const [slot, id] of selection.entries()) {
+          const group = [...fill.indices!.subarray(slot * 6, slot * 6 + 6)];
+          const xx = group.map((at) => fill.vertices[at * 4] + fill.vertices[at * 4 + 2]);
+          expect([Math.min(...xx), Math.max(...xx)]).toEqual([id, id + 1]);
+        }
+        expect(stats.liveBufferBytes).toBe(0);
+        expect(painter.stats().residentBytes).toBe(0);
+      } finally {
+        painter.dispose();
+        index.dispose();
       }
-      const current = draw({ opacity: 0.5 }, screen);
-      expect(current).toHaveLength(6);
-      expect(current[4][0]).toBe(baseline[4][0]);
-      expect(current[5][0]).toBe(baseline[5][0]);
-      expect(update).toHaveBeenCalledTimes(4);
-      expect(
-        update.mock.calls.filter(([, old, next]) => old.kind === 'fill' && next.kind === 'fill'),
-      ).toHaveLength(2);
-      expect(
-        update.mock.calls
-          .flatMap(([, old, next]) =>
-            Array.from(next.vertices).some((v, i) => v !== old.vertices[i]) ? [next.kind] : [],
-          )
-          .sort(),
-      ).toEqual(['fill', 'path']);
-      expect(destroy).not.toHaveBeenCalled();
-      expect(painter.stats()).toMatchObject({
-        hits: beforeHits + 1,
-        builds: 5,
-        chunks: 3,
-        rangeWrites: 2,
-      });
-    } finally {
-      painter.dispose();
-      index.dispose();
-    }
-  });
-});
-
-it.each([
-  'webgl2',
-  'webgpu',
-] as const)('deduplicates %s recovery and detaches all listeners, timing probes and canvas storage from the retired device', async (renderer) => {
-  const { scene, frame, port, create, container, index, invalidate } = await fixture(renderer);
-  const old = scene.canvas,
-    next = deviceProbe();
-  const wait = Promise.withResolvers<GpuRenderer>();
-  try {
-    scene.render(frame);
-    scene.enableTiming(true);
-    create.mockReturnValueOnce(wait.promise);
-    const a = scene.recoverDevice(),
-      b = scene.recoverDevice();
-    expect(a).toBe(b);
-    expect(scene.stats().pending).toBe(1);
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(scene.canvas).toBe(old);
-    expect(old.isConnected).toBe(true);
-    expect(port.dispose).not.toHaveBeenCalled();
-    wait.resolve(next.gpu);
-    await Promise.all([a, b]);
-    expect(scene.stats().pending).toBe(0);
-    expect(next.enableTiming).toHaveBeenCalledExactlyOnceWith(true);
-    expect(port.dispose).toHaveBeenCalledOnce();
-    expect(port.destroy).toHaveBeenCalledTimes(3);
-    expect([old.width, old.height]).toEqual([0, 0]);
-    expect(scene.canvas).not.toBe(old);
-    expect(scene.canvas.isConnected).toBe(true);
-    expect(container.querySelectorAll('canvas')).toHaveLength(1);
-    expect(invalidate).toHaveBeenCalledOnce();
-    create.mock.calls[0][1]();
-    expect(invalidate).toHaveBeenCalledOnce();
-    scene.render(frame);
-    expect(next.drawMesh).toHaveBeenCalledTimes(3);
-    expect(scene.stats()).toMatchObject({ recoveries: 1, hits: 0, builds: 2 });
-  } finally {
-    scene.dispose();
-    index.dispose();
-  }
-  expect(next.dispose).toHaveBeenCalledOnce();
-});
-it.each([
-  'late open',
-  'late recovery',
-  'failed retry',
-])('suppresses stale ownership after %s and never revives a disposed scene', async (mode) => {
-  const out = frameProbe();
-  const pending = Promise.withResolvers<GpuRenderer>();
-  const first = deviceProbe(),
-    replacement = deviceProbe();
-  const create = vi.spyOn(GpuRenderer, 'create');
-  if (mode === 'late open') create.mockReturnValueOnce(pending.promise);
-  else create.mockResolvedValueOnce(first.gpu).mockReturnValueOnce(pending.promise);
-  const invalidate = vi.fn(),
-    report = vi.fn();
-  const scene = new Scene(out.container, 'webgpu', invalidate, report, LumaDatasetPainter.create);
-  const opened = scene.initialize();
-  expect(scene.initialize()).toBe(opened);
-  if (mode !== 'late open') await opened;
-  const task = mode === 'late open' ? opened : scene.recoverDevice();
-  if (mode === 'failed retry') {
-    pending.reject(new Error('lost adapter'));
-    await expect(task).rejects.toThrow('lost adapter');
-    expect(scene.stats().pending).toBe(0);
-    expect(first.dispose).not.toHaveBeenCalled();
-    create.mockResolvedValueOnce(replacement.gpu);
-    await scene.recoverDevice();
-    expect(first.dispose).toHaveBeenCalledOnce();
-    expect(scene.stats().recoveries).toBe(1);
-    scene.dispose();
-  } else {
-    scene.dispose();
-    pending.resolve(replacement.gpu);
-    await task;
-  }
-  expect(replacement.dispose).toHaveBeenCalledOnce();
-  expect(out.container.childElementCount).toBe(0);
-  const count = invalidate.mock.calls.length;
-  for (const [_, lost] of create.mock.calls) lost();
-  expect(invalidate).toHaveBeenCalledTimes(count);
-  await expect(scene.recoverDevice()).rejects.toThrow('disposed');
-});
-
-describe('multiple dynamic views over one source', () => {
-  it.each([
-    0.125, 0.5, 1, 2, 4, 8, 128, 1024,
-  ])('updates camera scale %s without stale pixels, upload churn or stale culling', async (factor) => {
-    const { scene, frame, port, index } = await fixture();
-    try {
-      scene.render(frame);
-      const original = port.drawMesh.mock.calls.map(([mesh]) => mesh);
-      const box = [0, 0, 2 / factor, 1 / factor] as const;
-      const closer = { ...frame, box };
-      scene.render(closer);
-      const matrix = port.begin.mock.calls.at(-1)![0];
-      expect(matrix.project(0, 0)).toEqual([0, 100]);
-      expect(matrix.project(2 / factor, 1 / factor)).toEqual([200, 0]);
-      expect(port.resize).toHaveBeenCalledOnce();
-      expect(port.createMesh).toHaveBeenCalledTimes(3);
-      expect(port.drawMesh.mock.calls.slice(3).map(([mesh]) => mesh)).toEqual(original);
-      for (const x of [40, 120]) {
-        const id = Math.floor(x / (100 * factor));
+    },
+  );
+  it.each([17, 100, 1000, 1001, 1501, 3000, 8193])(
+    'presents all %i translucent adjacent parcels once, with no invisible join or unbounded expansion',
+    async (n) => {
+      const { draw, index, painter, inputs, stats } = await livePainter(n);
+      try {
+        const render = () => draw({ opacity: 0.3 }, { ...box, box: [0, 0, n, 1] });
+        let packets = render();
+        while (!packets.length) {
+          await vi.waitFor(() => expect(painter.stats().preparedBytes).toBeGreaterThan(0));
+          packets = render();
+        }
+        const fills = inputs.filter((packet) => packet.kind === 'fill');
+        const edges = inputs.filter((packet) => packet.kind === 'path');
+        expect(packets).toHaveLength(2 * Math.ceil(n / 1024));
+        expect(packets.every(([mesh], i) => mesh.kind === (i % 2 ? 'path' : 'fill'))).toBe(true);
+        expect(fills.reduce((sum, g) => sum + g.count, 0)).toBe(n * 6);
+        expect(Math.max(...fills.map((g) => g.vertices.length))).toBeLessThanOrEqual(5 * 4 * 1024);
+        expect(edges.reduce((sum, g) => sum + (g.memberRanges?.length ?? 0) / 3, 0)).toBe(n);
+        expect(stats.liveBufferBytes).toBeGreaterThan(0);
+        const coordinates = new Set<number>();
+        for (const g of fills) {
+          for (let i = 0; i < g.indices!.length; i += 6) {
+            const ids = Array.from(g.indices!.subarray(i, i + 6));
+            const bounds = ids.map((k) => g.vertices[k * 4] + g.vertices[k * 4 + 2]);
+            const left = Math.min(...bounds);
+            expect(Math.max(...bounds) - left).toBe(1);
+            expect(coordinates.has(left)).toBe(false);
+            coordinates.add(left);
+          }
+        }
+        expect(coordinates.size).toBe(n);
+        const reused = draw({ opacity: 0.3 }, { ...box, box: [0, 0, n, 1] });
+        for (const [i, [mesh]] of reused.entries()) expect(mesh).toBe(packets[i][0]);
+      } finally {
+        painter.dispose();
+        index.dispose();
+      }
+    },
+  );
+  it.each([1, 3, 20, 128])(
+    'coalesces %i edits of one reversed boundary and atomically refreshes both owners without touching an unrelated partition',
+    async (edits) => {
+      const { draw, index, painter, arcs, dataset, update, destroy } = await livePainter(2300);
+      try {
+        const screen = { ...box, box: [0, 0, 2300, 1] as const };
+        let baseline = draw({ opacity: 0.5 }, screen);
+        while (!baseline.length) {
+          await vi.waitFor(() => expect(painter.stats().preparedBytes).toBeGreaterThan(0));
+          baseline = draw({ opacity: 0.5 }, screen);
+        }
+        const beforeHits = painter.stats().hits;
+        const first = arcs.ii[1024];
+        for (let n = 0; n < edits; n++) {
+          arcs.xx[first] += 0.00001;
+          refreshArcBounds(arcs, 1024);
+          index.update(dataset, { arcs: [1024] });
+        }
+        const current = draw({ opacity: 0.5 }, screen);
+        expect(current).toHaveLength(6);
+        expect(current[4][0]).toBe(baseline[4][0]);
+        expect(current[5][0]).toBe(baseline[5][0]);
+        expect(update).toHaveBeenCalledTimes(4);
         expect(
-          scene
-            .queryPixel(x, 50, 0)
-            .filter((h) => h.layerId === 'area')
-            .map((h) => h.row),
-        ).toEqual(id < 2 ? [id] : []);
+          update.mock.calls.filter(([, old, next]) => old.kind === 'fill' && next.kind === 'fill'),
+        ).toHaveLength(2);
+        expect(
+          update.mock.calls
+            .flatMap(([, old, next]) =>
+              Array.from(next.vertices).some((v, i) => v !== old.vertices[i]) ? [next.kind] : [],
+            )
+            .sort(),
+        ).toEqual(['fill', 'path']);
+        expect(destroy).not.toHaveBeenCalled();
+        expect(painter.stats()).toMatchObject({
+          hits: beforeHits + 1,
+          builds: 5,
+          chunks: 3,
+          rangeWrites: 2,
+        });
+      } finally {
+        painter.dispose();
+        index.dispose();
       }
+    },
+  );
+});
+
+it.each(['webgl2', 'webgpu'] as const)(
+  'deduplicates %s recovery and detaches all listeners, timing probes and canvas storage from the retired device',
+  async (renderer) => {
+    const { scene, frame, port, create, container, index, invalidate } = await fixture(renderer);
+    const old = scene.canvas,
+      next = deviceProbe();
+    const wait = Promise.withResolvers<GpuRenderer>();
+    try {
       scene.render(frame);
-      expect(port.drawMesh.mock.calls.slice(-3).map(([mesh]) => mesh)).toEqual(original);
+      scene.enableTiming(true);
+      create.mockReturnValueOnce(wait.promise);
+      const a = scene.recoverDevice(),
+        b = scene.recoverDevice();
+      expect(a).toBe(b);
+      expect(scene.stats().pending).toBe(1);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(scene.canvas).toBe(old);
+      expect(old.isConnected).toBe(true);
+      expect(port.dispose).not.toHaveBeenCalled();
+      wait.resolve(next.gpu);
+      await Promise.all([a, b]);
+      expect(scene.stats().pending).toBe(0);
+      expect(next.enableTiming).toHaveBeenCalledExactlyOnceWith(true);
+      expect(port.dispose).toHaveBeenCalledOnce();
+      expect(port.destroy).toHaveBeenCalledTimes(3);
+      expect([old.width, old.height]).toEqual([0, 0]);
+      expect(scene.canvas).not.toBe(old);
+      expect(scene.canvas.isConnected).toBe(true);
+      expect(container.querySelectorAll('canvas')).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledOnce();
+      create.mock.calls[0][1]();
+      expect(invalidate).toHaveBeenCalledOnce();
+      scene.render(frame);
+      expect(next.drawMesh).toHaveBeenCalledTimes(3);
+      expect(scene.stats()).toMatchObject({ recoveries: 1, hits: 0, builds: 2 });
     } finally {
       scene.dispose();
       index.dispose();
     }
-  });
+    expect(next.dispose).toHaveBeenCalledOnce();
+  },
+);
+it.each(['late open', 'late recovery', 'failed retry'])(
+  'suppresses stale ownership after %s and never revives a disposed scene',
+  async (mode) => {
+    const out = frameProbe();
+    const pending = Promise.withResolvers<GpuRenderer>();
+    const first = deviceProbe(),
+      replacement = deviceProbe();
+    const create = vi.spyOn(GpuRenderer, 'create');
+    if (mode === 'late open') create.mockReturnValueOnce(pending.promise);
+    else create.mockResolvedValueOnce(first.gpu).mockReturnValueOnce(pending.promise);
+    const invalidate = vi.fn(),
+      report = vi.fn();
+    const scene = new Scene(out.container, 'webgpu', invalidate, report, LumaDatasetPainter.create);
+    const opened = scene.initialize();
+    expect(scene.initialize()).toBe(opened);
+    if (mode !== 'late open') await opened;
+    const task = mode === 'late open' ? opened : scene.recoverDevice();
+    if (mode === 'failed retry') {
+      pending.reject(new Error('lost adapter'));
+      await expect(task).rejects.toThrow('lost adapter');
+      expect(scene.stats().pending).toBe(0);
+      expect(first.dispose).not.toHaveBeenCalled();
+      create.mockResolvedValueOnce(replacement.gpu);
+      await scene.recoverDevice();
+      expect(first.dispose).toHaveBeenCalledOnce();
+      expect(scene.stats().recoveries).toBe(1);
+      scene.dispose();
+    } else {
+      scene.dispose();
+      pending.resolve(replacement.gpu);
+      await task;
+    }
+    expect(replacement.dispose).toHaveBeenCalledOnce();
+    expect(out.container.childElementCount).toBe(0);
+    const count = invalidate.mock.calls.length;
+    for (const [_, lost] of create.mock.calls) lost();
+    expect(invalidate).toHaveBeenCalledTimes(count);
+    await expect(scene.recoverDevice()).rejects.toThrow('disposed');
+  },
+);
+
+describe('multiple dynamic views over one source', () => {
+  it.each([0.125, 0.5, 1, 2, 4, 8, 128, 1024])(
+    'updates camera scale %s without stale pixels, upload churn or stale culling',
+    async (factor) => {
+      const { scene, frame, port, index } = await fixture();
+      try {
+        scene.render(frame);
+        const original = port.drawMesh.mock.calls.map(([mesh]) => mesh);
+        const box = [0, 0, 2 / factor, 1 / factor] as const;
+        const closer = { ...frame, box };
+        scene.render(closer);
+        const matrix = port.begin.mock.calls.at(-1)![0];
+        expect(matrix.project(0, 0)).toEqual([0, 100]);
+        expect(matrix.project(2 / factor, 1 / factor)).toEqual([200, 0]);
+        expect(port.resize).toHaveBeenCalledOnce();
+        expect(port.createMesh).toHaveBeenCalledTimes(3);
+        expect(port.drawMesh.mock.calls.slice(3).map(([mesh]) => mesh)).toEqual(original);
+        for (const x of [40, 120]) {
+          const id = Math.floor(x / (100 * factor));
+          expect(
+            scene
+              .queryPixel(x, 50, 0)
+              .filter((h) => h.layerId === 'area')
+              .map((h) => h.row),
+          ).toEqual(id < 2 ? [id] : []);
+        }
+        scene.render(frame);
+        expect(port.drawMesh.mock.calls.slice(-3).map(([mesh]) => mesh)).toEqual(original);
+      } finally {
+        scene.dispose();
+        index.dispose();
+      }
+    },
+  );
   it.each([
     'label',
     'opacity',
@@ -823,42 +831,43 @@ describe('multiple dynamic views over one source', () => {
       index.dispose();
     }
   });
-  it.each([
-    0, 1, 2,
-  ])('keeps selected row order intact under an opacity change between submissions %i', async (first) => {
-    const { scene, frame, port, index } = await fixture();
-    try {
-      const [fill, top] = frame.layers;
-      if (!('index' in fill) || fill.spec.type !== 'fill')
-        throw new Error('Expected drawable layer');
-      const spec = fill.spec;
-      const make = (id: string, n: number) => ({
-        ...fill,
-        spec: { ...spec, id, paint: { ...spec.paint, 'fill-opacity': (n + 1) / 5 } },
-      });
-      const displays = [make('a', 0), make('b', 1), make('c', 2)];
-      const shifted = [...displays.slice(first), ...displays.slice(0, first)];
-      scene.render({ ...frame, layers: [...shifted, top] });
-      expect(port.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual([
-        'fill',
-        'path',
-        'fill',
-        'path',
-        'fill',
-        'path',
-        'path',
-      ]);
-      const alpha = port.drawMesh.mock.calls
-        .filter(([mesh]) => mesh.kind === 'fill')
-        .map(([, style]) => style.color[3]);
-      expect(alpha).toEqual(shifted.map((entry) => entry.spec.paint['fill-opacity']));
-      expect(port.createMesh).toHaveBeenCalledTimes(3);
-      expect(scene.queryPixel(50, 50, 0).map((hit) => hit.layerId)).toEqual(
-        [...shifted].reverse().map((l) => l.spec.id),
-      );
-    } finally {
-      scene.dispose();
-      index.dispose();
-    }
-  });
+  it.each([0, 1, 2])(
+    'keeps selected row order intact under an opacity change between submissions %i',
+    async (first) => {
+      const { scene, frame, port, index } = await fixture();
+      try {
+        const [fill, top] = frame.layers;
+        if (!('index' in fill) || fill.spec.type !== 'fill')
+          throw new Error('Expected drawable layer');
+        const spec = fill.spec;
+        const make = (id: string, n: number) => ({
+          ...fill,
+          spec: { ...spec, id, paint: { ...spec.paint, 'fill-opacity': (n + 1) / 5 } },
+        });
+        const displays = [make('a', 0), make('b', 1), make('c', 2)];
+        const shifted = [...displays.slice(first), ...displays.slice(0, first)];
+        scene.render({ ...frame, layers: [...shifted, top] });
+        expect(port.drawMesh.mock.calls.map(([mesh]) => mesh.kind)).toEqual([
+          'fill',
+          'path',
+          'fill',
+          'path',
+          'fill',
+          'path',
+          'path',
+        ]);
+        const alpha = port.drawMesh.mock.calls
+          .filter(([mesh]) => mesh.kind === 'fill')
+          .map(([, style]) => style.color[3]);
+        expect(alpha).toEqual(shifted.map((entry) => entry.spec.paint['fill-opacity']));
+        expect(port.createMesh).toHaveBeenCalledTimes(3);
+        expect(scene.queryPixel(50, 50, 0).map((hit) => hit.layerId)).toEqual(
+          [...shifted].reverse().map((l) => l.spec.id),
+        );
+      } finally {
+        scene.dispose();
+        index.dispose();
+      }
+    },
+  );
 });

@@ -34,18 +34,17 @@ const line = {
   },
 };
 
-it.each([
-  headlessPreset,
-  viewerPreset,
-  editorPreset,
-])('omits all optional data services until explicitly requested', async (preset) => {
-  const w = await createWorkspace({ preset });
-  onTestFinished(() => w.dispose());
-  for (const key of ['indexes', 'connections', 'rasters', 'validators'] as const)
-    expect(w.services.has(key)).toBe(false);
-  await w.addSource('route', line);
-  expect(w.getSource('route')!.getLayers()).toHaveLength(1);
-});
+it.each([headlessPreset, viewerPreset, editorPreset])(
+  'omits all optional data services until explicitly requested',
+  async (preset) => {
+    const w = await createWorkspace({ preset });
+    onTestFinished(() => w.dispose());
+    for (const key of ['indexes', 'connections', 'rasters', 'validators'] as const)
+      expect(w.services.has(key)).toBe(false);
+    await w.addSource('route', line);
+    expect(w.getSource('route')!.getLayers()).toHaveLength(1);
+  },
+);
 
 it('loads and queries an in-memory line without optional services or a DOM', async () => {
   const w = await createWorkspace();
@@ -174,33 +173,33 @@ it('protects raster and connection providers while samples are still in use', as
   expect(w.services.has('connections')).toBe(false);
 });
 
-it.each([
-  'cancel',
-  'confirm',
-])('retains the raster decoder through preflight and %s', async (action) => {
-  const w = await createWorkspace({ preset: { workspace: [dataPlugin] }, crs: 'EPSG:4490' });
-  onTestFinished(() => w.dispose());
-  const raster = w.use(rasterPlugin);
-  await raster.ready;
-  const { provider } = elevationGrid(null);
-  const draft = await w.sources.preflightSource({
-    entry: { id: 'grid', type: 'raster', data: provider },
-  });
-  if (draft.status !== 'ready') throw new Error('Expected a readable raster');
-  await expect(raster.dispose()).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
-  if (action === 'confirm') {
-    await w.sources.confirmSource(draft.plan);
-    expect(w.rasters.describe('grid')).toMatchObject({ kind: 'raster', readOnly: true });
+it.each(['cancel', 'confirm'])(
+  'retains the raster decoder through preflight and %s',
+  async (action) => {
+    const w = await createWorkspace({ preset: { workspace: [dataPlugin] }, crs: 'EPSG:4490' });
+    onTestFinished(() => w.dispose());
+    const raster = w.use(rasterPlugin);
+    await raster.ready;
+    const { provider } = elevationGrid(null);
+    const draft = await w.sources.preflightSource({
+      entry: { id: 'grid', type: 'raster', data: provider },
+    });
+    if (draft.status !== 'ready') throw new Error('Expected a readable raster');
     await expect(raster.dispose()).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
-    await w.removeSource('grid');
-  } else {
-    w.sources.cancelPlan(draft.plan.planId);
-    expect(w.hasSource('grid')).toBe(false);
-  }
-  await raster.dispose();
-  expect(w.services.has('rasters')).toBe(false);
-  expect(provider.dispose).not.toHaveBeenCalled();
-});
+    if (action === 'confirm') {
+      await w.sources.confirmSource(draft.plan);
+      expect(w.rasters.describe('grid')).toMatchObject({ kind: 'raster', readOnly: true });
+      await expect(raster.dispose()).rejects.toMatchObject({ code: 'RESOURCE_IN_USE' });
+      await w.removeSource('grid');
+    } else {
+      w.sources.cancelPlan(draft.plan.planId);
+      expect(w.hasSource('grid')).toBe(false);
+    }
+    await raster.dispose();
+    expect(w.services.has('rasters')).toBe(false);
+    expect(provider.dispose).not.toHaveBeenCalled();
+  },
+);
 
 it('substitutes data readers and storage CRS parsing independently, including live unload and rebind', async () => {
   const service = createCRSService();

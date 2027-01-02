@@ -113,20 +113,20 @@ describe('toArrowTable', () => {
     expect(toCachedArrowTable({ ...dataset })).not.toBe(toCachedArrowTable(dataset));
   });
 
-  it.each([
-    'native',
-    'wkb',
-  ] as const)('reuses compatible parsed %s tables and preserves export metadata', async (encoding) => {
-    const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);
-    dataset.info = { ...dataset.info, crs_string: 'EPSG:4326' };
-    const original = toCachedArrowTable(dataset, { encoding });
-    const parsed = fromArrowTable(original, { layerName: 'parsed' });
-    const cached = toCachedArrowTable(parsed, { encoding, layer: 'parsed' });
-    expect(cached).not.toBe(original);
-    expect(toCachedArrowTable(parsed, { encoding, layer: 'parsed' })).toBe(cached);
-    expect(toCachedArrowTable(parsed, { encoding, bboxColumn: 'bbox' })).not.toBe(original);
-    expect(toCachedArrowTable(parsed, { encoding, geometryColumn: 'geom' })).not.toBe(original);
-  });
+  it.each(['native', 'wkb'] as const)(
+    'reuses compatible parsed %s tables and preserves export metadata',
+    async (encoding) => {
+      const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);
+      dataset.info = { ...dataset.info, crs_string: 'EPSG:4326' };
+      const original = toCachedArrowTable(dataset, { encoding });
+      const parsed = fromArrowTable(original, { layerName: 'parsed' });
+      const cached = toCachedArrowTable(parsed, { encoding, layer: 'parsed' });
+      expect(cached).not.toBe(original);
+      expect(toCachedArrowTable(parsed, { encoding, layer: 'parsed' })).toBe(cached);
+      expect(toCachedArrowTable(parsed, { encoding, bboxColumn: 'bbox' })).not.toBe(original);
+      expect(toCachedArrowTable(parsed, { encoding, geometryColumn: 'geom' })).not.toBe(original);
+    },
+  );
 
   it('always converts full detail and restores the retained interval even on failure', async () => {
     const dataset = await datasetFromGeoJSON({
@@ -160,67 +160,67 @@ describe('toArrowTable', () => {
     expect(arcs.getRetainedInterval!()).toBe(2);
   });
 
-  it.each([
-    'native',
-    'wkb',
-  ] as const)('keeps null, empty and zero-area polygon semantics (%s)', async (encoding) => {
-    const adapter = getDefaultMapshaperAdapter();
-    const arcs = adapter.createArcCollection([
-      { xx: Float64Array.from([0, 1, 2, 0]), yy: Float64Array.from([0, 0, 0, 0]) },
-    ]);
-    const table = toArrowTable(
-      { layers: [{ name: 'empty', geometry_type: 'polygon', shapes: [null, [], [[0]]] }], arcs },
-      { encoding },
-    );
-    expect(table.numRows).toBe(3);
-    const geometry = table.getChild('geometry')!;
-    expect([0, 1, 2].map((id) => geometry.isValid(id))).toEqual([false, false, false]);
-  });
-
-  it.each([
-    'native',
-    'wkb',
-  ] as const)('rejects orphan rings instead of silently dropping geometry (%s)', async (encoding) => {
-    const dataset = await datasetFromGeoJSON({
-      type: 'MultiPolygon',
-      coordinates: [
-        [
-          [
-            [0, 0],
-            [4, 0],
-            [4, 4],
-            [0, 4],
-            [0, 0],
-          ],
-        ],
-        [
-          [
-            [10, 0],
-            [14, 0],
-            [14, 4],
-            [10, 4],
-            [10, 0],
-          ],
-        ],
-      ],
-    });
-    const layer = dataset.layers[0]!;
-    layer.name = 'bad-mask';
-    const shape = layer.shapes![0] as PathShape;
-    const original = structuredClone(shape);
-    const reverse = (ring: number[]) =>
-      ring
-        .slice()
-        .reverse()
-        .map((id) => ~id);
-    for (const count of [2, 1]) {
-      layer.shapes![0] = original.map((ring, index) => (index < count ? reverse(ring) : ring));
-      expect(() => toArrowTable(dataset, { encoding })).toThrow(/bad-mask.*feature 0.*ring/i);
-      expect(layer.shapes![0]).toEqual(
-        original.map((ring, index) => (index < count ? reverse(ring) : ring)),
+  it.each(['native', 'wkb'] as const)(
+    'keeps null, empty and zero-area polygon semantics (%s)',
+    async (encoding) => {
+      const adapter = getDefaultMapshaperAdapter();
+      const arcs = adapter.createArcCollection([
+        { xx: Float64Array.from([0, 1, 2, 0]), yy: Float64Array.from([0, 0, 0, 0]) },
+      ]);
+      const table = toArrowTable(
+        { layers: [{ name: 'empty', geometry_type: 'polygon', shapes: [null, [], [[0]]] }], arcs },
+        { encoding },
       );
-    }
-  });
+      expect(table.numRows).toBe(3);
+      const geometry = table.getChild('geometry')!;
+      expect([0, 1, 2].map((id) => geometry.isValid(id))).toEqual([false, false, false]);
+    },
+  );
+
+  it.each(['native', 'wkb'] as const)(
+    'rejects orphan rings instead of silently dropping geometry (%s)',
+    async (encoding) => {
+      const dataset = await datasetFromGeoJSON({
+        type: 'MultiPolygon',
+        coordinates: [
+          [
+            [
+              [0, 0],
+              [4, 0],
+              [4, 4],
+              [0, 4],
+              [0, 0],
+            ],
+          ],
+          [
+            [
+              [10, 0],
+              [14, 0],
+              [14, 4],
+              [10, 4],
+              [10, 0],
+            ],
+          ],
+        ],
+      });
+      const layer = dataset.layers[0]!;
+      layer.name = 'bad-mask';
+      const shape = layer.shapes![0] as PathShape;
+      const original = structuredClone(shape);
+      const reverse = (ring: number[]) =>
+        ring
+          .slice()
+          .reverse()
+          .map((id) => ~id);
+      for (const count of [2, 1]) {
+        layer.shapes![0] = original.map((ring, index) => (index < count ? reverse(ring) : ring));
+        expect(() => toArrowTable(dataset, { encoding })).toThrow(/bad-mask.*feature 0.*ring/i);
+        expect(layer.shapes![0]).toEqual(
+          original.map((ring, index) => (index < count ? reverse(ring) : ring)),
+        );
+      }
+    },
+  );
 
   it('builds nullable attribute columns with inferred types', async () => {
     const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);
@@ -539,52 +539,52 @@ describe('toArrowTable', () => {
     });
   });
 
-  it.each([
-    'EPSG:3857',
-    'EPSG:900913',
-  ])('can reproject %s output to GeoParquet default WGS84 lon/lat', async (crs) => {
-    const lon = 120;
-    const lat = 30;
-    const radius = 6378137;
-    const x = radius * ((lon * Math.PI) / 180);
-    const y = radius * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 180 / 2));
-    const dataset = await datasetFromGeoJSON({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          properties: { id: 1 },
-          geometry: { type: 'Point', coordinates: [x, y] },
-        },
-      ],
-    });
-    dataset.info = { ...dataset.info, crs_string: crs };
+  it.each(['EPSG:3857', 'EPSG:900913'])(
+    'can reproject %s output to GeoParquet default WGS84 lon/lat',
+    async (crs) => {
+      const lon = 120;
+      const lat = 30;
+      const radius = 6378137;
+      const x = radius * ((lon * Math.PI) / 180);
+      const y = radius * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 180 / 2));
+      const dataset = await datasetFromGeoJSON({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { id: 1 },
+            geometry: { type: 'Point', coordinates: [x, y] },
+          },
+        ],
+      });
+      dataset.info = { ...dataset.info, crs_string: crs };
 
-    const table = toArrowTable(dataset, {
-      encoding: 'wkb',
-      bboxColumn: 'bbox',
-      reprojectToWgs84: true,
-    });
-    expect(parseGeoMetadata(table.schema.metadata)?.columns.geometry).not.toHaveProperty('crs');
+      const table = toArrowTable(dataset, {
+        encoding: 'wkb',
+        bboxColumn: 'bbox',
+        reprojectToWgs84: true,
+      });
+      expect(parseGeoMetadata(table.schema.metadata)?.columns.geometry).not.toHaveProperty('crs');
 
-    const decoded = decodeWkb(table.getChild('geometry')!.get(0) as Uint8Array);
-    expect(decoded?.type).toBe('point');
-    const point = decoded?.type === 'point' ? decoded.points[0] : null;
-    expect(point?.[0]).toBeCloseTo(lon, 8);
-    expect(point?.[1]).toBeCloseTo(lat, 8);
-    const bbox = table.getChild('bbox')!.get(0)?.toJSON() as Record<string, number>;
-    expect(bbox.xmin).toBeCloseTo(lon, 8);
-    expect(bbox.ymin).toBeCloseTo(lat, 8);
-    expect(bbox.xmax).toBeCloseTo(lon, 8);
-    expect(bbox.ymax).toBeCloseTo(lat, 8);
+      const decoded = decodeWkb(table.getChild('geometry')!.get(0) as Uint8Array);
+      expect(decoded?.type).toBe('point');
+      const point = decoded?.type === 'point' ? decoded.points[0] : null;
+      expect(point?.[0]).toBeCloseTo(lon, 8);
+      expect(point?.[1]).toBeCloseTo(lat, 8);
+      const bbox = table.getChild('bbox')!.get(0)?.toJSON() as Record<string, number>;
+      expect(bbox.xmin).toBeCloseTo(lon, 8);
+      expect(bbox.ymin).toBeCloseTo(lat, 8);
+      expect(bbox.xmax).toBeCloseTo(lon, 8);
+      expect(bbox.ymax).toBeCloseTo(lat, 8);
 
-    const back = fromArrowTable(table);
-    expect(back.info?.crs_string).toBe('EPSG:4326');
-    const importedPoint = back.layers[0].shapes?.[0]?.[0];
-    if (!Array.isArray(importedPoint)) throw new Error('Expected imported point coordinates');
-    expect(importedPoint?.[0]).toBeCloseTo(lon, 8);
-    expect(importedPoint?.[1]).toBeCloseTo(lat, 8);
-  });
+      const back = fromArrowTable(table);
+      expect(back.info?.crs_string).toBe('EPSG:4326');
+      const importedPoint = back.layers[0].shapes?.[0]?.[0];
+      if (!Array.isArray(importedPoint)) throw new Error('Expected imported point coordinates');
+      expect(importedPoint?.[0]).toBeCloseTo(lon, 8);
+      expect(importedPoint?.[1]).toBeCloseTo(lat, 8);
+    },
+  );
 
   it('degrades mixed-type attribute columns to strings', async () => {
     const dataset = await datasetFromGeoJSON({
@@ -607,73 +607,73 @@ describe('toArrowTable', () => {
     expect(table.getChild('v')!.get(1)).toBe('two');
   });
 
-  it.each([
-    false,
-    true,
-  ])('exports mixed columns independently of row order (reversed: %s)', async (reversed) => {
-    const dataset = await datasetFromGeoJSON({
-      type: 'MultiPoint',
-      coordinates: [
-        [0, 0],
-        [1, 1],
-        [2, 2],
-      ],
-    });
-    const date = new Date('2024-01-02T03:04:05.000Z');
-    const records = [
-      {
-        mixedNumber: 1,
-        mixedBoolean: false,
-        mixedDate: date,
-        count: 1,
-        active: false,
-        recordedAt: date,
-      },
-      {
-        mixedNumber: { id: 2 },
-        mixedBoolean: 'disabled',
-        mixedDate: 'unavailable',
-        count: 2,
-        active: true,
-        recordedAt: date,
-      },
-      {},
-    ];
-    const layer = dataset.layers[0];
-    layer.shapes = [[[0, 0]], [[1, 1]], [[2, 2]]];
-    layer.data = getDefaultMapshaperAdapter().createDataTable(
-      reversed ? [...records].reverse() : records,
-    );
+  it.each([false, true])(
+    'exports mixed columns independently of row order (reversed: %s)',
+    async (reversed) => {
+      const dataset = await datasetFromGeoJSON({
+        type: 'MultiPoint',
+        coordinates: [
+          [0, 0],
+          [1, 1],
+          [2, 2],
+        ],
+      });
+      const date = new Date('2024-01-02T03:04:05.000Z');
+      const records = [
+        {
+          mixedNumber: 1,
+          mixedBoolean: false,
+          mixedDate: date,
+          count: 1,
+          active: false,
+          recordedAt: date,
+        },
+        {
+          mixedNumber: { id: 2 },
+          mixedBoolean: 'disabled',
+          mixedDate: 'unavailable',
+          count: 2,
+          active: true,
+          recordedAt: date,
+        },
+        {},
+      ];
+      const layer = dataset.layers[0];
+      layer.shapes = [[[0, 0]], [[1, 1]], [[2, 2]]];
+      layer.data = getDefaultMapshaperAdapter().createDataTable(
+        reversed ? [...records].reverse() : records,
+      );
 
-    const table = toArrowTable(dataset);
-    const expected = (values: unknown[]) => (reversed ? values.reverse() : values);
-    expect(table.schema.fields.map((field) => field.name)).toEqual([
-      'mixedNumber',
-      'mixedBoolean',
-      'mixedDate',
-      'count',
-      'active',
-      'recordedAt',
-      'geometry',
-    ]);
-    for (const [column, values] of Object.entries({
-      mixedNumber: ['1', '{"id":2}', null],
-      mixedBoolean: ['false', 'disabled', null],
-      mixedDate: ['"2024-01-02T03:04:05.000Z"', 'unavailable', null],
-    })) {
-      const vector = table.getChild(column)!;
-      expect(DataType.isUtf8(vector.type)).toBe(true);
-      expect([...vector]).toEqual(expected(values));
-    }
-    expect(DataType.isFloat(table.getChild('count')!.type)).toBe(true);
-    expect([...table.getChild('count')!]).toEqual(expected([1, 2, null]));
-    expect(DataType.isBool(table.getChild('active')!.type)).toBe(true);
-    expect([...table.getChild('active')!]).toEqual(expected([false, true, null]));
-    expect(DataType.isDate(table.getChild('recordedAt')!.type)).toBe(true);
-    expect([...table.getChild('recordedAt')!]).toEqual(
-      expected([date.getTime(), date.getTime(), null]),
-    );
-  });
+      const table = toArrowTable(dataset);
+      const expected = (values: unknown[]) => (reversed ? values.reverse() : values);
+      expect(table.schema.fields.map((field) => field.name)).toEqual([
+        'mixedNumber',
+        'mixedBoolean',
+        'mixedDate',
+        'count',
+        'active',
+        'recordedAt',
+        'geometry',
+      ]);
+      for (const [column, values] of Object.entries({
+        mixedNumber: ['1', '{"id":2}', null],
+        mixedBoolean: ['false', 'disabled', null],
+        mixedDate: ['"2024-01-02T03:04:05.000Z"', 'unavailable', null],
+      })) {
+        const vector = table.getChild(column)!;
+        expect(DataType.isUtf8(vector.type)).toBe(true);
+        expect([...vector]).toEqual(expected(values));
+      }
+      expect(DataType.isFloat(table.getChild('count')!.type)).toBe(true);
+      expect([...table.getChild('count')!]).toEqual(expected([1, 2, null]));
+      expect(DataType.isBool(table.getChild('active')!.type)).toBe(true);
+      expect([...table.getChild('active')!]).toEqual(expected([false, true, null]));
+      expect(DataType.isDate(table.getChild('recordedAt')!.type)).toBe(true);
+      expect([...table.getChild('recordedAt')!]).toEqual(
+        expected([date.getTime(), date.getTime(), null]),
+      );
+    },
+  );
 
   it('treats a missing attribute as null even if its name exists on the record prototype', async () => {
     const dataset = await datasetFromGeoJSON(TWO_LAYER_INPUT);

@@ -1,12 +1,12 @@
-import sources from './tsconfig.json';
+import sources from './tsconfig.json' with { type: 'json' };
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
-import { exampleIds, examples } from '../../docs-meta/examples';
-import { exampleSourcePlugin } from './build/example-source-plugin';
-import { runtimeAssetsPlugin } from './build/runtime-assets-plugin';
-import { upstreamBrowserBuiltinsPlugin } from './build/upstream-browser-builtins-plugin';
+import { exampleIds, examples } from '../../docs-meta/examples.ts';
+import { exampleSourcePlugin } from './build/example-source-plugin.ts';
+import { runtimeAssetsPlugin } from './build/runtime-assets-plugin.ts';
+import { upstreamBrowserBuiltinsPlugin } from './build/upstream-browser-builtins-plugin.ts';
 
 const { version } = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
@@ -741,7 +741,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 2500,
     emptyOutDir: true,
     outDir: 'dist',
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: htmlInput('./index.html'),
         ...Object.fromEntries(

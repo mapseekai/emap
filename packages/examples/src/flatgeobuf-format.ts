@@ -6,10 +6,13 @@ export async function readFlatGeobuf(file: File) {
   let crsCode: number | undefined;
   const features = [];
   const content = new Uint8Array(await file.arrayBuffer());
-  for await (const feature of geojson.deserialize(content, undefined, (header) => {
-    crsCode = header.crs?.code;
+  for await (const feature of geojson.deserialize(content, {
+    headerMetaFn(header) {
+      crsCode = header.crs?.code;
+    },
   })) {
-    features.push(feature);
+    if (!feature.geometry) throw new Error('FlatGeobuf 示例需要非空几何。');
+    features.push({ ...feature, geometry: feature.geometry });
   }
   const data: FeatureCollection = { type: 'FeatureCollection', features };
   return { data, crs: crsCode ? 'EPSG:' + crsCode : undefined };

@@ -3,13 +3,7 @@ import { EmapError } from '../../shared/emap-error';
 import { storedBytes } from '../data/size';
 
 export type MemoryOwner =
-  | 'source'
-  | 'history'
-  | 'index'
-  | 'geometry'
-  | 'message'
-  | 'worker'
-  | 'device';
+  'source' | 'history' | 'index' | 'geometry' | 'message' | 'worker' | 'device';
 
 interface Pin {
   counts: Map<MemoryOwner, number>;

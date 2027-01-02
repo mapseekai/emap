@@ -176,9 +176,7 @@ export interface RasterLayerSpecification extends LayerBase {
 }
 /** Native vectors bind to exactly one data layer. */
 export type VectorLayerSpecification =
-  | FillLayerSpecification
-  | LineLayerSpecification
-  | CircleLayerSpecification;
+  FillLayerSpecification | LineLayerSpecification | CircleLayerSpecification;
 /** Display settings belong to the map. */
 export type LayerSpecification = VectorLayerSpecification | RasterLayerSpecification;
 /** A display layer discriminator. */

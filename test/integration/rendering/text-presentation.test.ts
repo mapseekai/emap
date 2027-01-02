@@ -214,30 +214,30 @@ it('honors a negative glyph range TTL and retries on the next paint after expiry
     renderer.dispose();
   }
 });
-it.each([
-  'remove',
-  'close',
-])('aborts a pending glyph range on %s and ignores delivery after provider teardown', async (action) => {
-  const pending = Promise.withResolvers<Response>();
-  const fetchRange = vi.fn((_url: string, _init?: RequestInit) => pending.promise);
-  vi.stubGlobal('fetch', fetchRange);
-  const { scene, frame, drop, report, api, invalidate, index } = await setup();
-  scene.render(frame);
-  await vi.waitFor(() => expect(fetchRange).toHaveBeenCalledOnce());
-  const signal = fetchRange.mock.calls[0][1]?.signal;
-  expect(signal?.aborted).toBe(false);
-  expect(scene.stats().pending).toBe(1);
-  if (action === 'remove') drop();
-  else scene.dispose();
-  expect(scene.stats().pending).toBe(0);
-  const redraws = invalidate.mock.calls.length;
-  expect(signal?.aborted).toBe(true);
-  pending.resolve(new Response(bytes));
-  await pending.promise;
-  await Promise.resolve();
-  expect(invalidate).toHaveBeenCalledTimes(redraws);
-  expect(report).not.toHaveBeenCalled();
-  expect(api.drawImage).not.toHaveBeenCalled();
-  scene.dispose();
-  index.dispose();
-});
+it.each(['remove', 'close'])(
+  'aborts a pending glyph range on %s and ignores delivery after provider teardown',
+  async (action) => {
+    const pending = Promise.withResolvers<Response>();
+    const fetchRange = vi.fn((_url: string, _init?: RequestInit) => pending.promise);
+    vi.stubGlobal('fetch', fetchRange);
+    const { scene, frame, drop, report, api, invalidate, index } = await setup();
+    scene.render(frame);
+    await vi.waitFor(() => expect(fetchRange).toHaveBeenCalledOnce());
+    const signal = fetchRange.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    expect(scene.stats().pending).toBe(1);
+    if (action === 'remove') drop();
+    else scene.dispose();
+    expect(scene.stats().pending).toBe(0);
+    const redraws = invalidate.mock.calls.length;
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(new Response(bytes));
+    await pending.promise;
+    await Promise.resolve();
+    expect(invalidate).toHaveBeenCalledTimes(redraws);
+    expect(report).not.toHaveBeenCalled();
+    expect(api.drawImage).not.toHaveBeenCalled();
+    scene.dispose();
+    index.dispose();
+  },
+);

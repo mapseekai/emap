@@ -83,41 +83,41 @@ it('synchronizes two cameras with explicit style pairs, avoiding feedback and re
   expect(errors).not.toHaveBeenCalled();
 });
 
-it.each([
-  'access refresh',
-  'hosting map disposal',
-])('keeps a plan bound to the originating map through %s', async (state) => {
-  const workspace = await createWorkspace({ preset: editorPreset, crs: 'EPSG:4490' });
-  onTestFinished(() => workspace.dispose());
-  const editor = await mount({ workspace }, true);
-  const sibling = await mount({ workspace }, true);
-  const input = {
-    id: 'park',
-    type: 'vector' as const,
-    sourceCrs: workspace.crs,
-    data: { type: 'Point', coordinates: [4, 9] },
-  };
-  const staged = await editor.sources.preflightSource({ entry: input });
-  if (staged.status !== 'ready') throw new Error('Missing input plan');
-  const version = editor.sources;
-  if (state === 'access refresh') await workspace.invalidateAccess();
-  else await editor.dispose();
-  await expect(sibling.sources.confirmSource(staged.plan)).rejects.toMatchObject({
-    code: 'STALE_REFERENCE',
-  });
-  expect(workspace.hasSource('park')).toBe(false);
-  expect(sibling.getLayers()).toEqual([]);
-  if (state === 'access refresh')
-    await expect(version.confirmSource(staged.plan)).rejects.toMatchObject({
+it.each(['access refresh', 'hosting map disposal'])(
+  'keeps a plan bound to the originating map through %s',
+  async (state) => {
+    const workspace = await createWorkspace({ preset: editorPreset, crs: 'EPSG:4490' });
+    onTestFinished(() => workspace.dispose());
+    const editor = await mount({ workspace }, true);
+    const sibling = await mount({ workspace }, true);
+    const input = {
+      id: 'park',
+      type: 'vector' as const,
+      sourceCrs: workspace.crs,
+      data: { type: 'Point', coordinates: [4, 9] },
+    };
+    const staged = await editor.sources.preflightSource({ entry: input });
+    if (staged.status !== 'ready') throw new Error('Missing input plan');
+    const version = editor.sources;
+    if (state === 'access refresh') await workspace.invalidateAccess();
+    else await editor.dispose();
+    await expect(sibling.sources.confirmSource(staged.plan)).rejects.toMatchObject({
       code: 'STALE_REFERENCE',
     });
-  else
-    expect(() => version.getSources()).toThrowError(
-      expect.objectContaining({ code: 'SERVICE_DISPOSED' }),
-    );
-  await sibling.addSource(input.id, input, { sourceCrs: input.sourceCrs });
-  expect(sibling.getSource(input.id)?.getCRS()).toMatchObject({ coordinateSystem: 'EPSG:4490' });
-});
+    expect(workspace.hasSource('park')).toBe(false);
+    expect(sibling.getLayers()).toEqual([]);
+    if (state === 'access refresh')
+      await expect(version.confirmSource(staged.plan)).rejects.toMatchObject({
+        code: 'STALE_REFERENCE',
+      });
+    else
+      expect(() => version.getSources()).toThrowError(
+        expect.objectContaining({ code: 'SERVICE_DISPOSED' }),
+      );
+    await sibling.addSource(input.id, input, { sourceCrs: input.sourceCrs });
+    expect(sibling.getSource(input.id)?.getCRS()).toMatchObject({ coordinateSystem: 'EPSG:4490' });
+  },
+);
 
 it('does not let a late driver read publish after its editing map closes or mutate a new map reusing that ID', async () => {
   const workspace = await createWorkspace({ preset: editorPreset, plugins: [connectionPlugin] });

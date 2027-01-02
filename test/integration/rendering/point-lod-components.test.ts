@@ -252,19 +252,19 @@ it('uses the same selected components for sprite draws and rotated sprite hit te
   }
   expect(removeAttribute).toHaveBeenCalledWith('src');
 });
-it.each([
-  undefined,
-  false,
-] as const)('retains full MultiPoint detail with pointLod=%s', async (lod) => {
-  const { map, api, hit } = await open(lod);
-  try {
-    expect(api.arc).toHaveBeenCalledTimes(8);
-    expect(hit(-1.2)).toMatchObject([{ feature: { featureId: 22 }, vertex: { pointIndex: 2 } }]);
-    expect(hit(-1.4)).toMatchObject([{ feature: { featureId: 33 }, vertex: { pointIndex: 1 } }]);
-  } finally {
-    await map.dispose();
-  }
-});
+it.each([undefined, false] as const)(
+  'retains full MultiPoint detail with pointLod=%s',
+  async (lod) => {
+    const { map, api, hit } = await open(lod);
+    try {
+      expect(api.arc).toHaveBeenCalledTimes(8);
+      expect(hit(-1.2)).toMatchObject([{ feature: { featureId: 22 }, vertex: { pointIndex: 2 } }]);
+      expect(hit(-1.4)).toMatchObject([{ feature: { featureId: 33 }, vertex: { pointIndex: 1 } }]);
+    } finally {
+      await map.dispose();
+    }
+  },
+);
 
 it('draws only the submitted coordinate offsets into GPU meshes and releases every resident on unload', () => {
   const layer = {

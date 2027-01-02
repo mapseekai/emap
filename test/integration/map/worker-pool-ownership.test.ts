@@ -17,60 +17,60 @@ afterEach(() => {
   TasklaneTestWorker.cloneMessages = true;
 });
 
-it.each([
-  false,
-  true,
-])('cancels only the map’s own work, leaving the host runtime usable (active %s)', async (enabled) => {
-  vi.stubGlobal('Worker', TasklaneTestWorker);
-  TasklaneTestWorker.cloneMessages = false;
-  const runtime = createEmapWorkerRuntime();
-  try {
-    const plugins = enabled
-      ? [computePlugin, createAnalysisPlugin({ workerRuntime: runtime })]
-      : [];
-    const map = await mount(
-      { preset: composePresets(editorPreset, { workspace: plugins }), crs: 'EPSG:3857' },
-      true,
-    );
-    if (enabled) {
-      await map.addSource('sites', {
-        type: 'vector',
-        crs: { type: 'epsg', coordinateSystem: 'EPSG:3857' },
-        data: {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [0, 0] },
-          properties: {},
-        },
-      });
-      const layer = { sourceId: 'sites', dataLayerId: map.getSource('sites')!.getLayers()[0].id };
-      const task = map.operations.run('geometry.buffer', {
-        input: { type: 'layer', ref: layer },
-        options: { distance: 5, units: 'meters' },
-      });
-      const rejected = expect(task).rejects.toMatchObject({
-        code: expect.stringMatching(/CANCELLED|SERVICE_DISPOSED|ACCESS_DENIED/),
-      });
-      await vi.waitFor(() => expect(TasklaneTestWorker.instances.at(-1)?.pending.length).toBe(1));
-      await map.dispose();
-      await rejected;
-      expect(TasklaneTestWorker.instances[0].terminate).toHaveBeenCalledOnce();
-      expect(runtime.stats.reserved.inputBytes).toBe(0);
-    } else {
-      await map.dispose();
-      expect(TasklaneTestWorker.instances).toHaveLength(0);
+it.each([false, true])(
+  'cancels only the map’s own work, leaving the host runtime usable (active %s)',
+  async (enabled) => {
+    vi.stubGlobal('Worker', TasklaneTestWorker);
+    TasklaneTestWorker.cloneMessages = false;
+    const runtime = createEmapWorkerRuntime();
+    try {
+      const plugins = enabled
+        ? [computePlugin, createAnalysisPlugin({ workerRuntime: runtime })]
+        : [];
+      const map = await mount(
+        { preset: composePresets(editorPreset, { workspace: plugins }), crs: 'EPSG:3857' },
+        true,
+      );
+      if (enabled) {
+        await map.addSource('sites', {
+          type: 'vector',
+          crs: { type: 'epsg', coordinateSystem: 'EPSG:3857' },
+          data: {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [0, 0] },
+            properties: {},
+          },
+        });
+        const layer = { sourceId: 'sites', dataLayerId: map.getSource('sites')!.getLayers()[0].id };
+        const task = map.operations.run('geometry.buffer', {
+          input: { type: 'layer', ref: layer },
+          options: { distance: 5, units: 'meters' },
+        });
+        const rejected = expect(task).rejects.toMatchObject({
+          code: expect.stringMatching(/CANCELLED|SERVICE_DISPOSED|ACCESS_DENIED/),
+        });
+        await vi.waitFor(() => expect(TasklaneTestWorker.instances.at(-1)?.pending.length).toBe(1));
+        await map.dispose();
+        await rejected;
+        expect(TasklaneTestWorker.instances[0].terminate).toHaveBeenCalledOnce();
+        expect(runtime.stats.reserved.inputBytes).toBe(0);
+      } else {
+        await map.dispose();
+        expect(TasklaneTestWorker.instances).toHaveLength(0);
+      }
+      const second = startOperation(runtime, new AbortController().signal);
+      await vi.waitFor(() => expect(TasklaneTestWorker.instances).toHaveLength(enabled ? 2 : 1));
+      const worker = TasklaneTestWorker.instances.at(-1)!;
+      await vi.waitFor(() => expect(worker.pending).toHaveLength(1));
+      const result = { geometryType: 'polygon', features: [] };
+      worker.pending[0].resolve(output({ geometryType: result.geometryType, pages: [] }));
+      await expect(second).resolves.toEqual(result);
+    } finally {
+      await runtime.dispose();
     }
-    const second = startOperation(runtime, new AbortController().signal);
-    await vi.waitFor(() => expect(TasklaneTestWorker.instances).toHaveLength(enabled ? 2 : 1));
-    const worker = TasklaneTestWorker.instances.at(-1)!;
-    await vi.waitFor(() => expect(worker.pending).toHaveLength(1));
-    const result = { geometryType: 'polygon', features: [] };
-    worker.pending[0].resolve(output({ geometryType: result.geometryType, pages: [] }));
-    await expect(second).resolves.toEqual(result);
-  } finally {
-    await runtime.dispose();
-  }
-  expect(TasklaneTestWorker.instances.at(-1)?.terminate).toHaveBeenCalledOnce();
-});
+    expect(TasklaneTestWorker.instances.at(-1)?.terminate).toHaveBeenCalledOnce();
+  },
+);
 
 it('awaits a map-owned resource’s physical shutdown across repeated closes', async () => {
   const map = await mount();

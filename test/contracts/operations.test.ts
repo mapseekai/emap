@@ -235,73 +235,77 @@ serviceContract<OperationFixture>('Workspace operations', operationHost, [
   },
 ]);
 
-it.each([
-  'input',
-  'mask',
-] as const)('rejects a changed %s after computation while a two-source result awaits publication', async (changed) => {
-  const waiting = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<boolean>();
-  let armed = false;
-  const workspace = await createWorkspace({
-    preset: analysisPreset,
-    plugins: [historyPlugin],
-    crs: CRS,
-    authorize({ action, sourceIds }) {
-      if (armed && action === 'read' && sourceIds?.some((id) => !['input', 'mask'].includes(id))) {
-        armed = false;
-        waiting.resolve();
-        return resume.promise;
-      }
-      return true;
-    },
-  });
-  onTestFinished(() => workspace.dispose());
-  const ref = (sourceId: string) => ({
-    sourceId,
-    dataLayerId: workspace.getSource(sourceId)!.getLayers()[0].id,
-  });
-  for (const id of ['input', 'mask']) {
-    await workspace.addSources([{ ...areas(), id, target: 'new' }]);
-  }
-  const request = {
-    id: 'geometry.clip',
-    version: 1,
-    input: { input: { type: 'layer', ref: ref('input') }, options: { mask: ref('mask') } },
-    output: { mode: 'create' as const, name: 'crop' },
-  };
-  const before = workspace.features.snapshot(ref(changed));
-  const plan = await workspace.operations.plan(request);
-  expect(plan.snapshots).toHaveLength(2);
-  expect(plan.sourceIds).toEqual(['input', 'mask']);
-  expect(plan.bytes).toBeGreaterThan(0);
-  expect(plan.precision).toBe('float64');
-  await workspace.history.clear();
-  const commits = vi.fn();
-  workspace.on('commit', commits);
-  armed = true;
-  const task = workspace.operations.submit(request);
-  try {
-    await Promise.race([
-      waiting.promise,
-      task.result.then(() => {
-        throw new Error('Missed publication gate');
-      }),
-    ]);
-    expect(task.state).toBe('running');
-    const feature = { ...ref(changed), featureId: 'A' };
-    await workspace.attributes.update(feature, { name: 'Newer' });
-    expect(workspace.features.snapshot(ref(changed)).revision).toBeGreaterThan(before.revision);
-    resume.resolve(true);
-    await expect(task.result).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
-    expect(task.state).toBe('conflict');
-    expect(task.receipt).toBeUndefined();
-    expect(commits).toHaveBeenCalledOnce();
-    expect(workspace.getSources().map(({ id }) => id)).toEqual(['input', 'mask']);
-    expect(workspace.getProperties(feature).name).toBe('Newer');
-    expect(await workspace.history.undoAsync()).toBe(true);
-    expect(workspace.history.canUndo()).toBe(false);
-    expect(workspace.getProperties(feature).name).toBe('West');
-  } finally {
-    resume.resolve(false);
-  }
-});
+it.each(['input', 'mask'] as const)(
+  'rejects a changed %s after computation while a two-source result awaits publication',
+  async (changed) => {
+    const waiting = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<boolean>();
+    let armed = false;
+    const workspace = await createWorkspace({
+      preset: analysisPreset,
+      plugins: [historyPlugin],
+      crs: CRS,
+      authorize({ action, sourceIds }) {
+        if (
+          armed &&
+          action === 'read' &&
+          sourceIds?.some((id) => !['input', 'mask'].includes(id))
+        ) {
+          armed = false;
+          waiting.resolve();
+          return resume.promise;
+        }
+        return true;
+      },
+    });
+    onTestFinished(() => workspace.dispose());
+    const ref = (sourceId: string) => ({
+      sourceId,
+      dataLayerId: workspace.getSource(sourceId)!.getLayers()[0].id,
+    });
+    for (const id of ['input', 'mask']) {
+      await workspace.addSources([{ ...areas(), id, target: 'new' }]);
+    }
+    const request = {
+      id: 'geometry.clip',
+      version: 1,
+      input: { input: { type: 'layer', ref: ref('input') }, options: { mask: ref('mask') } },
+      output: { mode: 'create' as const, name: 'crop' },
+    };
+    const before = workspace.features.snapshot(ref(changed));
+    const plan = await workspace.operations.plan(request);
+    expect(plan.snapshots).toHaveLength(2);
+    expect(plan.sourceIds).toEqual(['input', 'mask']);
+    expect(plan.bytes).toBeGreaterThan(0);
+    expect(plan.precision).toBe('float64');
+    await workspace.history.clear();
+    const commits = vi.fn();
+    workspace.on('commit', commits);
+    armed = true;
+    const task = workspace.operations.submit(request);
+    try {
+      await Promise.race([
+        waiting.promise,
+        task.result.then(() => {
+          throw new Error('Missed publication gate');
+        }),
+      ]);
+      expect(task.state).toBe('running');
+      const feature = { ...ref(changed), featureId: 'A' };
+      await workspace.attributes.update(feature, { name: 'Newer' });
+      expect(workspace.features.snapshot(ref(changed)).revision).toBeGreaterThan(before.revision);
+      resume.resolve(true);
+      await expect(task.result).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+      expect(task.state).toBe('conflict');
+      expect(task.receipt).toBeUndefined();
+      expect(commits).toHaveBeenCalledOnce();
+      expect(workspace.getSources().map(({ id }) => id)).toEqual(['input', 'mask']);
+      expect(workspace.getProperties(feature).name).toBe('Newer');
+      expect(await workspace.history.undoAsync()).toBe(true);
+      expect(workspace.history.canUndo()).toBe(false);
+      expect(workspace.getProperties(feature).name).toBe('West');
+    } finally {
+      resume.resolve(false);
+    }
+  },
+);

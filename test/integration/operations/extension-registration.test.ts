@@ -107,47 +107,45 @@ it('rejects registration in the wrong scope instead of mutating another workspac
   await expect(installed.ready).rejects.toMatchObject({ code: 'DEPENDENCY_MISSING' });
   expect(w.operations.get(sum.id)).toBeUndefined();
 });
-it.each([
-  'batch',
-  'other',
-  'builtin',
-  'version',
-] as const)('rolls a whole registration back on a duplicate within %s without changing unrelated descriptors or providers', async (mode) => {
-  const w = await open();
-  const existing = mode === 'batch' ? undefined : w.use(createOperationsPlugin(sum));
-  await existing?.ready;
-  const original = w.operations.list();
-  const collision =
-    mode === 'builtin'
-      ? {
-          id: 'features.range' as const,
-          version: 1,
-          validate() {
-            throw Error('invalid');
-          },
-          plan() {
-            return {};
-          },
-          run() {
-            return [];
-          },
-        }
-      : mode === 'version'
-        ? { ...sum, version: 2 }
-        : mode === 'batch'
-          ? label
-          : sum;
-  const handle = w.use(createOperationsPlugin(label, collision));
-  await expect(handle.ready).rejects.toThrow();
-  expect(w.operations.list()).toEqual(original);
-  expect(w.operations.get(label.id)).toBeUndefined();
-  if (existing) expect(await w.operations.run('mapping.sum', { value: 2 })).toBe(3);
-  await existing?.dispose();
-  const retry = w.use(createOperationsPlugin(label));
-  await retry.ready;
-  expect(await w.operations.run('mapping.label', 'live')).toBe('LIVE');
-  await retry.dispose();
-});
+it.each(['batch', 'other', 'builtin', 'version'] as const)(
+  'rolls a whole registration back on a duplicate within %s without changing unrelated descriptors or providers',
+  async (mode) => {
+    const w = await open();
+    const existing = mode === 'batch' ? undefined : w.use(createOperationsPlugin(sum));
+    await existing?.ready;
+    const original = w.operations.list();
+    const collision =
+      mode === 'builtin'
+        ? {
+            id: 'features.range' as const,
+            version: 1,
+            validate() {
+              throw Error('invalid');
+            },
+            plan() {
+              return {};
+            },
+            run() {
+              return [];
+            },
+          }
+        : mode === 'version'
+          ? { ...sum, version: 2 }
+          : mode === 'batch'
+            ? label
+            : sum;
+    const handle = w.use(createOperationsPlugin(label, collision));
+    await expect(handle.ready).rejects.toThrow();
+    expect(w.operations.list()).toEqual(original);
+    expect(w.operations.get(label.id)).toBeUndefined();
+    if (existing) expect(await w.operations.run('mapping.sum', { value: 2 })).toBe(3);
+    await existing?.dispose();
+    const retry = w.use(createOperationsPlugin(label));
+    await retry.ready;
+    expect(await w.operations.run('mapping.label', 'live')).toBe('LIVE');
+    await retry.dispose();
+  },
+);
 it('scopes each contribution by workspace and by attachment, even after reinstallation and late releases', async () => {
   const left = await open(),
     right = await open();
@@ -213,56 +211,55 @@ it('infers each argument type in an inline heterogeneous registration from its o
   await install.dispose();
 });
 
-it.each([
-  'plan',
-  'approve',
-  'run',
-] as const)('aborts its own %s job on detach, even if unloading is followed by immediate registration of the same key', async (stage) => {
-  const w = await open();
-  const gate = Promise.withResolvers<void>();
-  const seen = Promise.withResolvers<void>();
-  const publish = vi.fn(() => -1);
-  const hold = async () => {
-    seen.resolve();
-    await gate.promise;
-  };
-  const plugin = w.use(
-    createOperationsPlugin({
-      ...sum,
-      async plan() {
-        if (stage === 'plan') await hold();
-        return { writes: ['custom-counter'] };
+it.each(['plan', 'approve', 'run'] as const)(
+  'aborts its own %s job on detach, even if unloading is followed by immediate registration of the same key',
+  async (stage) => {
+    const w = await open();
+    const gate = Promise.withResolvers<void>();
+    const seen = Promise.withResolvers<void>();
+    const publish = vi.fn(() => -1);
+    const hold = async () => {
+      seen.resolve();
+      await gate.promise;
+    };
+    const plugin = w.use(
+      createOperationsPlugin({
+        ...sum,
+        async plan() {
+          if (stage === 'plan') await hold();
+          return { writes: ['custom-counter'] };
+        },
+        async run(_input: { value: number }, _signal: AbortSignal, execution: Execution) {
+          if (stage === 'run') await hold();
+          return execution.commit(publish);
+        },
+      }),
+    );
+    await plugin.ready;
+    const task = w.operations.submit(
+      { id: sum.id, input: { value: 9 } },
+      {
+        approve: async () => {
+          if (stage === 'approve') await hold();
+          return true;
+        },
       },
-      async run(_input: { value: number }, _signal: AbortSignal, execution: Execution) {
-        if (stage === 'run') await hold();
-        return execution.commit(publish);
-      },
-    }),
-  );
-  await plugin.ready;
-  const task = w.operations.submit(
-    { id: sum.id, input: { value: 9 } },
-    {
-      approve: async () => {
-        if (stage === 'approve') await hold();
-        return true;
-      },
-    },
-  );
-  const cancelled = expect(task.result).rejects.toMatchObject({ code: 'CANCELLED' });
-  await seen.promise;
-  await plugin.dispose();
-  const again = w.use(createOperationsPlugin(sum));
-  await again.ready;
-  if (stage !== 'run') await cancelled;
-  gate.resolve();
-  await cancelled;
-  expect(task.state).toBe('cancelled');
-  expect(task.receipt).toBeUndefined();
-  expect(publish).not.toHaveBeenCalled();
-  expect(await w.operations.run(sum.id, { value: 12 })).toBe(13);
-  await again.dispose();
-});
+    );
+    const cancelled = expect(task.result).rejects.toMatchObject({ code: 'CANCELLED' });
+    await seen.promise;
+    await plugin.dispose();
+    const again = w.use(createOperationsPlugin(sum));
+    await again.ready;
+    if (stage !== 'run') await cancelled;
+    gate.resolve();
+    await cancelled;
+    expect(task.state).toBe('cancelled');
+    expect(task.receipt).toBeUndefined();
+    expect(publish).not.toHaveBeenCalled();
+    expect(await w.operations.run(sum.id, { value: 12 })).toBe(13);
+    await again.dispose();
+  },
+);
 
 it('aborts the executing signal synchronously, releases a blocked queue reservation, and disposes late values once', async () => {
   const w = await open();

@@ -232,16 +232,15 @@ describe('shared example renderer selection', () => {
     expect(filters('?screenFilter=on&smallArcs=off')).toEqual([false, true]);
     expect(filters('?screenFilter=off&halfPixel=on')).toEqual([false, false]);
   });
-  it.each([
-    '',
-    '/',
-    '/index.html',
-  ])('recognizes native experiment URLs ending with %s', (suffix) => {
-    const url = new URL(base + 'luma-25d' + suffix + '?gpu=webgpu');
-    expect(resolveExampleRenderer(url)).toBe('webgpu');
-    window.history.replaceState({}, '', url.pathname + '?renderer=canvas2d');
-    expect(() => getExampleRenderer()).toThrow('Canvas2D');
-  });
+  it.each(['', '/', '/index.html'])(
+    'recognizes native experiment URLs ending with %s',
+    (suffix) => {
+      const url = new URL(base + 'luma-25d' + suffix + '?gpu=webgpu');
+      expect(resolveExampleRenderer(url)).toBe('webgpu');
+      window.history.replaceState({}, '', url.pathname + '?renderer=canvas2d');
+      expect(() => getExampleRenderer()).toThrow('Canvas2D');
+    },
+  );
   it('does not claim Canvas2D support for a GPU-only experiment', () => {
     document.body.innerHTML = '<header id="header"></header>';
     window.history.replaceState({}, '', '/mapseekai/emap/examples/luma-25d/?renderer=canvas2d');

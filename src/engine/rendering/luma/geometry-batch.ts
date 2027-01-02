@@ -6,8 +6,7 @@ import type { GeometryResult } from './geometry-packet';
 export const GEOMETRY_BATCH_JOBS = 8;
 export const GEOMETRY_BATCH_BYTES = 2 * 1024 ** 2;
 export type GeometryBatchItem =
-  | { result: GeometryResult; error?: never }
-  | { error: string; result?: never };
+  { result: GeometryResult; error?: never } | { error: string; result?: never };
 
 export function geometryBatchBytes(packets: readonly GeometryPacket[]): number {
   const buffers = new Set<ArrayBufferLike>();

@@ -114,34 +114,29 @@ it.each([
   expect(notify).not.toHaveBeenCalled();
 });
 
-it.each([
-  'add',
-  'move',
-  'move-before',
-  'remove',
-  'update',
-  'style',
-  'show',
-] as const)('preserves the original layer stack after a rejected %s', async (choice) => {
-  const map = await mount();
-  await locations(map);
-  map.addLayer(layer('mine')).addLayer(layer('sibling'));
-  const original = map.getLayers();
-  const notify = vi.fn();
-  map.on('style', notify);
-  const invalid = {
-    add: () => map.addLayer(layer('mine')),
-    move: () => map.moveLayer('absent', 'mine'),
-    'move-before': () => map.moveLayer('mine', 'missing'),
-    remove: () => map.removeLayer('absent'),
-    update: () => map.setPaintProperty('absent', 'circle-color', '#aaa'),
-    style: () => map.applyStyle('mine', { type: 'line', id: 'mine', source: 'cities' }),
-    show: () => map.setLayerVisibility('missing', true),
-  }[choice];
-  expect(invalid).toThrow();
-  expect(map.getLayers()).toEqual(original);
-  expect(notify).not.toHaveBeenCalled();
-});
+it.each(['add', 'move', 'move-before', 'remove', 'update', 'style', 'show'] as const)(
+  'preserves the original layer stack after a rejected %s',
+  async (choice) => {
+    const map = await mount();
+    await locations(map);
+    map.addLayer(layer('mine')).addLayer(layer('sibling'));
+    const original = map.getLayers();
+    const notify = vi.fn();
+    map.on('style', notify);
+    const invalid = {
+      add: () => map.addLayer(layer('mine')),
+      move: () => map.moveLayer('absent', 'mine'),
+      'move-before': () => map.moveLayer('mine', 'missing'),
+      remove: () => map.removeLayer('absent'),
+      update: () => map.setPaintProperty('absent', 'circle-color', '#aaa'),
+      style: () => map.applyStyle('mine', { type: 'line', id: 'mine', source: 'cities' }),
+      show: () => map.setLayerVisibility('missing', true),
+    }[choice];
+    expect(invalid).toThrow();
+    expect(map.getLayers()).toEqual(original);
+    expect(notify).not.toHaveBeenCalled();
+  },
+);
 
 it('inserts, raises and reorders styles while retaining source and native-layer addresses', async () => {
   const map = await mount();

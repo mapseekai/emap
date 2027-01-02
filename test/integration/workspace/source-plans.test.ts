@@ -480,175 +480,175 @@ function linked(id = 'linked') {
   };
 }
 
-it.each([
-  true,
-  false,
-])('keeps complete layers readable in a partial source (shared connection: %s)', async (shared) => {
-  const assets = new MemoryAssetStore();
-  const workspace = await createWorkspace({
-    preset: editorPreset,
-    plugins: [connectionPlugin, persistencePlugin, archivePlugin, snapshotPlugin],
-    assets,
-  });
-  try {
-    const remote = shared ? 'cache' : 'remote';
-    for (const connectionId of new Set(['cache', remote])) {
-      workspace.connections.register(
-        { type: 'file', id: connectionId, name: connectionId, assetId: connectionId },
-        async () => ({
-          list: async () => [],
-          close: async () => {},
-          read: async (id) => ({
-            value: { ...entry(id, id === 'offline' ? 1 : 20).data, id },
-            externalRevision: 'r1',
-            complete: true,
-          }),
-        }),
-      );
-    }
-    await workspace.addSource('mixed', {
-      type: 'vector',
-      resources: [
-        { connectionId: 'cache', resourceId: 'offline', mode: 'cached' },
-        { connectionId: remote, resourceId: 'online', mode: 'linked' },
-      ],
+it.each([true, false])(
+  'keeps complete layers readable in a partial source (shared connection: %s)',
+  async (shared) => {
+    const assets = new MemoryAssetStore();
+    const workspace = await createWorkspace({
+      preset: editorPreset,
+      plugins: [connectionPlugin, persistencePlugin, archivePlugin, snapshotPlugin],
+      assets,
     });
-    const source = workspace.getSource('mixed')!;
-    const layers = source.getLayers();
-    expect(layers).toHaveLength(2);
-    expect(layers[0].name).toBe(layers[1].name);
-    const refs = layers.map(({ id }) => ({ sourceId: 'mixed', dataLayerId: id }));
-    const [cached, linked] = refs.map((ref) => ({
-      ...ref,
-      featureId: workspace.features.ids(ref).items[0],
-    }));
-    const version = workspace.sources.getVersion('mixed');
-    const manifest = await workspace.snapshot.capture();
-    const snapshot = workspace.features.snapshot(linked);
-    const prepared = await workspace.sources.preflightSource({
-      entry: { ...pathEntry('append'), target: { source: 'mixed' } },
-    });
-    if (prepared.status !== 'ready') throw Error(prepared.status);
-    await workspace.connections.disconnect(remote);
-    expect(source.status).toBe('partial');
-    expect(source.readOnly).toBe(true);
-    expect(source.capabilities).toMatchObject({
-      read: true,
-      edit: false,
-      exportCopy: false,
-      writeBack: false,
-    });
-    expect(source.getLayers()).toEqual([layers[0]]);
-    expect(workspace.features.ids(cached).items).toEqual(['offline']);
-    expect(workspace.features.get(cached).properties?.name).toBe('offline');
-    expect(workspace.getProperties(cached).name).toBe('offline');
-    expect(workspace.sources.getFields(cached)).toEqual(expect.any(Array));
-    expect(workspace.sources.isCurrent(version)).toBe(false);
-    for (const read of [
-      () => workspace.features.ids(linked),
-      () => workspace.features.fromRow(linked, 0, snapshot),
-      () => workspace.getProperties(linked),
-      () => workspace.sources.getFields(linked),
-      () => source.getBounds(),
-    ])
-      expect(read).toThrowError(expect.objectContaining({ code: 'RESOURCE_UNAVAILABLE' }));
-    await expect(workspace.sources.confirmSource(prepared.plan)).rejects.toMatchObject({
-      code: 'VERSION_CONFLICT',
-    });
-    await expect(workspace.attributes.update(cached, { name: 'edited' })).rejects.toMatchObject({
-      code: 'ACCESS_DENIED',
-    });
-    await expect(workspace.persistence.save('mixed')).rejects.toMatchObject({
-      code: 'RESOURCE_UNAVAILABLE',
-    });
-    await expect(workspace.persistence.exportCopy('mixed')).rejects.toMatchObject({
-      code: 'RESOURCE_UNAVAILABLE',
-    });
-    await expect(
-      workspace.sources.exportSource('mixed', { layer: linked.dataLayerId }),
-    ).rejects.toMatchObject({ code: 'RESOURCE_UNAVAILABLE' });
-    const file = await workspace.sources.exportSource('mixed', { layer: cached.dataLayerId });
-    expect(new TextDecoder().decode(file)).toContain('offline');
-    expect(workspace.hasSource('append')).toBe(false);
-    await workspace.connections.reconnect(remote);
-    expect(source.status).toBe('ready');
-    expect(workspace.sources.isCurrent(version)).toBe(true);
-    expect(workspace.features.ids(linked).items).toEqual(['online']);
-    expect(workspace.getProperties(cached).name).toBe('offline');
-    expect(source.getLayers()).toEqual(layers);
-    const reopened = await createWorkspace({ plugins: [archivePlugin, snapshotPlugin], assets });
     try {
-      await reopened.snapshot.restore(manifest);
-      expect(reopened.getSource('mixed')!.status).toBe('partial');
-      expect(reopened.features.ids(cached).items).toEqual(['offline']);
-      expect(() => reopened.features.ids(linked)).toThrowError(
-        expect.objectContaining({ code: 'RESOURCE_UNAVAILABLE' }),
-      );
+      const remote = shared ? 'cache' : 'remote';
+      for (const connectionId of new Set(['cache', remote])) {
+        workspace.connections.register(
+          { type: 'file', id: connectionId, name: connectionId, assetId: connectionId },
+          async () => ({
+            list: async () => [],
+            close: async () => {},
+            read: async (id) => ({
+              value: { ...entry(id, id === 'offline' ? 1 : 20).data, id },
+              externalRevision: 'r1',
+              complete: true,
+            }),
+          }),
+        );
+      }
+      await workspace.addSource('mixed', {
+        type: 'vector',
+        resources: [
+          { connectionId: 'cache', resourceId: 'offline', mode: 'cached' },
+          { connectionId: remote, resourceId: 'online', mode: 'linked' },
+        ],
+      });
+      const source = workspace.getSource('mixed')!;
+      const layers = source.getLayers();
+      expect(layers).toHaveLength(2);
+      expect(layers[0].name).toBe(layers[1].name);
+      const refs = layers.map(({ id }) => ({ sourceId: 'mixed', dataLayerId: id }));
+      const [cached, linked] = refs.map((ref) => ({
+        ...ref,
+        featureId: workspace.features.ids(ref).items[0],
+      }));
+      const version = workspace.sources.getVersion('mixed');
+      const manifest = await workspace.snapshot.capture();
+      const snapshot = workspace.features.snapshot(linked);
+      const prepared = await workspace.sources.preflightSource({
+        entry: { ...pathEntry('append'), target: { source: 'mixed' } },
+      });
+      if (prepared.status !== 'ready') throw Error(prepared.status);
+      await workspace.connections.disconnect(remote);
+      expect(source.status).toBe('partial');
+      expect(source.readOnly).toBe(true);
+      expect(source.capabilities).toMatchObject({
+        read: true,
+        edit: false,
+        exportCopy: false,
+        writeBack: false,
+      });
+      expect(source.getLayers()).toEqual([layers[0]]);
+      expect(workspace.features.ids(cached).items).toEqual(['offline']);
+      expect(workspace.features.get(cached).properties?.name).toBe('offline');
+      expect(workspace.getProperties(cached).name).toBe('offline');
+      expect(workspace.sources.getFields(cached)).toEqual(expect.any(Array));
+      expect(workspace.sources.isCurrent(version)).toBe(false);
+      for (const read of [
+        () => workspace.features.ids(linked),
+        () => workspace.features.fromRow(linked, 0, snapshot),
+        () => workspace.getProperties(linked),
+        () => workspace.sources.getFields(linked),
+        () => source.getBounds(),
+      ])
+        expect(read).toThrowError(expect.objectContaining({ code: 'RESOURCE_UNAVAILABLE' }));
+      await expect(workspace.sources.confirmSource(prepared.plan)).rejects.toMatchObject({
+        code: 'VERSION_CONFLICT',
+      });
+      await expect(workspace.attributes.update(cached, { name: 'edited' })).rejects.toMatchObject({
+        code: 'ACCESS_DENIED',
+      });
+      await expect(workspace.persistence.save('mixed')).rejects.toMatchObject({
+        code: 'RESOURCE_UNAVAILABLE',
+      });
+      await expect(workspace.persistence.exportCopy('mixed')).rejects.toMatchObject({
+        code: 'RESOURCE_UNAVAILABLE',
+      });
+      await expect(
+        workspace.sources.exportSource('mixed', { layer: linked.dataLayerId }),
+      ).rejects.toMatchObject({ code: 'RESOURCE_UNAVAILABLE' });
+      const file = await workspace.sources.exportSource('mixed', { layer: cached.dataLayerId });
+      expect(new TextDecoder().decode(file)).toContain('offline');
+      expect(workspace.hasSource('append')).toBe(false);
+      await workspace.connections.reconnect(remote);
+      expect(source.status).toBe('ready');
+      expect(workspace.sources.isCurrent(version)).toBe(true);
+      expect(workspace.features.ids(linked).items).toEqual(['online']);
+      expect(workspace.getProperties(cached).name).toBe('offline');
+      expect(source.getLayers()).toEqual(layers);
+      const reopened = await createWorkspace({ plugins: [archivePlugin, snapshotPlugin], assets });
+      try {
+        await reopened.snapshot.restore(manifest);
+        expect(reopened.getSource('mixed')!.status).toBe('partial');
+        expect(reopened.features.ids(cached).items).toEqual(['offline']);
+        expect(() => reopened.features.ids(linked)).toThrowError(
+          expect.objectContaining({ code: 'RESOURCE_UNAVAILABLE' }),
+        );
+      } finally {
+        await reopened.dispose();
+      }
     } finally {
-      await reopened.dispose();
+      await workspace.dispose();
     }
-  } finally {
-    await workspace.dispose();
-  }
-});
+  },
+);
 
 describe('source leases and workspace shutdown', () => {
-  it.each([
-    'add',
-    'preflight',
-  ])('aborts %s during a pending provider read and waits for physical release', async (action) => {
-    const workspace = await createWorkspace({ plugins: [connectionPlugin] });
-    const sources = workspace.sources;
-    const start = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const closing = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const close = vi.fn(async () => {
-      closing.resolve();
-      await release.promise;
-    });
-    workspace.connections.register(
-      { type: 'file', id: 'cn', name: 'cn', assetId: 'a' },
-      async () => ({
-        close,
-        list: async () => [],
-        read: async () => {
-          start.resolve();
-          await finish.promise;
-          return { value: entry('linked').data, complete: true };
-        },
-      }),
-    );
-    const pending =
-      action === 'preflight'
-        ? sources.preflightSource({ entry: linked() }).then(
-            (result) => result.status === 'ready',
-            () => false,
-          )
-        : sources.addSource('linked', linked()).then(
-            () => true,
-            () => false,
-          );
-    await start.promise;
-    const done = vi.fn();
-    const disposal = workspace.dispose().then(done);
-    try {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(done).not.toHaveBeenCalled();
-      finish.resolve();
-      await closing.promise;
-      expect(done).not.toHaveBeenCalled();
-      expect(() => sources.addSource('late', entry('late'))).toThrow();
-      release.resolve();
-      expect(await pending).toBe(false);
-      await disposal;
-      expect(close).toHaveBeenCalledTimes(1);
-    } finally {
-      finish.resolve();
-      release.resolve();
-      await disposal;
-    }
-  });
+  it.each(['add', 'preflight'])(
+    'aborts %s during a pending provider read and waits for physical release',
+    async (action) => {
+      const workspace = await createWorkspace({ plugins: [connectionPlugin] });
+      const sources = workspace.sources;
+      const start = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const closing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const close = vi.fn(async () => {
+        closing.resolve();
+        await release.promise;
+      });
+      workspace.connections.register(
+        { type: 'file', id: 'cn', name: 'cn', assetId: 'a' },
+        async () => ({
+          close,
+          list: async () => [],
+          read: async () => {
+            start.resolve();
+            await finish.promise;
+            return { value: entry('linked').data, complete: true };
+          },
+        }),
+      );
+      const pending =
+        action === 'preflight'
+          ? sources.preflightSource({ entry: linked() }).then(
+              (result) => result.status === 'ready',
+              () => false,
+            )
+          : sources.addSource('linked', linked()).then(
+              () => true,
+              () => false,
+            );
+      await start.promise;
+      const done = vi.fn();
+      const disposal = workspace.dispose().then(done);
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(done).not.toHaveBeenCalled();
+        finish.resolve();
+        await closing.promise;
+        expect(done).not.toHaveBeenCalled();
+        expect(() => sources.addSource('late', entry('late'))).toThrow();
+        release.resolve();
+        expect(await pending).toBe(false);
+        await disposal;
+        expect(close).toHaveBeenCalledTimes(1);
+      } finally {
+        finish.resolve();
+        release.resolve();
+        await disposal;
+      }
+    },
+  );
   it('aborts a resumed request before a late reader can register a new plan', async () => {
     const wait = Promise.withResolvers<void>();
     const entered = Promise.withResolvers<AbortSignal>();
@@ -852,45 +852,44 @@ describe('source publication to authorized callers', () => {
       await controller.dispose();
     }
   });
-  it.each([
-    'all',
-    'subset',
-    'none',
-  ])('delivers one atomic, scoped batch for %s read access', async (mode) => {
-    const workspace = await createWorkspace({
-      plugins: [connectionPlugin],
-      authorize: ({ action, sourceIds }) =>
-        action !== 'read' ||
-        mode === 'all' ||
-        (mode === 'subset' && !sourceIds?.includes('hidden')),
-    });
-    const received = vi.fn<(receipt: CatalogCommit['receipt'], visible: string[]) => void>();
-    try {
-      workspace.on('commit', (receipt) =>
-        received(
-          receipt,
-          workspace.getSources().map((source) => source.id),
-        ),
-      );
-      await workspace.addSources([entry('public'), entry('hidden', 20)]);
-      const ids = mode === 'all' ? ['public', 'hidden'] : mode === 'subset' ? ['public'] : [];
-      expect(workspace.getSources().map((source) => source.id)).toEqual(ids);
-      expect(received).toHaveBeenCalledTimes(ids.length ? 1 : 0);
-      if (!ids.length) return;
-      const [receipt, visible] = received.mock.calls[0];
-      expect(receipt.impact.sourceIds).toEqual(ids);
-      expect(visible).toEqual(ids);
-      expect(receipt.impact.dataLayerIds).toEqual(
-        ids.map((id) => workspace.getSource(id)!.getLayers()[0].id),
-      );
-      expect(receipt.impact.datasets).toHaveLength(mode === 'all' ? 1 : 0);
-      expect(receipt.after).toHaveLength(mode === 'all' ? 1 : 0);
-      expect(receipt.before).toEqual([]);
-      if (mode === 'subset') expect(JSON.stringify(receipt)).not.toContain('hidden');
-    } finally {
-      await workspace.dispose();
-    }
-  });
+  it.each(['all', 'subset', 'none'])(
+    'delivers one atomic, scoped batch for %s read access',
+    async (mode) => {
+      const workspace = await createWorkspace({
+        plugins: [connectionPlugin],
+        authorize: ({ action, sourceIds }) =>
+          action !== 'read' ||
+          mode === 'all' ||
+          (mode === 'subset' && !sourceIds?.includes('hidden')),
+      });
+      const received = vi.fn<(receipt: CatalogCommit['receipt'], visible: string[]) => void>();
+      try {
+        workspace.on('commit', (receipt) =>
+          received(
+            receipt,
+            workspace.getSources().map((source) => source.id),
+          ),
+        );
+        await workspace.addSources([entry('public'), entry('hidden', 20)]);
+        const ids = mode === 'all' ? ['public', 'hidden'] : mode === 'subset' ? ['public'] : [];
+        expect(workspace.getSources().map((source) => source.id)).toEqual(ids);
+        expect(received).toHaveBeenCalledTimes(ids.length ? 1 : 0);
+        if (!ids.length) return;
+        const [receipt, visible] = received.mock.calls[0];
+        expect(receipt.impact.sourceIds).toEqual(ids);
+        expect(visible).toEqual(ids);
+        expect(receipt.impact.dataLayerIds).toEqual(
+          ids.map((id) => workspace.getSource(id)!.getLayers()[0].id),
+        );
+        expect(receipt.impact.datasets).toHaveLength(mode === 'all' ? 1 : 0);
+        expect(receipt.after).toHaveLength(mode === 'all' ? 1 : 0);
+        expect(receipt.before).toEqual([]);
+        if (mode === 'subset') expect(JSON.stringify(receipt)).not.toContain('hidden');
+      } finally {
+        await workspace.dispose();
+      }
+    },
+  );
   it('installs no read grants when publication throws and honors per-instance visibility on retry', async () => {
     const catalog = new Catalog();
     const policy = new AccessPolicy(

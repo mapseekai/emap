@@ -580,36 +580,36 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       { queryFails: true, closeFails: false },
       { queryFails: false, closeFails: true },
       { queryFails: true, closeFails: true },
-    ])('preserves errors and retries when query fails=$queryFails and close fails=$closeFails', async ({
-      queryFails,
-      closeFails,
-    }) => {
-      const runtime = await createRuntime();
-      const db = FakeAsyncDuckDB.instances[0]!;
-      const queryError = new Error('spatial extension query failed');
-      const closeError = new Error('spatial extension connection close failed');
-      if (queryFails) db.queryErrors.push(queryError);
-      if (closeFails) db.closeErrors.push(closeError);
+    ])(
+      'preserves errors and retries when query fails=$queryFails and close fails=$closeFails',
+      async ({ queryFails, closeFails }) => {
+        const runtime = await createRuntime();
+        const db = FakeAsyncDuckDB.instances[0]!;
+        const queryError = new Error('spatial extension query failed');
+        const closeError = new Error('spatial extension connection close failed');
+        if (queryFails) db.queryErrors.push(queryError);
+        if (closeFails) db.closeErrors.push(closeError);
 
-      const ready = runtime.ensureSpatial();
-      if (queryFails && closeFails) {
-        await expect(ready).rejects.toBeInstanceOf(AggregateError);
-        await expect(ready).rejects.toMatchObject({
-          cause: queryError,
-          errors: [queryError, closeError],
-        });
-      } else {
-        await expect(ready).rejects.toBe(queryFails ? queryError : closeError);
-      }
+        const ready = runtime.ensureSpatial();
+        if (queryFails && closeFails) {
+          await expect(ready).rejects.toBeInstanceOf(AggregateError);
+          await expect(ready).rejects.toMatchObject({
+            cause: queryError,
+            errors: [queryError, closeError],
+          });
+        } else {
+          await expect(ready).rejects.toBe(queryFails ? queryError : closeError);
+        }
 
-      expect(db.droppedFiles).toEqual([]);
-      await runtime.ensureSpatial();
+        expect(db.droppedFiles).toEqual([]);
+        await runtime.ensureSpatial();
 
-      expect(db.droppedFiles).toEqual([]);
-      expect(db.connections.map((connection) => connection.queries)).toEqual([[sql], [sql]]);
-      expect(db.connections.map((connection) => connection.closeCalls)).toEqual([1, 1]);
-      expect(db.connections[1]?.closed).toBe(true);
-    });
+        expect(db.droppedFiles).toEqual([]);
+        expect(db.connections.map((connection) => connection.queries)).toEqual([[sql], [sql]]);
+        expect(db.connections.map((connection) => connection.closeCalls)).toEqual([1, 1]);
+        expect(db.connections[1]?.closed).toBe(true);
+      },
+    );
   });
 
   describe('bundled spatial extension', () => {

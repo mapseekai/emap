@@ -225,24 +225,24 @@ describe('geometry LOD local GeoPackage import', () => {
     expect(map.addSource).not.toHaveBeenCalled();
     expect(map.setScreenPathFiltering).not.toHaveBeenCalled();
   });
-  it.each([
-    false,
-    true,
-  ])('retains prior source and simplification intent on import failure (enabled before load %s)', async (before) => {
-    const { map, select, readVector, dataset, enabled } = await setup();
-    select();
-    await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
-    if (before) toggle(enabled, true);
-    const failed = Promise.withResolvers<typeof dataset>();
-    readVector.mockReturnValueOnce(failed.promise);
-    select();
-    await vi.waitFor(() => expect(readVector).toHaveBeenCalledTimes(2));
-    if (!before) toggle(enabled, true);
-    failed.reject(new Error('B import failed'));
-    await vi.waitFor(() => expect(status().dataset.state).toBe('error'));
-    expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 });
-    expect(status().textContent).toBe('B import failed');
-    expect(unloadExampleSource).not.toHaveBeenCalled();
-    expect(map.addSource).toHaveBeenCalledOnce();
-  });
+  it.each([false, true])(
+    'retains prior source and simplification intent on import failure (enabled before load %s)',
+    async (before) => {
+      const { map, select, readVector, dataset, enabled } = await setup();
+      select();
+      await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
+      if (before) toggle(enabled, true);
+      const failed = Promise.withResolvers<typeof dataset>();
+      readVector.mockReturnValueOnce(failed.promise);
+      select();
+      await vi.waitFor(() => expect(readVector).toHaveBeenCalledTimes(2));
+      if (!before) toggle(enabled, true);
+      failed.reject(new Error('B import failed'));
+      await vi.waitFor(() => expect(status().dataset.state).toBe('error'));
+      expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 });
+      expect(status().textContent).toBe('B import failed');
+      expect(unloadExampleSource).not.toHaveBeenCalled();
+      expect(map.addSource).toHaveBeenCalledOnce();
+    },
+  );
 });

@@ -8,6 +8,11 @@ const { WebGPUCanvasContext } = await import(
   new URL('./adapter/webgpu-canvas-context.js', import.meta.resolve('@luma.gl/core/webgpu')).href
 );
 
+const { WebGPUCanvasAttachments } = await import(
+  new URL('./adapter/webgpu-canvas-attachments.js', import.meta.resolve('@luma.gl/core/webgpu'))
+    .href
+);
+
 class TestFramebuffer extends Resource {
   readonly destroyFramebuffer = vi.fn();
 
@@ -74,39 +79,39 @@ it('detaches a reusable WebGL context even if its framebuffer cleanup fails', ()
   expect(device.extensions).toEqual({});
 });
 
-it.each([
-  'succeeds',
-  'fails',
-] as const)('destroys the WebGPU handle and unconfigures once when framebuffer cleanup %s', (outcome) => {
-  const framebuffer = new TestFramebuffer();
-  const unconfigure = vi.fn();
-  const destroyHandle = vi.fn();
-  const canvasContext = Object.assign(Object.create(WebGPUCanvasContext.prototype), {
-    framebuffer,
-    destroyed: false,
-    handle: { unconfigure },
-    _stopObservers: vi.fn(),
-  }) as NonNullable<WebGPUDevice['canvasContext']>;
-  const device = Object.assign(Object.create(WebGPUDevice.prototype), {
-    canvasContext,
-    props: { ownsHandle: true },
-    handle: { destroy: destroyHandle },
-  }) as WebGPUDevice;
+it.each(['succeeds', 'fails'] as const)(
+  'destroys the WebGPU handle and unconfigures once when framebuffer cleanup %s',
+  (outcome) => {
+    const framebuffer = new TestFramebuffer();
+    const unconfigure = vi.fn();
+    const destroyHandle = vi.fn();
+    const canvasContext = Object.assign(Object.create(WebGPUCanvasContext.prototype), {
+      attachments: Object.assign(Object.create(WebGPUCanvasAttachments.prototype), { framebuffer }),
+      destroyed: false,
+      handle: { unconfigure },
+      _stopObservers: vi.fn(),
+    }) as NonNullable<WebGPUDevice['canvasContext']>;
+    const device = Object.assign(Object.create(WebGPUDevice.prototype), {
+      canvasContext,
+      props: { ownsHandle: true },
+      handle: { destroy: destroyHandle },
+    }) as WebGPUDevice;
 
-  if (outcome === 'fails') {
-    const error = new Error('Framebuffer cleanup failed');
-    framebuffer.destroyFramebuffer.mockImplementationOnce(() => {
-      throw error;
-    });
-    expect(() => destroyDevice(device)).toThrow(
-      expect.objectContaining({ errors: [expect.objectContaining({ errors: [error] })] }),
-    );
-  } else {
-    destroyDevice(device);
-  }
+    if (outcome === 'fails') {
+      const error = new Error('Framebuffer cleanup failed');
+      framebuffer.destroyFramebuffer.mockImplementationOnce(() => {
+        throw error;
+      });
+      expect(() => destroyDevice(device)).toThrow(
+        expect.objectContaining({ errors: [expect.objectContaining({ errors: [error] })] }),
+      );
+    } else {
+      destroyDevice(device);
+    }
 
-  expect(framebuffer.destroyFramebuffer).toHaveBeenCalledOnce();
-  expect(unconfigure).toHaveBeenCalledOnce();
-  expect(destroyHandle).toHaveBeenCalledOnce();
-  expect(device.canvasContext).toBeNull();
-});
+    expect(framebuffer.destroyFramebuffer).toHaveBeenCalledOnce();
+    expect(unconfigure).toHaveBeenCalledOnce();
+    expect(destroyHandle).toHaveBeenCalledOnce();
+    expect(device.canvasContext).toBeNull();
+  },
+);

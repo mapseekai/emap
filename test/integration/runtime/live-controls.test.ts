@@ -83,17 +83,15 @@ it.each([
   expect(root.querySelectorAll('.emap-scale-labels span')).toHaveLength(1);
 });
 
-it.each([
-  0,
-  -1,
-  Infinity,
-  NaN,
-])('rejects invalid scale dimensions %s and removes partial DOM', async (value) => {
-  const map = await mount();
-  expect(() => map.addControl(new ScaleControl({ dpi: value }))).toThrow(RangeError);
-  expect(() => map.addControl(new ScaleControl({ maxWidth: value }))).toThrow(RangeError);
-  expect(map.getContainer().querySelector('.emap-scale-ctrl')).toBeNull();
-});
+it.each([0, -1, Infinity, NaN])(
+  'rejects invalid scale dimensions %s and removes partial DOM',
+  async (value) => {
+    const map = await mount();
+    expect(() => map.addControl(new ScaleControl({ dpi: value }))).toThrow(RangeError);
+    expect(() => map.addControl(new ScaleControl({ maxWidth: value }))).toThrow(RangeError);
+    expect(map.getContainer().querySelector('.emap-scale-ctrl')).toBeNull();
+  },
+);
 
 it('updates the open layer chooser in display order, retains keyboard focus, and dismisses on Escape', async () => {
   const map = await mount();

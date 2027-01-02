@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, posix, sep } from 'node:path';
 import { build as bundle } from 'esbuild';
 import { build, preview } from 'vite';
 
@@ -50,6 +50,15 @@ try {
   run('pnpm', ['pack', '--pack-destination', consumer]);
   const archives = readdirSync(consumer).filter((name) => name.endsWith('.tgz'));
   if (archives.length !== 1) throw new Error('Expected one freshly packed archive');
+  const contents = execFileSync('tar', ['-tzf', join(consumer, archives[0])], { encoding: 'utf8' });
+  const allowed = JSON.parse(readFileSync('package.json', 'utf8')).files.map((name) =>
+    name.replace(/^\.\//, ''),
+  );
+  for (const entry of contents.trim().split(/\r?\n/)) {
+    const file = entry.replace(/^package\//, '');
+    if (file !== 'package.json' && !allowed.some((pattern) => posix.matchesGlob(file, pattern)))
+      throw new Error('Unexpected packed file ' + entry);
+  }
   const digest = createHash('sha256')
     .update(readFileSync(join(consumer, archives[0])))
     .digest('hex');
@@ -131,7 +140,7 @@ try {
     join(extended, 'exports.ts'),
     entries.map((name) => 'import ' + JSON.stringify(name) + ';').join('\n'),
   );
-  const manuals = manifest.files.filter((name) => name.endsWith('.md'));
+  const manuals = allowed.filter((name) => name.endsWith('.md'));
   let programs = 0;
   for (const name of manuals) {
     const contents = readFileSync(join(install, name), 'utf8');
@@ -153,6 +162,7 @@ try {
   run('pnpm', [
     'exec',
     'tsc',
+    '--ignoreConfig',
     '--declaration',
     '--strict',
     '--moduleResolution',

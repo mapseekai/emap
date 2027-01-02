@@ -288,7 +288,7 @@ describe('example catalog metadata', () => {
     expect(source).not.toContain('function module(');
     expect(source).not.toContain('recipes[');
     expect(viteConfig).toMatch(
-      /import\s*\{[^}]*\bexampleIds\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/docs-meta\/examples['"]/,
+      /import\s*\{[^}]*\bexampleIds\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/docs-meta\/examples\.ts['"]/,
     );
     expect(viteConfig).toContain('const routeIds = exampleIds;');
     expect(viteConfig).not.toContain("'getting-started/geojson-viewer'");

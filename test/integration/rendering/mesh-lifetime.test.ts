@@ -307,52 +307,50 @@ describe('native resident mesh ownership', () => {
     expect(cache.stats().residentBytes).toBe(0);
     cache.dispose();
   });
-  it.each([
-    'dispose',
-    'evict',
-    'unload',
-    'reset',
-  ] as const)('releases remaining vertex, index and path buffers after a destroy failure on %s', (action) => {
-    const { frame, cache, index, dataset, released, destroy, gpu } = setup(
-      2,
-      action === 'evict' ? 0 : undefined,
-    );
-    const unsubscribe = vi.fn();
-    const subscribe = index.subscribe.bind(index);
-    vi.spyOn(index, 'subscribe').mockImplementation((fn) => {
-      const off = subscribe(fn);
-      return () => {
-        unsubscribe();
-        off();
-      };
-    });
-    const failure = new Error('first buffer could not close');
-    released.mockImplementationOnce(() => {
-      throw failure;
-    });
-    const close = () => {
-      if (action === 'evict') frame();
-      else {
-        frame();
-        if (action === 'dispose') cache.dispose();
-        else if (action === 'reset') index.update(dataset);
+  it.each(['dispose', 'evict', 'unload', 'reset'] as const)(
+    'releases remaining vertex, index and path buffers after a destroy failure on %s',
+    (action) => {
+      const { frame, cache, index, dataset, released, destroy, gpu } = setup(
+        2,
+        action === 'evict' ? 0 : undefined,
+      );
+      const unsubscribe = vi.fn();
+      const subscribe = index.subscribe.bind(index);
+      vi.spyOn(index, 'subscribe').mockImplementation((fn) => {
+        const off = subscribe(fn);
+        return () => {
+          unsubscribe();
+          off();
+        };
+      });
+      const failure = new Error('first buffer could not close');
+      released.mockImplementationOnce(() => {
+        throw failure;
+      });
+      const close = () => {
+        if (action === 'evict') frame();
         else {
-          cache.begin();
-          cache.end();
+          frame();
+          if (action === 'dispose') cache.dispose();
+          else if (action === 'reset') index.update(dataset);
+          else {
+            cache.begin();
+            cache.end();
+          }
         }
-      }
-    };
-    expect(close).toThrow(expect.objectContaining({ errors: [failure] }));
-    expect(destroy).toHaveBeenCalledTimes(2);
-    expect(released.mock.calls.flat().sort()).toEqual([1, 2, 3]);
-    expect(gpu.stats.liveBufferBytes).toBe(0);
-    expect(cache.stats()).toMatchObject({ chunks: 0, residentBytes: 0 });
-    cache.dispose();
-    cache.dispose();
-    index.dispose();
-    expect(unsubscribe).toHaveBeenCalledOnce();
-    expect(destroy).toHaveBeenCalledTimes(2);
-  });
+      };
+      expect(close).toThrow(expect.objectContaining({ errors: [failure] }));
+      expect(destroy).toHaveBeenCalledTimes(2);
+      expect(released.mock.calls.flat().sort()).toEqual([1, 2, 3]);
+      expect(gpu.stats.liveBufferBytes).toBe(0);
+      expect(cache.stats()).toMatchObject({ chunks: 0, residentBytes: 0 });
+      cache.dispose();
+      cache.dispose();
+      index.dispose();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(destroy).toHaveBeenCalledTimes(2);
+    },
+  );
   it('reports every independent retirement error without retaining a device handle for a second attempt', () => {
     const { cache, frame, released, gpu } = setup();
     frame();
@@ -372,53 +370,51 @@ describe('native resident mesh ownership', () => {
     cache.dispose();
     expect(released).toHaveBeenCalledTimes(3);
   });
-  it.each([
-    'no device',
-    'throwing upload',
-  ] as const)('rolls back a complete polygon when its second mesh fails via %s', (reason) => {
-    const { cache, frame, createMesh, gpu, destroy } = setup();
-    createMesh
-      .mockImplementationOnce((g) => GpuRenderer.prototype.createMesh.call(gpu, g))
-      .mockImplementationOnce(() => {
-        if (reason === 'no device') return null;
-        throw new Error('device upload failed');
-      });
-    expect(() => frame()).toThrow(/device/i);
-    expect(cache.stats()).toMatchObject({ chunks: 0, residentBytes: 0, hits: 0 });
-    expect(destroy).toHaveBeenCalledOnce();
-    expect(gpu.stats.liveBufferBytes).toBe(0);
-    const retry = frame();
-    expect(retry.map((m) => m.kind)).toEqual(['fill', 'path']);
-    expect(frame()).toBe(retry);
-    expect(cache.stats()).toMatchObject({ chunks: 1, builds: 2, hits: 1 });
-    cache.dispose();
-    expect(gpu.stats.liveBufferBytes).toBe(0);
-  });
-  it.each([
-    0,
-    1,
-    1024,
-    1024 * 1024,
-  ])('bounds the LRU at %i bytes without retiring any command before submission', (budget) => {
-    const { cache, get, destroy, gpu, index, area } = setup(3100, budget);
-    const layout = index.partition(area);
-    cache.begin();
-    const order = [0, 1, 2, 3];
-    const draw = order.map((id) => get({}, id));
-    expect(destroy).not.toHaveBeenCalled();
-    expect(draw.flat()).toHaveLength(8);
-    expect(layout.offsets).toEqual(Uint32Array.of(0, 1024, 2048, 3072, 3100));
-    const peak = cache.stats().residentBytes;
-    expect(peak).toBe(draw.flat().reduce((total, mesh) => total + mesh.bytes, 0));
-    cache.end();
-    expect(cache.stats().residentBytes).toBeLessThanOrEqual(budget);
-    expect(cache.stats().peakResidentBytes).toBe(peak);
-    expect(cache.stats().evictions).toBe(budget < peak ? 4 : 0);
-    expect(gpu.stats.liveBufferBytes).toBe(cache.stats().residentBytes);
-    cache.dispose();
-    expect(destroy).toHaveBeenCalledTimes(8);
-    expect(gpu.stats.liveBufferBytes).toBe(0);
-  });
+  it.each(['no device', 'throwing upload'] as const)(
+    'rolls back a complete polygon when its second mesh fails via %s',
+    (reason) => {
+      const { cache, frame, createMesh, gpu, destroy } = setup();
+      createMesh
+        .mockImplementationOnce((g) => GpuRenderer.prototype.createMesh.call(gpu, g))
+        .mockImplementationOnce(() => {
+          if (reason === 'no device') return null;
+          throw new Error('device upload failed');
+        });
+      expect(() => frame()).toThrow(/device/i);
+      expect(cache.stats()).toMatchObject({ chunks: 0, residentBytes: 0, hits: 0 });
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(gpu.stats.liveBufferBytes).toBe(0);
+      const retry = frame();
+      expect(retry.map((m) => m.kind)).toEqual(['fill', 'path']);
+      expect(frame()).toBe(retry);
+      expect(cache.stats()).toMatchObject({ chunks: 1, builds: 2, hits: 1 });
+      cache.dispose();
+      expect(gpu.stats.liveBufferBytes).toBe(0);
+    },
+  );
+  it.each([0, 1, 1024, 1024 * 1024])(
+    'bounds the LRU at %i bytes without retiring any command before submission',
+    (budget) => {
+      const { cache, get, destroy, gpu, index, area } = setup(3100, budget);
+      const layout = index.partition(area);
+      cache.begin();
+      const order = [0, 1, 2, 3];
+      const draw = order.map((id) => get({}, id));
+      expect(destroy).not.toHaveBeenCalled();
+      expect(draw.flat()).toHaveLength(8);
+      expect(layout.offsets).toEqual(Uint32Array.of(0, 1024, 2048, 3072, 3100));
+      const peak = cache.stats().residentBytes;
+      expect(peak).toBe(draw.flat().reduce((total, mesh) => total + mesh.bytes, 0));
+      cache.end();
+      expect(cache.stats().residentBytes).toBeLessThanOrEqual(budget);
+      expect(cache.stats().peakResidentBytes).toBe(peak);
+      expect(cache.stats().evictions).toBe(budget < peak ? 4 : 0);
+      expect(gpu.stats.liveBufferBytes).toBe(cache.stats().residentBytes);
+      cache.dispose();
+      expect(destroy).toHaveBeenCalledTimes(8);
+      expect(gpu.stats.liveBufferBytes).toBe(0);
+    },
+  );
   it('retains the most recently painted partition and discards the oldest, independent of chunk ID', () => {
     const measure = setup(2048),
       budget = measure.frame().reduce((n, m) => n + m.bytes, 0);
@@ -463,25 +459,28 @@ describe('native resident mesh ownership', () => {
     { strokeWidth: 0 },
     { threshold: 1 },
     { geometryGeneration: 2 },
-  ])('replaces dependent geometry for %j and retires the previous fill and stroke only after submission', (style) => {
-    const { cache, get, frame, destroy } = setup();
-    const old = frame();
-    cache.begin();
-    const next = get(style);
-    expect(next).not.toBe(old);
-    expect(next.map((m) => m.kind)).toEqual(
-      'fill' in style
-        ? ['path']
-        : 'stroke' in style || 'strokeWidth' in style
-          ? ['fill']
-          : ['fill', 'path'],
-    );
-    expect(destroy).not.toHaveBeenCalled();
-    cache.end();
-    expect(destroy.mock.calls.flat()).toEqual(old);
-    expect(frame(style)).toBe(next);
-    cache.dispose();
-  });
+  ])(
+    'replaces dependent geometry for %j and retires the previous fill and stroke only after submission',
+    (style) => {
+      const { cache, get, frame, destroy } = setup();
+      const old = frame();
+      cache.begin();
+      const next = get(style);
+      expect(next).not.toBe(old);
+      expect(next.map((m) => m.kind)).toEqual(
+        'fill' in style
+          ? ['path']
+          : 'stroke' in style || 'strokeWidth' in style
+            ? ['fill']
+            : ['fill', 'path'],
+      );
+      expect(destroy).not.toHaveBeenCalled();
+      cache.end();
+      expect(destroy.mock.calls.flat()).toEqual(old);
+      expect(frame(style)).toBe(next);
+      cache.dispose();
+    },
+  );
   it('rebuilds a mutable row predicate and row list without replaying cached excluded members', () => {
     const { cache, get, frame, inputs, destroy } = setup();
     const hot = frame();
@@ -522,34 +521,34 @@ describe('native resident mesh ownership', () => {
     expect(frame()).toHaveLength(2);
     cache.dispose();
   });
-  it.each([
-    true,
-    false,
-  ])('invalidates only affected shared partitions and preserves the distant packet with local uploads %s', (local) => {
-    const { cache, frame, arcs, dataset, index, update, destroy, area } = setup(
-      2050,
-      undefined,
-      local,
-    );
-    const layout = index.partition(area);
-    const edge = 1024;
-    const first = [...layout.versions];
-    cache.begin();
-    const before = [0, 1, 2].map((i) => cache.get(index, area, layout, i, {}));
-    cache.end();
-    arcs.xx[arcs.ii[edge]] += 0.125;
-    refreshArcBounds(arcs, edge);
-    index.update(dataset, { arcs: [edge] });
-    expect([...layout.versions].map((v, i) => v !== first[i])).toEqual([true, true, false]);
-    cache.begin();
-    const after = [0, 1, 2].map((i) => cache.get(index, area, layout, i, {}));
-    expect(after[2]).toBe(before[2]);
-    expect(destroy).not.toHaveBeenCalled();
-    cache.end();
-    expect(update).toHaveBeenCalledTimes(local ? 4 : 0);
-    if (!local) expect(destroy).toHaveBeenCalledTimes(4);
-    expect(cache.stats()).toMatchObject({ builds: 5, hits: 1, chunks: 3 });
-    expect(frame({ fill: 'none' })).toHaveLength(1);
-    cache.dispose();
-  });
+  it.each([true, false])(
+    'invalidates only affected shared partitions and preserves the distant packet with local uploads %s',
+    (local) => {
+      const { cache, frame, arcs, dataset, index, update, destroy, area } = setup(
+        2050,
+        undefined,
+        local,
+      );
+      const layout = index.partition(area);
+      const edge = 1024;
+      const first = [...layout.versions];
+      cache.begin();
+      const before = [0, 1, 2].map((i) => cache.get(index, area, layout, i, {}));
+      cache.end();
+      arcs.xx[arcs.ii[edge]] += 0.125;
+      refreshArcBounds(arcs, edge);
+      index.update(dataset, { arcs: [edge] });
+      expect([...layout.versions].map((v, i) => v !== first[i])).toEqual([true, true, false]);
+      cache.begin();
+      const after = [0, 1, 2].map((i) => cache.get(index, area, layout, i, {}));
+      expect(after[2]).toBe(before[2]);
+      expect(destroy).not.toHaveBeenCalled();
+      cache.end();
+      expect(update).toHaveBeenCalledTimes(local ? 4 : 0);
+      if (!local) expect(destroy).toHaveBeenCalledTimes(4);
+      expect(cache.stats()).toMatchObject({ builds: 5, hits: 1, chunks: 3 });
+      expect(frame({ fill: 'none' })).toHaveLength(1);
+      cache.dispose();
+    },
+  );
 });

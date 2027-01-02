@@ -9,7 +9,6 @@ const assets = [
   { name: 'core', fileName: 'emap.js' },
   { name: 'css', fileName: 'emap.css' },
   { fileName: 'maplibre-gl-worker.mjs' },
-  { fileName: 'maplibre-gl-shared.mjs' },
 ];
 
 export async function verifyCdnAssets({ version, distDir, fetchImpl = globalThis.fetch }) {

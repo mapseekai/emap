@@ -163,49 +163,48 @@ describe('read-only raster workspace', () => {
       await pool.close();
     }
   });
-  it.each([
-    null,
-    0,
-    Number.NaN,
-  ])('isolates raw windows and preserves noData %s through metadata copies', async (noData) => {
-    const source = await GeoTIFFReader.open(new File([image()], 'test.tif'));
-    const pool = new RasterLeasePool(source);
-    try {
-      const metadata = { ...source.metadata, noData };
-      const image = describeRaster('source', 'id', metadata);
-      expect(image.bands[0].noData).toBe(noData);
-      expect(image.readOnly).toBe(true);
-      expect(Object.isFrozen(image.levels[0].bits)).toBe(true);
-      const request = { level: 0, window: [0, 0, 2, 2] as const, samples: [0] };
-      const first = await pool.readWindow(request);
-      expect(Array.from(first.data[0])).toEqual([0, 1, 16, 17]);
-      first.data[0][0] = 88;
-      expect((await pool.readWindow(request)).data[0][0]).toBe(0);
-      const { origin, resolution } = metadata;
-      expect(
-        await readNativePixel(
-          pool,
-          origin[0] + resolution[0] * 1.5,
-          origin[1] + resolution[1] * 0.5,
-        ),
-      ).toEqual({ col: 1, row: 0, samples: [1] });
-      await expect(pool.readWindow({ ...request, window: [0, 0, 17, 1] })).rejects.toMatchObject({
-        code: 'INVALID_WINDOW',
-      });
-      await expect(pool.readWindow({ ...request, samples: [1] })).rejects.toMatchObject({
-        code: 'INVALID_BANDS',
-      });
-      const abort = new AbortController();
-      abort.abort();
-      await expect(pool.readWindow(request, abort.signal)).rejects.toMatchObject({
-        name: 'AbortError',
-      });
-      expect(pool.stats()).toMatchObject({ reads: 2, hits: 1, leases: 0 });
-    } finally {
-      await pool.close();
-    }
-    expect(pool.stats()).toMatchObject({ bytes: 0, leases: 0, closed: true });
-  });
+  it.each([null, 0, Number.NaN])(
+    'isolates raw windows and preserves noData %s through metadata copies',
+    async (noData) => {
+      const source = await GeoTIFFReader.open(new File([image()], 'test.tif'));
+      const pool = new RasterLeasePool(source);
+      try {
+        const metadata = { ...source.metadata, noData };
+        const image = describeRaster('source', 'id', metadata);
+        expect(image.bands[0].noData).toBe(noData);
+        expect(image.readOnly).toBe(true);
+        expect(Object.isFrozen(image.levels[0].bits)).toBe(true);
+        const request = { level: 0, window: [0, 0, 2, 2] as const, samples: [0] };
+        const first = await pool.readWindow(request);
+        expect(Array.from(first.data[0])).toEqual([0, 1, 16, 17]);
+        first.data[0][0] = 88;
+        expect((await pool.readWindow(request)).data[0][0]).toBe(0);
+        const { origin, resolution } = metadata;
+        expect(
+          await readNativePixel(
+            pool,
+            origin[0] + resolution[0] * 1.5,
+            origin[1] + resolution[1] * 0.5,
+          ),
+        ).toEqual({ col: 1, row: 0, samples: [1] });
+        await expect(pool.readWindow({ ...request, window: [0, 0, 17, 1] })).rejects.toMatchObject({
+          code: 'INVALID_WINDOW',
+        });
+        await expect(pool.readWindow({ ...request, samples: [1] })).rejects.toMatchObject({
+          code: 'INVALID_BANDS',
+        });
+        const abort = new AbortController();
+        abort.abort();
+        await expect(pool.readWindow(request, abort.signal)).rejects.toMatchObject({
+          name: 'AbortError',
+        });
+        expect(pool.stats()).toMatchObject({ reads: 2, hits: 1, leases: 0 });
+      } finally {
+        await pool.close();
+      }
+      expect(pool.stats()).toMatchObject({ bytes: 0, leases: 0, closed: true });
+    },
+  );
   it('retains a shared reader until the last lease, preserving borrowed ownership', async () => {
     const source = await GeoTIFFReader.open(new File([image()], 'test.tif'));
     const disposed = vi.spyOn(source, 'dispose');
@@ -266,60 +265,61 @@ describe('read-only raster workspace', () => {
       source.dispose();
     }
   });
-  it.each([
-    'abort',
-    'close',
-  ] as const)('discards late COG ranges after %s and reopens without carrying a stale page', async (action) => {
-    const entered = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
-    let generation = 1;
-    const transport = vi.fn(async (_url: URL, options: RequestInit) => {
-      const headers = new Headers(options.headers);
-      const range = headers.get('range');
-      const header = range === 'bytes=0-7';
-      const revision = generation;
-      if (!header) {
-        expect(range).toBe('bytes=8-9');
-        expect(headers.get('if-range')).toBe('"grid-' + revision + '"');
-        if (revision === 1) {
-          entered.resolve();
-          await resume.promise;
+  it.each(['abort', 'close'] as const)(
+    'discards late COG ranges after %s and reopens without carrying a stale page',
+    async (action) => {
+      const entered = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      let generation = 1;
+      const transport = vi.fn(async (_url: URL, options: RequestInit) => {
+        const headers = new Headers(options.headers);
+        const range = headers.get('range');
+        const header = range === 'bytes=0-7';
+        const revision = generation;
+        if (!header) {
+          expect(range).toBe('bytes=8-9');
+          expect(headers.get('if-range')).toBe('"grid-' + revision + '"');
+          if (revision === 1) {
+            entered.resolve();
+            await resume.promise;
+          }
         }
-      }
-      return new Response(new Uint8Array(header ? 8 : 2).fill(revision), {
-        status: 206,
-        headers: {
-          'Content-Range': header ? 'bytes 0-7/10' : 'bytes 8-9/10',
-          ETag: '"grid-' + revision + '"',
-        },
+        return new Response(new Uint8Array(header ? 8 : 2).fill(revision), {
+          status: 206,
+          headers: {
+            'Content-Range': header ? 'bytes 0-7/10' : 'bytes 8-9/10',
+            ETag: '"grid-' + revision + '"',
+          },
+        });
       });
-    });
-    vi.stubGlobal('fetch', transport);
-    const open = async () =>
-      new LocalRasterFileSource(await RangeFile.open('https://example.invalid/tiny.tif'));
-    const source = await open();
-    const tile = [{ offset: 8, length: 2 }];
-    const controller = new AbortController();
-    const stale = source.fetchPackedRanges(tile, controller.signal);
-    await entered.promise;
-    if (action === 'close') await source.close();
-    else controller.abort();
-    generation++;
-    const next = await open();
-    try {
-      const pixels = await next.fetchPackedRanges(tile);
-      expect(new Uint8Array(pixels)).toEqual(Uint8Array.of(2, 2));
-      resume.resolve();
-      if (action === 'close') await expect(stale).rejects.toMatchObject({ code: 'SOURCE_CLOSED' });
-      else await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
-      expect(new Uint8Array(pixels)).toEqual(Uint8Array.of(2, 2));
-      expect(transport).toHaveBeenCalledTimes(4);
-    } finally {
-      resume.resolve();
-      await source.close();
-      await next.close();
-    }
-  });
+      vi.stubGlobal('fetch', transport);
+      const open = async () =>
+        new LocalRasterFileSource(await RangeFile.open('https://example.invalid/tiny.tif'));
+      const source = await open();
+      const tile = [{ offset: 8, length: 2 }];
+      const controller = new AbortController();
+      const stale = source.fetchPackedRanges(tile, controller.signal);
+      await entered.promise;
+      if (action === 'close') await source.close();
+      else controller.abort();
+      generation++;
+      const next = await open();
+      try {
+        const pixels = await next.fetchPackedRanges(tile);
+        expect(new Uint8Array(pixels)).toEqual(Uint8Array.of(2, 2));
+        resume.resolve();
+        if (action === 'close')
+          await expect(stale).rejects.toMatchObject({ code: 'SOURCE_CLOSED' });
+        else await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+        expect(new Uint8Array(pixels)).toEqual(Uint8Array.of(2, 2));
+        expect(transport).toHaveBeenCalledTimes(4);
+      } finally {
+        resume.resolve();
+        await source.close();
+        await next.close();
+      }
+    },
+  );
 
   it('rejects vector-only fields in a raster style', () => {
     const base = { source: 'photo', type: 'raster' as const, id: 'image' };

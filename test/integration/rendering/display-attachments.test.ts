@@ -55,36 +55,39 @@ it.each([
       offset: [3, -5] as [number, number],
     },
   },
-])('isolates native $type attachment state at both API boundaries without inserting another display layer', async (spec) => {
-  const { container } = frameProbe();
-  const map = await createViewer({ container, autoResize: false });
-  try {
-    await map.addSource('v', {
-      type: 'vector',
-      data:
-        spec.type === 'circle'
-          ? { type: 'Point', coordinates: [1, 2] }
-          : {
-              type: 'LineString',
-              coordinates: [
-                [1, 2],
-                [3, 4],
-              ],
-            },
-    });
-    const original = structuredClone(spec);
-    map.addLayer({ ...spec, source: 'v' });
-    const obtained = map.getLayer(spec.id);
-    if (spec.type === 'line' && obtained?.type === 'line') {
-      Reflect.set(spec.label.text[1] as string[], 1, 'changed');
-      Reflect.set(obtained.label!.offset!, 0, 999);
-    } else if (spec.type === 'circle' && obtained?.type === 'circle') {
-      spec.icon.anchor[0] = 0;
-      Reflect.set(obtained.icon!.rect!, 2, 999);
-    } else throw new Error('Missing display');
-    expect(map.getLayers()).toHaveLength(1);
-    expect(map.getLayer(spec.id)).toMatchObject(original);
-  } finally {
-    await map.dispose();
-  }
-});
+])(
+  'isolates native $type attachment state at both API boundaries without inserting another display layer',
+  async (spec) => {
+    const { container } = frameProbe();
+    const map = await createViewer({ container, autoResize: false });
+    try {
+      await map.addSource('v', {
+        type: 'vector',
+        data:
+          spec.type === 'circle'
+            ? { type: 'Point', coordinates: [1, 2] }
+            : {
+                type: 'LineString',
+                coordinates: [
+                  [1, 2],
+                  [3, 4],
+                ],
+              },
+      });
+      const original = structuredClone(spec);
+      map.addLayer({ ...spec, source: 'v' });
+      const obtained = map.getLayer(spec.id);
+      if (spec.type === 'line' && obtained?.type === 'line') {
+        Reflect.set(spec.label.text[1] as string[], 1, 'changed');
+        Reflect.set(obtained.label!.offset!, 0, 999);
+      } else if (spec.type === 'circle' && obtained?.type === 'circle') {
+        spec.icon.anchor[0] = 0;
+        Reflect.set(obtained.icon!.rect!, 2, 999);
+      } else throw new Error('Missing display');
+      expect(map.getLayers()).toHaveLength(1);
+      expect(map.getLayer(spec.id)).toMatchObject(original);
+    } finally {
+      await map.dispose();
+    }
+  },
+);

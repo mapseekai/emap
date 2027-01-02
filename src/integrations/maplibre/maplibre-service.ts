@@ -49,12 +49,7 @@ export interface MapLibreServiceState {
 }
 
 export type MapLibreServiceChangeReason =
-  | 'add'
-  | 'update'
-  | 'remove'
-  | 'basemap'
-  | 'visibility'
-  | 'status';
+  'add' | 'update' | 'remove' | 'basemap' | 'visibility' | 'status';
 
 export interface MapLibreServiceChangeEvent {
   serviceId: string;

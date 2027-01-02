@@ -33,23 +33,22 @@ describe('EventDispatcher once subscriptions', () => {
     expect(calls).toEqual(['on outer', 'on inner', 'once', 'last inner', 'last outer']);
   });
 
-  it.each([
-    'on/once',
-    'once/on',
-    'once/once',
-  ] as const)('delivers each registration independently for %s', (order) => {
-    const dispatcher = new EventDispatcher();
-    const listener = vi.fn();
-    if (order === 'on/once') dispatcher.on('change', listener);
-    dispatcher.once('change', listener);
-    if (order === 'once/on') dispatcher.on('change', listener);
-    if (order === 'once/once') dispatcher.once('change', listener);
+  it.each(['on/once', 'once/on', 'once/once'] as const)(
+    'delivers each registration independently for %s',
+    (order) => {
+      const dispatcher = new EventDispatcher();
+      const listener = vi.fn();
+      if (order === 'on/once') dispatcher.on('change', listener);
+      dispatcher.once('change', listener);
+      if (order === 'once/on') dispatcher.on('change', listener);
+      if (order === 'once/once') dispatcher.once('change', listener);
 
-    dispatcher.fire('change');
-    expect(listener).toHaveBeenCalledTimes(2);
-    dispatcher.fire('change');
-    expect(listener).toHaveBeenCalledTimes(order === 'once/once' ? 2 : 3);
-  });
+      dispatcher.fire('change');
+      expect(listener).toHaveBeenCalledTimes(2);
+      dispatcher.fire('change');
+      expect(listener).toHaveBeenCalledTimes(order === 'once/once' ? 2 : 3);
+    },
+  );
 });
 
 describe('EventDispatcher listener failures', () => {
@@ -85,21 +84,19 @@ describe('EventDispatcher listener failures', () => {
 });
 
 describe('event names are own dictionary keys', () => {
-  it.each([
-    'constructor',
-    'toString',
-    'hasOwnProperty',
-    '__proto__',
-  ])('%s supports on/off/once', (name) => {
-    const events = new EventDispatcher();
-    const listener = vi.fn();
-    expect(() => events.fire(name).off(name, listener)).not.toThrow();
-    events.on(name, listener).fire(name, { value: 1 });
-    expect(listener).toHaveBeenCalledWith({ type: name, value: 1 });
-    events.off(name, listener).fire(name);
-    expect(listener).toHaveBeenCalledTimes(1);
-    const once = vi.fn(() => events.fire(name));
-    events.once(name, once).fire(name).fire(name);
-    expect(once).toHaveBeenCalledTimes(1);
-  });
+  it.each(['constructor', 'toString', 'hasOwnProperty', '__proto__'])(
+    '%s supports on/off/once',
+    (name) => {
+      const events = new EventDispatcher();
+      const listener = vi.fn();
+      expect(() => events.fire(name).off(name, listener)).not.toThrow();
+      events.on(name, listener).fire(name, { value: 1 });
+      expect(listener).toHaveBeenCalledWith({ type: name, value: 1 });
+      events.off(name, listener).fire(name);
+      expect(listener).toHaveBeenCalledTimes(1);
+      const once = vi.fn(() => events.fire(name));
+      events.once(name, once).fire(name).fire(name);
+      expect(once).toHaveBeenCalledTimes(1);
+    },
+  );
 });

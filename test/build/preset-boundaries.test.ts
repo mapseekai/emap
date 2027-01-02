@@ -43,19 +43,17 @@ describe('production chunk ownership', () => {
     files['selection.mjs'].moduleIds.push('/repo/src/engine/editing/history.ts');
     expect(() => verifyEntryGraph(files, main)).toThrow('editing/history.ts');
   });
-  it.each([
-    'analysis',
-    'compute',
-    'persistence',
-    'geotiff',
-  ])('keeps the map renderer out of %s', (profile) => {
-    const main = 'emap-' + profile + '.mjs';
-    const files = {
-      [main]: chunk(['shared.mjs']),
-      'shared.mjs': chunk([], ['/repo/src/engine/rendering/scene/scene.ts']),
-    };
-    expect(() => verifyEntryGraph(files, main)).toThrow('rendering/scene');
-  });
+  it.each(['analysis', 'compute', 'persistence', 'geotiff'])(
+    'keeps the map renderer out of %s',
+    (profile) => {
+      const main = 'emap-' + profile + '.mjs';
+      const files = {
+        [main]: chunk(['shared.mjs']),
+        'shared.mjs': chunk([], ['/repo/src/engine/rendering/scene/scene.ts']),
+      };
+      expect(() => verifyEntryGraph(files, main)).toThrow('rendering/scene');
+    },
+  );
   it('allows a lazy codec, rejects the identical static import and checks missing files', () => {
     const main = 'emap-headless.mjs';
     const files = {

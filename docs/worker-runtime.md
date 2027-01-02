@@ -10,7 +10,7 @@ Copy the files for each workload from the installed package's `dist/` directory.
 | --- | --- | --- |
 | Geometry operations | `emap-worker.js` and its sibling `mapshaper-vendor.js` | `@mapseekai/emap/analysis` |
 | Resident dataset | `emap-worker.js` and its sibling `mapshaper-vendor.js` | `@mapseekai/emap/compute` |
-| Script-tag MapLibre basemap | Keep `maplibre-gl-worker.mjs` and `maplibre-gl-shared.mjs` beside `emap.js`. Serve both modules as JavaScript. | [MapLibre](provider-integrations.md#maplibre) |
+| Script-tag MapLibre basemap | Keep `maplibre-gl-worker.mjs` beside `emap.js`. Serve the worker as JavaScript. | [MapLibre](provider-integrations.md#maplibre) |
 | GeoTIFF file decoding | `emap-geotiff-worker.js` | `@mapseekai/emap/geotiff` or the [raster display plugin](raster-gpu.md) |
 | GeoPackage vector import | `emap-geopackage-worker.js`, `mapshaper-vendor.js` and `sql-wasm.wasm` | `@mapseekai/emap/geopackage` |
 

@@ -3,8 +3,7 @@ import type { SourceLayerRef } from '../data/references';
 
 /** A sketch or a location in dataset coordinates, applied to a stable selection. */
 export type SplitCutter =
-  | { type: 'point'; coordinates: XY }
-  | { type: 'polyline'; coordinates: XY[] };
+  { type: 'point'; coordinates: XY } | { type: 'polyline'; coordinates: XY[] };
 
 /** Advanced edits resolve candidate rows and writes inside one native layer. */
 export type AdvancedEdit = { readonly target: SourceLayerRef } & (

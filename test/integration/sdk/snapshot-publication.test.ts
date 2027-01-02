@@ -219,47 +219,44 @@ it.each([
   expect(notifications).toHaveBeenCalledOnce();
 });
 
-it.each([
-  'edit',
-  'dispose',
-  'revoke',
-  'cancel',
-  'fresh-generation',
-] as const)('rejects a pending restore invalidated by %s while the native assets are loading', async (operation) => {
-  const { assets, state } = await project();
-  const w = await empty(assets);
-  const { entered, release } = blockAssets(assets);
-  const signal = { aborted: false, onAbort: () => () => {} };
-  const status = w.snapshot.restore(state, { signal }).then(
-    () => true,
-    (error: unknown) => error,
-  );
-  await entered;
-  let stopping: Promise<void> | undefined;
-  if (operation === 'dispose') stopping = w.dispose();
-  if (operation === 'cancel') signal.aborted = true;
-  if (operation === 'revoke') {
-    const handle = w.use(() => {});
-    await handle.ready;
-    await w.invalidateAccess();
-    await handle.dispose();
-  }
-  if (operation === 'edit' || operation === 'fresh-generation')
-    await w.addSource('live', { type: 'vector', data: point(3, 4) });
-  if (operation === 'fresh-generation') {
-    await w.history.clear();
-    await w.removeSource('live');
-  }
-  release();
-  const outcome = await status;
-  expect(outcome).not.toBe(true);
-  if (stopping) {
-    await stopping;
-    return;
-  }
-  expect(w.getSources().map((entry) => entry.id)).toEqual(operation === 'edit' ? ['live'] : []);
-  if (operation === 'edit') expect(w.getSource('live')?.getBounds()).toEqual([3, 4, 3, 4]);
-});
+it.each(['edit', 'dispose', 'revoke', 'cancel', 'fresh-generation'] as const)(
+  'rejects a pending restore invalidated by %s while the native assets are loading',
+  async (operation) => {
+    const { assets, state } = await project();
+    const w = await empty(assets);
+    const { entered, release } = blockAssets(assets);
+    const signal = { aborted: false, onAbort: () => () => {} };
+    const status = w.snapshot.restore(state, { signal }).then(
+      () => true,
+      (error: unknown) => error,
+    );
+    await entered;
+    let stopping: Promise<void> | undefined;
+    if (operation === 'dispose') stopping = w.dispose();
+    if (operation === 'cancel') signal.aborted = true;
+    if (operation === 'revoke') {
+      const handle = w.use(() => {});
+      await handle.ready;
+      await w.invalidateAccess();
+      await handle.dispose();
+    }
+    if (operation === 'edit' || operation === 'fresh-generation')
+      await w.addSource('live', { type: 'vector', data: point(3, 4) });
+    if (operation === 'fresh-generation') {
+      await w.history.clear();
+      await w.removeSource('live');
+    }
+    release();
+    const outcome = await status;
+    expect(outcome).not.toBe(true);
+    if (stopping) {
+      await stopping;
+      return;
+    }
+    expect(w.getSources().map((entry) => entry.id)).toEqual(operation === 'edit' ? ['live'] : []);
+    if (operation === 'edit') expect(w.getSource('live')?.getBounds()).toEqual([3, 4, 3, 4]);
+  },
+);
 
 it('records a single coherent publication without losing an edit queued by the first observer', async () => {
   const { assets, state, ref } = await project();
@@ -313,66 +310,66 @@ it.each([
   'zero-scale',
   'projection',
   'unresolved-layer',
-] as const)('rejects %s before changing map state or touching sibling selection', async (reason) => {
-  const map = await mount({ plugins: [mapSnapshotPlugin] }, true);
-  const { ref } = await locations(map);
-  map.addLayer(layer()).jumpTo({ center: [10, 2], scale: 2 });
-  map.selection.set([ref('a')]);
-  const previous = await map.snapshot.capture();
-  const display = layer('fresh');
-  const invalid = {
-    version: { ...previous, version: 3 },
-    view: { ...previous, camera: { center: [0, 1, 2], scale: 1 } },
-    duplicate: { ...previous, layers: [display, display] },
-    missing: { ...previous, layers: [{ ...display, source: 'absent' }] },
-    foreign: { ...previous, sources: [{ id: 'injected' }] },
-    'zero-scale': { ...previous, camera: { center: [1, 1], scale: 0 } },
-    projection: { ...previous, crs: { type: 'epsg', coordinateSystem: 'EPSG:unavailable' } },
-    'unresolved-layer': { ...previous, layers: [{ ...display, 'source-layer': 'missing' }] },
-  }[reason];
-  await expect(map.snapshot.restore(invalid as MapSnapshot)).rejects.toThrow();
-  expect(await map.snapshot.capture()).toEqual(previous);
-  expect(map.selection.getAll()).toEqual([ref('a')]);
-});
+] as const)(
+  'rejects %s before changing map state or touching sibling selection',
+  async (reason) => {
+    const map = await mount({ plugins: [mapSnapshotPlugin] }, true);
+    const { ref } = await locations(map);
+    map.addLayer(layer()).jumpTo({ center: [10, 2], scale: 2 });
+    map.selection.set([ref('a')]);
+    const previous = await map.snapshot.capture();
+    const display = layer('fresh');
+    const invalid = {
+      version: { ...previous, version: 3 },
+      view: { ...previous, camera: { center: [0, 1, 2], scale: 1 } },
+      duplicate: { ...previous, layers: [display, display] },
+      missing: { ...previous, layers: [{ ...display, source: 'absent' }] },
+      foreign: { ...previous, sources: [{ id: 'injected' }] },
+      'zero-scale': { ...previous, camera: { center: [1, 1], scale: 0 } },
+      projection: { ...previous, crs: { type: 'epsg', coordinateSystem: 'EPSG:unavailable' } },
+      'unresolved-layer': { ...previous, layers: [{ ...display, 'source-layer': 'missing' }] },
+    }[reason];
+    await expect(map.snapshot.restore(invalid as MapSnapshot)).rejects.toThrow();
+    expect(await map.snapshot.capture()).toEqual(previous);
+    expect(map.selection.getAll()).toEqual([ref('a')]);
+  },
+);
 
-it.each([
-  'abort',
-  'uninstall',
-  'pan',
-  'remove-layer',
-  'edit',
-] as const)('cancels staged reprojection after %s without restoring stale visible layers', async (action) => {
-  const map = await mount({}, true);
-  const { ref } = await locations(map);
-  const plugin = map.use(mapSnapshotPlugin);
-  await plugin.ready;
-  map.addLayer(layer());
-  const scene = await map.snapshot.capture();
-  const projected = {
-    ...scene,
-    crs: { type: 'epsg', coordinateSystem: 'EPSG:3857' },
-    layers: [layer('replacement')],
-  } as const;
-  const signal = { aborted: false, onAbort: () => () => {} };
-  const pending = map.snapshot.restore(projected, { signal }).then(
-    () => true,
-    (error: unknown) => error,
-  );
-  if (action === 'abort') signal.aborted = true;
-  if (action === 'uninstall') {
-    await plugin.dispose();
-    await map.use(mapSnapshotPlugin).ready;
-  }
-  if (action === 'pan') map.jumpTo({ center: [23, 8], scale: 2 });
-  if (action === 'remove-layer') map.removeLayer('dots');
-  if (action === 'edit') await map.attributes.update(ref('b'), { population: 120 });
-  const result = await pending;
-  expect(result).not.toBe(true);
-  expect(map.getDisplayCRS().coordinateSystem).toBe('EPSG:4326');
-  expect(layerIds(map)).toEqual(action === 'remove-layer' ? [] : ['dots']);
-  if (action === 'pan') expect(map.getCenter()).toEqual([23, 8]);
-  if (action === 'edit') expect(map.getProperties(ref('b')).population).toBe(120);
-  await map.snapshot.restore(projected);
-  expect(layerIds(map)).toEqual(['replacement']);
-  expect(map.getDisplayCRS().coordinateSystem).toBe('EPSG:3857');
-});
+it.each(['abort', 'uninstall', 'pan', 'remove-layer', 'edit'] as const)(
+  'cancels staged reprojection after %s without restoring stale visible layers',
+  async (action) => {
+    const map = await mount({}, true);
+    const { ref } = await locations(map);
+    const plugin = map.use(mapSnapshotPlugin);
+    await plugin.ready;
+    map.addLayer(layer());
+    const scene = await map.snapshot.capture();
+    const projected = {
+      ...scene,
+      crs: { type: 'epsg', coordinateSystem: 'EPSG:3857' },
+      layers: [layer('replacement')],
+    } as const;
+    const signal = { aborted: false, onAbort: () => () => {} };
+    const pending = map.snapshot.restore(projected, { signal }).then(
+      () => true,
+      (error: unknown) => error,
+    );
+    if (action === 'abort') signal.aborted = true;
+    if (action === 'uninstall') {
+      await plugin.dispose();
+      await map.use(mapSnapshotPlugin).ready;
+    }
+    if (action === 'pan') map.jumpTo({ center: [23, 8], scale: 2 });
+    if (action === 'remove-layer') map.removeLayer('dots');
+    if (action === 'edit') await map.attributes.update(ref('b'), { population: 120 });
+    const result = await pending;
+    expect(result).not.toBe(true);
+    expect(map.getDisplayCRS().coordinateSystem).toBe('EPSG:4326');
+    expect(layerIds(map)).toEqual(action === 'remove-layer' ? [] : ['dots']);
+    if (action === 'pan') expect(map.getCenter()).toEqual([23, 8]);
+    if (action === 'edit') expect(map.getProperties(ref('b')).population).toBe(120);
+    await map.snapshot.restore(projected);
+    expect(layerIds(map)).toEqual(['replacement']);
+    expect(map.getDisplayCRS().coordinateSystem).toBe('EPSG:3857');
+  },
+);

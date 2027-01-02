@@ -129,36 +129,36 @@ describe('optional MapLibre ownership on a native viewer', () => {
     expect(peer.remove).toHaveBeenCalledOnce();
     expect(map.getContainer().childElementCount).toBe(0);
   });
-  it.each([
-    false,
-    true,
-  ])('unregisters camera hooks and visibility when unloading a borrowed=%s adapter', async (borrowed) => {
-    const map = await viewer(),
-      backend = adapter(),
-      host = container();
-    const plugin = map.use(
-      mapLibreBasemapPlugin(
-        borrowed ? { adapter: backend, host } : { createAdapter: () => backend },
-      ),
-    );
-    await plugin.ready;
-    const service = map.services.require('basemap'),
-      changed = vi.fn();
-    service.onChange(changed);
-    service.setVisible(false);
-    expect(changed).toHaveBeenCalledOnce();
-    await plugin.dispose();
-    const syncs = backend.setView.mock.calls.length;
-    expect(() => service.setVisible(true)).toThrow('expired');
-    map.jumpTo({ center: [1, 2], scale: 4 });
-    expect(backend.setView).toHaveBeenCalledTimes(syncs);
-    expect(backend.dispose).toHaveBeenCalledTimes(borrowed ? 0 : 1);
-    expect(changed).toHaveBeenCalledOnce();
-    expect(map.services.has('basemap')).toBe(false);
-    expect(host.isConnected).toBe(true);
-    await map.dispose();
-    expect(backend.dispose).toHaveBeenCalledTimes(borrowed ? 0 : 1);
-  });
+  it.each([false, true])(
+    'unregisters camera hooks and visibility when unloading a borrowed=%s adapter',
+    async (borrowed) => {
+      const map = await viewer(),
+        backend = adapter(),
+        host = container();
+      const plugin = map.use(
+        mapLibreBasemapPlugin(
+          borrowed ? { adapter: backend, host } : { createAdapter: () => backend },
+        ),
+      );
+      await plugin.ready;
+      const service = map.services.require('basemap'),
+        changed = vi.fn();
+      service.onChange(changed);
+      service.setVisible(false);
+      expect(changed).toHaveBeenCalledOnce();
+      await plugin.dispose();
+      const syncs = backend.setView.mock.calls.length;
+      expect(() => service.setVisible(true)).toThrow('expired');
+      map.jumpTo({ center: [1, 2], scale: 4 });
+      expect(backend.setView).toHaveBeenCalledTimes(syncs);
+      expect(backend.dispose).toHaveBeenCalledTimes(borrowed ? 0 : 1);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(map.services.has('basemap')).toBe(false);
+      expect(host.isConnected).toBe(true);
+      await map.dispose();
+      expect(backend.dispose).toHaveBeenCalledTimes(borrowed ? 0 : 1);
+    },
+  );
   it('releases a failed initialization before the next plugin attaches', async () => {
     const map = await viewer();
     const failed = map.use(
@@ -226,21 +226,21 @@ describe('optional MapLibre ownership on a native viewer', () => {
 });
 
 describe('independent MapLibre catalog', () => {
-  it.each([
-    { services: [] },
-    { services: [inactiveOverlay] },
-  ])('registers $services without eagerly constructing the native peer', async ({ services }) => {
-    const load = vi.fn(async () => import('maplibre-gl'));
-    const manager = createMapLibreServiceManager(serviceHost(), { services }, load);
-    try {
-      await manager.initialize();
-      expect(manager.getMapLibreMap()).toBeNull();
-      expect(manager.getServices()).toEqual(services);
-      expect(load).not.toHaveBeenCalled();
-    } finally {
-      manager.destroy();
-    }
-  });
+  it.each([{ services: [] }, { services: [inactiveOverlay] }])(
+    'registers $services without eagerly constructing the native peer',
+    async ({ services }) => {
+      const load = vi.fn(async () => import('maplibre-gl'));
+      const manager = createMapLibreServiceManager(serviceHost(), { services }, load);
+      try {
+        await manager.initialize();
+        expect(manager.getMapLibreMap()).toBeNull();
+        expect(manager.getServices()).toEqual(services);
+        expect(load).not.toHaveBeenCalled();
+      } finally {
+        manager.destroy();
+      }
+    },
+  );
   it('coalesces the default style and visible overlays, retaining failure state for late subscribers', async () => {
     const failed = new Error('native setup failed');
     const load = vi.fn(async () => {

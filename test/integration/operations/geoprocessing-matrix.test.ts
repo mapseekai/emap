@@ -51,16 +51,19 @@ it.each([
   ['lines', {}, 'polyline'],
   ['erase', { bbox: [0, -1, 2, 11] }, 'polygon'],
   ['snap', { interval: 0.01 }, 'polygon'],
-] as const)('runs the parsed %s operation on detached native input', async (id, params, expected) => {
-  const input = sample();
-  const operation = definitions.find((def) => def.id === 'geometry.' + id)!;
-  const original = input.arcs!.xx.slice();
-  const output = await operation.execute(input, 'a', operation.validate(params));
-  validateVectorDataset(output);
-  expect(output.layers[0]!.geometry_type).toBe(expected);
-  expect(output.layers[0]!.featureIds.length).toBeGreaterThan(0);
-  expect(input.arcs!.xx).toEqual(original);
-});
+] as const)(
+  'runs the parsed %s operation on detached native input',
+  async (id, params, expected) => {
+    const input = sample();
+    const operation = definitions.find((def) => def.id === 'geometry.' + id)!;
+    const original = input.arcs!.xx.slice();
+    const output = await operation.execute(input, 'a', operation.validate(params));
+    validateVectorDataset(output);
+    expect(output.layers[0]!.geometry_type).toBe(expected);
+    expect(output.layers[0]!.featureIds.length).toBeGreaterThan(0);
+    expect(input.arcs!.xx).toEqual(original);
+  },
+);
 
 it('cuts a pair of overlapping native layers into one four-zone union', async () => {
   const source = sample();

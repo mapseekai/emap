@@ -216,31 +216,31 @@ it('does not treat a custom writer as proof of a reversible binding', async () =
   expect(write).toHaveBeenCalledOnce();
 });
 
-it.each([
-  'empty',
-  'null',
-])('rejects an %s spatial GeoJSON layer before it can reload as a table', async (kind) => {
-  const { workspace, load, api, prepare } = await project();
-  await load([1, 2]);
-  const target = {
-    sourceId: 'places',
-    dataLayerId: workspace.getSource('places')!.getLayers()[0].id,
-    featureId: 'a',
-  };
-  await workspace.mutation.transaction(async (tx) => {
-    await tx.stage(
-      kind === 'empty'
-        ? { type: 'feature.delete', target }
-        : { type: 'feature.replace', target, geometry: null },
-    );
-  });
-  const before = api.status('places');
-  expect(before.pending).toBe(true);
-  await expect(api.save('places')).rejects.toMatchObject({ code: 'LOSSY_CONVERSION' });
-  await expect(api.saveAs('places', copy)).rejects.toMatchObject({ code: 'LOSSY_CONVERSION' });
-  expect(api.status('places')).toEqual(before);
-  expect(prepare).not.toHaveBeenCalled();
-});
+it.each(['empty', 'null'])(
+  'rejects an %s spatial GeoJSON layer before it can reload as a table',
+  async (kind) => {
+    const { workspace, load, api, prepare } = await project();
+    await load([1, 2]);
+    const target = {
+      sourceId: 'places',
+      dataLayerId: workspace.getSource('places')!.getLayers()[0].id,
+      featureId: 'a',
+    };
+    await workspace.mutation.transaction(async (tx) => {
+      await tx.stage(
+        kind === 'empty'
+          ? { type: 'feature.delete', target }
+          : { type: 'feature.replace', target, geometry: null },
+      );
+    });
+    const before = api.status('places');
+    expect(before.pending).toBe(true);
+    await expect(api.save('places')).rejects.toMatchObject({ code: 'LOSSY_CONVERSION' });
+    await expect(api.saveAs('places', copy)).rejects.toMatchObject({ code: 'LOSSY_CONVERSION' });
+    expect(api.status('places')).toEqual(before);
+    expect(prepare).not.toHaveBeenCalled();
+  },
+);
 
 it('retains a renamed single layer and its stable references across a GeoJSON refresh', async () => {
   const { workspace, load, api } = await project();
@@ -348,18 +348,18 @@ it('keeps a projected binding on save and uses the new file CRS on saveAs', asyn
 it.each([
   { entry: undefined, batch: WebMercator },
   { entry: WebMercator, batch: WGS84 },
-])('retains sourceCrs for undeclared inputs with batch and entry overrides %o', async ({
-  entry,
-  batch,
-}) => {
-  const { load, api, written } = await project();
-  await load([12956475.53, 4851421.18], { sourceCrs: entry }, batch);
-  await api.refresh('places');
-  await api.save('places');
-  const stored = written('in');
-  expect(stored.crs.properties.name).toBe('EPSG:3857');
-  expect(stored.features[0].geometry.coordinates[0]).toBeCloseTo(12956475.53, 5);
-});
+])(
+  'retains sourceCrs for undeclared inputs with batch and entry overrides %o',
+  async ({ entry, batch }) => {
+    const { load, api, written } = await project();
+    await load([12956475.53, 4851421.18], { sourceCrs: entry }, batch);
+    await api.refresh('places');
+    await api.save('places');
+    const stored = written('in');
+    expect(stored.crs.properties.name).toBe('EPSG:3857');
+    expect(stored.features[0].geometry.coordinates[0]).toBeCloseTo(12956475.53, 5);
+  },
+);
 
 it('preserves origin and every lineage entry after a read from committed bytes', async () => {
   const { load, api } = await project(WGS84, { date: '1970-01-01', values: [0, null, false] });
