@@ -38,15 +38,16 @@
     </details>
 
     <script type="module">
+import {loadExampleVector} from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { autoLoadExampleFixtures, installExampleMapUi, loadExampleArrow, loadExampleRuntime, } from '/src/example-runtime.ts';
-import { installFlatGeobufFormat } from '/src/flatgeobuf-format.ts';
+import { readFlatGeobuf, writeFlatGeobuf } from '/src/flatgeobuf-format.ts';
 const emap = await loadExampleRuntime();
 const emapArrow = await loadExampleArrow();
-await emapArrow.initParquetWasm();
-const { Emap, TopologySource } = emap;
+emap.setParquetWasm(await emapArrow.initParquetWasm());
+const { Emap } = emap;
 const SOURCE_ID = 'export-source';
 const extensions = {
     geojson: '.geojson',
@@ -56,10 +57,7 @@ const extensions = {
     geoparquet: '.parquet',
     geoarrow: '.arrow',
 };
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-const releaseFormat = installFlatGeobufFormat(emap, map.formats);
-window.addEventListener('pagehide', releaseFormat, { once: true });
-await map.ctx.use(emapArrow.arrowFormatsPlugin);
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.composePresets(emap.editorPreset, { emap: [emap.autoStylePlugin] }) });
 await map.addControl(new emap.NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 const fileInput = document.getElementById('file-input');
@@ -75,20 +73,21 @@ fileInput.addEventListener('change', async (event) => {
         return;
     exportButton.disabled = true;
     status.textContent = `处理 ${file.name} 中...`;
-    const source = new TopologySource(SOURCE_ID, { formats: map.formats });
     try {
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        await source.setData({ filename: file.name, content: new Uint8Array(await file.arrayBuffer()) });
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
-        activeSource = source;
-        exportButton.disabled = false;
-        status.textContent = `当前: ${file.name}`;
-    }
-    catch (error) {
-        console.error(error);
-        status.textContent = `处理文件出错: ${error?.message ?? error}`;
+        let input=file;
+        let sourceCrs;
+        if(file.name.toLowerCase().endsWith('.fgb')){
+          const decoded=await readFlatGeobuf(file);
+          input=decoded.data;
+          sourceCrs=decoded.crs;
+        }
+        activeSource=await loadExampleVector(map,SOURCE_ID,input,{sourceCrs});
+        const layers=activeSource.getLayers();
+        const count=layers.reduce((n,layer)=>n+layer.featureCount,0);
+        status.textContent=file.name+' · '+count+' 个要素（'+layers.map(layer=>layer.geometry_type).join('、')+'）';
+        exportButton.disabled=false;
+    } catch(error) {
+        status.textContent='处理失败: '+error.message;
     }
 });
 exportButton.addEventListener('click', async () => {
@@ -98,7 +97,14 @@ exportButton.addEventListener('click', async () => {
     exportButton.disabled = true;
     status.textContent = `正在导出为 ${format}...`;
     try {
-        const blob = await activeSource.export({ format });
+        const layer=activeSource.getLayers()[0];
+        if(!layer)throw new Error('当前数据源为空');
+        let bytes;
+        if(format==='flatgeobuf'){
+          const json=await map.sources.exportSource(activeSource.id,{format:'geojson',layer:layer.id});
+          bytes=writeFlatGeobuf(JSON.parse(new TextDecoder().decode(json)),activeSource.getCRS()?.coordinateSystem);
+        }else bytes=await map.sources.exportSource(activeSource.id,{format,layer:layer.id});
+        const blob=new Blob([bytes]);
         const filename = `export${extensions[format]}`;
         const url = URL.createObjectURL(blob);
         const download = document.createElement('a');

@@ -1,15 +1,11 @@
 /** @module geopackage */
 
-export { importGeoPackage } from './import';
-export { importGeoPackageInWorker } from './worker';
-export { geoPackagePlugin } from './plugin';
+export { importGeoPackage, importGeoPackageInWorker } from './native';
+export type { ImportGeoPackageOptions, GeoPackageWorkerOptions, GeoPackageDataset } from './native';
 export type {
-  ImportGeoPackageOptions,
-  GeoPackageWorkerOptions,
-  GeoPackagePluginOptions,
   GeoPackageLimits,
+  GeoPackagePluginOptions,
   GeoPackageProgress,
-  GeoPackageDataset,
   GeoPackageMetadata,
   GeoPackageTableMetadata,
 } from './types';

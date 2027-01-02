@@ -3,7 +3,7 @@ import { defineDuckDbTool, requireToolInput } from '../core/tool-definition';
 import { type DuckDbRuntime } from '../runtime';
 import type { RelationOptions } from '../core/relation/operations';
 import type { RelationOperationId } from '../core/relation/types';
-import { spatialRelation } from './spatial-relation';
+import { distanceWithinRule, spatialRelation } from './spatial-relation';
 
 /**
  * @example
@@ -72,6 +72,7 @@ export const spatialFilterTool = defineDuckDbTool({
     },
   ],
   crs: 'known',
+  rules: [distanceWithinRule],
   units: 'dataset',
   output: {
     geometry: 'preserve',

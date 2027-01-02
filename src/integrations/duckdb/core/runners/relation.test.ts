@@ -388,7 +388,7 @@ describe('runRelationTool', () => {
     ]);
   });
 
-  it('cleans up both relation tables when mask insertion fails', async () => {
+  it('drops only the registered input when mask insertion fails', async () => {
     const input = await inputDataset();
     const mask = await maskDataset();
     const resultTable = toArrowTable(input, { encoding: 'wkb' });
@@ -408,7 +408,6 @@ describe('runRelationTool', () => {
       `insert:${inputTableName}`,
       `insert:${maskTableName}`,
       `drop:${inputTableName}`,
-      `drop:${maskTableName}`,
       'close',
     ]);
   });

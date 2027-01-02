@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { serveGeoTIFF } from './fixtures/geotiff-entry.mjs';
 import { makeRasterFixture } from '../utils/raster-fixture.ts';
 
 const workerCode = readFileSync(new URL('../../dist/emap-geotiff-worker.js', import.meta.url), 'utf8');
@@ -17,10 +17,7 @@ for (const unavailable of [false, true]) {
     await page.route('**/lzw-test-worker.js', (route) => route.fulfill({
       contentType: 'application/javascript', body: prefix + workerCode,
     }));
-    await page.route(/\/(?:emap[^/]*|mapshaper-vendor)\.mjs$/, route => route.fulfill({
-      path: resolve('dist', basename(new URL(route.request().url()).pathname)),
-      contentType: 'text/javascript',
-    }));
+    await serveGeoTIFF(page);
     await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
     await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
     const bytes = Array.from(makeRasterFixture({

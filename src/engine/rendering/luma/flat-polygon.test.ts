@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { polygonGeometry, type Point } from './geometry';
 import earcut from 'earcut';
 import { flatPolygonGeometry, flatSingleRingIndices } from './flat-polygon';
-import { buildGeometryPacket, splitGeometry } from './geometry-packet';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import { buildGeometryPacket } from './geometry-packet';
+import { splitGeometry } from './geometry-meshes';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 
 function filledArea(mesh: GeometryBuffer): number {
   const xy = (id: number) => [

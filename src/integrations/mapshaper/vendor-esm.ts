@@ -1,5 +1,5 @@
-// Standalone imports need browser-shim first because mapshaper resolves polyfills during evaluation.
-import './browser-shim';
 import mapshaper from 'mapshaper';
+import type { MapshaperVendor } from '../../shared/types/mapshaper-vendor';
 
-export default mapshaper;
+const vendor: MapshaperVendor = mapshaper;
+export default vendor;

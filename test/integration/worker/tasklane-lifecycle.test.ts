@@ -2,7 +2,8 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { output } from '@mapseekai/tasklane/host';
 import { createWorkerRuntime } from '@mapseekai/tasklane';
 import { createEmapWorkerRuntime, taskValue } from '../../../src/integrations/tasklane/runtime';
-import { MapshaperWorkerPool } from '../../../src/engine/core/mapshaper-worker-pool';
+import { SessionOwner } from '../../../src/integrations/tasklane/runtime';
+import { startOperation, submitPoint } from '../../fixtures/compute/geometry-reservation';
 import { openGeoTIFF } from '../../../src/integrations/geotiff/source';
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from '../../../src/integrations/geotiff/worker-protocol';
 import { importGeoPackageInWorker } from '../../../src/integrations/geopackage/worker';
@@ -82,10 +83,10 @@ afterEach(async () => {
 });
 it('continuous Mapshaper queue must not block available interactive headroom', async () => {
   const r = runtime();
-  const pool = new MapshaperWorkerPool({ workerUrl: 'worker.js', workerRuntime: r });
+  const controller = new AbortController();
   const jobs = [
-    pool.run('-clean', { datasets: [] }).catch((e) => e),
-    pool.run('-clean', { datasets: [] }).catch((e) => e),
+    startOperation(r, controller.signal).catch((e) => e),
+    startOperation(r, controller.signal).catch((e) => e),
   ];
   await flushTasks();
   const scope = r.createScope('interactive'),
@@ -109,8 +110,7 @@ it('continuous Mapshaper queue must not block available interactive headroom', a
   try {
     expect(r.stats.active).toBe(2);
   } finally {
-    pool.destroy();
-    await pool.closed;
+    controller.abort();
     await scope.dispose();
     await Promise.all([...jobs, second]);
   }
@@ -257,11 +257,9 @@ it('array accessors should be rejected without executing application code', () =
   expect(invoked).toBe(0);
   expect(failure).toBeInstanceOf(TypeError);
 });
-it('geometry cache disposal must expose or retry failed Worker cleanup', async () => {
-  const { GeometryWorker } = await import('../../../src/integrations/luma/geometry-worker');
-  const { GeometryChunkCache } = await import('../../../src/integrations/luma/geometry-cache');
+it('returns the geometry cache after retrying cleanup, keeping a separate session usable', async () => {
   let calls = 0;
-  TasklaneTestWorker.handlers.geometry = (_p: any, ctx: any) => {
+  TasklaneTestWorker.handlers.geometry = (_p, ctx) => {
     ctx.cache.setResource('geometry', { value: 1 }, 16, () => {
       if (++calls === 1) throw new Error('transient geometry cleanup failure');
     });
@@ -270,38 +268,16 @@ it('geometry cache disposal must expose or retry failed Worker cleanup', async (
       cache: { bytes: 0, entries: 0 },
     });
   };
-  const r = runtime(),
-    worker = new GeometryWorker(new URL('https://example.test/geometry.js'), r);
-  await worker.build(
-    {
-      kind: 'point',
-      coordinates: Float64Array.of(1, 2),
-      offsets: Uint32Array.of(0, 1),
-      features: Uint32Array.of(0, 1),
-    },
-    new AbortController().signal,
-  );
-  const cache = new GeometryChunkCache({} as any, {
-    workerUrl: new URL('https://example.test/geometry.js'),
-    transport: worker,
-    invalidate() {},
-    report() {},
-  });
-  cache.dispose();
-  await worker.closed.catch(() => {});
-  cache.dispose();
-  await flushTasks();
-  console.log('UPPER_LAYER_CLEANUP', { calls, scopes: r.stats.scopes, workers: r.stats.workers });
-  try {
-    expect(calls).toBe(2);
-    expect(r.stats.scopes).toBe(0);
-  } finally {
-    worker.dispose();
-    await worker.closed;
-  }
+  const r = runtime();
+  const worker = new SessionOwner('geometry', 'geometry.js', r);
+  await submitPoint(worker);
+  await expect(worker.close()).rejects.toThrow();
+  await submitPoint(worker);
+  await worker.close();
+  expect(calls).toBe(3);
+  expect(r.stats.scopes).toBe(0);
 });
 it('partial Session construction failures should not leak scopes', async () => {
-  const { SessionOwner } = await import('../../../src/integrations/tasklane/runtime');
   const r = createWorkerRuntime({
     pools: {
       geometry: {

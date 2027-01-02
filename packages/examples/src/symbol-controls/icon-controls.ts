@@ -1,6 +1,7 @@
 import type { SymbolControlTarget } from './target';
-import { ICON_ANCHORS, type SymbolLayout } from '../../../../src/engine/map/symbol';
-import { symbolStyleFromLegacy } from '../../../../src/engine/map/symbol-compat';
+import { ICON_ANCHORS } from '../../../../src/engine/map/symbol';
+import type { SymbolLayout } from '@mapseekai/emap/contracts';
+import { symbolDraft } from './style';
 import './style.css';
 const svg = (body: string) =>
   'data:image/svg+xml,' +
@@ -61,7 +62,7 @@ export function installIconControls(
   function read() {
     const layer = renderer.getLayers().find((l) => l.id === owner.value),
       icon = layer?.type === 'circle' ? layer.icon : undefined;
-    const symbol = layer?.symbol ?? symbolStyleFromLegacy(layer?.label, icon),
+    const symbol = symbolDraft(layer),
       layout = symbol.layout ?? {};
     const image = layout['icon-image'] ? symbol.images?.[layout['icon-image']] : undefined;
     $<HTMLInputElement>('icon-enabled').checked = !!icon && icon.enabled !== false;
@@ -138,7 +139,7 @@ export function installIconControls(
   function apply() {
     const layer = renderer.getLayers().find((l) => l.id === owner.value);
     if (!layer || layer.type !== 'circle') return;
-    const next = layer.symbol ?? symbolStyleFromLegacy(layer.label, layer.icon);
+    const next = symbolDraft(layer);
     const id = next.layout?.['icon-image'] || 'marker',
       old = next.images?.[id],
       url = $<HTMLInputElement>('icon-url').value.trim();

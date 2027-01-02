@@ -31,13 +31,13 @@ import { getExampleRenderer } from '/src/renderer-choice.ts';
 import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 import { mountSymbolStyleExample } from '/src/symbol-controls/main.ts';
 const emap = await loadExampleRuntime();
-const map = await emap.Emap.create({
-  container: 'map', renderer: getExampleRenderer(), preset: 'viewer',
-  ...EXAMPLE_GLYPHS,
+const map = await emap.createViewer({
+  container: 'map', renderer: getExampleRenderer(),
+  plugins:[emap.createGlyphPlugin({url:EXAMPLE_GLYPHS.glyphs,defaultFontStack:EXAMPLE_GLYPHS.defaultFontStack})],
 });
 await map.addControl(new emap.NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
-await mountSymbolStyleExample(map, emap);
+await mountSymbolStyleExample(map);
   </script>
 </body>
 </html>

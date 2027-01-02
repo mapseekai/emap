@@ -251,3 +251,19 @@ describe('seed attribute normalization', () => {
     expect(datasetToArrowInput(dataset, {}, 'review')).toBe(cached);
   });
 });
+
+it('drops only completed inserts and never adopts a relation after an insert conflict', async () => {
+  const { operation, connection } = setup();
+  const names: string[] = [];
+  connection.insertArrowTable.mockImplementation(async (...args: unknown[]) => {
+    const { name } = args[1] as { name: string };
+    names.push(name);
+    if (names.length === 2) throw new Error('already exists');
+  });
+  await expect(
+    runPipeline({ ...operation, inputs: [operation.inputs[0]!, operation.inputs[0]!] }),
+  ).rejects.toThrow();
+  expect(names[0]).not.toBe(names[1]);
+  expect(connection.query.mock.calls).toEqual([['DROP TABLE IF EXISTS "' + names[0] + '"']]);
+  expect(connection.close).toHaveBeenCalledOnce();
+});

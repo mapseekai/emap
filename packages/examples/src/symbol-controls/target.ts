@@ -1,7 +1,9 @@
-import type { Emap } from '@mapseekai/emap';
+import type { SymbolStyle, VectorLayerSpecification } from '@mapseekai/emap/contracts';
 
-export interface SymbolControlTarget
-  extends Pick<Emap, 'getLayers' | 'setLayerSymbol' | 'setLayerVisibility'> {
+export interface SymbolControlTarget {
+  getLayers(): readonly VectorLayerSpecification[];
+  setLayerSymbol(id: string, symbol: SymbolStyle | null): void;
+  setLayerVisibility(id: string, visibility: 'visible' | 'none'): void;
   getLabelFields(id: string): string[];
   readonly labelControlRevision: string;
   readonly labelStats?: {

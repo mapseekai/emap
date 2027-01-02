@@ -1,6 +1,6 @@
 import type { RenderBundle } from '@luma.gl/core';
 import type { GpuMesh, MeshDrawCounts } from './gpu-mesh';
-import type { PathDrawRange, FillDrawRange } from './types';
+import type { PathDrawRange, FillDrawRange } from '../../domain/geometry/mesh';
 import type { PipelineKind } from './portable-shaders';
 export interface MeshDraw {
   mesh: GpuMesh;

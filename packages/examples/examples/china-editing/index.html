@@ -78,7 +78,7 @@
       <span id="loading-text">加载中...</span>
     </div>
     <div id="event-log">
-      <div class="log-title">vertex_moved 事件日志:</div>
+      <div class="log-title">顶点编辑事件日志:</div>
     </div>
   </div>
 
@@ -103,37 +103,35 @@
   </details>
 
   <script type="module">
+import { loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, EditToolbar } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: "map" });
+const { Emap, EditToolbar } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.composePresets(emap.editorPreset, { emap: [emap.autoStylePlugin] }) });
 await map.addControl(new emap.NavigationControl(), "top-left");
 await installExampleMapUi(map, emap);
 await map.addControl(new EditToolbar(), "top-left");
 const logEl = document.getElementById("event-log");
-map.on("vertex_moved", (e) => {
-    const entry = document.createElement("div");
-    entry.className = "log-entry";
-    const coords = e.coords
-        ? `[${e.coords[0].toFixed(6)}, ${e.coords[1].toFixed(6)}]`
-        : "?";
-    const moved = Array.isArray(e.vertexIds) ? e.vertexIds.join(",") : "?";
-    entry.textContent = `id=${e.id} vtx=[${moved}] → ${coords}`;
-    logEl.appendChild(entry);
-    logEl.scrollTop = logEl.scrollHeight;
+map.on("commit", ({impact}) => {
+  if (!impact.changed.includes('geometry')) return;
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.textContent = JSON.stringify(impact.features);
+  logEl.appendChild(entry);
+  logEl.scrollTop = logEl.scrollHeight;
 });
 const ONLINE_DATASETS = {
     topojson: {
         label: "TopoJSON",
-        url: "https://geojson.cn/api/china/1.6.3/china.topo.json",
+        url: "https://geojson.cn/api/data/atlas/china/1.6.3/100000.topo.json",
         filename: "china.topo.json",
     },
     geojson: {
         label: "GeoJSON",
-        url: "https://geojson.cn/api/china/1.6.3/china.json",
+        url: "https://geojson.cn/api/data/atlas/china/1.6.3/100000.json",
         filename: "china.json",
     },
 };
@@ -152,13 +150,10 @@ async function loadExampleData({ label, filename, read, onlineKind = null }) {
     overlay.classList.remove("hidden");
     try {
         const content = await read();
-        const source = new TopologySource(SOURCE_ID);
-        await source.setData({ filename, content });
-        if (currentSourceId)
-            map.removeSource(currentSourceId);
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
+        const source = await loadExampleVector(map,SOURCE_ID,new File([content],filename));
         currentSourceId = SOURCE_ID;
+        const layer=source.getLayers().find(item=>item.geometry_type==='polygon');
+        if(layer) map.editing.setTarget({sourceId:source.id,dataLayerId:layer.id});
         currentOnlineKind = onlineKind;
         const size = `${(content.byteLength / 1024).toFixed(1)} KB`;
         status.textContent = `${label}（${size}）已加载 — 点击 ✏ 编辑顶点`;

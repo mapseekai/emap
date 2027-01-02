@@ -1,127 +1,129 @@
-import { createBrowserTestMap } from '../../utils/plugin-test-map';
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { MapshaperWorkerPool } from '../../../src/engine/core/mapshaper-worker-pool';
-import { TasklaneTestWorker as TestWorker, flushTasks } from '../../utils/tasklane-worker';
+import { afterEach, expect, it, vi } from 'vitest';
 import { output } from '@mapseekai/tasklane/host';
-import { encodeWorkerData } from '../../../src/integrations/mapshaper/binary';
-beforeAll(() => {
-  TestWorker.cloneMessages = false;
-  HTMLCanvasElement.prototype.getContext = () =>
-    ({
-      scale: () => {},
-      clearRect: () => {},
-      fillRect: () => {},
-      strokeRect: () => {},
-      beginPath: () => {},
-      moveTo: () => {},
-      lineTo: () => {},
-      stroke: () => {},
-      fill: () => {},
-      arc: () => {},
-      save: () => {},
-      restore: () => {},
-      translate: () => {},
-      setTransform: () => {},
-      drawImage: () => {},
-      measureText: () => ({ width: 0 }),
-    }) as any;
-});
+import { createEditor, composePresets, editorPreset, createRuntime } from '../../../src';
+import { computePlugin } from '../../../src/runtime/plugins/compute';
+import {
+  createAnalysisPlugin,
+  createEmapWorkerRuntime,
+} from '../../../src/runtime/plugins/analysis';
+import { TasklaneTestWorker } from '../../utils/tasklane-worker';
+import { host, installCanvas, mount } from '../sdk/display-host';
+import { startOperation } from '../../fixtures/compute/geometry-reservation';
+
 afterEach(() => {
-  TestWorker.instances.length = 0;
-  document.body.replaceChildren();
-});
-function container(): HTMLElement {
-  const element = document.createElement('div');
-  Object.defineProperty(element, 'clientWidth', { value: 800 });
-  Object.defineProperty(element, 'clientHeight', { value: 600 });
-  document.body.appendChild(element);
-  return element;
-}
-function pool(): MapshaperWorkerPool {
-  return new MapshaperWorkerPool({
-    workerUrl: 'emap-worker.js',
-    WorkerCtor: TestWorker as unknown as typeof Worker,
-  });
-}
-describe('Emap worker pool ownership', () => {
-  it('does not adopt an injected pool when worker mode is disabled', async () => {
-    const workerPool = pool();
-    const map = await createBrowserTestMap({
-      container: container(),
-      useWorker: false,
-      workerPool,
-    });
-    await map.dispose();
-    const job = workerPool.run('-clip', { datasets: [] });
-    void job.catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await flushTasks();
-    expect(TestWorker.instances).toHaveLength(1);
-    const bytes = encodeWorkerData({ datasets: ['still-usable'] });
-    TestWorker.instances[0].pending[0].resolve(output(bytes, [bytes.buffer]));
-    await expect(job).resolves.toEqual({ datasets: ['still-usable'] });
-    workerPool.destroy();
-  });
-  it('destroys an injected pool adopted by enabled worker mode', async () => {
-    const workerPool = pool();
-    const map = await createBrowserTestMap({ container: container(), useWorker: true, workerPool });
-    await map.dispose();
-    await expect(workerPool.run('-clip', { datasets: [] })).rejects.toThrow(
-      'MapshaperWorkerPool: destroyed',
-    );
-  });
+  vi.unstubAllGlobals();
+  TasklaneTestWorker.instances.length = 0;
+  TasklaneTestWorker.cloneMessages = true;
 });
 
-it('map disposal waits for the painter physical cleanup barrier', async () => {
-  const map = await createBrowserTestMap({ container: container() });
-  const painter = Reflect.get(map.ctx.render, '_painter');
-  const painterClosed = Promise.withResolvers<void>();
-  const waitingForPainter = Promise.withResolvers<void>();
-  Object.defineProperty(painter, 'closed', {
-    get: () => {
-      waitingForPainter.resolve();
-      return painterClosed.promise;
-    },
-  });
-  let disposed = false;
-  painter.dispose = () => {
-    disposed = true;
-  };
-  let finished = false;
-  const closing = map.dispose().then(() => {
-    finished = true;
-  });
-  try {
-    await Promise.race([waitingForPainter.promise, closing]);
-    expect(disposed).toBe(true);
-    expect(finished).toBe(false);
-  } finally {
-    painterClosed.resolve();
-    await closing;
-  }
-  expect(finished).toBe(true);
-});
-
-it('map disposal retries failed painter cleanup without destroying a borrowed runtime', async () => {
-  const { createEmapWorkerRuntime } = await import('../../../src/integrations/tasklane/runtime');
+it.each([
+  false,
+  true,
+])('cancels only the map’s own work, leaving the host runtime usable (active %s)', async (enabled) => {
+  vi.stubGlobal('Worker', TasklaneTestWorker);
+  TasklaneTestWorker.cloneMessages = false;
   const runtime = createEmapWorkerRuntime();
-  const map = await createBrowserTestMap({ container: container(), workerRuntime: runtime });
-  const painter = Reflect.get(map.ctx.render, '_painter');
-  let calls = 0;
-  let closed = Promise.resolve();
-  Object.defineProperty(painter, 'closed', { get: () => closed });
-  painter.dispose = () => {
-    closed = ++calls === 1 ? Promise.reject(new Error('transient cleanup')) : Promise.resolve();
-    void closed.catch(() => {});
-  };
   try {
-    await expect(map.dispose()).rejects.toThrow('Resource disposal');
-    expect(calls).toBe(1);
-    await map.dispose();
-    expect(calls).toBe(2);
-    const scope = runtime.createScope('still-borrowed');
-    await scope.dispose();
+    const plugins = enabled
+      ? [computePlugin, createAnalysisPlugin({ workerRuntime: runtime })]
+      : [];
+    const map = await mount(
+      { preset: composePresets(editorPreset, { workspace: plugins }), crs: 'EPSG:3857' },
+      true,
+    );
+    if (enabled) {
+      await map.addSource('sites', {
+        type: 'vector',
+        crs: { type: 'epsg', coordinateSystem: 'EPSG:3857' },
+        data: {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [0, 0] },
+          properties: {},
+        },
+      });
+      const layer = { sourceId: 'sites', dataLayerId: map.getSource('sites')!.getLayers()[0].id };
+      const task = map.operations.run('geometry.buffer', {
+        input: { type: 'layer', ref: layer },
+        options: { distance: 5, units: 'meters' },
+      });
+      const rejected = expect(task).rejects.toMatchObject({
+        code: expect.stringMatching(/CANCELLED|SERVICE_DISPOSED|ACCESS_DENIED/),
+      });
+      await vi.waitFor(() => expect(TasklaneTestWorker.instances.at(-1)?.pending.length).toBe(1));
+      await map.dispose();
+      await rejected;
+      expect(TasklaneTestWorker.instances[0].terminate).toHaveBeenCalledOnce();
+      expect(runtime.stats.reserved.inputBytes).toBe(0);
+    } else {
+      await map.dispose();
+      expect(TasklaneTestWorker.instances).toHaveLength(0);
+    }
+    const second = startOperation(runtime, new AbortController().signal);
+    await vi.waitFor(() => expect(TasklaneTestWorker.instances).toHaveLength(enabled ? 2 : 1));
+    const worker = TasklaneTestWorker.instances.at(-1)!;
+    await vi.waitFor(() => expect(worker.pending).toHaveLength(1));
+    const result = { geometryType: 'polygon', features: [] };
+    worker.pending[0].resolve(output({ geometryType: result.geometryType, pages: [] }));
+    await expect(second).resolves.toEqual(result);
+  } finally {
+    await runtime.dispose();
+  }
+  expect(TasklaneTestWorker.instances.at(-1)?.terminate).toHaveBeenCalledOnce();
+});
+
+it('awaits a map-owned resource’s physical shutdown across repeated closes', async () => {
+  const map = await mount();
+  const workers = createEmapWorkerRuntime();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const dispose = vi.spyOn(workers, 'dispose');
+  await map.use((ctx) => {
+    ctx.effect(() => async () => {
+      started.resolve();
+      await finish.promise;
+      await workers.dispose();
+    });
+  }).ready;
+  const ended = vi.fn();
+  const closing = map.dispose().then(ended);
+  try {
+    await Promise.race([started.promise, closing]);
+    expect(ended).not.toHaveBeenCalled();
+  } finally {
+    finish.resolve();
+    await Promise.all([closing, map.dispose()]);
+  }
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(ended).toHaveBeenCalledOnce();
+});
+
+it('reports a failing cleanup once and releases the borrowed runtime for its owner', async () => {
+  const runtime = createRuntime({ plugins: editorPreset.runtime });
+  await runtime.ready;
+  installCanvas();
+  const failed = vi.fn(() => {
+    throw new Error('failed resource teardown');
+  });
+  const container = host().container;
+  const map = await createEditor({
+    container,
+    runtime,
+    renderer: 'canvas2d',
+    autoResize: false,
+    plugins: [
+      (ctx) => {
+        ctx.effect(() => failed);
+      },
+    ],
+  });
+  try {
+    const closing = map.dispose();
+    expect(map.dispose()).toBe(closing);
+    await expect(closing).rejects.toThrow();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(container.querySelector('canvas')).toBeNull();
+    await runtime.use(() => {}).ready;
   } finally {
     await runtime.dispose();
   }

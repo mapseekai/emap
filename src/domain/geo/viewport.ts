@@ -100,11 +100,7 @@ export class Viewport {
    * the move/zoom lifecycle itself).
    */
   applyCameraState(center: [number, number], scale: number): void {
-    const mx = scale;
-    const my = -scale;
-    const bx = this._width / 2 - mx * center[0];
-    const by = this._height / 2 - my * center[1];
-    this._transform = new AffineTransform(mx, my, bx, by);
+    this._transform = this.centeredTransform(center[0], center[1], scale);
     this._applyConstraints();
   }
 
@@ -131,12 +127,18 @@ export class Viewport {
     to._initialMX = from._initialMX;
   }
 
+  private centeredTransform(x: number, y: number, mx: number, my = -mx) {
+    return new AffineTransform(mx, my, this._width / 2 - mx * x, this._height / 2 - my * y);
+  }
+
   private _updateTransform(): void {
     if (!this._extent.hasBounds()) return;
     const viewAspect = this._width / this._height;
     const paddedExtent = this._extent.clone().fillOut(viewAspect);
-    const viewBounds = new Bounds(0, 0, this._width, this._height);
-    this._transform = AffineTransform.fromBounds(paddedExtent, viewBounds, true);
+    // Camera state carries one scale. Fitting each axis separately moves raster samples on restore.
+    const scale =
+      Math.min(this._width / paddedExtent.width, this._height / paddedExtent.height) || 1;
+    this._transform = this.centeredTransform(this._extent.centerX, this._extent.centerY, scale);
 
     if (this._initialMX === 0) {
       this._initialMX = Math.abs(this._transform.mx);
@@ -282,9 +284,7 @@ export class Viewport {
       }
     }
 
-    const bx = this._width / 2 - cx * mx;
-    const by = this._height / 2 - cy * my;
-    this._transform = new AffineTransform(mx, my, bx, by);
+    this._transform = this.centeredTransform(cx, cy, mx, my);
   }
 
   private _getMaxMX(): number {

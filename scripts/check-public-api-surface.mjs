@@ -6,20 +6,14 @@ const root = process.cwd();
 const typedoc = JSON.parse(await readFile(resolve(root, 'typedoc.json'), 'utf8'));
 const intentionallyInternal = new Set(typedoc.intentionallyNotExported ?? []);
 
-const entryPoints = [
-  { label: '@mapseekai/emap', path: 'src/index.ts' },
-  { label: '@mapseekai/emap/arrow', path: 'src/integrations/arrow/index.ts' },
-  { label: '@mapseekai/emap/duckdb', path: 'src/integrations/duckdb/index.ts' },
-  { label: '@mapseekai/emap/geotiff', path: 'src/integrations/geotiff/index.ts' },
-  { label: '@mapseekai/emap/geopackage', path: 'src/integrations/geopackage/index.ts' },
-  { label: '@mapseekai/emap/context', path: 'src/runtime/context/index.ts' },
-  { label: '@mapseekai/emap/services', path: 'src/runtime/services/index.ts' },
-  { label: '@mapseekai/emap/providers', path: 'src/runtime/providers/index.ts' },
-  { label: '@mapseekai/emap/plugins', path: 'src/runtime/plugins/index.ts' },
-  { label: '@mapseekai/emap/presets', path: 'src/runtime/presets/index.ts' },
-  { label: '@mapseekai/emap/ai', path: 'src/runtime/ai/index.ts' },
-  { label: '@mapseekai/emap/maplibre', path: 'src/integrations/maplibre/index.ts' },
-];
+const manifest = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
+const entryPoints = Object.entries(manifest.exports).flatMap(([key, value]) => {
+  if (typeof value !== 'object' || !value.import) return [];
+  if (!value.types?.endsWith('.d.ts')) throw new Error('Missing declaration for ' + key);
+  const path = value.types.replace('./dist/', 'src/').replace(/\.d\.ts$/, '.ts');
+  if (!typedoc.entryPoints.includes(path)) throw new Error('Undocumented entry point ' + key);
+  return [{ label: manifest.name + key.slice(1), path }];
+});
 
 const failures = [];
 const summaries = [];

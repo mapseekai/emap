@@ -1,0 +1,1036 @@
+{
+  "methods": {
+    "mapshaper.clipLayer": {
+      "signature": "clipLayer(opts: ClipEraseOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.eraseLayer": {
+      "signature": "eraseLayer(opts: ClipEraseOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.dissolveLayer": {
+      "signature": "dissolveLayer(opts: DissolveOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.bufferLayer": {
+      "signature": "bufferLayer(opts: BufferOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.applyExpression": {
+      "signature": "applyExpression(opts: ApplyExpressionOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.filterFeatures": {
+      "signature": "filterFeatures(opts: FilterOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.filterIslands": {
+      "signature": "filterIslands(opts: FilterIslandsOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.filterSlivers": {
+      "signature": "filterSlivers(opts: FilterSliversOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.filterGeom": {
+      "signature": "filterGeom(opts: FilterGeomOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.explodeLayer": {
+      "signature": "explodeLayer(opts: ExplodeOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.innerlinesLayer": {
+      "signature": "innerlinesLayer(opts: InnerlinesOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.snapLayer": {
+      "signature": "snapLayer(opts: SnapOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.cleanLayer": {
+      "signature": "cleanLayer(opts: CleanOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.mosaicLayer": {
+      "signature": "mosaicLayer(opts: MosaicOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.unionLayers": {
+      "signature": "unionLayers(opts: UnionOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.divideLayer": {
+      "signature": "divideLayer(opts: DivideOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.pointsLayer": {
+      "signature": "pointsLayer(opts: PointsOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.linesLayer": {
+      "signature": "linesLayer(opts: LinesOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.polygonsLayer": {
+      "signature": "polygonsLayer(opts: PolygonsOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.simplifyLayer": {
+      "signature": "simplifyLayer(opts: SimplifyOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.projectLayer": {
+      "signature": "projectLayer(opts: ProjectOptions): Promise<OpResult<ProjectLayerExport>>",
+      "effects": "read",
+      "undoable": false
+    },
+    "mapshaper.affineLayer": {
+      "signature": "affineLayer(opts: AffineLayerOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.renameLayer": {
+      "signature": "renameLayer(opts: RenameLayerOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.mergeLayers": {
+      "signature": "mergeLayers(opts: MergeLayersOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.splitLayer": {
+      "signature": "splitLayer(opts: SplitLayerOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.dropLayer": {
+      "signature": "dropLayer(opts: DropLayerOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.sortFeatures": {
+      "signature": "sortFeatures(opts: SortFeaturesOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.uniqueFeatures": {
+      "signature": "uniqueFeatures(opts: UniqueFeaturesOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.filterFields": {
+      "signature": "filterFields(opts: FilterFieldsOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.renameFields": {
+      "signature": "renameFields(opts: RenameFieldsOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.classifyFeatures": {
+      "signature": "classifyFeatures(opts: ClassifyFeaturesOptions): Promise<OpResult<ClassificationResult>>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.joinTable": {
+      "signature": "joinTable(opts: JoinTableOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.dataFill": {
+      "signature": "dataFill(opts: DataFillOptions): Promise<OpResult>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.rebuildTopology": {
+      "signature": "rebuildTopology(opts: RebuildTopologyOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.checkGeometry": {
+      "signature": "checkGeometry(opts: CheckGeometryOptions): Promise<OpResult<GeometryCheckReport>>",
+      "effects": "read",
+      "undoable": false
+    },
+    "mapshaper.intersectionPointsLayer": {
+      "signature": "intersectionPointsLayer(opts: IntersectionPointsLayerOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.mergeSelected": {
+      "signature": "mergeSelected(options?: MergeSelectedOptions): Promise<OpResult>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.splitSelected": {
+      "signature": "splitSelected(options: SplitSelectedOptions): Promise<OpResult<SplitSelectedResult>>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.reshapeSelected": {
+      "signature": "reshapeSelected(options: ReshapeSelectedOptions): Promise<OpResult<ReshapeSelectedResult>>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.autoCompletePolygon": {
+      "signature": "autoCompletePolygon( options: AutoCompletePolygonOptions, ): Promise<OpResult<AutoCompletePolygonResult>>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.addRing": {
+      "signature": "addRing(options: AddRingOptions): Promise<OpResult<void>>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.deleteRing": {
+      "signature": "deleteRing(options: DeleteRingOptions): Promise<OpResult<void>>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.fillRing": {
+      "signature": "fillRing(options: FillRingOptions): Promise<OpResult<void>>",
+      "effects": "document",
+      "undoable": true
+    },
+    "mapshaper.addPart": {
+      "signature": "addPart(options: AddPartOptions): Promise<OpResult<void>>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "mapshaper.deletePart": {
+      "signature": "deletePart(options: DeletePartOptions): Promise<OpResult<void>>",
+      "effects": "document+selection",
+      "undoable": true
+    },
+    "attributes.setFeatureProperty": {
+      "signature": "setFeatureProperty(ref: FeatureRef, key: string, value: unknown): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "attributes.setFeatureProperties": {
+      "signature": "setFeatureProperties(ref: FeatureRef, props: Record<string, unknown>): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "attributes.addField": {
+      "signature": "addField(opts: { source: string; target: string; field: string; defaultValue?: unknown; }): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "attributes.removeField": {
+      "signature": "removeField(opts: { source: string; target: string; field: string }): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "attributes.renameField": {
+      "signature": "renameField(opts: { source: string; target: string; from: string; to: string }): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "edit.splitSharedNode": {
+      "signature": "splitSharedNode(ref: FeatureRef, vertexId: number): number[] | null",
+      "effects": "document",
+      "undoable": true
+    },
+    "edit.translateSelected": {
+      "signature": "translateSelected(dx: number, dy: number): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "edit.rotateSelected": {
+      "signature": "rotateSelected(angleDegrees: number, origin?: [number, number]): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "edit.scaleSelected": {
+      "signature": "scaleSelected(sx: number, sy?: number, origin?: [number, number]): OpResult",
+      "effects": "document",
+      "undoable": true
+    },
+    "layers.addLayer": {
+      "signature": "public addLayer(layer: LayerSpecification, before?: string): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.removeLayer": {
+      "signature": "public removeLayer(id: string): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.getLayer": {
+      "signature": "public getLayer(id: string): LayerSpecification | undefined",
+      "effects": "read",
+      "undoable": false
+    },
+    "layers.getLayers": {
+      "signature": "public getLayers(): readonly LayerSpecification[]",
+      "effects": "read",
+      "undoable": false
+    },
+    "layers.getRenderedLayers": {
+      "signature": "public getRenderedLayers(): readonly LayerSpecification[]",
+      "effects": "read",
+      "undoable": false
+    },
+    "layers.setLayerVisibility": {
+      "signature": "public setLayerVisibility(id: string, visibility: 'visible' | 'none'): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setPaintProperty": {
+      "signature": "public setPaintProperty(id: string, name: string, value: unknown): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setLayerSymbol": {
+      "signature": "public setLayerSymbol(id: string, symbol: SymbolStyle | null): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.removeLayerSymbol": {
+      "signature": "public removeLayerSymbol(id: string): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setSymbolLayoutProperty": {
+      "signature": "public setSymbolLayoutProperty<K extends keyof SymbolLayout>( id: string, name: K, value: SymbolLayout[K] | null, ): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setSymbolPaintProperty": {
+      "signature": "public setSymbolPaintProperty<K extends keyof SymbolPaint>( id: string, name: K, value: SymbolPaint[K] | null, ): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setLayerIcon": {
+      "signature": "public setLayerIcon(id: string, options: IconOptions | null): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setLayerLabel": {
+      "signature": "public setLayerLabel(id: string, options: LabelOptions | null): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.setFilter": {
+      "signature": "public setFilter(id: string, expression: StyleExpression | null): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "layers.getFilter": {
+      "signature": "public getFilter(id: string): StyleExpression | undefined",
+      "effects": "read",
+      "undoable": false
+    },
+    "layers.moveLayer": {
+      "signature": "public moveLayer(id: string, beforeId?: string): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "source.createLayer": {
+      "signature": "public async createLayer( id: string, options: CreateLayerOptions, ): Promise<ConcreteTopologySource>",
+      "effects": "document+selection+view",
+      "undoable": false
+    },
+    "source.removeSource": {
+      "signature": "public removeSource(id: string): void",
+      "effects": "document+selection",
+      "undoable": false
+    },
+    "source.getSource": {
+      "signature": "public getSource(id: string): TopologySource | undefined",
+      "effects": "read",
+      "undoable": false
+    },
+    "projection.setCRS": {
+      "signature": "public setCRS(crs: string): void",
+      "effects": "document+view",
+      "undoable": false
+    },
+    "projection.reproject": {
+      "signature": "public async reproject(targetCrs: string): Promise<void>",
+      "effects": "document+view",
+      "undoable": true
+    },
+    "view.getCRS": {
+      "signature": "public getCRS(): string",
+      "effects": "read",
+      "undoable": false
+    },
+    "view.setGeometryLod": {
+      "signature": "public setGeometryLod(options: MapOptions['geometryLod'] = false): void",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.setScreenPathFiltering": {
+      "signature": "public setScreenPathFiltering(enabled = false): void",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.getCenter": {
+      "signature": "public getCenter(): [number, number]",
+      "effects": "read",
+      "undoable": false
+    },
+    "view.getZoom": {
+      "signature": "public getZoom(): number",
+      "effects": "read",
+      "undoable": false
+    },
+    "view.getTransform": {
+      "signature": "public getTransform(): AffineTransform",
+      "effects": "read",
+      "undoable": false
+    },
+    "view.getExtent": {
+      "signature": "public getExtent(): Bounds",
+      "effects": "read",
+      "undoable": false
+    },
+    "view.reset": {
+      "signature": "public reset(): void",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.zoomIn": {
+      "signature": "public zoomIn(): void",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.zoomOut": {
+      "signature": "public zoomOut(): void",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.jumpTo": {
+      "signature": "public jumpTo(o: CameraOptions): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.setCenter": {
+      "signature": "public setCenter(center: [number, number]): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.setZoom": {
+      "signature": "public setZoom(zoom: number): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.easeTo": {
+      "signature": "public easeTo(o: CameraOptions & AnimationOptions): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.panTo": {
+      "signature": "public panTo(center: [number, number], o: AnimationOptions = {}): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.panBy": {
+      "signature": "public panBy(offset: [number, number], o: AnimationOptions = {}): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.zoomTo": {
+      "signature": "public zoomTo(zoom: number, o: AnimationOptions = {}): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.flyTo": {
+      "signature": "public flyTo(o: FlyToOptions): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.stop": {
+      "signature": "public stop(): this",
+      "effects": "view",
+      "undoable": false
+    },
+    "view.project": {
+      "signature": "public project(x: number, y: number): [number, number]",
+      "effects": "read",
+      "undoable": false
+    },
+    "view.unproject": {
+      "signature": "public unproject(px: number, py: number): [number, number]",
+      "effects": "read",
+      "undoable": false
+    },
+    "selection.setHighlightedFeatures": {
+      "signature": "public setHighlightedFeatures( features: Array<QueriedFeature | FeatureRef>, style?: HighlightStyle, ): void",
+      "effects": "selection",
+      "undoable": false
+    },
+    "selection.clearHighlightedFeatures": {
+      "signature": "public clearHighlightedFeatures(): void",
+      "effects": "selection",
+      "undoable": false
+    },
+    "selection.setHighlightStyle": {
+      "signature": "public setHighlightStyle(style: HighlightStyle): void",
+      "effects": "selection",
+      "undoable": false
+    },
+    "selection.select": {
+      "signature": "public select(features: ReadonlyArray<FeatureRef>, options?: { mode?: SelectMode }): void",
+      "effects": "selection",
+      "undoable": false
+    },
+    "selection.deselect": {
+      "signature": "public deselect(features: ReadonlyArray<FeatureRef>): void",
+      "effects": "selection",
+      "undoable": false
+    },
+    "selection.clearSelection": {
+      "signature": "public clearSelection(): void",
+      "effects": "selection",
+      "undoable": false
+    },
+    "selection.getSelection": {
+      "signature": "public getSelection(): FeatureRef[]",
+      "effects": "read",
+      "undoable": false
+    },
+    "selection.isSelected": {
+      "signature": "public isSelected(feature: FeatureRef): boolean",
+      "effects": "read",
+      "undoable": false
+    },
+    "history.undo": {
+      "signature": "public undo(): boolean",
+      "effects": "document+selection+view",
+      "undoable": false
+    },
+    "history.redo": {
+      "signature": "public redo(): boolean",
+      "effects": "document+selection+view",
+      "undoable": true
+    },
+    "history.canUndo": {
+      "signature": "public canUndo(): boolean",
+      "effects": "read",
+      "undoable": false
+    },
+    "history.canRedo": {
+      "signature": "public canRedo(): boolean",
+      "effects": "read",
+      "undoable": false
+    },
+    "history.clearHistory": {
+      "signature": "public clearHistory(): void",
+      "effects": "document",
+      "undoable": false
+    },
+    "query.queryFeatures": {
+      "signature": "public queryFeatures( geometryOrOptions?: | [number, number] | [[number, number], [number, number]] | QueryFeaturesOptions, options?: QueryFeaturesOptions, ): QueriedFeature[]",
+      "effects": "read",
+      "undoable": false
+    }
+  },
+  "sdk": {
+    "ctx": {
+      "kind": "property",
+      "signature": "readonly ctx: Context"
+    },
+    "ready": {
+      "kind": "property",
+      "signature": "readonly ready: Promise<this>"
+    },
+    "create": {
+      "kind": "static",
+      "signature": "static async create(options: EmapOptions = {}): Promise<Emap>"
+    },
+    "getRenderer": {
+      "kind": "method",
+      "signature": "getRenderer(): RendererBackend | null"
+    },
+    "controls": {
+      "kind": "getter",
+      "signature": "get controls(): ControlsContract"
+    },
+    "capabilities": {
+      "kind": "getter",
+      "signature": "get capabilities(): CapabilityRegistryContract"
+    },
+    "formats": {
+      "kind": "getter",
+      "signature": "get formats(): FormatRegistryContract"
+    },
+    "fire": {
+      "kind": "method",
+      "signature": "override fire(...args: MapBusEventArgs): this / override fire<Name extends string, Payload = unknown>( type: Name & Exclude<NoInfer<Name>, ReservedMapEventName>, data?: Payload, ): this"
+    },
+    "remove": {
+      "kind": "method",
+      "signature": "remove(): void"
+    },
+    "dispose": {
+      "kind": "method",
+      "signature": "async dispose(): Promise<void>"
+    },
+    "layers": {
+      "kind": "getter",
+      "signature": "get layers(): LayerRegistry"
+    },
+    "features": {
+      "kind": "getter",
+      "signature": "get features(): FeatureAccessor"
+    },
+    "cancelWorkerJobs": {
+      "kind": "method",
+      "signature": "public cancelWorkerJobs(): void"
+    },
+    "setExpressionPolicy": {
+      "kind": "method",
+      "signature": "public setExpressionPolicy(policy: ExpressionEvaluationPolicy): void"
+    },
+    "getExpressionPolicy": {
+      "kind": "method",
+      "signature": "public getExpressionPolicy(): ExpressionEvaluationPolicy"
+    },
+    "on": {
+      "kind": "method",
+      "signature": "override on<Name extends keyof MapEvents>( type: Name, listener: (event: MapEvents[Name]) => void, ): this / override on<Name extends string, Payload = Record<string, unknown>>( type: SupportedEventName<Name>, listener: (event: MapEvent<Name, Payload>) => void, ): this / override on<Name extends FeatureEventName>( type: Name, filter: FeatureEventFilter, listener: (event: MapEvents[Name]) => void, ): this"
+    },
+    "off": {
+      "kind": "method",
+      "signature": "override off<Name extends keyof MapEvents>( type: Name, listener: (event: MapEvents[Name]) => void, ): this / override off<Name extends string, Payload = Record<string, unknown>>( type: SupportedEventName<Name>, listener: (event: MapEvent<Name, Payload>) => void, ): this"
+    },
+    "once": {
+      "kind": "method",
+      "signature": "override once<Name extends keyof MapEvents>( type: Name, listener: (event: MapEvents[Name]) => void, ): this / override once<Name extends string, Payload = Record<string, unknown>>( type: SupportedEventName<Name>, listener: (event: MapEvent<Name, Payload>) => void, ): this / override once<Name extends FeatureEventName>( type: Name, filter: FeatureEventFilter, listener: (event: MapEvents[Name]) => void, ): this"
+    },
+    "getCanvasContainer": {
+      "kind": "method",
+      "signature": "public getCanvasContainer(): HTMLElement"
+    },
+    "getEditMode": {
+      "kind": "method",
+      "signature": "public getEditMode(): EditMode"
+    },
+    "setEditMode": {
+      "kind": "method",
+      "signature": "public setEditMode(mode: EditMode): void"
+    },
+    "setEditVertexState": {
+      "kind": "method",
+      "signature": "public setEditVertexState(state: EditVertexState): void"
+    },
+    "clearEditVertexState": {
+      "kind": "method",
+      "signature": "public clearEditVertexState(): void"
+    },
+    "setEditDrawState": {
+      "kind": "method",
+      "signature": "public setEditDrawState(state: DrawOverlayState): void"
+    },
+    "clearEditDrawState": {
+      "kind": "method",
+      "signature": "public clearEditDrawState(): void"
+    },
+    "setEditMeasurementState": {
+      "kind": "method",
+      "signature": "public setEditMeasurementState(state: MeasurementOverlayState): void"
+    },
+    "clearEditMeasurementState": {
+      "kind": "method",
+      "signature": "public clearEditMeasurementState(): void"
+    },
+    "preflightSource": {
+      "kind": "method",
+      "signature": "public async preflightSource(request: SourceLoadRequest): Promise<SourcePreflightResult> / public async preflightSource( draft: SourceLoadDraft, answers: SourceLoadAnswers, ): Promise<SourcePreflightResult>"
+    },
+    "addSource": {
+      "kind": "method",
+      "signature": "public async addSource( id: string, source: TopologySource, answers: SourceLoadAnswers = {}, ): Promise<void>"
+    },
+    "createLayer": {
+      "kind": "method",
+      "signature": "public async createLayer( id: string, options: CreateLayerOptions, ): Promise<ConcreteTopologySource>"
+    },
+    "confirmSource": {
+      "kind": "method",
+      "signature": "public async confirmSource(plan: ReadySourceLoadPlan): Promise<void>"
+    },
+    "removeSource": {
+      "kind": "method",
+      "signature": "public removeSource(id: string): void"
+    },
+    "getSource": {
+      "kind": "method",
+      "signature": "public getSource(id: string): TopologySource | undefined"
+    },
+    "exportSnapshot": {
+      "kind": "method",
+      "signature": "public async exportSnapshot(opts: ExportSnapshotOptions = {}): Promise<Blob>"
+    },
+    "loadSnapshot": {
+      "kind": "method",
+      "signature": "public async loadSnapshot( input: Blob | Uint8Array | ArrayBuffer, opts: LoadSnapshotOptions = {}, ): Promise<string[]>"
+    },
+    "addLayer": {
+      "kind": "method",
+      "signature": "public addLayer(layer: LayerSpecification, before?: string): void"
+    },
+    "removeLayer": {
+      "kind": "method",
+      "signature": "public removeLayer(id: string): void"
+    },
+    "getLayer": {
+      "kind": "method",
+      "signature": "public getLayer(id: string): LayerSpecification | undefined"
+    },
+    "getLayers": {
+      "kind": "method",
+      "signature": "public getLayers(): readonly LayerSpecification[]"
+    },
+    "getRenderedLayers": {
+      "kind": "method",
+      "signature": "public getRenderedLayers(): readonly LayerSpecification[]"
+    },
+    "setLayerVisibility": {
+      "kind": "method",
+      "signature": "public setLayerVisibility(id: string, visibility: 'visible' | 'none'): void"
+    },
+    "setPaintProperty": {
+      "kind": "method",
+      "signature": "public setPaintProperty(id: string, name: string, value: unknown): void"
+    },
+    "setLayerIcon": {
+      "kind": "method",
+      "signature": "public setLayerIcon(id: string, options: IconOptions | null): void"
+    },
+    "setLayerSymbol": {
+      "kind": "method",
+      "signature": "public setLayerSymbol(id: string, symbol: SymbolStyle | null): void"
+    },
+    "removeLayerSymbol": {
+      "kind": "method",
+      "signature": "public removeLayerSymbol(id: string): void"
+    },
+    "setSymbolLayoutProperty": {
+      "kind": "method",
+      "signature": "public setSymbolLayoutProperty<K extends keyof SymbolLayout>( id: string, name: K, value: SymbolLayout[K] | null, ): void"
+    },
+    "setSymbolPaintProperty": {
+      "kind": "method",
+      "signature": "public setSymbolPaintProperty<K extends keyof SymbolPaint>( id: string, name: K, value: SymbolPaint[K] | null, ): void"
+    },
+    "setLayerLabel": {
+      "kind": "method",
+      "signature": "public setLayerLabel(id: string, options: LabelOptions | null): void"
+    },
+    "setFilter": {
+      "kind": "method",
+      "signature": "public setFilter(id: string, expression: StyleExpression | null): void"
+    },
+    "getFilter": {
+      "kind": "method",
+      "signature": "public getFilter(id: string): StyleExpression | undefined"
+    },
+    "moveLayer": {
+      "kind": "method",
+      "signature": "public moveLayer(id: string, beforeId?: string): void"
+    },
+    "getCRS": {
+      "kind": "method",
+      "signature": "public getCRS(): string"
+    },
+    "setGeometryLod": {
+      "kind": "method",
+      "signature": "public setGeometryLod(options?: EmapOptions['geometryLod']): void"
+    },
+    "setScreenPathFiltering": {
+      "kind": "method",
+      "signature": "public setScreenPathFiltering(enabled = false): void"
+    },
+    "setCRS": {
+      "kind": "method",
+      "signature": "public setCRS(crs: string): void"
+    },
+    "reproject": {
+      "kind": "method",
+      "signature": "public async reproject(targetCrs: string): Promise<void>"
+    },
+    "getCenter": {
+      "kind": "method",
+      "signature": "public getCenter(): [number, number]"
+    },
+    "getZoom": {
+      "kind": "method",
+      "signature": "public getZoom(): number"
+    },
+    "getScaleMetrics": {
+      "kind": "method",
+      "signature": "public async getScaleMetrics( options: GetScaleMetricsOptions = {}, ): Promise<ScaleViewMetrics | null>"
+    },
+    "getTransform": {
+      "kind": "method",
+      "signature": "public getTransform(): AffineTransform"
+    },
+    "getExtent": {
+      "kind": "method",
+      "signature": "public getExtent(): Bounds"
+    },
+    "setExtent": {
+      "kind": "method",
+      "signature": "public setExtent(bounds: Bounds): void"
+    },
+    "reset": {
+      "kind": "method",
+      "signature": "public reset(): void"
+    },
+    "addControl": {
+      "kind": "method",
+      "signature": "public addControl(control: Control, position: ControlPosition = 'top-left'): Promise<void>"
+    },
+    "removeControl": {
+      "kind": "method",
+      "signature": "public removeControl(control: Control): Promise<void>"
+    },
+    "zoomIn": {
+      "kind": "method",
+      "signature": "public zoomIn(): void"
+    },
+    "zoomOut": {
+      "kind": "method",
+      "signature": "public zoomOut(): void"
+    },
+    "jumpTo": {
+      "kind": "method",
+      "signature": "public jumpTo(o: CameraOptions): this"
+    },
+    "setCenter": {
+      "kind": "method",
+      "signature": "public setCenter(center: [number, number]): this"
+    },
+    "setZoom": {
+      "kind": "method",
+      "signature": "public setZoom(zoom: number): this"
+    },
+    "easeTo": {
+      "kind": "method",
+      "signature": "public easeTo(o: CameraOptions & AnimationOptions): this"
+    },
+    "panTo": {
+      "kind": "method",
+      "signature": "public panTo(center: [number, number], o: AnimationOptions = {}): this"
+    },
+    "panBy": {
+      "kind": "method",
+      "signature": "public panBy(offset: [number, number], o: AnimationOptions = {}): this"
+    },
+    "zoomTo": {
+      "kind": "method",
+      "signature": "public zoomTo(zoom: number, o: AnimationOptions = {}): this"
+    },
+    "flyTo": {
+      "kind": "method",
+      "signature": "public flyTo(o: FlyToOptions): this"
+    },
+    "fitBounds": {
+      "kind": "method",
+      "signature": "public fitBounds(b: import('../../domain/geo/bounds').Bounds, o: FitBoundsOptions = {}): this"
+    },
+    "stop": {
+      "kind": "method",
+      "signature": "public stop(): this"
+    },
+    "render": {
+      "kind": "method",
+      "signature": "public render(req?: RenderRequest): void"
+    },
+    "project": {
+      "kind": "method",
+      "signature": "public project(x: number, y: number): [number, number]"
+    },
+    "unproject": {
+      "kind": "method",
+      "signature": "public unproject(px: number, py: number): [number, number]"
+    },
+    "resize": {
+      "kind": "method",
+      "signature": "public resize(): void"
+    },
+    "queryFeatures": {
+      "kind": "method",
+      "signature": "public queryFeatures( geometryOrOptions?: | [number, number] | [[number, number], [number, number]] | QueryFeaturesOptions, options?: QueryFeaturesOptions, ): QueriedFeature[]"
+    },
+    "prebuildSpatialIndex": {
+      "kind": "method",
+      "signature": "public prebuildSpatialIndex(sourceId?: string): void"
+    },
+    "clearSpatialIndex": {
+      "kind": "method",
+      "signature": "public clearSpatialIndex(sourceId?: string): void"
+    },
+    "setHighlightedFeatures": {
+      "kind": "method",
+      "signature": "public setHighlightedFeatures( features: Array<QueriedFeature | FeatureRef>, style?: HighlightStyle, ): void"
+    },
+    "clearHighlightedFeatures": {
+      "kind": "method",
+      "signature": "public clearHighlightedFeatures(): void"
+    },
+    "setHighlightStyle": {
+      "kind": "method",
+      "signature": "public setHighlightStyle(style: HighlightStyle): void"
+    },
+    "select": {
+      "kind": "method",
+      "signature": "public select( features: ReadonlyArray<FeatureRef>, options?: { mode?: SelectMode; }, ): void"
+    },
+    "deselect": {
+      "kind": "method",
+      "signature": "public deselect(features: ReadonlyArray<FeatureRef>): void"
+    },
+    "clearSelection": {
+      "kind": "method",
+      "signature": "public clearSelection(): void"
+    },
+    "getSelection": {
+      "kind": "method",
+      "signature": "public getSelection(): FeatureRef[]"
+    },
+    "isSelected": {
+      "kind": "method",
+      "signature": "public isSelected(feature: FeatureRef): boolean"
+    },
+    "deleteSelected": {
+      "kind": "method",
+      "signature": "public deleteSelected(): boolean"
+    },
+    "pushCommand": {
+      "kind": "method",
+      "signature": "public pushCommand(cmd: EditCommand): void"
+    },
+    "undo": {
+      "kind": "method",
+      "signature": "public undo(): boolean"
+    },
+    "redo": {
+      "kind": "method",
+      "signature": "public redo(): boolean"
+    },
+    "canUndo": {
+      "kind": "method",
+      "signature": "public canUndo(): boolean"
+    },
+    "canRedo": {
+      "kind": "method",
+      "signature": "public canRedo(): boolean"
+    },
+    "clearHistory": {
+      "kind": "method",
+      "signature": "public clearHistory(): void"
+    },
+    "beginTransaction": {
+      "kind": "method",
+      "signature": "public beginTransaction(): Transaction"
+    },
+    "bindHistoryShortcuts": {
+      "kind": "method",
+      "signature": "public bindHistoryShortcuts(target?: HTMLElement): () => void"
+    },
+    "ops": {
+      "kind": "getter",
+      "signature": "get ops(): Pick<MapshaperOps, keyof MapshaperOps>"
+    },
+    "editSession": {
+      "kind": "getter",
+      "signature": "get editSession(): Pick<EditSessions, keyof EditSessions>"
+    },
+    "attributes": {
+      "kind": "getter",
+      "signature": "get attributes(): Pick<AttributeOps, keyof AttributeOps>"
+    },
+    "validators": {
+      "kind": "getter",
+      "signature": "get validators(): ValidatorRegistry"
+    },
+    "mapLibreServices": {
+      "kind": "getter",
+      "signature": "get mapLibreServices(): MapLibreServiceManager"
+    },
+    "dragPan": {
+      "kind": "getter",
+      "signature": "get dragPan(): Handler<DragPanOptions>"
+    },
+    "scrollZoom": {
+      "kind": "getter",
+      "signature": "get scrollZoom(): Handler<ScrollZoomOptions>"
+    },
+    "clickSelect": {
+      "kind": "getter",
+      "signature": "get clickSelect(): Handler<SelectHandlerOptions>"
+    },
+    "boxSelect": {
+      "kind": "getter",
+      "signature": "get boxSelect(): Handler<BoxSelectHandlerOptions>"
+    },
+    "lassoSelect": {
+      "kind": "getter",
+      "signature": "get lassoSelect(): Handler<LassoSelectHandlerOptions>"
+    },
+    "vertexEdit": {
+      "kind": "getter",
+      "signature": "get vertexEdit(): Handler<VertexEditOptions>"
+    },
+    "drawFeature": {
+      "kind": "getter",
+      "signature": "get drawFeature(): Handler<DrawFeatureOptions>"
+    },
+    "splitFeature": {
+      "kind": "getter",
+      "signature": "get splitFeature(): Handler<SplitFeatureOptions>"
+    },
+    "reshapeFeature": {
+      "kind": "getter",
+      "signature": "get reshapeFeature(): Handler<ReshapeFeatureOptions>"
+    },
+    "autoCompletePolygon": {
+      "kind": "getter",
+      "signature": "get autoCompletePolygon(): Handler<ReshapeFeatureOptions>"
+    },
+    "ringEdit": {
+      "kind": "getter",
+      "signature": "get ringEdit(): Handler<RingEditOptions>"
+    },
+    "partEdit": {
+      "kind": "getter",
+      "signature": "get partEdit(): Handler<PartEditOptions>"
+    },
+    "measure": {
+      "kind": "getter",
+      "signature": "get measure(): Pick<MeasureHandler, keyof MeasureHandler>"
+    },
+    "transformFeature": {
+      "kind": "getter",
+      "signature": "get transformFeature(): Handler<TransformFeatureOptions>"
+    }
+  }
+}

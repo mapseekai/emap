@@ -46,55 +46,46 @@
         <p id="report">尚未检查</p>
         <p id="status" class="emap-example-status">加载数据后点击检查;有交点时可一键重建拓扑</p>
         <p class="emap-example-hint">
-          <code>checkGeometry</code> 是只读的 —— 不修改数据,不入历史。检测到自交后通常下一步是 <code>rebuildTopology</code> 或 <code>cleanLayer</code>。
+          交点检查 是只读的 —— 不修改数据,不入历史。检测到自交后通常下一步是 <code>geometry.clean</code>。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
+import { exampleFeatures, exampleLayer, analysisExamplePreset, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: analysisExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'check-geom-source';
 const tolInput = document.getElementById('tolerance');
 const checkBtn = document.getElementById('check-btn');
 const rebuildBtn = document.getElementById('rebuild-btn');
 const report = document.getElementById('report');
 const status = document.getElementById('status');
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            checkBtn.disabled = false;
-            rebuildBtn.disabled = false;
-            status.textContent = `已加载 ${file.name}。点击检查几何。`;
-        }
-        catch (err) {
-            console.error(err);
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        checkBtn.disabled = false;
+        rebuildBtn.disabled = false;
+        status.textContent = `已加载 ${file.name}。点击检查几何。`;
+    }
+    catch (err) {
+        console.error(err);
+    }
 });
 checkBtn.addEventListener('click', async () => {
     const opts = { source: SOURCE_ID };
@@ -104,21 +95,42 @@ checkBtn.addEventListener('click', async () => {
     status.textContent = '检查中...';
     checkBtn.disabled = true;
     try {
-        const result = await map.ops.checkGeometry(opts);
-        if (!result.ok) {
-            report.innerHTML = '<span class="bad">无法检查 (检查源/图层)</span>';
-            status.textContent = '检查失败。';
+        const crossings=[];
+        const tolerance=opts.tolerance??0;
+        if(!Number.isFinite(tolerance)||tolerance<0)throw new Error('容差必须是非负数');
+        const edges=[];
+        for(const layer of map.getSource(SOURCE_ID).getLayers()){
+            if(layer.geometry_type!=='polygon'&&layer.geometry_type!=='polyline')continue;
+            for(const row of exampleFeatures(map,exampleLayer(SOURCE_ID,layer.id),{geometry:true})){
+                if(!row.geometry)continue;
+                const visit=points=>{
+                    if(!points.length)return;
+                    if(typeof points[0][0]!=='number'){points.forEach(visit);return;}
+                    for(let i=1;i<points.length;i++){
+                        const [x,y]=points[i-1],[a,b]=points[i];
+                        edges.push({x,y,dx:a-x,dy:b-y,min:Math.min(x,a),max:Math.max(x,a)});
+                    }
+                };
+                visit(row.geometry.coordinates);
+            }
         }
-        else if (result.value.ok) {
-            report.innerHTML = '<span class="ok">✓ 拓扑干净 — 0 个相交</span>';
-            status.textContent = '检查完成,数据无问题。';
+        edges.sort((a,b)=>a.min-b.min);
+        for(let i=0;i<edges.length;i++){
+           const a=edges[i];
+           for(let j=i+1;j<edges.length&&edges[j].min<=a.max;j++){
+              const b=edges[j],det=a.dx*b.dy-a.dy*b.dx;
+              if(!det)continue;
+              const dx=b.x-a.x,dy=b.y-a.y;
+              const t=(dx*b.dy-dy*b.dx)/det,u=(dx*a.dy-dy*a.dx)/det;
+              if(t<=0||t>=1||u<=0||u>=1)continue;
+              if(Math.min(t,1-t)*Math.hypot(a.dx,a.dy)<=tolerance||Math.min(u,1-u)*Math.hypot(b.dx,b.dy)<=tolerance)continue;
+              crossings.push([a.x+t*a.dx,a.y+t*a.dy]);
+           }
         }
-        else {
-            const sample = result.value.intersections.slice(0, 5)
-                .map((p) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`).join(', ');
-            report.innerHTML = `<span class="bad">✗ 发现 ${result.value.intersectionCount} 个相交</span> — 前 5 个: ${sample}${result.value.intersectionCount > 5 ? '...' : ''}`;
-            status.textContent = '检查到自相交 —— 点击 "重建拓扑" 修复。';
-        }
+        const sample=crossings.slice(0,5).map(([x,y])=>'('+x.toFixed(3)+', '+y.toFixed(3)+')').join(', ');
+        report.textContent='检测到 '+crossings.length+' 处线段内部相交。'+sample;
+        report.className=crossings.length?'bad':'ok';
+        status.textContent='检查完成。可重建路径图层，再次检查结果。';
     }
     catch (err) {
         status.textContent = `错误: ${err?.message ?? err}`;
@@ -132,8 +144,13 @@ rebuildBtn.addEventListener('click', async () => {
     status.textContent = '正在重建拓扑...';
     rebuildBtn.disabled = true;
     try {
-        const result = await map.ops.rebuildTopology({ source: SOURCE_ID });
-        status.textContent = result.ok ? '已重建。再次检查几何确认结果。' : '重建失败。';
+        const paths=map.getSource(SOURCE_ID).getLayers().filter(layer=>['polyline','polygon'].includes(layer.geometry_type));
+        if(!paths.length)throw new Error('请先加载线或面数据。');
+        for(const layer of paths){
+            const ref=exampleLayer(SOURCE_ID,layer.id);
+            await map.operations.execute({id:'geometry.clean',input:{input:{type:'layer',ref},options:{}},output:{mode:'replace',target:ref}});
+        }
+        status.textContent='已重建路径图层，请再次检查。';
     }
     catch (err) {
         status.textContent = `错误: ${err?.message ?? err}`;

@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { tableToIPC, type Table } from 'apache-arrow';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
 import { toArrowTable } from '../../../src/integrations/arrow/dataset-to-table';
@@ -315,12 +316,15 @@ function firstRingCoordinateKeys(dataset: MapshaperDataset): string[] {
 }
 
 beforeAll(async () => {
+  // The blocking Node runtime uses its own transport. jsdom rejects synchronous binary requests.
+  vi.stubGlobal('XMLHttpRequest', undefined);
   await getIntegrationRuntime();
 });
 
 afterAll(async () => {
   await integrationRuntime?.close?.();
   integrationRuntime = undefined;
+  vi.unstubAllGlobals();
 });
 
 const bound = {
@@ -341,17 +345,17 @@ describeDuckDbIntegration('DuckDB-Wasm overlay integration', () => {
     false,
     true,
   ])('clips with a freshly drawn mask in either direction (reverse=%s), including redo and persistence', async (reverse) => {
-    const { source, host, draw } = await createPolygonDrawing();
+    const { map, target, draw, dataset } = await createPolygonDrawing();
     const points: [number, number][] = [
       [0, 0],
       [5, 0],
       [5, 10],
       [0, 10],
     ];
-    draw(reverse ? points.reverse() : points);
+    await draw(reverse ? points.reverse() : points);
     const input = await polygonDataset('EPSG:4326');
     for (let cycle = 0; cycle < 2; cycle++) {
-      const result = await bound.intersect(input, source.getDataset()!);
+      const result = await bound.intersect(input, await dataset());
       expect(result.layers[0]?.shapes).toHaveLength(1);
       expect(records(result)).toEqual([{ id: 1, name: 'keep' }]);
       expect(firstRingCoordinateKeys(result)).toEqual(
@@ -364,8 +368,9 @@ describeDuckDbIntegration('DuckDB-Wasm overlay integration', () => {
       });
       expect(reopened.layers[0]?.shapes).toHaveLength(1);
       expect(records(reopened)).toEqual([{ id: 1, name: 'keep' }]);
-      host._history.undo();
-      host._history.redo();
+      expect(await map.undoAsync()).toBe(true);
+      expect(map.features.ids(target).items).toEqual([]);
+      expect(await map.redoAsync()).toBe(true);
     }
   }, 60_000);
 

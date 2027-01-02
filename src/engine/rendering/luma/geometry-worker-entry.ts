@@ -1,3 +1,6 @@
+import { buildSpatial } from '../../query/spatial/rebuild';
+import { buildDatasetJob } from './dataset-job';
+import type { RebuildInput } from '../../../domain/data/spatial-rebuild';
 import { validateGeometryBatch, type GeometryBatchItem } from './geometry-batch';
 import { FeatureGeometryCache } from './feature-geometry-cache';
 import { buildGeometryPacket } from './geometry-packet';
@@ -5,7 +8,13 @@ import type { GeometryPacket } from './geometry-jobs';
 import { collectTransferables } from '../../worker/transferables';
 import { serve, browserHost, output } from '@mapseekai/tasklane/host';
 serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
+  spatial: (payload) => {
+    const result = buildSpatial(payload as RebuildInput);
+    return output(result, collectTransferables(result));
+  },
   geometry: (payload, ctx) => {
+    if (payload && typeof payload === 'object' && 'datasetPacket' in payload)
+      return buildDatasetJob(payload, ctx);
     const data = payload as {
       packet?: GeometryPacket;
       packets?: GeometryPacket[];

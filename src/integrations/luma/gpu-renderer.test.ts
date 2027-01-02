@@ -1,5 +1,5 @@
 import { Buffer } from '@luma.gl/core';
-import type { GeometryBuffer } from './types';
+import type { GeometryBuffer } from '../../domain/geometry/mesh';
 import { describe, expect, it, vi } from 'vitest';
 import { GpuRenderer } from './gpu-renderer';
 import { shaderLayouts } from './portable-shaders';
@@ -15,7 +15,7 @@ it.each([
       Float64Array.of(x, 0, x + 1, 2, x + 3, 4),
       Uint32Array.of(0, 3),
       true,
-      true,
+      'compact',
     );
     const xy = g.solidPath === 'xy';
     const { bufferLayout } = shaderLayouts(xy ? 'path-msaa-solid-xy' : 'path-msaa-solid', webgpu);
@@ -109,12 +109,18 @@ describe('nonblocking navigation completion probes', () => {
     expect(probe.poll()).toBe('pending');
     probe.dispose();
     complete();
-    await Promise.resolve();
+    await probe.submitted;
     expect(probe.poll()).toBe('unavailable');
+    const stale = renderer.probeCompletion();
+    complete();
+    await stale.submitted;
+    Reflect.set(renderer, 'device', { ...Reflect.get(renderer, 'device') });
+    expect(stale.poll()).toBe('unavailable');
+    stale.dispose();
     Reflect.get(renderer, 'device').handle.queue.onSubmittedWorkDone = () =>
       Promise.reject(new Error('device lost'));
     const failed = renderer.probeCompletion();
-    await Promise.resolve();
+    await failed.submitted;
     expect(failed.poll()).toBe('unavailable');
   });
 });
@@ -159,6 +165,33 @@ function timingFixture(supported = true) {
   };
   return { renderer, drawFrame, readTimestampDuration, query, createQuerySet };
 }
+
+it('discards only private WebGPU samples after resolving to the current canvas', () => {
+  const { renderer, drawFrame } = timingFixture();
+  const beginRenderPass = vi.fn(() => ({ end: vi.fn() }));
+  const canvas = { colorAttachments: [{ id: 'canvas' }] };
+  const msaaFramebuffer = { colorAttachments: [{ id: 'msaa' }] };
+  const device = {
+    type: 'webgpu',
+    beginRenderPass,
+    canvasContext: { getCurrentFramebuffer: () => canvas },
+    submit: vi.fn(),
+  };
+  Object.assign(renderer, { device, msaaFramebuffer });
+  drawFrame();
+  expect(beginRenderPass).toHaveBeenCalledWith(
+    expect.objectContaining({
+      framebuffer: msaaFramebuffer,
+      resolveTargets: [canvas.colorAttachments[0]],
+      clearColor: [0, 0, 0, 0],
+      discard: true,
+    }),
+  );
+  device.type = 'webgl';
+  Object.assign(renderer, { msaaFramebuffer: null });
+  drawFrame();
+  expect(beginRenderPass).not.toHaveBeenLastCalledWith(expect.objectContaining({ discard: true }));
+});
 
 const settleReads = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -636,6 +669,29 @@ describe('full precision solid path scheduling', () => {
   });
 });
 
+it('uploads directional path and combined outline marker uniforms in their respective pipelines', () => {
+  const writes: Float32Array[] = [];
+  const renderer = Object.assign(Object.create(GpuRenderer.prototype), {
+    frame: 1,
+    frameData: new Float32Array(60),
+    styles: new Map(),
+    device: { createBuffer: () => ({ write: (v: Float32Array) => writes.push(v.slice()) }) },
+    dashTexture: () => ({ texture: {}, period: 0, count: 0 }),
+    stats: { uniformWrites: 0 },
+  });
+  const style = Reflect.get(renderer, 'style');
+  style.call(renderer, 'path', { color: [0, 1, 0, 1], arrow: { spacing: 64, size: 32 } });
+  style.call(renderer, 'point', {
+    color: [0, 0, 1, 1],
+    markerStroke: [1, 0, 0, 0.5],
+    width: 6,
+    radius: 25,
+  });
+  expect([...writes[0].slice(44, 46)]).toEqual([64, 32]);
+  expect(writes[0][15]).toBe(1);
+  expect([...writes[1].slice(12, 20)]).toEqual([25, 6, 0, 2, 1, 0, 0, 0.5]);
+});
+
 it('isolates screen-space path uniforms from source-coordinate edit uniforms', () => {
   const writes: Float32Array[] = [];
   const renderer = Object.assign(Object.create(GpuRenderer.prototype), {
@@ -848,6 +904,8 @@ function indexFixture(backend: 'webgl' | 'webgpu') {
   }[] = [];
   const device = {
     type: backend,
+    createShader: () => ({ destroy: vi.fn() }),
+    createRenderPipeline: vi.fn((props) => ({ ...props, destroy: vi.fn() })),
     createBuffer: vi.fn((props) => {
       const buffer = {
         ...props,
@@ -874,7 +932,7 @@ function indexFixture(backend: 'webgl' | 'webgpu') {
     pass,
     meshes: new Set(),
     fullScissor: true,
-    pipelines: new Map([['fill', { pipeline: {} }]]),
+    pipelines: new Map(),
     style: () => ({ bindings: {} }),
     vertexArray: () => ({ destroy: vi.fn() }),
     flushCircles: () => {},
@@ -887,10 +945,27 @@ function indexFixture(backend: 'webgl' | 'webgpu') {
       fillFrameSubmitted: 0,
     },
   });
-  return { gpu, allocations, pass };
+  return { gpu, allocations, pass, device };
 }
 describe('portable fill index ABI', () => {
   for (const backend of ['webgl', 'webgpu'] as const) {
+    it(`${backend}: disables blending only for opaque WebGL fills and restores it for translucency`, () => {
+      const { gpu, pass, device } = indexFixture(backend);
+      const mesh = gpu.createMesh({
+        kind: 'fill',
+        vertices: new Float32Array(12),
+        indices: new Uint16Array([0, 1, 2]),
+        count: 3,
+      })!;
+      for (const alpha of [0.5, 1, 0.999, 1]) gpu.drawMesh(mesh, { color: [1, 0, 0, alpha] });
+      const [first, opaque, translucent, repeated] = pass.setPipeline.mock.calls.map(([p]) => p);
+      expect(first.parameters.blend).toBe(true);
+      expect(opaque.parameters.blend).toBe(backend === 'webgpu');
+      expect(translucent).toBe(first);
+      expect(repeated).toBe(opaque);
+      expect(device.createRenderPipeline).toHaveBeenCalledTimes(backend === 'webgpu' ? 1 : 2);
+      expect(pass.draw).toHaveBeenCalledTimes(4);
+    });
     it(`${backend}: pads odd uint16 uploads but never draws padding or retains CPU data`, () => {
       const f = indexFixture(backend);
       const indices = Uint16Array.from([99, 0, 1, 2, 99]).subarray(1, 4);
@@ -1457,6 +1532,12 @@ for (const backend of ['webgl', 'webgpu'] as const)
     g.frame++;
     g.imageTexture(image, false);
     expect(texture.writeData).toHaveBeenCalledTimes(2);
+    image.data[0] = 129;
+    g.frame++;
+    g.imageTexture(image, true);
+    g.frame++;
+    g.imageTexture(image, true);
+    expect(texture.writeData).toHaveBeenCalledTimes(3);
     expect(() => g.imageTexture({ ...image, data: new Uint8ClampedArray(4) }, true)).toThrow();
     g.forgetImage(image);
     expect(texture.destroy).toHaveBeenCalledOnce();
@@ -1490,6 +1571,13 @@ it('warms production pipelines but compiles diagnostic reference variants only w
   expect(g.pipelineEntry('path-msaa-compact-xy-reference')).toBe(a);
   expect(device.createRenderPipeline).toHaveBeenCalledTimes(warmed + 1);
   g.dispose();
+  device.createRenderPipeline.mockClear();
+  const native: any = new GpuRenderer(canvas, vi.fn(), vi.fn(), device, 'dataset');
+  expect(device.createRenderPipeline).not.toHaveBeenCalled();
+  const fill = native.pipelineEntry('fill');
+  expect(native.pipelineEntry('fill')).toBe(fill);
+  expect(device.createRenderPipeline).toHaveBeenCalledTimes(1);
+  native.dispose();
 });
 
 it('rebuilds a lost WebGPU device once, invalidates meshes, and discards a replacement after disposal', async () => {

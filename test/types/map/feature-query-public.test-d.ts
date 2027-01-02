@@ -1,53 +1,39 @@
 import type {
   Emap,
-  FeatureQuery,
-  HighlightManager,
-  ReadonlyFeatureShape,
-  VisibleLayerLookup,
-} from '../../../src/index';
-
-declare const map: Emap;
-
-const feature = map.features.get({ source: 'source', layer: 'layer', id: 0 });
-if (feature) {
-  const shape: ReadonlyFeatureShape | null = feature.geometry;
-  void shape;
-  const first = feature.geometry?.[0];
-  if (first && typeof first !== 'number') {
-    const coordinate: number = first[0];
-    void coordinate;
-    // @ts-expect-error the live coordinate is read-only
-    first[0] = 12;
-  }
-  // @ts-expect-error callers cannot reassign the accessor's geometry
-  feature.geometry = null;
+  FeatureRef,
+  FeatureService,
+  FeatureObservation,
+  SourceLayerRef,
+  SnapshotRef,
+  PickResult,
+} from '../../../src';
+declare const host: Emap;
+declare const ref: FeatureRef;
+declare const layer: SourceLayerRef;
+const api: FeatureService = host.features;
+const snapshot: SnapshotRef = api.snapshot(layer);
+const result: FeatureObservation = api.get(ref, { snapshot, fields: ['name'], geometry: true });
+const row: number = result.row;
+const extent = api.bounds(ref, snapshot);
+const hit: readonly PickResult[] = host.queryRenderedFeatures([20, 12], 3);
+void [row, extent, hit];
+for (const item of api.page(layer, { limit: 20, snapshot }).items) {
+  const id: string | number = item.feature.featureId;
+  void id;
+  // @ts-expect-error feature references cannot be rewritten
+  item.feature.featureId = 'replacement';
+  // @ts-expect-error reading feature rows never exposes a mutation surface
+  item.properties!.name = 'replacement';
+  // @ts-expect-error geometry replacement belongs to a transaction
+  item.geometry = null;
 }
-
-for (const item of map.features.iter('source', 'layer')) {
-  // @ts-expect-error feature iteration does not expose geometry mutation
-  item.geometry?.pop();
-}
-for (const item of map.features.iterFiltered('render-layer')) {
-  // @ts-expect-error filtered iteration does not expose geometry mutation
-  item.geometry?.pop();
-}
-
-declare const query: FeatureQuery;
-declare const visibleLayers: VisibleLayerLookup;
-
-query.query(undefined, undefined, visibleLayers);
-
-const highlightVisibleLayers: Parameters<HighlightManager['renderHighlights']>[4] = visibleLayers;
-void highlightVisibleLayers;
-
-const sourceLayers = visibleLayers.get('source');
-const isVisible: boolean | undefined = sourceLayers?.has('layer');
-void isVisible;
-
-// @ts-expect-error the public lookup does not expose Map mutation
-visibleLayers.set('source', new Set(['layer']));
-
-if (sourceLayers) {
-  // @ts-expect-error the public layer set does not expose Set mutation
-  sourceLayers.add('layer');
-}
+// @ts-expect-error missing the native layer ID
+api.get({ sourceId: 'roads', featureId: 1 });
+// @ts-expect-error a row index requires a pinned snapshot
+api.fromRow(layer, 0);
+// @ts-expect-error native-layer queries require a scoped reference
+api.page('roads');
+// @ts-expect-error a point query needs a pair of pixel coordinates
+host.queryFeatures([1]);
+// @ts-expect-error a page cannot be mutated through a read handle
+api.ids(layer).items.pop();

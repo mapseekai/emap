@@ -1,6 +1,6 @@
 import type { AffineTransform } from '../../../domain/geo/transform';
 import { perspectiveActive } from '../../../domain/geo/perspective-transform';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 import { PATH_STRIDE } from './path-geometry';
 
 export const COMPACT_STROKE_STRIDE = 16;

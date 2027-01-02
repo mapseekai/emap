@@ -1,17 +1,19 @@
-import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY, EXAMPLE_GLYPHS } from '../example-map-style';
-import { replaceLayerSymbol, changeSymbolProperty } from '../../../../src/engine/map/symbol-layer';
-import { withSymbolIcon, withSymbolLabel } from '../../../../src/engine/map/symbol-compat';
-import type { SymbolStyle, SymbolLayout, SymbolPaint } from '../../../../src/engine/map/symbol';
-import { PointIconImages, type PointIcon } from '../../../../src/engine/rendering/icons/images';
-import { cloneIconOptions, type IconOptions } from '../../../../src/engine/map/icon';
+import type {
+  SymbolStyle,
+  SymbolLayout,
+  SymbolPaint,
+  IconOptions,
+  LabelOptions,
+  VectorLayerSpecification as LayerSpecification,
+} from '@mapseekai/emap/contracts';
+import { EXAMPLE_FILL_OPACITY, EXAMPLE_GLYPHS } from '../example-map-style';
+import { previewSymbol, editProperty, editImage, editText } from '../symbol-controls/style';
+import type { PointIcon } from '../../../../src/shared/types/point-icon';
+import { PointIconImages } from '../../../../src/engine/rendering/icons/images';
 import { SdfLabelAtlas } from '../../../../src/engine/rendering/labels/atlas';
 import { GlyphStore } from '../../../../src/integrations/glyphs/glyph-store';
-import {
-  BoundLabelManager,
-  type LabelFrame,
-} from '../../../../src/engine/rendering/labels/manager';
-import { cloneLabelOptions, type LabelOptions } from '../../../../src/engine/map/label';
-import { cloneLayerSpecification, type LayerSpecification } from '../../../../src/engine/map/layer';
+import type { LabelFrame } from '../../../../src/domain/style/label-frame';
+import { BoundLabelManager } from '../../../../src/engine/rendering/labels/manager';
 import { getLayerId, resolveLayerInList } from '../../../../src/domain/source/layer-utils';
 import {
   perspectiveActive,
@@ -26,7 +28,7 @@ import {
   DEFAULT_LUMA_POINT_LOD_CELL_SIZE,
   validatePointLodCellSize,
 } from '../../../../src/engine/rendering/luma/point-lod-source';
-import { CanvasPainter } from '../../../../src/engine/rendering/canvas-painter';
+import { ChunkCanvas } from '../../../../src/engine/rendering/luma/chunk-canvas';
 import { GpuRenderer, type GpuMesh } from '../../../../src/integrations/luma/gpu-renderer';
 import {
   FullGeometrySource,
@@ -36,7 +38,7 @@ import {
   type ChunkGeometryAccess,
 } from '../../../../src/engine/rendering/luma/spatial-chunks';
 import type { CoordinatePatch } from '../../../../src/engine/rendering/luma/edit-patch';
-import type { MeshPaint } from '../../../../src/integrations/luma/types';
+import type { MeshPaint } from '../../../../src/domain/geometry/mesh';
 import { AffineTransform } from '../../../../src/domain/geo/transform';
 import { Bounds } from '../../../../src/domain/geo/bounds';
 import type { Scene } from './scene';
@@ -44,8 +46,6 @@ import { registerPerformanceSource } from '../performance-monitor';
 import { gpuMetrics } from '../performance-render-source';
 export type Backend = 'canvas' | 'luma';
 export type PassMode = 'all' | 'fill' | 'stroke' | 'points';
-const LINE_COLOR = EXAMPLE_FEATURE_COLOR,
-  FILL_COLOR = EXAMPLE_FEATURE_COLOR;
 
 const linePaint: MeshPaint = { color: [0, 166 / 255, 61 / 255, 1], width: 1.2 };
 const fillPaint: MeshPaint = { color: [0, 166 / 255, 61 / 255, EXAMPLE_FILL_OPACITY] };
@@ -79,7 +79,7 @@ export class BenchmarkRenderers {
     this.syncIcons();
   }
   setLayerSymbol(id: string, symbol: SymbolStyle | null): void {
-    this.updateSymbol(id, (spec) => replaceLayerSymbol(spec, symbol));
+    this.updateSymbol(id, (spec) => previewSymbol(spec, symbol));
   }
   removeLayerSymbol(id: string): void {
     this.setLayerSymbol(id, null);
@@ -89,14 +89,14 @@ export class BenchmarkRenderers {
     name: K,
     value: SymbolLayout[K] | null,
   ): void {
-    this.updateSymbol(id, (spec) => changeSymbolProperty(spec, 'layout', name, value));
+    this.updateSymbol(id, (spec) => editProperty(spec, 'layout', name, value));
   }
   setSymbolPaintProperty<K extends keyof SymbolPaint>(
     id: string,
     name: K,
     value: SymbolPaint[K] | null,
   ): void {
-    this.updateSymbol(id, (spec) => changeSymbolProperty(spec, 'paint', name, value));
+    this.updateSymbol(id, (spec) => editProperty(spec, 'paint', name, value));
   }
   private updateSymbol(id: string, change: (spec: LayerSpecification) => LayerSpecification): void {
     const index = this.layerSpecs.findIndex((l) => l.id === id);
@@ -118,10 +118,10 @@ export class BenchmarkRenderers {
     if (!spec) throw new Error(`Unknown vector layer: ${id}`);
     if (spec.type !== 'circle') throw new Error('Icons require an existing point layer.');
     if (spec.symbol) {
-      this.setLayerSymbol(id, withSymbolIcon(spec.symbol, options));
+      this.setLayerSymbol(id, editImage(spec.symbol, options));
       return;
     }
-    spec.icon = options === null ? undefined : cloneIconOptions(options);
+    spec.icon = options === null ? undefined : structuredClone(options);
     this.styleRevision++;
     this.iconImages?.retry();
     this.syncIcons();
@@ -156,7 +156,7 @@ export class BenchmarkRenderers {
       },
       (asset) => {
         this.gpu?.forgetImage(asset.image);
-        this.cpu.clearIcons?.();
+        this.cpu.clearIcons();
       },
     );
     this.iconImages.retain(active.map((o) => o.icon));
@@ -179,7 +179,7 @@ export class BenchmarkRenderers {
   });
   private layerSpecs: LayerSpecification[] = [];
   getLayers(): readonly LayerSpecification[] {
-    return this.layerSpecs.map(cloneLayerSpecification);
+    return structuredClone(this.layerSpecs);
   }
   getLabelFields(id: string): string[] {
     const spec = this.layerSpecs.find((l) => l.id === id);
@@ -196,10 +196,10 @@ export class BenchmarkRenderers {
     const spec = this.layerSpecs.find((l) => l.id === id);
     if (!spec) throw new Error(`Unknown vector layer: ${id}`);
     if (spec.symbol) {
-      this.setLayerSymbol(id, withSymbolLabel(spec.symbol, options));
+      this.setLayerSymbol(id, editText(spec.symbol, options));
       return;
     }
-    spec.label = options === null ? undefined : cloneLabelOptions(options);
+    spec.label = options === null ? undefined : structuredClone(options);
     this.labelError = null;
     this.styleRevision++;
     this.frameEpoch++;
@@ -291,7 +291,7 @@ export class BenchmarkRenderers {
     );
   }
 
-  readonly cpu: CanvasPainter;
+  readonly cpu: ChunkCanvas;
   readonly navigation: FastNavPreview;
   pathCullingEnabled = true;
   smallArcFilterEnabled = false;
@@ -564,7 +564,7 @@ export class BenchmarkRenderers {
     private invalidate: () => void,
   ) {
     const start = performance.now();
-    this.cpu = new CanvasPainter(canvas);
+    this.cpu = new ChunkCanvas(canvas);
     this.initializationMs = { canvas: performance.now() - start, luma: gpu ? gpuMs : null };
     this.navigation = new FastNavPreview(glCanvas.parentElement!, invalidate);
     canvas.dataset.renderer = 'canvas2d';
@@ -587,8 +587,6 @@ export class BenchmarkRenderers {
     if (this.disposed || this.dimensions.every((v, i) => v === [width, height, dpr][i])) return;
     this.navigation.reset();
     this.dimensions = [width, height, dpr];
-    this.cpu.setPixelRatio(dpr);
-    this.cpu.resize(width, height);
     this.canvas.width = Math.max(1, Math.round(width * dpr));
     this.canvas.height = Math.max(1, Math.round(height * dpr));
     this.gpu?.resize(width, height, dpr);
@@ -966,9 +964,8 @@ export class BenchmarkRenderers {
     const labelFrame = this.labels(transform);
     const calls = this.gpu?.stats.drawCalls ?? 0;
     if (backend === 'canvas') {
-      this.cpu.setTransform(transform);
-      this.cpu.clear();
-      for (const t of this.scene.tiles) this.cpu.drawRasterImage(t.image, t.bounds, 1, true);
+      this.cpu.begin(transform, this.dimensions[2]);
+      for (const t of this.scene.tiles) this.cpu.drawImage(t.image, t.bounds);
       for (const { chunk, raw, filtered } of entries) {
         if (filtered) {
           drawScreenPaths(
@@ -979,19 +976,7 @@ export class BenchmarkRenderers {
           );
           continue;
         }
-        const { shapes, arcs } = raw!.display;
-        if (chunk.kind === 'point') {
-          const icon = this.frameIcons.get(chunk.layer);
-          if (icon) this.cpu.drawPointIcons(shapes, icon);
-          else
-            this.cpu.drawPoints(shapes, {
-              color: `rgba(0,166,61,${this.pointPaint.color[3]})`,
-              radius: this.pointPaint.radius,
-            });
-        } else if (chunk.kind === 'fill' && arcs)
-          this.cpu.drawPolygonFill(shapes, arcs, FILL_COLOR, undefined, EXAMPLE_FILL_OPACITY);
-        else if (arcs)
-          this.cpu.drawArcs(arcs, { color: LINE_COLOR, width: this.paint(chunk).width });
+        this.cpu.draw(raw!.display, this.paint(chunk), this.frameIcons.get(chunk.layer));
       }
       if (labelFrame.labels.length) this.cpu.drawLabels(labelFrame);
     } else {
@@ -1214,7 +1199,7 @@ export class BenchmarkRenderers {
     this.iconImages?.dispose();
     this.iconImages = null;
     this.frameIcons?.clear();
-    this.cpu.clearIcons?.();
+    this.cpu.clearIcons();
     this.labelManager?.dispose();
     this.labelManager = null;
     this.layerSpecs = [];
@@ -1261,7 +1246,7 @@ export class BenchmarkRenderers {
     this.clear();
     this.disposed = true;
     this.glyphStore.dispose();
-    this.cpu.dispose?.();
+    this.cpu.dispose();
     this.navigation.dispose();
     this.gpu?.dispose();
     this.canvas.width = this.canvas.height = this.glCanvas.width = this.glCanvas.height = 0;

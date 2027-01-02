@@ -1,5 +1,6 @@
 import { assert, expect, it } from 'vitest';
-import { encodeWorkerData, decodeWorkerData, isWorkerRecord } from './binary';
+import { encodeWorkerData, decodeWorkerData } from './binary';
+import { workerDataByteBound, isWorkerRecord } from './worker-data';
 it('preserves signed IDs, fractional coordinates, view offsets and hostile record keys', async () => {
   const bytes = new Uint8Array([9, 1, 255, 8]);
   const value = {
@@ -50,9 +51,7 @@ it('rejects unsupported objects and cycles rather than silently corrupting data'
 });
 
 it('keeps large buffers outside MessagePack and preserves caller ownership', async () => {
-  const { encodeWorkerPacket, workerPacketTransfers, workerDataByteBound } = await import(
-    './binary'
-  );
+  const { encodeWorkerPacket, workerPacketTransfers } = await import('./binary');
   const { packetByteLength } = await import('@mapseekai/tasklane');
   const coordinates = Float64Array.from({ length: 40000 }, (_, i) => i / 3);
   const value = { coordinates, when: new Date(123), alias: coordinates };
@@ -100,7 +99,6 @@ it('copies partial views exactly and packs thousands of tiny blobs without attac
   expect(await decodeWorkerData(packet)).toEqual(value);
 });
 it('does not invoke array getters while measuring or encoding', async () => {
-  const { workerDataByteBound } = await import('./binary');
   let calls = 0;
   const array: unknown[] = [];
   Object.defineProperty(array, '0', {
@@ -129,7 +127,6 @@ it('decodes large shape/record arrays in bounded packets while preserving nested
   const packet = encodeWorkerPacket(input);
   expect(packet.buffers.length).toBeGreaterThan(1);
   const { packetByteLength } = await import('@mapseekai/tasklane');
-  const { workerDataByteBound } = await import('./binary');
   expect(packetByteLength(packet)).toBeLessThanOrEqual(workerDataByteBound(input));
   let yielded = false;
   const timer = setTimeout(() => {
@@ -225,4 +222,16 @@ it('preserves absent slots and signed zero across field-rename packet chunks', a
   expect(Object.hasOwn(array, 1)).toBe(true);
   expect(array[1]).toBeUndefined();
   expect(Object.is(array[4199], -0)).toBe(true);
+});
+
+it('round trips signed integers in records and counts their envelope before scheduling', async () => {
+  const rows = [
+    { n: -(2n ** 63n) },
+    { n: 2n ** 63n - 1n },
+    { n: 2n ** 53n + 1n },
+    { n: '9007199254740993' },
+  ];
+  const packet = encodeWorkerData(rows);
+  expect(workerDataByteBound(rows)).toBeGreaterThanOrEqual(packet.byteLength);
+  expect(await decodeWorkerData(packet)).toEqual(rows);
 });

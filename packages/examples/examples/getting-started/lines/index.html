@@ -66,14 +66,15 @@
   </details>
 
   <script type="module">
+import { loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.editorPreset });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 const SOURCE_ID = 'lines-source';
@@ -136,31 +137,21 @@ function updatePaint(name, value) {
     map.setPaintProperty(LAYER_ID, name, value);
     status.textContent = `已更新 ${name}`;
 }
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getLayer(LAYER_ID))
-            map.removeLayer(LAYER_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    if (map.getLayer(LAYER_ID))
+        map.removeLayer(LAYER_ID);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        populate(source);
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = `错误: ${err?.message ?? err}`;
+    }
 });
 targetSel.addEventListener('change', addLineLayer);
 lineColor.addEventListener('input', () => updatePaint('line-color', lineColor.value));

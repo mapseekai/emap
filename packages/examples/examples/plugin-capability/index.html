@@ -15,21 +15,21 @@
   <details class="emap-example-workbench runtime-panel panel" open>
     <summary><h1>调用 Capability</h1></summary>
     <div class="emap-example-workbench-body">
-      <p class="emap-example-lede">搜索已注册的 Capability，并让 Agent 读取当前坐标系。</p>
+      <p class="emap-example-lede">features.range 查询点要素数量，并显示地图坐标系。混合数据会自动选择第一个非空点图层。</p>
       <p id="runtime-proof" class="emap-example-status" aria-live="polite">正在启动 Cordis Context…</p>
       <section class="emap-example-section runtime-grid">
         <div class="runtime-card">
           <h2>Capability 查询</h2>
           <label for="capability-search">按能力搜索</label>
-          <input id="capability-search" type="search" value="buffer" />
+          <input id="capability-search" type="search" value="features.range" />
           <div id="capability-list" class="runtime-list"></div>
         </div>
         <div class="runtime-card">
           <h2>真实调用</h2>
-          <button id="invoke-read" type="button">Agent 读取当前 CRS</button>
+          <button id="invoke-read" type="button">查询要素数量与显示坐标系</button>
           <button id="refresh" type="button">刷新</button>
-          <pre id="capability-result">view.getCRS → ViewService</pre>
-          <label for="file-input">替换地图示例数据</label>
+          <pre id="capability-result">features.range</pre>
+          <label for="file-input">替换示例数据（含点要素的 GeoJSON）</label>
           <input id="file-input" type="file" accept=".geojson,.json" />
           <p id="fixture-state" class="emap-example-hint"></p>
         </div>

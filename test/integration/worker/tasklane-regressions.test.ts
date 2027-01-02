@@ -1,7 +1,8 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { output } from '@mapseekai/tasklane/host';
 import { createEmapWorkerRuntime, taskValue } from '../../../src/integrations/tasklane/runtime';
-import { MapshaperWorkerPool } from '../../../src/engine/core/mapshaper-worker-pool';
+import { SessionOwner } from '../../../src/integrations/tasklane/runtime';
+import { startOperation, submitPoint } from '../../fixtures/compute/geometry-reservation';
 import { openGeoTIFF } from '../../../src/integrations/geotiff/source';
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from '../../../src/integrations/geotiff/worker-protocol';
 import {
@@ -40,8 +41,8 @@ it('binary transport preserves Date attributes and undefined properties', async 
 });
 it('shared runtime admits interactive work while Mapshaper runs', async () => {
   const r = runtime();
-  const pool = new MapshaperWorkerPool({ workerUrl: 'worker.js', workerRuntime: r });
-  const map = pool.run('-clean', { datasets: [] });
+  const controller = new AbortController();
+  const map = startOperation(r, controller.signal);
   map.catch(() => {});
   await flushTasks();
   const scope = r.createScope('interactive');
@@ -58,8 +59,7 @@ it('shared runtime admits interactive work while Mapshaper runs', async () => {
   try {
     expect(r.stats.active).toBe(2);
   } finally {
-    pool.destroy();
-    await pool.closed;
+    controller.abort();
     await scope.dispose();
     await Promise.allSettled([map, small]);
   }
@@ -159,31 +159,26 @@ it('pre-migration structured-clone path preserves Mapshaper Date values', async 
   const restored = await a.restoreSessionData(structuredClone(packed));
   expect(restored.datasets[0].layers[0].data?.getRecords?.()[0].when).toEqual(when);
 });
-it('GeometryWorker recovers after an idle worker failure', async () => {
-  const { GeometryWorker } = await import('../../../src/integrations/luma/geometry-worker');
+it('recreates the owned geometry session after an idle worker failure', async () => {
   const r = runtime();
   TasklaneTestWorker.handlers.geometry = () =>
     output({ result: { geometries: [], screenSpace: false }, cache: { bytes: 0, entries: 0 } });
-  const c = new GeometryWorker(new URL('https://example.test/geometry.js'), r);
-  const packet = () => ({
-    kind: 'point' as const,
-    coordinates: Float64Array.from([1, 2]),
-    offsets: Uint32Array.from([0, 1]),
-    features: Uint32Array.from([0, 1]),
-  });
-  await c.build(packet(), new AbortController().signal);
-  TasklaneTestWorker.instances[0].crash('idle failure');
-  await flushTasks();
-  const results = [];
-  for (let i = 0; i < 2; i++)
-    results.push(
-      await c.build(packet(), new AbortController().signal).then(
-        () => ({ ok: true }),
-        (e) => ({ ok: false, code: e.code }),
-      ),
-    );
-  c.dispose();
-  expect(results.every((v) => v.ok)).toBe(true);
+  const owner = new SessionOwner('geometry', 'geometry.js', r);
+  try {
+    await submitPoint(owner);
+    const first = owner.currentSession!;
+    TasklaneTestWorker.instances[0].crash('idle failure');
+    await flushTasks();
+    await submitPoint(owner);
+    expect(owner.owns(first)).toBe(false);
+    const replacement = owner.currentSession;
+    await submitPoint(owner);
+    expect(owner.currentSession).toBe(replacement);
+    expect(TasklaneTestWorker.instances).toHaveLength(2);
+  } finally {
+    await owner.close();
+  }
+  expect(r.stats.scopes).toBe(0);
 });
 it('fifth GeoTIFF source opens with default two-worker policy', async () => {
   TasklaneTestWorker.handlers.raster = (p: any) =>
@@ -219,7 +214,6 @@ it('fifth GeoTIFF source opens with default two-worker policy', async () => {
 });
 
 it('SessionOwner retries failed cleanup instead of retaining an unreachable scope', async () => {
-  const { SessionOwner } = await import('../../../src/integrations/tasklane/runtime');
   let calls = 0;
   TasklaneTestWorker.handlers.geometry = (_p: any, ctx: any) => {
     ctx.cache.setResource('resource', { value: 1 }, 16, () => {
@@ -272,8 +266,8 @@ it('RasterWorkerClient reports idle session loss through its fatal callback', as
 
 it('admits three full interactive reservations alongside maximum-size Mapshaper work', async () => {
   const r = runtime();
-  const pool = new MapshaperWorkerPool({ workerUrl: 'worker.js', workerRuntime: r });
-  const jobs: Promise<unknown>[] = [pool.run('-clean', { datasets: [] }).catch((error) => error)];
+  const controller = new AbortController();
+  const jobs: Promise<unknown>[] = [startOperation(r, controller.signal).catch((error) => error)];
   await flushTasks();
   const scope = r.createScope('interactive-headroom');
   try {
@@ -300,8 +294,7 @@ it('admits three full interactive reservations alongside maximum-size Mapshaper 
     expect(r.stats.active).toBe(4);
     expect(r.stats.queued).toBe(0);
   } finally {
-    pool.destroy();
-    await pool.closed;
+    controller.abort();
     await scope.dispose();
     await Promise.all(jobs);
   }
@@ -309,14 +302,13 @@ it('admits three full interactive reservations alongside maximum-size Mapshaper 
 
 it('preserves other budget defaults when only cacheBytes is overridden', async () => {
   const r = runtime({ budgets: { cacheBytes: 4 * 1024 ** 3 } });
-  const pool = new MapshaperWorkerPool({ workerUrl: 'worker.js', workerRuntime: r });
-  const work = pool.run('-clean', { datasets: [] }).catch((error) => error);
+  const controller = new AbortController();
+  const work = startOperation(r, controller.signal).catch((error) => error);
   try {
     await flushTasks();
     expect(r.stats.active).toBe(1);
   } finally {
-    pool.destroy();
-    await pool.closed;
+    controller.abort();
     await work;
   }
 });

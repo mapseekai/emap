@@ -34,154 +34,119 @@
     <summary><h1>多图层并集 (Union)</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件 (可一次选多个或多次添加)</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" multiple />
-        </div>
-        <div class="emap-example-row">
-          <button id="clear-files-btn" type="button">清空</button>
-        </div>
-        <div class="emap-example-field">
-          <span class="emap-example-label">勾选 ≥ 2 个面图层做并集:</span>
-          <div class="layer-list" id="layer-list"></div>
-        </div>
+        <div class="emap-example-field"><label for="file-input">加载多边形文件，可分多次添加</label><input type="file" multiple id="file-input" accept=".geojson,.json,.zip,.topojson"/></div>
+        <button id="clear-files-btn">清空</button>
+        <div id="layer-list" class="layer-list"></div>
         <button id="union-btn" class="emap-example-primary-button" disabled>计算并集</button>
-        <p id="status" class="emap-example-status">上传两个或多个面数据文件</p>
-        <p class="emap-example-hint">
-          mapshaper <code>-union</code> 把两个及以上面图层叠加,每个相交区拆为独立面,属性来自源图层并集。
-          可分多次上传单图层文件,Emap 会合并到同一数据源。
-        </p>
+        <p class="emap-example-hint">选择两个多边形图层。并集按所有相交边界切分区域，并保留两个图层的属性。计算后仅显示并集。用历史控件撤销后可重新显示原始图层。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'union-source';
-const fileInput = document.getElementById('file-input');
-const clearBtn = document.getElementById('clear-files-btn');
-const layerList = document.getElementById('layer-list');
-const unionBtn = document.getElementById('union-btn');
-const status = document.getElementById('status');
-const uploaded = new Map();
-function readFile(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(new Uint8Array(ev.target.result));
-        reader.onerror = reject;
-        reader.readAsArrayBuffer(file);
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      analysisExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      unloadExampleSource,
+      exampleLayer,
+      fitExampleSource,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: analysisExamplePreset(emap),
     });
-}
-function refreshLayerList(source) {
-    layerList.innerHTML = '';
-    const layers = source.getLayers();
-    layers.forEach((lyr, i) => {
-        if (lyr?.geometry_type !== 'polygon')
-            return;
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        const id = `layer-${i}`;
-        const label = document.createElement('label');
-        label.htmlFor = id;
-        label.textContent = name;
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.id = id;
-        input.dataset.layerName = name;
-        input.addEventListener('change', () => {
-            label.classList.toggle('active', input.checked);
-            updateButton();
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
+    };
+    const sources = new Set(),
+      list = el('layer-list'),
+      run = el('union-btn'),
+      input = el('file-input');
+    const selected = () =>
+      Array.from(list.querySelectorAll('input:checked'), (choice) => JSON.parse(choice.value));
+    function toggle() {
+      const count = selected().length;
+      run.disabled = count !== 2;
+      status.textContent =
+        '共 ' + list.children.length + ' 个面图层，已选择 ' + count + ' 个。请选择两个不同的图层。';
+    }
+    async function clear() {
+      for (const id of sources) await unloadExampleSource(map, id);
+      sources.clear();
+      list.replaceChildren();
+      toggle();
+    }
+    el('clear-files-btn').onclick = () => clear().catch(report);
+    input.onchange = async () => {
+      input.disabled = true;
+      try {
+        for (const file of input.files) {
+          const id = crypto.randomUUID();
+          const source = await loadExampleVector(map, id, file, { name: file.name });
+          sources.add(id);
+          for (const layer of source.getLayers()) {
+            if (layer.geometry_type !== 'polygon') continue;
+            const label = document.createElement('label');
+            const choice = document.createElement('input');
+            choice.type = 'checkbox';
+            choice.value = JSON.stringify(exampleLayer(id, layer.id));
+            choice.onchange = () => {
+              label.classList.toggle('active', choice.checked);
+              toggle();
+            };
+            label.append(choice, file.name + ' · ' + layer.name);
+            list.append(label);
+            if (list.children.length <= 2) choice.click();
+          }
+        }
+        toggle();
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    };
+    run.onclick = async () => {
+      const [ref, mask] = selected();
+      run.disabled = true;
+      try {
+        const result = await map.operations.run('geometry.union', {
+          input: { type: 'layer', ref },
+          options: { mask },
         });
-        label.appendChild(input);
-        layerList.appendChild(label);
-    });
-    updateButton();
-}
-function selectedTargets() {
-    return Array.from(layerList.querySelectorAll('input:checked'))
-        .map((el) => el.dataset.layerName);
-}
-function updateButton() {
-    unionBtn.disabled = selectedTargets().length < 2;
-}
-async function reimportAll() {
-    if (uploaded.size === 0) {
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        layerList.innerHTML = '';
-        unionBtn.disabled = true;
-        status.textContent = '已清空,等待上传文件';
-        return;
-    }
-    status.textContent = `加载 ${uploaded.size} 个文件中...`;
-    const entries = Array.from(uploaded, ([filename, content]) => ({ filename, content }));
-    const source = new TopologySource(SOURCE_ID);
-    if (map.getSource(SOURCE_ID))
-        map.removeSource(SOURCE_ID);
-    try {
-        await source.setData(entries);
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
-        refreshLayerList(source);
-        status.textContent = `已加载 ${uploaded.size} 个文件。勾选 ≥ 2 个面图层后点击 "计算并集"。`;
-    }
-    catch (e) {
-        console.error(e);
-        status.textContent = `加载失败: ${e.error?.message ?? e}`;
-    }
-}
-fileInput.addEventListener('change', async (e) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0)
-        return;
-    for (const f of files) {
-        try {
-            uploaded.set(f.name, await readFile(f));
-        }
-        catch (err) {
-            console.error(`读取 ${f.name} 失败`, err);
-        }
-    }
-    fileInput.value = '';
-    await reimportAll();
-});
-clearBtn.addEventListener('click', async () => {
-    uploaded.clear();
-    await reimportAll();
-});
-unionBtn.addEventListener('click', async () => {
-    const targets = selectedTargets();
-    if (targets.length < 2)
-        return;
-    status.textContent = `正在对 ${targets.length} 个图层做并集...`;
-    unionBtn.disabled = true;
-    try {
-        const result = await map.ops.unionLayers({ source: SOURCE_ID, targets });
-        status.textContent = result.ok ? `已对 ${targets.join(' / ')} 完成并集,Ctrl+Z 撤销。` : '并集失败。';
-        const src = map.getSource(SOURCE_ID);
-        if (src)
-            refreshLayerList(src);
-    }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
-    }
-    finally {
-        updateButton();
-    }
-});
-await autoLoadExampleFixtures('union');
-</script>
-</body>
+        sources.add(result.layer.sourceId);
+        await fitExampleSource(map, result.layer.sourceId);
+        const originals = new Set([ref.sourceId, mask.sourceId]);
+        for (const layer of map.getLayers())
+          if (originals.has(layer.source)) map.setLayerVisibility(layer.id, false);
+        const off = map.on('commit', () => {
+          if (map.getSource(result.layer.sourceId)) return;
+          for (const layer of map.getLayers())
+            if (originals.has(layer.source)) map.setLayerVisibility(layer.id, true);
+          off();
+        });
+        status.textContent = '完成，生成 ' + map.features.describe(result.layer).count + ' 个独立面。';
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = selected().length !== 2;
+      }
+    };
 
+    await autoLoadExampleFixtures('union');
+  </script>
+</body>
 </html>

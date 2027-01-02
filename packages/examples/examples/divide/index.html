@@ -51,18 +51,19 @@
   </details>
 
   <script type="module">
+import { exampleFeatures, exampleLayer, editorExamplePreset, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'divide-source';
 const fileInput = document.getElementById('file-input');
 const clearBtn = document.getElementById('clear-files-btn');
@@ -73,14 +74,6 @@ const forceInput = document.getElementById('force');
 const btn = document.getElementById('btn');
 const status = document.getElementById('status');
 const uploaded = new Map();
-function readFile(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(new Uint8Array(ev.target.result));
-        reader.onerror = reject;
-        reader.readAsArrayBuffer(file);
-    });
-}
 function populateLayerOptions(source) {
     targetSel.innerHTML = '';
     dividerSel.innerHTML = '';
@@ -98,8 +91,6 @@ function populateLayerOptions(source) {
 }
 async function reimportAll() {
     if (uploaded.size === 0) {
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
         targetSel.innerHTML = '';
         dividerSel.innerHTML = '';
         btn.disabled = true;
@@ -107,14 +98,9 @@ async function reimportAll() {
         return;
     }
     status.textContent = `加载 ${uploaded.size} 个文件中...`;
-    const entries = Array.from(uploaded, ([filename, content]) => ({ filename, content }));
-    const source = new TopologySource(SOURCE_ID);
-    if (map.getSource(SOURCE_ID))
-        map.removeSource(SOURCE_ID);
+
     try {
-        await source.setData(entries);
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
+        const source = await loadExampleVector(map, SOURCE_ID, [...uploaded.values()]);
         populateLayerOptions(source);
         status.textContent = `已加载 ${uploaded.size} 个文件。选择折线和多边形图层后点击 "按多边形切分折线"。`;
     }
@@ -129,7 +115,7 @@ fileInput.addEventListener('change', async (e) => {
         return;
     for (const f of files) {
         try {
-            uploaded.set(f.name, await readFile(f));
+            uploaded.set(f.name,f);
         }
         catch (err) {
             console.error(`读取 ${f.name} 失败`, err);
@@ -142,6 +128,44 @@ clearBtn.addEventListener('click', async () => {
     uploaded.clear();
     await reimportAll();
 });
+function splitLine(path,masks){
+    // Project every boundary crossing onto its line segment and classify each open interval.
+    const rings=masks.flatMap(mask=>{
+        const shape=mask.geometry;
+        if(!shape)return [];
+        return (shape.type==='MultiPolygon'?shape.coordinates:[shape.coordinates]).map(polygon=>({polygon,fields:mask.properties??{}}));
+    });
+    const segments=[];
+    for(let i=1;i<path.length;i++){
+        const [x,y]=path[i-1],dx=path[i][0]-x,dy=path[i][1]-y;
+        const cuts=new Set([0,1]);
+        for(const {polygon} of rings)for(const ring of polygon)for(let j=1;j<ring.length;j++){
+            const [a,b]=ring[j-1],u=ring[j][0]-a,v=ring[j][1]-b;
+            const det=dx*v-dy*u;
+            if(!det)continue;
+            const t=((a-x)*v-(b-y)*u)/det,r=((a-x)*dy-(b-y)*dx)/det;
+            if(t>0&&t<1&&r>=0&&r<=1)cuts.add(t);
+        }
+        const fractions=[...cuts].sort((a,b)=>a-b);
+        const location=t=>[x+dx*t,y+dy*t];
+        for(let j=1;j<fractions.length;j++){
+            const start=fractions[j-1],end=fractions[j];
+            const [px,py]=location((start+end)/2);
+            const owner=rings.find(({polygon})=>{
+                let inside=false;
+                for(const ring of polygon)for(let k=1;k<ring.length;k++){
+                    const [a,b]=ring[k-1],[c,d]=ring[k];
+                    if((b>py)!==(d>py)&&px<(c-a)*(py-b)/(d-b)+a)inside=!inside;
+                }
+                return inside;
+            });
+            const last=segments.at(-1);
+            if(last&&last.owner===owner)last.coordinates.push(location(end));
+            else segments.push({owner,fields:owner?.fields??{},coordinates:[location(start),location(end)]});
+        }
+    }
+    return segments;
+}
 btn.addEventListener('click', async () => {
     const target = targetSel.value;
     const divider = dividerSel.value;
@@ -158,8 +182,32 @@ btn.addEventListener('click', async () => {
     status.textContent = `正在用 "${dividerLabel}" 切分 "${targetLabel}"...`;
     btn.disabled = true;
     try {
-        const result = await map.ops.divideLayer(opts);
-        status.textContent = result.ok ? `"${targetLabel}" 已按 "${dividerLabel}" 切分,Ctrl+Z 撤销。` : '切分失败 (检查图层类型与名称)。';
+        const lineLayer=exampleLayer(SOURCE_ID,target);
+        const maskLayer=exampleLayer(SOURCE_ID,divider);
+        const base=map.mutation.snapshot(lineLayer);
+        const parts=[];
+        const layers=Array.from(exampleFeatures(map,maskLayer,{geometry:true}));
+        const changes=[];
+        for(const feature of exampleFeatures(map,lineLayer,{geometry:true})){
+            if(!feature.geometry)continue;
+            const paths=feature.geometry.type==='LineString'?[feature.geometry.coordinates]:feature.geometry.coordinates;
+            const divided=paths.flatMap(path=>splitLine(path,layers));
+            if(!divided.length)continue;
+            changes.push({type:'feature.delete',target:feature.feature});
+            for(const {coordinates,fields} of divided){
+                const properties={...feature.properties};
+                for(const key of opts.fields??Object.keys(fields)){
+                   if((opts.force||!Object.hasOwn(properties,key))&&Object.hasOwn(fields,key))properties[key]=fields[key];
+                }
+                parts.push({type:'feature.insert',target:lineLayer,geometry:{type:'LineString',coordinates},properties});
+            }
+        }
+        if(!parts.length)throw new Error('没有可切分的折线。');
+        const schema=map.attributes.fields(lineLayer);
+        const fields=map.attributes.fields(maskLayer).filter(item=>(!opts.fields||opts.fields.includes(item.name))&&!schema.some(existing=>existing.name===item.name))
+            .map(item=>({type:'field.add',target:lineLayer,field:{...item,nullable:true}}));
+        await map.mutation.apply({base:[base],changes:[...fields,...changes,...parts]});
+        status.textContent='折线已切分为 '+parts.length+' 段，Ctrl+Z 撤销。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populateLayerOptions(src);

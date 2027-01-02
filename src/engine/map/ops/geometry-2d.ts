@@ -1,7 +1,11 @@
-import type { AppendedArc, MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { PathEditOperations } from '../../../domain/edit/path-operations';
 import Flatbush from 'flatbush';
 import { Bounds } from '../../../domain/geo/bounds';
-import type { MapshaperDataset, PathShape } from '../../../shared/types/mapshaper-types';
+import type {
+  AppendedArc,
+  MapshaperDataset,
+  PathShape,
+} from '../../../shared/types/mapshaper-types';
 import { SplitGeometryValidationError } from './split-selected-error';
 
 const EPSILON = Number.EPSILON * 1024;
@@ -355,7 +359,7 @@ export function validatePolygonArcReferences(
 export function validatePolygon(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): void {
   if (!shape.length || shape.some((part) => part.length === 0))
     throw new SplitGeometryValidationError('geometry', 'selected polygon geometry is invalid');

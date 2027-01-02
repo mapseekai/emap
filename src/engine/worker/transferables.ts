@@ -1,21 +1,20 @@
 export function collectTransferables(root: unknown): Transferable[] {
-  const out: Transferable[] = [];
-  const seen = new Set<ArrayBuffer>();
+  const spans = new Map<ArrayBuffer, Array<[number, number]>>();
+  const visited = new WeakSet<object>();
   const visit = (val: unknown): void => {
     if (!val || typeof val !== 'object') return;
-    if (ArrayBuffer.isView(val)) {
-      const buf = val.buffer;
-      if (buf instanceof ArrayBuffer && !seen.has(buf)) {
-        seen.add(buf);
-        out.push(buf);
+    if (visited.has(val)) return;
+    visited.add(val);
+    if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer) {
+      const buffer = val instanceof ArrayBuffer ? val : val.buffer;
+      if (!(buffer instanceof ArrayBuffer)) return;
+      const start = val instanceof ArrayBuffer ? 0 : val.byteOffset;
+      let ranges = spans.get(buffer);
+      if (!ranges) {
+        ranges = [];
+        spans.set(buffer, ranges);
       }
-      return;
-    }
-    if (val instanceof ArrayBuffer) {
-      if (!seen.has(val)) {
-        seen.add(val);
-        out.push(val);
-      }
+      ranges.push([start, start + val.byteLength]);
       return;
     }
     if (Array.isArray(val)) {
@@ -27,5 +26,19 @@ export function collectTransferables(root: unknown): Transferable[] {
     }
   };
   visit(root);
-  return out;
+  const owned: ArrayBuffer[] = [];
+  for (const [buffer, ranges] of spans) {
+    const full = ranges.filter(([start, end]) => start === 0 && end === buffer.byteLength);
+    if (full.length) {
+      if (full.length === ranges.length) owned.push(buffer);
+      continue;
+    }
+    let covered = 0;
+    for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+      if (start > covered) break;
+      covered = Math.max(covered, end);
+    }
+    if (covered === buffer.byteLength) owned.push(buffer);
+  }
+  return owned;
 }

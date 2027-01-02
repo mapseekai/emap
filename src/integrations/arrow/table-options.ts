@@ -1,6 +1,6 @@
 import type { CrsProjjsonLookup } from './geoparquet-metadata';
 
-/** Options for converting a Mapshaper dataset layer to an Arrow table. */
+/** Options for converting one vector layer to an Arrow table. */
 export interface ToArrowTableOptions {
   /** Geometry encoding: GeoArrow native nested arrays or WKB binary. */
   encoding?: 'native' | 'wkb';

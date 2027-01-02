@@ -8,15 +8,15 @@ import { rasterFileSelections, type RasterFileSelection } from './files';
 import { loadExampleRuntime } from '../example-runtime';
 import { monitorExampleMap } from '../performance-render-source';
 import { openGeoTIFF } from '../../../../src/integrations/geotiff/source';
-import { rasterPlugin } from '../../../../src/runtime/plugins/raster/plugin';
 import { resolveProjectCrs } from '../../../../src/integrations/mapshaper/adapter';
-import { Bounds } from '../../../../src/domain/geo/bounds';
+import { AffineTransform } from '../../../../src/domain/geo/transform';
 import type {
   RasterMetadata,
   RasterStyle,
   RasterSource,
 } from '../../../../src/domain/raster/types';
-import { validateRasterStyle } from '../../../../src/engine/rendering/raster/tile';
+import { selectRasterLevel } from '../../../../src/domain/raster/tile';
+import { validateRasterStyle } from '../../../../src/domain/raster/paint';
 import {
   NumericRasterRenderer,
   supportsNumericRaster,
@@ -30,10 +30,30 @@ installExampleRendererToolbar();
 const initial = getExampleRenderer();
 backendInput.value = initial === 'webgpu' ? 'webgpu' : initial === 'canvas2d' ? 'canvas' : 'webgl';
 const emap = await loadExampleRuntime({ mode: 'local' });
-const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: 'canvas2d' });
+const map = await emap.createViewer({
+  container: 'map',
+  renderer: 'canvas2d',
+  preset: emap.composePresets(emap.viewerPreset, { workspace: [emap.rasterPlugin] }),
+  plugins: [emap.rasterDisplayPlugin],
+});
 monitorExampleMap(map, document);
-const fiber = map.ctx.use(rasterPlugin({ cacheBytes: 32 * 1024 ** 2, concurrency: 2 }));
-await fiber;
+
+let canvasId: string | undefined;
+let previousFrames = 0;
+function viewTransform() {
+  const { scale } = map.getCamera(),
+    [x0, y0] = map.project(0, 0);
+  return new AffineTransform(scale, -scale, x0, y0);
+}
+function readyCanvas() {
+  const c = map.raster.getStats();
+  return (
+    Boolean(canvasId) && c.committedFrames > previousFrames && !c.pendingFrames && !c.interacting
+  );
+}
+function processingStats() {
+  return canvasId ? map.raster.getProcessingStats(canvasId) : source?.getProcessingStats?.();
+}
 let file: File | undefined,
   overview: File | undefined,
   source: RasterSource | null = null,
@@ -93,18 +113,11 @@ function draw() {
   try {
     if (native) {
       const d = dimensions(),
-        v = map.ctx.view.getTransform();
+        v = viewTransform();
       native.update(v, d.width, d.height, d.dpr);
       native.draw(v, d.width, d.height, d.dpr, style);
     }
-    const c = map.ctx.raster.getStats();
-    const ready = native
-      ? native.ready
-      : Boolean(c.planning) &&
-        !c.interacting &&
-        !c.activeReads &&
-        !c.queuedReads &&
-        !c.pendingFrames;
+    const ready = native ? native.ready : readyCanvas();
     if (ready && !firstReadyMs) firstReadyMs = performance.now() - loadingStarted;
     if (phase !== 'error')
       setState(
@@ -128,7 +141,7 @@ function draw() {
   }
 }
 function memorySnapshot() {
-  const p = source?.getProcessingStats?.();
+  const p = processingStats();
   return {
     scope: 'tracked-resources-not-browser-footprint',
     sourceBlockCacheBytes: p?.blockCacheBytes ?? 0,
@@ -157,38 +170,47 @@ function snapshot() {
     firstReadyMs,
     elapsedMs: performance.now() - loadingStarted,
     level:
-      native?.stats.level ?? map.ctx.get('raster')?.getStats().planning?.layers[0]?.selectedLevel,
+      native?.stats.level ??
+      (metadata
+        ? selectRasterLevel(
+            metadata,
+            map.getExtent(),
+            (x, y) => [x, y],
+            Math.min(1024, Math.max(1, Math.round(dimensions().width))),
+          ).level.id
+        : undefined),
     native: native ? { ...native.stats } : null,
     gpu: native ? { ...native.gpu.stats } : lastGpuStats,
-    canvas: backend === 'canvas' ? (map.ctx.get('raster')?.getStats() ?? null) : null,
-    processing: backend === 'canvas' && source ? source.getProcessingStats?.() : null,
+    canvas: backend === 'canvas' ? (map.raster.getStats() ?? null) : null,
+    processing: backend === 'canvas' && canvasId ? processingStats() : null,
     dimensions: dimensions(),
-    sourceOpen: Boolean(source),
+    sourceOpen: Boolean(source || canvasId),
     errors: [...errors],
   };
 }
-function unload() {
+async function unload() {
   clearTimeout(timer);
   gestures.clear();
   native?.dispose();
   if (native) lastGpuStats = { ...native.gpu.stats };
   native = null;
-  if (map.ctx.raster.getLayers().some((l) => l.id === 'raster')) map.ctx.raster.remove('raster');
-  else source?.dispose();
+  const previous = canvasId;
+  canvasId = undefined;
+  source?.dispose();
   source = null;
   canvas?.remove();
   canvas = null;
   metadata = null;
+  if (previous) await map.raster.remove(previous);
 }
 async function load(nextFile: File, nextOverview?: File, fit = true): Promise<void> {
   controller?.abort();
   const signal = (controller = new AbortController()).signal;
   const run = ++generation;
   const camera = {
-    center: map.ctx.view.getCenter(),
-    scale: Math.abs(map.ctx.view.getTransform().mx),
+    center: map.getCenter(),
+    scale: Math.abs(viewTransform().mx),
   };
-  unload();
   setState('loading', '读取 TIFF 目录、overview 和全源统计…');
   errors.length = 0;
   file = nextFile;
@@ -204,22 +226,43 @@ async function load(nextFile: File, nextOverview?: File, fit = true): Promise<vo
   let opening: RasterSource | null = null,
     gpu: NumericRasterRenderer | null = null;
   try {
-    opening = await openGeoTIFF(nextFile, {
-      overviewFile: nextOverview,
-      signal,
-      workerCount: 2,
-      blockCacheBytes: 32 * 1024 ** 2,
-      workerUrl: new URL(`${import.meta.env.BASE_URL}emap-geotiff-worker.js`, location.href),
-    });
+    await unload();
     signal.throwIfAborted();
-    if (run !== generation) throw new DOMException('Stale source', 'AbortError');
-    openMs = performance.now() - loadingStarted;
-    const m = opening.metadata;
     if (fit) style = { ...style, bands: undefined, ranges: undefined };
+    let m: RasterMetadata;
+    if (backend === 'canvas') {
+      const id = 'raster-' + run;
+      previousFrames = map.raster.getStats().committedFrames;
+      m = await map.raster.addFile(id, nextFile, {
+        overviewFile: nextOverview,
+        signal,
+        workerCount: 2,
+        workerUrl: new URL(`${import.meta.env.BASE_URL}emap-geotiff-worker.js`, location.href).href,
+        style,
+      });
+      if (run !== generation || signal.aborted) {
+        await map.raster.remove(id);
+        throw new DOMException('Stale source', 'AbortError');
+      }
+      canvasId = id;
+    } else {
+      opening = await openGeoTIFF(nextFile, {
+        overviewFile: nextOverview,
+        signal,
+        workerCount: 2,
+        blockCacheBytes: 32 * 1024 ** 2,
+        workerUrl: new URL(`${import.meta.env.BASE_URL}emap-geotiff-worker.js`, location.href),
+      });
+      signal.throwIfAborted();
+      if (run !== generation) throw new DOMException('Stale source', 'AbortError');
+      openMs = performance.now() - loadingStarted;
+      m = opening.metadata;
+    }
     await resolveProjectCrs(m.crs);
     signal.throwIfAborted();
-    map.setCRS(m.crs);
-    if (backend !== 'canvas') {
+    await map.setDisplayCRS(m.crs);
+    signal.throwIfAborted();
+    if (opening) {
       if (!supportsNumericRaster(m))
         throw new Error(
           'GPU 实验路径需要 UInt8/UInt16、1–4 波段、非调色板 TIFF。请选择 Canvas 正式流程加载其他类型。',
@@ -241,7 +284,7 @@ async function load(nextFile: File, nextOverview?: File, fit = true): Promise<vo
         new URLSearchParams(location.search).get('pipeline') === 'legacy' ? 'legacy' : 'core',
       );
       gpu = null;
-    } else map.ctx.raster.addSource('raster', opening, style);
+    }
     source = opening;
     opening = null;
     metadata = m;
@@ -279,17 +322,17 @@ async function load(nextFile: File, nextOverview?: File, fit = true): Promise<vo
       style.bands?.[2] ?? Math.min(2, m.levels[0].samples - 1),
     );
     if (fit) {
-      map.fitBounds(new Bounds(...m.bounds), { padding: 40, duration: 0 });
-      fitScale = Math.abs(map.ctx.view.getTransform().mx);
-      initialCenter = map.ctx.view.getCenter();
-    } else map.ctx.view.jumpTo(camera);
+      map.fitBounds(m.bounds);
+      fitScale = Math.abs(viewTransform().mx);
+      initialCenter = map.getCenter();
+    } else map.jumpTo(camera);
     setState('rendering', '目录已打开，正在读取可见源块…');
     request();
   } catch (e) {
     opening?.dispose();
     gpu?.dispose();
     if (run === generation) {
-      unload();
+      await unload();
       if (signal.aborted) setState('idle', '加载已取消；没有修改磁盘原文件。');
       else error(e);
     }
@@ -309,33 +352,28 @@ function setStyle(patch: RasterStyle) {
         Math.min(i, metadata!.levels[0].samples - 1),
     );
   });
-  if (backend === 'canvas') map.ctx.raster.setStyle('raster', style);
+  if (backend === 'canvas') map.raster.setStyle(canvasId!, style);
   request();
 }
 function fit() {
   if (metadata) {
-    map.fitBounds(new Bounds(...metadata.bounds), { padding: 40, duration: 0 });
+    map.fitBounds(metadata.bounds);
     request();
   }
 }
-const callbacks: Record<string, () => void> = {
-  move: request,
-  resize: request,
-  interactionstart: () => {
+const detach = [
+  map.on('move', () => {
+    interaction('camera', true);
     clearTimeout(timer);
-    interaction('pointer', true);
-  },
-  interactionend: () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => interaction('pointer', false), 80);
-  },
-  movestart: () => interaction('camera', true),
-  moveend: () => interaction('camera', false),
-  rastererror: () => error(new Error('Canvas 栅格处理失败，请查看浏览器控制台。')),
-};
-for (const [name, fn] of Object.entries(callbacks)) map.ctx.mapEvents.on(name, fn);
+    timer = setTimeout(() => interaction('camera', false), 80);
+  }),
+  map.on('resize', request),
+  map.on('rastererror', (event) => {
+    if (event.layerId === canvasId) error(event.error);
+  }),
+];
 const interval = setInterval(() => {
-  if (phase === 'rendering' || (backend === 'canvas' && source)) request();
+  if (phase === 'rendering' || (backend === 'canvas' && canvasId)) request();
 }, 100);
 let selections: readonly RasterFileSelection[] = [];
 function selectFiles(files: readonly File[]) {
@@ -361,8 +399,8 @@ $('cancel').onclick = () => controller?.abort();
 $('fit').onclick = fit;
 $('native').onclick = () => {
   if (metadata)
-    map.ctx.view.jumpTo({
-      center: map.ctx.view.getCenter(),
+    map.jumpTo({
+      center: map.getCenter(),
       scale: 1 / Math.abs(metadata.resolution[0]) / dimensions().dpr,
     });
 };
@@ -399,19 +437,8 @@ async function settle() {
   while (performance.now() - started < 120000) {
     await new Promise((r) => requestAnimationFrame(r));
     if (phase === 'error') throw new Error(errors.at(-1));
-    const c = map.ctx.raster.getStats();
-    const ready =
-      phase !== 'loading' &&
-      !gestures.size &&
-      source &&
-      (native
-        ? native.ready
-        : Boolean(c.planning) &&
-          !c.activeReads &&
-          !c.queuedReads &&
-          !c.pendingFrames &&
-          !c.interacting);
-    const v = map.ctx.view.getTransform(),
+    const ready = phase !== 'loading' && !gestures.size && (native ? native.ready : readyCanvas());
+    const v = viewTransform(),
       key = [v.mx, v.my, v.bx, v.by].join(':');
     stable = ready && key === lastView ? stable + 1 : 0;
     lastView = key;
@@ -439,7 +466,7 @@ async function capture() {
   const pixels = ctx.getImageData(0, 0, copy.width, copy.height).data;
   return { width: copy.width, height: copy.height, pixels };
 }
-function dispose() {
+async function dispose() {
   if (disposed) return;
   disposed = true;
   generation++;
@@ -447,11 +474,20 @@ function dispose() {
   cancelAnimationFrame(scheduled);
   clearTimeout(timer);
   clearInterval(interval);
-  for (const [name, fn] of Object.entries(callbacks)) map.ctx.mapEvents.off(name, fn);
-  unload();
-  void map.dispose();
+  for (const off of detach) off();
+  try {
+    await unload();
+  } finally {
+    await map.dispose();
+  }
 }
-window.addEventListener('pagehide', dispose, { once: true });
+window.addEventListener(
+  'pagehide',
+  () => {
+    void dispose().catch(error);
+  },
+  { once: true },
+);
 Object.assign(window, {
   lumaRaster: {
     load,
@@ -461,6 +497,7 @@ Object.assign(window, {
     setStyle,
     stats: snapshot,
     map,
+    viewTransform,
     get selections() {
       return selections;
     },
@@ -482,8 +519,12 @@ Object.assign(window, {
       if (file) await load(file, overview, false);
     },
     setView(zoom: number, pan: [number, number] = [0, 0]) {
-      map.ctx.view.jumpTo({ center: initialCenter, scale: fitScale * zoom });
-      if (pan[0] || pan[1]) map.panBy(pan, { duration: 0 });
+      map.jumpTo({ center: initialCenter, scale: fitScale * zoom });
+      if (pan[0] || pan[1])
+        map.jumpTo({
+          ...map.getCamera(),
+          center: map.unproject(dimensions().width / 2 - pan[0], dimensions().height / 2 - pan[1]),
+        });
       request();
     },
   },

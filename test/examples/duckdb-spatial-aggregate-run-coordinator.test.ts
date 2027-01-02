@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  createDuckDbSpatialAggregateRunCoordinator,
-  executeDuckDbSpatialAggregateQuery,
-  removeDuckDbSpatialAggregateSource,
-} from '../../packages/examples/src/duckdb-spatial-aggregate-run-coordinator';
+import { createDuckDbSpatialAggregateRunCoordinator } from '../../packages/examples/src/duckdb-spatial-aggregate-run-coordinator';
 
 function createDeferred<T>() {
   let resolve: (value: T) => void;
@@ -105,45 +101,27 @@ describe('DuckDB spatial aggregate example run coordinator', () => {
     expect(finish).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'helper',
-    'mapop',
-  ] as const)('runs the actual %s query branch inside the coordinator and discards its stale result', async (entrypoint) => {
+  it('discards a completed query when inputs change during execution', async () => {
     const { coordinator, invalidateInput } = createHarness();
     const query = createDeferred<string>();
     const discardResult = vi.fn();
     const register = vi.fn();
     const publish = vi.fn();
-    const runHelper = vi.fn(() => query.promise);
-    const runMapOp = vi.fn(async () => ({
-      ok: true as const,
-      value: { dataset: await query.promise },
-    }));
-
     const run = coordinator.run({
       getRuntime: async () => 'runtime',
-      execute: () => executeDuckDbSpatialAggregateQuery({ entrypoint, runHelper, runMapOp }),
+      execute: () => query.promise,
       discardResult,
       register,
       publish,
     });
     await flushAsyncWork();
     invalidateInput();
-    query.resolve(`${'result'}`);
+    query.resolve('result');
     await run;
-
     expect(discardResult).toHaveBeenCalledWith('result');
     expect(register).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
-    if (entrypoint === 'helper') {
-      expect(runHelper).toHaveBeenCalledOnce();
-      expect(runMapOp).not.toHaveBeenCalled();
-    } else {
-      expect(runMapOp).toHaveBeenCalledOnce();
-      expect(runHelper).not.toHaveBeenCalled();
-    }
   });
-
   it('cancels a pending Map source commit before the next aggregate output uses its id', async () => {
     const map = new PendingSourceMap();
     const firstPreparation = createDeferred<void>();
@@ -158,7 +136,7 @@ describe('DuckDB spatial aggregate example run coordinator', () => {
       'source-id-conflict',
     );
 
-    removeDuckDbSpatialAggregateSource(map, 'duckdb-aggregate-output');
+    map.removeSource('duckdb-aggregate-output');
     await expect(map.addSource('duckdb-aggregate-output', 'second')).resolves.toBeUndefined();
     expect(map.getSource('duckdb-aggregate-output')).toBe('second');
 
@@ -178,13 +156,13 @@ describe('DuckDB spatial aggregate example run coordinator', () => {
         getRuntime: async () => 'runtime',
         execute: async () => source,
         register: async (dataset) => {
-          removeDuckDbSpatialAggregateSource(map, 'duckdb-aggregate-output');
+          map.removeSource('duckdb-aggregate-output');
           await map.addSource('duckdb-aggregate-output', dataset, preparation);
           return {
             source: dataset,
             cleanup: () => {
               if (map.getSource('duckdb-aggregate-output') === dataset) {
-                removeDuckDbSpatialAggregateSource(map, 'duckdb-aggregate-output');
+                map.removeSource('duckdb-aggregate-output');
               }
             },
           };

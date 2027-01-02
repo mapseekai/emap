@@ -1,5 +1,5 @@
 import { getDefaultMapshaperAdapter } from '../mapshaper/adapter';
-import { isWorkerRecord, ownWorkerField } from '../mapshaper/binary';
+import { isWorkerRecord, ownWorkerField } from '../mapshaper/worker-data';
 import {
   restoreGeoPackageDataset,
   transferGeoPackageDataset,

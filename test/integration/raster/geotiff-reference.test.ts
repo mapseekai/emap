@@ -1,14 +1,16 @@
 import { output } from '@mapseekai/tasklane/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type GeoTIFFAddOptions, geoTIFFPlugin } from '../../../src/integrations/geotiff/plugin';
+import {
+  openGeoTIFF,
+  openGeoTIFFHandle,
+  type OpenGeoTIFFOptions,
+} from '../../../src/integrations/geotiff/source';
+import type { RasterSource } from '../../../src/domain/raster/types';
 import { GeoTIFFReader } from '../../../src/integrations/geotiff/reader';
 import {
   GEOTIFF_WORKER_PROTOCOL_VERSION,
   type GeoTIFFWorkerCommand,
 } from '../../../src/integrations/geotiff/worker-protocol';
-import { settleContext } from '../../../src/runtime/context/settle';
-import { rasterPlugin } from '../../../src/runtime/plugins/raster/plugin';
-import { createTestMap } from '../../utils/plugin-test-map';
 import { makeRasterFixture } from '../../utils/raster-fixture';
 import { TasklaneTestWorker } from '../../utils/tasklane-worker';
 
@@ -47,22 +49,23 @@ describe('GeoTIFF file reference restoration', () => {
   });
 
   it.each([
-    'addFile',
-    'addHandle',
-  ] as const)('validates raster and overview references through %s', async (method) => {
-    const map = await createTestMap();
+    'openGeoTIFF',
+    'openGeoTIFFHandle',
+  ] as const)('validates raster and overview identities before decoding via %s', async (method) => {
+    const readers: RasterSource[] = [];
     try {
-      map.ctx.plugin(rasterPlugin());
-      map.ctx.plugin(geoTIFFPlugin({ workerUrl: '/geotiff-worker.js', workerCount: 1 }));
-      await settleContext(map.ctx);
-      const add = (id: string, file: File, options?: GeoTIFFAddOptions) =>
-        method === 'addFile'
-          ? map.ctx.geoTIFF.addFile(id, file, options)
-          : map.ctx.geoTIFF.addHandle(
-              id,
-              { getFile: async () => file } as FileSystemFileHandle,
-              options,
-            );
+      const add = async (file: File, options: OpenGeoTIFFOptions = {}) => {
+        const settings = { workerUrl: '/geotiff-worker.js', workerCount: 1, ...options };
+        const source =
+          method === 'openGeoTIFF'
+            ? await openGeoTIFF(file, settings)
+            : await openGeoTIFFHandle(
+                { getFile: async () => file } as FileSystemFileHandle,
+                settings,
+              );
+        readers.push(source);
+        return source.toReference();
+      };
       const fileReference = (file: File) => ({
         filename: file.name,
         fileSize: file.size,
@@ -88,17 +91,15 @@ describe('GeoTIFF file reference restoration', () => {
         overviewFile: fileReference(overviewFile),
       } as const;
 
-      await expect.soft(add('changed', newFile, { expected })).rejects.toMatchObject({
+      await expect.soft(add(newFile, { expected })).rejects.toMatchObject({
         code: 'RASTER_FILE_CHANGED',
       });
-      await expect
-        .soft(add('missing-overview', file, { expected, crs: 'EPSG:3857' }))
-        .rejects.toMatchObject({
-          code: 'OVERVIEW_FILE_CHANGED',
-        });
+      await expect.soft(add(file, { expected, crs: 'EPSG:3857' })).rejects.toMatchObject({
+        code: 'OVERVIEW_FILE_CHANGED',
+      });
       await expect
         .soft(
-          add('changed-overview', file, {
+          add(file, {
             expected,
             overviewFile: changedOverview,
             crs: 'EPSG:3857',
@@ -108,25 +109,30 @@ describe('GeoTIFF file reference restoration', () => {
           code: 'OVERVIEW_FILE_CHANGED',
         });
       expect.soft(TasklaneTestWorker.instances).toHaveLength(0);
-      expect.soft(map.ctx.raster.getLayers()).toHaveLength(0);
+      expect(readers).toHaveLength(0);
 
-      await expect.soft(add('restored', file, { expected, overviewFile })).resolves.toMatchObject({
+      await expect.soft(add(file, { expected, overviewFile })).resolves.toMatchObject({
         crs: 'EPSG:3857',
         overviewFile: expected.overviewFile,
       });
       await expect
-        .soft(add('explicit-crs', file, { expected, overviewFile, crs: 'EPSG:4326' }))
+        .soft(add(file, { expected, overviewFile, crs: 'EPSG:4326' }))
         .resolves.toMatchObject({
           crs: 'EPSG:4326',
         });
-      await expect(add('new', newFile)).resolves.toMatchObject({ crs: 'EPSG:4326' });
-      expect(map.ctx.raster.getLayers().map((layer) => layer.id)).toEqual([
-        'restored',
-        'explicit-crs',
-        'new',
-      ]);
+      await expect(add(newFile)).resolves.toMatchObject({ crs: 'EPSG:4326' });
+
+      expect(readers).toHaveLength(3);
+      for (const reader of readers) {
+        expect(Object.values(reader.toReference())).not.toContain(file);
+        expect(JSON.parse(JSON.stringify(reader.toReference()))).toEqual(reader.toReference());
+      }
     } finally {
-      await map.dispose();
+      for (const source of readers) source.dispose();
+      await Promise.all(readers.map((reader) => reader.settled));
+      expect(
+        TasklaneTestWorker.instances.every((worker) => worker.terminate.mock.calls.length === 1),
+      ).toBe(true);
     }
   });
 });

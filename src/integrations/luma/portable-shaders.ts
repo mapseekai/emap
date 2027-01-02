@@ -38,7 +38,7 @@ import {
   pointDepthResetFS,
   pointDepthResetWGSL,
 } from './circle-shaders';
-import type { GeometryBuffer } from './types';
+import type { GeometryBuffer } from '../../domain/geometry/mesh';
 export type PipelineKind =
   | GeometryBuffer['kind']
   | 'image'
@@ -58,6 +58,8 @@ export type PipelineKind =
   | 'path-msaa-compact-xy'
   | 'path-msaa-compact-xy-reference';
 
+// Limit only the longitudinal reach of an inside miter. Its transverse width
+// must stay intact even when a smooth arc has many subpixel segments.
 const pathVS = `#version 300 es
 in vec2 corners;
 in vec4 previousPosition;
@@ -76,47 +78,32 @@ vec2 joinOffset(vec2 a, vec2 b, float side, float width) {
  tangent=length(tangent)>1e-5?normalize(tangent):da;
  vec2 normal=vec2(-tangent.y,tangent.x), n=vec2(-db.y,db.x);
  float size=min(1.0/max(abs(dot(normal,n)),0.001),4.0);
- if(side*(da.x*db.y-da.y*db.x)>0.0) size=min(size,max(la,lb)/max(width,1e-8));
+ if(side*(da.x*db.y-da.y*db.x)>0.0) size=min(size,max(la,lb)/max(width*abs(dot(normal,da)),1e-8));
  return normal*(side*width*size);
 }
 void main(){
+ if(pathFlags>=8.0){
+  vec4 p=corners.y>0.0?endPosition:(corners.x>0.0?startPosition:previousPosition);
+  if(pathFlags==9.0 && corners.y>0.0 && corners.x<0.0) p=nextPosition;
+  gl_Position=groundClipPosition(rawDifference(p,emap.origin));
+  localPosition=vec2(0.0);segmentLength=-1.0;startDistance=0.0;
+  return;
+ }
  vec2 a=projectPosition(previousPosition), b=projectSegmentPosition(startPosition,endPosition);
  vec2 c=projectSegmentPosition(endPosition,startPosition), d=projectPosition(nextPosition);
  vec2 delta=projectDifference(endPosition,startPosition);float len=length(delta);segmentLength=len;
  vec2 dir=len>0.0?delta/len:vec2(1.0,0.0);
  float w=emap.parameters.x*0.5+0.5/emap.pixelRatio;
+ if(emap.parameters.w>0.5) w+=emap.arrow.y*0.45;
  bool end=corners.x>0.0;int flags=int(pathFlags);
- bool cap=end?((flags&2)!=0):((flags&1)!=0);
+ bool cap=emap.parameters.w>0.5 || (end?((flags&2)!=0):((flags&1)!=0));
  vec2 offset=joinOffset(end?delta:projectDifference(startPosition,previousPosition),end?projectDifference(nextPosition,endPosition):delta,corners.y,w);
  float extra=cap?w:0.0;
  if(cap) offset=vec2(-dir.y,dir.x)*corners.y*w+dir*extra*(end?1.0:-1.0);
- localPosition=vec2(corners.y*w,end?len+extra:-extra);
+ localPosition=vec2(end?len+extra:-extra,corners.y*w);
  startDistance=(pathDistance.x+pathDistance.y)*abs(emap.scale.x);
  gl_Position=clipPosition((end?c:b)+offset);
  if(flags>=4 || len==0.0) gl_Position=vec4(2.0,2.0,0.0,1.0);
-}`;
-const pathFS = `#version 300 es
-precision highp float;
-in vec2 localPosition;
-flat in float segmentLength;
-flat in float startDistance;
-uniform sampler2D dashTexture;
-out vec4 fragColor;
-void main(){
- float outside=max(max(-localPosition.y,localPosition.y-segmentLength),0.0);
- float distance=length(vec2(localPosition.x,outside))-emap.parameters.x*0.5;
- float aa=max(fwidth(distance),0.5/emap.pixelRatio);
- float coverage=1.0-smoothstep(-aa*0.5,aa*0.5,distance);
- if(emap.parameters.z>0.0 && emap.parameters.y>0.0){
-  float phase=mod(startDistance+localPosition.y,emap.parameters.y), prev=0.0;bool on=false;
-  for(int i=0;i<int(emap.parameters.z);i++){
-   float edge=texelFetch(dashTexture,ivec2(i,0),0).r;
-   if(i%2==0 && phase>=prev && phase<=edge) on=true;prev=edge;
-  }
-  if(!on) discard;
- }
- if(coverage<=0.0) discard;
- float alpha=emap.color.a*coverage;fragColor=vec4(emap.color.rgb*alpha,alpha);
 }`;
 const uniformWGSL = `
 struct EmapUniforms {
@@ -162,7 +149,13 @@ fn markerDistance(point:vec2<f32>)->f32{
 @fragment fn fragmentMain(p:PointOut)->@location(0) vec4<f32>{
  var d=markerDistance(p.local);if(emap.parameters.w<0.5){d=abs(d)-emap.parameters.y*0.5;}
  let aa=max(fwidth(d),0.5/emap.pixelRatio);let coverage=1.0-smoothstep(-aa*0.5,aa*0.5,d);
- if(coverage<=0.0){discard;}return premultiply(coverage);
+ var color=premultiply(coverage);
+ if(emap.parameters.w>1.5){
+  let edge=abs(d)-emap.parameters.y*0.5;
+  let alpha=emap.rect.a*(1.0-smoothstep(-aa*0.5,aa*0.5,edge));
+  color=vec4<f32>(emap.rect.rgb*alpha,alpha)+color*(1.0-alpha);
+ }
+ if(color.a<=0.0){discard;}return color;
 }
 `;
 const lineCommonWGSL = `
@@ -172,17 +165,7 @@ fn segmentDistance(p:vec2<f32>,a:vec2<f32>,b:vec2<f32>)->f32{
  let ab=b-a;return length(p-a-ab*clamp(dot(p-a,ab)/max(dot(ab,ab),1e-20),0.0,1.0));
 }
 `;
-const lineWGSL =
-  lineCommonWGSL +
-  `
-@vertex fn vertexMain(@location(0) corners:vec2<f32>,@location(1) instanceStart:vec4<f32>,@location(2) instanceEnd:vec4<f32>,@location(3) instanceDistance:vec2<f32>)->LineOut{
- let a=projectSegmentPosition(instanceStart,instanceEnd);let b=projectSegmentPosition(instanceEnd,instanceStart);let delta=projectDifference(instanceEnd,instanceStart);let len=length(delta);
- var dir=vec2<f32>(1.0,0.0);if(len>1e-8){dir=delta/len;}
- var extent=emap.parameters.x*0.5+1.0/emap.pixelRatio;if(emap.parameters.w>0.5){extent+=emap.arrow.y*0.45;}
- let local=vec2<f32>(mix(-extent,len+extent,(corners.x+1.0)*0.5),corners.y*extent);
- let anchor=select(a,b,corners.x>0.0);let cap=select(-extent,extent,corners.x>0.0);
- return LineOut(clipPosition(anchor+dir*cap+vec2<f32>(-dir.y,dir.x)*local.y),local,len,(instanceDistance.x+instanceDistance.y)*abs(emap.scale.x));
-}
+const lineFragmentWGSL = `
 @fragment fn fragmentMain(p:LineOut)->@location(0) vec4<f32>{
  let halfWidth=emap.parameters.x*0.5;let longitudinal=max(max(-p.local.x,p.local.x-p.len),0.0);
  var d=length(vec2<f32>(longitudinal,p.local.y))-halfWidth;
@@ -202,9 +185,23 @@ const lineWGSL =
   d=max(d,length(vec2<f32>(gap,p.local.y))-halfWidth);
  }
  let aa=max(fwidth(d),0.5/emap.pixelRatio);let coverage=1.0-smoothstep(-aa*0.5,aa*0.5,d);
+ if(p.len<0.0){return vec4<f32>(emap.rect.rgb*emap.rect.a,emap.rect.a);}
  if(coverage<=0.0){discard;}return premultiply(coverage);
 }
 `;
+const lineWGSL =
+  lineCommonWGSL +
+  `
+@vertex fn vertexMain(@location(0) corners:vec2<f32>,@location(1) instanceStart:vec4<f32>,@location(2) instanceEnd:vec4<f32>,@location(3) instanceDistance:vec2<f32>)->LineOut{
+ let a=projectSegmentPosition(instanceStart,instanceEnd);let b=projectSegmentPosition(instanceEnd,instanceStart);let delta=projectDifference(instanceEnd,instanceStart);let len=length(delta);
+ var dir=vec2<f32>(1.0,0.0);if(len>1e-8){dir=delta/len;}
+ var extent=emap.parameters.x*0.5+1.0/emap.pixelRatio;if(emap.parameters.w>0.5){extent+=emap.arrow.y*0.45;}
+ let local=vec2<f32>(mix(-extent,len+extent,(corners.x+1.0)*0.5),corners.y*extent);
+ let anchor=select(a,b,corners.x>0.0);let cap=select(-extent,extent,corners.x>0.0);
+ return LineOut(clipPosition(anchor+dir*cap+vec2<f32>(-dir.y,dir.x)*local.y),local,len,(instanceDistance.x+instanceDistance.y)*abs(emap.scale.x));
+}
+` +
+  lineFragmentWGSL;
 const pathWGSL =
   lineCommonWGSL +
   `
@@ -214,30 +211,28 @@ fn joinOffset(a:vec2<f32>,b:vec2<f32>,side:f32,width:f32)->vec2<f32>{
  if(length(tangent)>1e-5){tangent=normalize(tangent);}else{tangent=da;}
  let normal=vec2<f32>(-tangent.y,tangent.x);let n=vec2<f32>(-db.y,db.x);
  var size=min(1.0/max(abs(dot(normal,n)),0.001),4.0);
- if(side*(da.x*db.y-da.y*db.x)>0.0){size=min(size,max(la,lb)/max(width,1e-8));}
+ if(side*(da.x*db.y-da.y*db.x)>0.0){size=min(size,max(la,lb)/max(width*abs(dot(normal,da)),1e-8));}
  return normal*(side*width*size);
 }
 @vertex fn vertexMain(@location(0) corners:vec2<f32>,@location(1) previousPosition:vec4<f32>,@location(2) startPosition:vec4<f32>,@location(3) endPosition:vec4<f32>,@location(4) nextPosition:vec4<f32>,@location(5) pathDistance:vec2<f32>,@location(6) pathFlags:f32)->LineOut{
+ if(pathFlags>=8.0){
+  var p=select(select(previousPosition,startPosition,corners.x>0.0),endPosition,corners.y>0.0);
+  if(pathFlags==9.0 && corners.y>0.0 && corners.x<0.0){p=nextPosition;}
+  return LineOut(groundClipPosition(rawDifference(p,emap.origin)),vec2<f32>(0.0),-1.0,0.0);
+ }
  let a=projectPosition(previousPosition);let b=projectSegmentPosition(startPosition,endPosition);let c=projectSegmentPosition(endPosition,startPosition);let d=projectPosition(nextPosition);
  let delta=projectDifference(endPosition,startPosition);let len=length(delta);var dir=vec2<f32>(1.0,0.0);if(len>0.0){dir=delta/len;}
- let w=emap.parameters.x*0.5+0.5/emap.pixelRatio;let end=corners.x>0.0;let flags=u32(pathFlags);
- let cap=select((flags&1u)!=0u,(flags&2u)!=0u,end);
+ var w=emap.parameters.x*0.5+0.5/emap.pixelRatio;
+ if(emap.parameters.w>0.5){w+=emap.arrow.y*0.45;}
+ let end=corners.x>0.0;let flags=u32(pathFlags);
+ let cap=emap.parameters.w>0.5 || select((flags&1u)!=0u,(flags&2u)!=0u,end);
  var offset=joinOffset(select(projectDifference(startPosition,previousPosition),delta,end),select(delta,projectDifference(nextPosition,endPosition),end),corners.y,w);let extra=select(0.0,w,cap);
  if(cap){offset=vec2<f32>(-dir.y,dir.x)*corners.y*w+dir*extra*select(-1.0,1.0,end);}
  var pos=clipPosition(select(b,c,end)+offset);if(flags>=4u || len==0.0){pos=vec4<f32>(2.0,2.0,0.0,1.0);}
- return LineOut(pos,vec2<f32>(corners.y*w,select(-extra,len+extra,end)),len,(pathDistance.x+pathDistance.y)*abs(emap.scale.x));
+ return LineOut(pos,vec2<f32>(select(-extra,len+extra,end),corners.y*w),len,(pathDistance.x+pathDistance.y)*abs(emap.scale.x));
 }
-@fragment fn fragmentMain(p:LineOut)->@location(0) vec4<f32>{
- let outside=max(max(-p.local.y,p.local.y-p.len),0.0);let d=length(vec2<f32>(p.local.x,outside))-emap.parameters.x*0.5;
- let aa=max(fwidth(d),0.5/emap.pixelRatio);let coverage=1.0-smoothstep(-aa*0.5,aa*0.5,d);
- if(emap.parameters.z>0.0 && emap.parameters.y>0.0){
-  let t=p.start+p.local.y;let phase=t-floor(t/emap.parameters.y)*emap.parameters.y;var prev=0.0;var on=false;
-  for(var i=0;i<i32(emap.parameters.z);i++){let edge=textureLoad(dashTexture,vec2<i32>(i,0),0).r;if(i%2==0 && phase>=prev && phase<=edge){on=true;}prev=edge;}
-  if(!on){discard;}
- }
- if(coverage<=0.0){discard;}return premultiply(coverage);
-}
-`;
+` +
+  lineFragmentWGSL;
 const imageWGSL = `
 @group(0) @binding(1) var imageTexture:texture_2d<f32>;
 @group(0) @binding(2) var imageSampler:sampler;
@@ -266,7 +261,7 @@ const glsl = {
   fill: [fillVS, fillFS],
   point: [pointVS, pointFS],
   line: [lineVS, lineFS],
-  path: [pathVS, pathFS],
+  path: [pathVS, lineFS],
   image: [imageVS, imageFS],
   icon: [iconVS, iconFS],
 };

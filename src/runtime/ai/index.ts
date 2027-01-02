@@ -1,21 +1,8 @@
 /** @module ai */
-export { CapabilityRegistry } from './registry';
 export {
   describeAgentTools,
   invokeAgentTool,
-  summarizeCapabilityResult,
+  parseAgentRequest,
+  summarizeOperationResult,
 } from './agent-tools';
-export { validateCapabilityInput } from './schema';
-export type {
-  CapabilityAuthorizer,
-  CapabilityAuthorization,
-  CapabilityCallContext,
-  CapabilityDefinition,
-  CapabilityDescriptor,
-  CapabilityEffect,
-  CapabilityInvocation,
-  CapabilityOrigin,
-  CapabilityRegistryContract,
-  CapabilityRun,
-  InputSchema,
-} from '../services/capabilities';
+export type { AgentOptions, AgentRequest } from './agent-tools';

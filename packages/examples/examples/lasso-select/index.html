@@ -50,104 +50,94 @@
         <p class="emap-example-hint">
           Shift+拖拽 → replace; Shift+Ctrl(Cmd)+拖拽 → add; Shift+Alt+拖拽 → toggle。
           <br />
-          切换工具按钮控制本次拖拽走 BoxSelect 还是 LassoSelect — 实现上是 enable() / disable() 配对调用,
-          DragPanHandler 已内置 shift-skip,与平移不冲突。
+          用按钮切换矩形和套索。直接拖动可平移，按 Esc 取消当前手势。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-map.boxSelect.enable();
-const SOURCE_ID = 'lasso-demo-source';
-const status = document.getElementById('status');
-const selectedList = document.getElementById('selected-list');
-const clearBtn = document.getElementById('clear-btn');
-const deleteBtn = document.getElementById('delete-btn');
-const toolBoxBtn = document.getElementById('tool-box');
-const toolLassoBtn = document.getElementById('tool-lasso');
-function refreshSelected() {
-    const sel = map.getSelection();
-    selectedList.textContent = `已选: ${sel.length}` + (sel.length > 0
-        ? ' — ' + sel.slice(0, 8).map((r) => `${r.layer}#${r.id}`).join(', ') + (sel.length > 8 ? ' …' : '')
-        : '');
-    clearBtn.disabled = sel.length === 0;
-    deleteBtn.disabled = sel.length === 0;
-    if (sel.length === 0) {
-        map.clearHighlightedFeatures();
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      autoLoadExampleFixtures,
+      installExampleMapUi,
+      loadExampleRuntime,
+      loadExampleVector,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const { Emap, NavigationControl, HistoryControl } = emap;
+    const map = await Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: emap.composePresets(emap.editorPreset, { emap: [emap.autoStylePlugin] }),
+    });
+    await map.addControl(new NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    await map.addControl(new HistoryControl(), 'top-left');
+    const SOURCE_ID = 'lasso-demo-source';
+    const status = document.getElementById('status');
+    const selectedList = document.getElementById('selected-list');
+    const clearBtn = document.getElementById('clear-btn');
+    const deleteBtn = document.getElementById('delete-btn');
+    const toolBoxBtn = document.getElementById('tool-box');
+    const toolLassoBtn = document.getElementById('tool-lasso');
+    function refreshSelected() {
+      const sel = map.selection.getAll();
+      selectedList.textContent =
+        `已选: ${sel.length}` +
+        (sel.length > 0
+          ? ' — ' +
+            sel
+              .slice(0, 8)
+              .map((r) => `${r.dataLayerId}#${r.featureId}`)
+              .join(', ') +
+            (sel.length > 8 ? ' …' : '')
+          : '');
+      clearBtn.disabled = sel.length === 0;
+      deleteBtn.disabled = sel.length === 0;
     }
-    else {
-        map.setHighlightedFeatures(sel, { color: '#1e88e5', width: 3 });
-    }
-}
-map.on('selectionchange', refreshSelected);
-function pickTool(name) {
-    try {
+    map.on('selection', refreshSelected);
+    map.tools.activate('box');
+    function pickTool(name) {
+      try {
         if (name === 'box') {
-            map.lassoSelect.disable();
-            map.boxSelect.enable();
-            toolBoxBtn.classList.add('active');
-            toolLassoBtn.classList.remove('active');
-            status.textContent = '矩形选择 — Shift+拖拽画矩形';
+          map.tools.activate('box');
+          toolBoxBtn.classList.add('active');
+          toolLassoBtn.classList.remove('active');
+          status.textContent = '矩形选择 — Shift+拖拽画矩形';
+        } else {
+          map.tools.activate('lasso');
+
+          toolBoxBtn.classList.remove('active');
+          toolLassoBtn.classList.add('active');
+          status.textContent = '套索选择 — Shift+拖拽画自由曲线';
         }
-        else {
-            map.boxSelect.disable();
-            map.lassoSelect.enable();
-            toolBoxBtn.classList.remove('active');
-            toolLassoBtn.classList.add('active');
-            status.textContent = '套索选择 — Shift+拖拽画自由曲线';
-        }
-    }
-    catch (err) {
+      } catch (err) {
         status.textContent = '切换失败: ' + (err && err.message ? err.message : String(err));
+      }
     }
-}
-toolBoxBtn.addEventListener('click', () => pickTool('box'));
-toolLassoBtn.addEventListener('click', () => pickTool('lasso'));
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            status.textContent = `已加载 ${file.name}。Shift+拖拽框选/套索。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
-    };
-    reader.readAsArrayBuffer(file);
-});
-clearBtn.addEventListener('click', () => map.clearSelection());
-deleteBtn.addEventListener('click', () => {
-    const ok = map.deleteSelected();
-    status.textContent = ok ? '已删除选中要素 (Ctrl+Z 撤销)。' : '删除失败。';
-});
-refreshSelected();
-await autoLoadExampleFixtures('lasso-select');
-</script>
+    toolBoxBtn.addEventListener('click', () => pickTool('box'));
+    toolLassoBtn.addEventListener('click', () => pickTool('lasso'));
+    document.getElementById('file-input').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      status.textContent = `正在加载 ${file.name}...`;
+      try {
+        await loadExampleVector(map, SOURCE_ID, file);
+        status.textContent = `已加载 ${file.name}。Shift+拖拽框选/套索。`;
+      } catch (err) {
+        console.error(err);
+        status.textContent = '处理文件出错';
+      }
+    });
+    clearBtn.addEventListener('click', () => map.selection.clear());
+    deleteBtn.addEventListener('click', async () => {
+      const { changed: ok } = await map.editing.deleteSelected();
+      status.textContent = ok ? '已删除选中要素 (Ctrl+Z 撤销)。' : '删除失败。';
+    });
+    refreshSelected();
+    await autoLoadExampleFixtures('lasso-select');
+  </script>
 </body>
 
 </html>

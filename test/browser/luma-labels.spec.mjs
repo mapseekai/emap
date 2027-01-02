@@ -150,15 +150,13 @@ test('public Emap labels follow layer filters, visibility and removal without ne
     window.lumaBenchmark.dispose();
     const host=document.createElement('div');host.id='formal-label-test';
     Object.assign(host.style,{position:'fixed',inset:'0',width:'800px',height:'600px',background:'white',zIndex:'9999'});document.body.append(host);
-    const map=await emap.Emap.create({container:host,preset:'viewer',renderer:'canvas2d',...glyphOptions});
-    const source=new emap.TopologySource('cities');
-    await source.setData({filename:'cities.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features:[
+    const map=await emap.createViewer({container:host,renderer:'canvas2d',plugins:[emap.createGlyphPlugin({url:glyphOptions.glyphs,defaultFontStack:glyphOptions.defaultFontStack})]});const sourceId='cities';
+    await map.addSource(sourceId,{type:'vector',data:{type:'FeatureCollection',features:[
       {type:'Feature',properties:{name:'京 City A',value:1},geometry:{type:'Point',coordinates:[0,0]}},
       {type:'Feature',properties:{name:'上海 A1',value:2},geometry:{type:'Point',coordinates:[1,1]}}
-    ]}))});
-    await map.addSource('cities',source);
+    ]}});
     map.addLayer({id:'city-points',source:'cities',type:'circle',label:{field:'name',fontSize:18,color:'#dd1177'}});
-    map.setExtent(new emap.Bounds(-1,-1,2,2));map.render();
+    map.setExtent([-1,-1,2,2]);map.rendering.requestRender();
     window.formalLabelMap=map;
     window.countFormalLabelPixels=()=>{
       const canvas=host.querySelector('canvas'),data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
@@ -170,14 +168,14 @@ test('public Emap labels follow layer filters, visibility and removal without ne
   const before=await page.evaluate(()=>countFormalLabelPixels());
   await page.evaluate(()=>formalLabelMap.setFilter('city-points',['==',['get','value'],1]));
   await expect.poll(()=>page.evaluate(before=>{const n=countFormalLabelPixels();return n>50&&n<before;},before)).toBe(true);
-  await page.evaluate(()=>formalLabelMap.setLayerVisibility('city-points','none'));
+  await page.evaluate(()=>formalLabelMap.setLayerVisibility('city-points',false));
   await expect.poll(()=>page.evaluate(()=>countFormalLabelPixels())).toBe(0);
-  await page.evaluate(()=>formalLabelMap.setLayerVisibility('city-points','visible'));
+  await page.evaluate(()=>formalLabelMap.setLayerVisibility('city-points',true));
   await expect.poll(()=>page.evaluate(()=>countFormalLabelPixels())).toBeGreaterThan(50);
-  await page.evaluate(()=>formalLabelMap.setLayerLabel('city-points',null));
+  await page.evaluate(()=>formalLabelMap.setLabel('city-points'));
   await expect.poll(()=>page.evaluate(()=>countFormalLabelPixels())).toBe(0);
   expect(await page.evaluate(()=>formalLabelMap.getLayers().length)).toBe(1);
-  await page.evaluate(async()=>{formalLabelMap.removeSource('cities');await formalLabelMap.dispose();});
+  await page.evaluate(async()=>{formalLabelMap.removeLayer('city-points');await formalLabelMap.removeSource('cities');await formalLabelMap.dispose();});
   expect(errors).toEqual([]);
 });
 

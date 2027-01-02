@@ -1,80 +1,58 @@
-import { expect, it } from 'vitest';
-import type { TopologySource as ITopologySource } from '../../../src/domain/source/source';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { Emap } from '../../../src/engine/map/map';
-import { DefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
-import type { DataTable, DataTableRow } from '../../../src/shared/types/mapshaper-types';
+import { it, expect, onTestFinished } from 'vitest';
+import { createWorkspace, editorPreset } from '../../../src';
 
-function rowSlots(records: readonly DataTableRow[]) {
-  return Array.from({ length: records.length }, (_, id) => {
-    if (!Object.hasOwn(records, id)) return 'hole';
-    const row = records[id];
-    if (row === null) return 'null';
-    if (row === undefined) return 'own undefined';
-    return row.name;
-  });
-}
+import { toArrowTable } from '../../../src/integrations/arrow';
+import { readVector } from '../../../src/runtime/plugins/data/io';
 
 it.each([
-  { ids: [1, 3], compacted: ['first edited', 'hole', 'last edited'] },
-  { ids: [0, 2], compacted: ['null', 'own undefined', 'last edited'] },
-])('restores sparse table positions and live records when undoing delete %j', async ({
-  ids,
-  compacted,
-}) => {
-  const first = { name: 'first' };
-  const last = { name: 'last' };
-  const data: DataTable<DataTableRow> = new DefaultMapshaperAdapter().createDataTable([
-    first,
+  [1, 3],
+  [0, 2],
+  [0, 4],
+  [1, 2, 3],
+])('keeps shape, stable key, missing field and explicit null aligned through deletion %#', async (...ids) => {
+  const w = await createWorkspace({ preset: editorPreset });
+  onTestFinished(() => w.dispose());
+  const properties = [
+    { label: 'first' },
+    { label: null },
     {},
-    {},
-    {},
-    last,
-  ]);
-  const rows = data.getRecords!();
-  rows[1] = null;
-  Reflect.deleteProperty(rows, '2');
-  rows[3] = undefined;
-
-  const source = new TopologySource('nullable');
-  await source.replaceDataset({
-    info: { crs_string: 'EPSG:4326' },
-    layers: [
-      {
-        name: 'points',
-        geometry_type: 'point',
-        shapes: Array.from({ length: rows.length }, (_, id) => [[id, id]]),
-        data,
-      },
-    ],
+    { visible: true },
+    { label: 'last' },
+  ];
+  const features = properties.map((properties, id) => ({
+    type: 'Feature',
+    id,
+    properties,
+    geometry: { type: 'Point', coordinates: [id, id] },
+  }));
+  await w.addSource('rows', { type: 'vector', data: { type: 'FeatureCollection', features } });
+  const target = { sourceId: 'rows', dataLayerId: w.getSource('rows')!.getLayers()[0].id };
+  const ref = (featureId: number) => ({ ...target, featureId });
+  const check = async (keep: number[]) => {
+    expect(Array.from(w.features.ids(target).items)).toEqual(keep);
+    const page = w.features.page(target, { geometry: true });
+    expect(page.items.map((item) => item.geometry)).toEqual(keep.map((i) => features[i].geometry));
+    expect(keep.map((id) => w.getProperties(ref(id)))).toStrictEqual(
+      keep.map((i) => properties[i]),
+    );
+    const exported = await readVector(await w.sources.exportSource('rows'), { id: 'clone' });
+    expect(exported.layers[0].data?.getRecords()).toStrictEqual(keep.map((i) => properties[i]));
+    const table = await toArrowTable(exported);
+    expect(table.numRows).toBe(keep.length);
+    if (keep.some((id) => Object.hasOwn(properties[id], 'label')))
+      expect(table.getChild('label')?.toArray()).toEqual(
+        keep.map((i) => properties[i].label ?? null),
+      );
+  };
+  await check([0, 1, 2, 3, 4]);
+  const retained = [0, 1, 2, 3, 4].filter((i) => !ids.includes(i));
+  await w.mutation.apply({
+    base: [w.features.snapshot(target)],
+    changes: ids.map((id) => ({ type: 'feature.delete', target: ref(id) })),
   });
-  const view: ITopologySource<DataTableRow> = source;
-  const map = await Emap.create({ preset: 'headless' });
-  try {
-    await map.addSource('nullable', source);
-    map.select(ids.map((id) => ({ source: 'nullable', layer: 'points', id })));
-    expect(map.deleteSelected()).toBe(true);
-    if (!ids.includes(0)) first.name = 'first edited';
-    last.name = 'last edited';
-    const restored = [first.name, 'null', 'hole', 'own undefined', last.name];
-
-    for (let round = 0; round < 2; round++) {
-      expect(rowSlots(rows)).toEqual(compacted);
-      expect(rows.at(-1)).toBe(last);
-      expect(map.undo()).toBe(true);
-      expect(view.getLayers()[0].data!.getRecords!()).toBe(rows);
-      expect(rowSlots(rows)).toEqual(restored);
-      expect(rows[4]).toBe(last);
-      expect(view.getLayers()[0].shapes).toEqual([
-        [[0, 0]],
-        [[1, 1]],
-        [[2, 2]],
-        [[3, 3]],
-        [[4, 4]],
-      ]);
-      if (round === 0) expect(map.redo()).toBe(true);
-    }
-  } finally {
-    await map.dispose();
-  }
+  await check(retained);
+  expect(await w.history.undoAsync()).toBe(true);
+  await check([0, 1, 2, 3, 4]);
+  expect(await w.history.redoAsync()).toBe(true);
+  await check(retained);
 });

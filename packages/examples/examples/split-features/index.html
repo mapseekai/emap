@@ -18,159 +18,172 @@
     <summary><h1>拆分选中要素</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <p class="emap-example-hint">单击选择同一数据源、同一图层中的线或面。线可用点或折线拆分；面只能用穿过其内部的折线拆分。</p>
-        <div class="emap-example-field">
-          <label for="file-input">数据文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" multiple />
-        </div>
-        <div class="emap-example-row" role="group" aria-label="切刀类型">
-          <button id="point-mode" type="button" class="emap-example-primary-button">点拆分线</button>
-          <button id="line-mode" type="button">折线拆分</button>
-        </div>
-        <div class="emap-example-row">
-          <button id="enable-split" type="button" class="emap-example-primary-button" disabled>开始拆分</button>
-          <button id="cancel-split" type="button">取消拆分</button>
-          <button id="clear-selection" type="button" disabled>清空选择</button>
-        </div>
-        <p id="status" class="emap-example-status">请选择同一图层中的线或面要素。</p>
+        <div class="emap-example-field"><label for="file-input">面或线文件</label><input type="file" multiple id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <p class="emap-example-hint">单击选择面或线，按住 Shift 可增加同一图层的选择。点切刀只适用于线，折线切刀需要从几何外部穿过目标。</p>
+        <div class="emap-example-row"><button id="point-mode">点拆分线</button>
+        <button id="line-mode">折线切刀</button></div>
+        <div class="emap-example-row"><button id="enable-split" class="emap-example-primary-button" disabled>开始拆分</button>
+        <button id="cancel-split">取消</button>
+        <button id="clear-selection" disabled>清除选择</button></div>
+        <p class="emap-example-hint">折线模式下单击添加折点，按 Enter 完成，按 Esc 取消。拖动地图可调整视野。</p>
+        <ol id="cut-list"></ol>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-map.clickSelect.enable();
-const pointMode = document.getElementById('point-mode');
-const fileInput = document.getElementById('file-input');
-const lineMode = document.getElementById('line-mode');
-const enableSplit = document.getElementById('enable-split');
-const cancelSplit = document.getElementById('cancel-split');
-const clearSelection = document.getElementById('clear-selection');
-const status = document.getElementById('status');
-const ownedSourceIds = new Set();
-let cutterType = 'point';
-function selectedGeometryType(ref) {
-    const layers = map.getSource(ref.source)?.getLayers() ?? [];
-    const layer = layers.find((candidate, index) => {
-        const canonicalId = candidate.name || candidate.id || `layer-${index}`;
-        return canonicalId === ref.layer;
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      editorExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      unloadExampleSource,
+      exampleLayer,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: editorExamplePreset(emap),
     });
-    return layer?.geometry_type;
-}
-function selectionIsSplittable(selected) {
-    if (selected.length === 0)
-        return false;
-    const { source, layer } = selected[0];
-    return selected.every((ref) => {
-        const geometryType = selectedGeometryType(ref);
-        return ref.source === source && ref.layer === layer &&
-            (geometryType === 'polyline' || geometryType === 'polygon');
-    });
-}
-function setCutterType(next) {
-    cutterType = next;
-    map.splitFeature.setOptions({ cutterType });
-    pointMode.classList.toggle('emap-example-primary-button', cutterType === 'point');
-    lineMode.classList.toggle('emap-example-primary-button', cutterType === 'polyline');
-}
-function stopSplitting() {
-    map.splitFeature.disable();
-}
-function syncSelection(selected) {
-    const splittable = selectionIsSplittable(selected);
-    const hasPolygon = selected.some((ref) => selectedGeometryType(ref) === 'polygon');
-    pointMode.disabled = hasPolygon;
-    if (hasPolygon && cutterType === 'point')
-        setCutterType('polyline');
-    enableSplit.disabled = !splittable;
-    clearSelection.disabled = selected.length === 0;
-    map.clearHighlightedFeatures();
-    if (selected.length === 0) {
-        status.textContent = '请选择同一图层中的线或面要素。';
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
+    };
+    const input = el('file-input');
+    const ids = [];
+    let kind = 'polyline',
+      stroke = [],
+      busy = false;
+    function selectMode() {
+      stroke = [];
+      el('cut-list').replaceChildren();
+      map.tools.activate('select');
     }
-    else if (!splittable) {
-        status.textContent = '所选要素必须属于同一数据源、同一图层，且几何类型均为线或面。';
+    function update() {
+      const selected = map.selection.getAll();
+      const first = selected[0];
+      const valid =
+        first &&
+        selected.every((f) => f.sourceId === first.sourceId && f.dataLayerId === first.dataLayerId);
+      const type = first && map.features.describe(first).geometryType;
+      const ready = valid && ['polygon', 'polyline'].includes(type);
+      if (type === 'polygon') kind = 'polyline';
+      el('point-mode').disabled = type === 'polygon';
+      el('point-mode').setAttribute('aria-pressed', String(kind === 'point'));
+      el('line-mode').setAttribute('aria-pressed', String(kind === 'polyline'));
+      el('enable-split').disabled = busy || !ready;
+      el('clear-selection').disabled = busy || !selected.length;
+      status.textContent = ready
+        ? '已选 ' + selected.length + ' 个要素，点击开始拆分。'
+        : '请选择同一图层中的线或面。';
     }
-    else {
-        status.textContent = `已选中 ${selected.length} 个拆分结果。选择切刀后开始拆分。`;
-        map.setHighlightedFeatures(selected, { color: '#1e88e5', width: 3 });
+    async function cut(cutter) {
+      if (busy) return;
+      const selected = map.selection.getAll();
+      const first = selected[0];
+      if (!first) return;
+      busy = true;
+      update();
+      try {
+        const target = exampleLayer(first.sourceId, first.dataLayerId);
+        const before = map.features.describe(target).count;
+        const result = await map.editing.advanced({
+          type: 'splitSelected',
+          target,
+          featureIds: selected.map((item) => item.featureId),
+          cutter,
+        });
+        selectMode();
+        status.textContent = result.changed
+          ? '已拆分，记录数 ' + before + ' → ' + map.features.describe(target).count + '。'
+          : '切刀未穿过目标。';
+      } catch (error) {
+        report(error);
+      } finally {
+        busy = false;
+        el('enable-split').disabled = false;
+        el('clear-selection').disabled = false;
+      }
     }
-}
-pointMode.addEventListener('click', () => setCutterType('point'));
-lineMode.addEventListener('click', () => setCutterType('polyline'));
-function showError(error) {
-    const message = error instanceof Error
-        ? error.message
-        : error && typeof error === 'object'
-            ? error.reason ?? error.message ?? error.kind ?? JSON.stringify(error)
-            : String(error);
-    status.textContent = `错误: ${message}`;
-    console.error(error);
-}
-enableSplit.addEventListener('click', () => {
-    const selected = map.getSelection();
-    if (!selectionIsSplittable(selected)) {
-        status.textContent = '请先选择同一图层中的线或面要素。';
-        return;
-    }
-    try {
-        map.splitFeature.setOptions({ cutterType });
-        map.splitFeature.enable();
-        status.textContent = cutterType === 'point'
-            ? '在线的内部单击以拆分；按 Esc 或取消退出。'
-            : '左键绘制切线，右键完成；按 Esc 或取消退出。';
-    }
-    catch (error) {
-        showError(error);
-    }
-});
-cancelSplit.addEventListener('click', () => {
-    stopSplitting();
-    syncSelection(map.getSelection());
-});
-clearSelection.addEventListener('click', () => {
-    stopSplitting();
-    map.clearSelection();
-});
-fileInput.addEventListener('change', async () => {
-    const files = Array.from(fileInput.files ?? []);
-    if (files.length === 0)
-        return;
-    status.textContent = `正在加载 ${files.length} 个数据文件…`;
-    try {
-        for (const sourceId of ownedSourceIds)
-            map.removeSource(sourceId);
-        ownedSourceIds.clear();
-        for (const [index, file] of files.entries()) {
-            const sourceId = `split-source-${index}`;
-            const source = new TopologySource(sourceId);
-            const content = new Uint8Array(await file.arrayBuffer());
-            await source.setData({ filename: file.name, content });
-            await map.addSource(sourceId, source);
-            ownedSourceIds.add(sourceId);
-            map.setExtent(source.getExtent());
+    map.tools.register({
+      id: 'cut',
+      click(event) {
+        if (busy) return;
+        if (kind === 'point') {
+          void cut({ type: 'point', coordinates: event.coordinate });
+          return;
         }
-        status.textContent = '单击选择同一图层中的线或面要素。';
-    }
-    catch (error) {
-        showError(error);
-    }
-});
-map.on('selectionchange', (event) => syncSelection(event.selected));
-map.on('error', (event) => showError(event?.error ?? event));
-await autoLoadExampleFixtures('split-features');
-</script>
-</body>
+        stroke.push(event.coordinate);
+        const row = document.createElement('li');
+        row.textContent = event.coordinate.map((n) => n.toFixed(5)).join(', ');
+        el('cut-list').append(row);
+        status.textContent = '已绘制 ' + stroke.length + ' 个折点。按 Enter 完成。';
+      },
+      key(key) {
+        if (key !== 'Enter') return false;
+        if (stroke.length >= 2) void cut({ type: 'polyline', coordinates: stroke.slice() });
+        else status.textContent = '请至少绘制两个切刀点。';
+        return true;
+      },
+      cancel() {
+        stroke = [];
+        el('cut-list').replaceChildren();
+        if (map.tools.active() === 'cut') map.tools.activate('select');
+      },
+    });
+    el('point-mode').onclick = () => {
+      selectMode();
+      kind = 'point';
+      update();
+    };
+    el('line-mode').onclick = () => {
+      selectMode();
+      kind = 'polyline';
+      update();
+    };
+    el('enable-split').onclick = () => {
+      map.tools.activate('cut');
+      status.textContent =
+        kind === 'point' ? '单击所选线的内部节点或线段。' : '开始画切线，按 Enter 提交。';
+    };
+    el('cancel-split').onclick = () => {
+      selectMode();
+      update();
+    };
+    el('clear-selection').onclick = () => {
+      selectMode();
+      map.selection.clear();
+      update();
+    };
+    map.on('selection', update);
+    selectMode();
+    input.onchange = async () => {
+      selectMode();
+      map.selection.clear();
+      try {
+        for (const source of ids) await unloadExampleSource(map, source);
+        ids.length = 0;
+        for (const file of input.files) {
+          const source = await loadExampleVector(map, crypto.randomUUID(), file);
+          ids.push(source.id);
+        }
+        update();
+      } catch (error) {
+        report(error);
+      } finally {
+        input.value = '';
+      }
+    };
 
+    await autoLoadExampleFixtures('split-features');
+  </script>
+</body>
 </html>

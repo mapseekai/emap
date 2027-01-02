@@ -18,166 +18,133 @@
     <summary><h1>图层顶点批量吸附 (snapLayer)</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
-        </div>
-        <div class="emap-example-field">
-          <label for="target">目标图层</label>
-          <select id="target"></select>
-        </div>
-        <div class="emap-example-field">
-          <label for="interval">容差距离</label>
-          <input id="interval" type="text" placeholder="默认" />
-        </div>
-        <div class="emap-example-field">
-          <label for="precision">坐标精度</label>
-          <input id="precision" type="text" placeholder="可选" />
-        </div>
-        <div class="emap-example-field">
-          <label class="emap-example-check"><input id="endpoints" type="checkbox" /> 仅吸附端点</label>
-        </div>
-        <button id="btn" class="emap-example-primary-button" disabled>吸附</button>
-      </section>
-      <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="format">导出格式</label>
-          <select id="format">
-            <option value="geojson">GeoJSON</option>
-            <option value="topojson">TopoJSON</option>
-            <option value="shapefile">Shapefile (zip)</option>
-          </select>
-        </div>
-        <button id="export-btn" class="emap-example-primary-button" disabled>导出并下载</button>
-        <p id="status" class="emap-example-status">加载数据</p>
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="scope">目标图层</label><select id="scope"></select></div>
+        <div class="emap-example-field"><label for="interval">吸附容差（数据坐标单位）</label><input id="interval" type="number" min="0" value="0.001" step="any"/></div>
+        <button class="emap-example-primary-button" id="btn" disabled>吸附邻近顶点</button>
+        <button id="export-btn" disabled>下载 GeoJSON</button>
+        <p class="emap-example-hint">坐标吸附会移动靠近的顶点。顶点数相同的图层也可能产生位置变化。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'snap-source';
-const targetSel = document.getElementById('target');
-const intervalInput = document.getElementById('interval');
-const precisionInput = document.getElementById('precision');
-const endpointsChk = document.getElementById('endpoints');
-const btn = document.getElementById('btn');
-const formatSel = document.getElementById('format');
-const exportBtn = document.getElementById('export-btn');
-const status = document.getElementById('status');
-let activeSource = null;
-function populate(source) {
-    targetSel.innerHTML = '';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      analysisExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+      exampleFeatures,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: analysisExamplePreset(emap),
     });
-    const empty = source.getLayers().length === 0;
-    btn.disabled = empty;
-    exportBtn.disabled = empty;
-}
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        activeSource = source;
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
     };
-    reader.readAsArrayBuffer(file);
-});
-btn.addEventListener('click', async () => {
-    const target = targetSel.value;
-    if (!target)
-        return;
-    const opts = { source: SOURCE_ID, target };
-    const intervalVal = intervalInput.value.trim();
-    if (intervalVal && !isNaN(Number(intervalVal)))
-        opts.interval = Number(intervalVal);
-    const precisionVal = precisionInput.value.trim();
-    if (precisionVal && !isNaN(Number(precisionVal)))
-        opts.precision = Number(precisionVal);
-    if (endpointsChk.checked)
-        opts.endpoints = true;
-    const before = map.getSource(SOURCE_ID)?.getArcs?.()?.getPointCount?.() ?? 0;
-    const targetLabel = targetSel.selectedOptions[0].text;
-    status.textContent = `正在吸附 ${targetLabel}...(顶点 ${before})`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.snapLayer(opts);
-        if (result.ok) {
-            const after = map.getSource(SOURCE_ID)?.getArcs?.()?.getPointCount?.() ?? 0;
-            const delta = before - after;
-            status.textContent =
-                `已吸附 ${targetLabel}: 顶点 ${before} → ${after}` +
-                    (delta === 0 ? ' (未变化,试更大的容差)' : ` 合并 ${delta} 个,Ctrl+Z 撤销。`);
-        }
-        else {
-            status.textContent = '吸附失败。';
-        }
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const scope = el('scope'),
+      run = el('btn');
+    const ref = () => exampleLayer(sourceId, scope.value);
+    function setup(source) {
+      const paths = source
+        .getLayers()
+        .filter(({ geometry_type }) => geometry_type === 'polygon' || geometry_type === 'polyline');
+      scope.replaceChildren(...paths.map((layer) => new Option(layer.name, layer.id)));
+      run.disabled = !paths.length;
+      el('export-btn').disabled = run.disabled;
+      status.textContent = paths.length
+        ? '已加载 ' + paths.length + ' 个可处理的线面图层。'
+        : '请使用面或线数据。';
     }
-    finally {
-        btn.disabled = false;
+    function countVertices(positions) {
+      if (!Array.isArray(positions)) return 0;
+      if (typeof positions[0] === 'number') return 1;
+      let count = 0;
+      for (const member of positions) count += countVertices(member);
+      return count;
     }
-});
-exportBtn.addEventListener('click', async () => {
-    if (!activeSource)
-        return;
-    const format = formatSel.value;
-    status.textContent = `正在导出为 ${format}...`;
-    exportBtn.disabled = true;
-    try {
-        const blob = await activeSource.export({ format });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download =
-            format === 'shapefile' ? 'snap-result.zip'
-                : format === 'topojson' ? 'snap-result.topojson'
-                    : 'snap-result.geojson';
-        document.body.appendChild(a);
-        a.click();
-        await a.dispose();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status.textContent = `已导出 ${blob.size} 字节: ${a.download}`;
+    function vertices(target) {
+      let count = 0;
+      for (const item of exampleFeatures(map, target, { geometry: true }))
+        count += countVertices(
+          item.geometry && 'coordinates' in item.geometry ? item.geometry.coordinates : [],
+        );
+      return count;
     }
-    catch (err) {
-        console.error(err);
-        status.textContent = `导出失败: ${err.message || err}`;
-    }
-    finally {
-        exportBtn.disabled = false;
-    }
-});
-await autoLoadExampleFixtures('snap-layer');
-</script>
-</body>
+    run.addEventListener('click', async () => {
+      run.disabled = true;
+      input.disabled = true;
+      try {
+        const layer = ref();
+        const options = parameters();
+        const before = vertices(layer);
+        await map.operations.execute({
+          id: 'geometry.snap',
+          input: { input: { type: 'layer', ref: layer }, options },
+          output: { mode: 'replace', target: layer },
+        });
+        const after = vertices(layer);
+        status.textContent = '完成，顶点数 ' + before + ' → ' + after + '，可用历史控件撤销。';
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = false;
+        input.disabled = false;
+      }
+    });
 
+    function parameters() {
+      return { interval: Number(el('interval').value) };
+    }
+    el('export-btn').onclick = async () => {
+      try {
+        const bytes = await map.sources.exportSource(sourceId, {
+          layer: scope.value,
+          format: 'geojson',
+        });
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(
+          new Blob([Uint8Array.from(bytes)], { type: 'application/geo+json' }),
+        );
+        link.href = url;
+        link.download = 'snapped.geojson';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        status.textContent = '已导出 ' + bytes.byteLength + ' 字节。';
+      } catch (error) {
+        report(error);
+      }
+    };
+    await autoLoadExampleFixtures('snap-layer');
+  </script>
+</body>
 </html>

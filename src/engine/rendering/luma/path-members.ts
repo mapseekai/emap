@@ -1,5 +1,5 @@
 import { absArcId } from '../../../shared/types/mapshaper-types';
-import type { PathDrawRange } from '../../../integrations/luma/types';
+import type { PathDrawRange } from '../../../domain/geometry/mesh';
 
 export function slicePathMembers(ranges: Uint32Array, first: number, count: number): Uint32Array {
   const result: number[] = [],

@@ -2,7 +2,7 @@ import Flatbush from 'flatbush';
 import type { AffineTransform } from '../../domain/geo/transform';
 import { normalizePointShape } from '../../domain/source/layer-utils';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
-import type { CircleLayerSpecification } from '../map/layer';
+import type { CircleLayerSpecification } from '../../domain/style/specification';
 
 /** @inline */
 export interface PointLodSelection {

@@ -1,7 +1,7 @@
 import { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
 import { pointGeometry, lineGeometry } from '../../../src/engine/rendering/luma/geometry';
 import { AffineTransform } from '../../../src/domain/geo/transform';
-import type { MeshPaint } from '../../../src/integrations/luma/types';
+import type { MeshPaint } from '../../../src/domain/geometry/mesh';
 
 (window as any).verifyCirclePixels = async (backend: 'webgl' | 'webgpu') => {
   const api = (window as any).lumaBenchmark;

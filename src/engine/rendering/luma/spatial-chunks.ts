@@ -18,22 +18,25 @@ import {
 } from '../../../shared/types/mapshaper-types';
 import { arcIdsFromShapes, pointGeometry, polygonGeometry, readPart, type Point } from './geometry';
 import { pathGeometry } from './path-geometry';
-import type { GeometryBuffer, Rect } from '../../../integrations/luma/types';
+import type { GeometryBuffer, Rect } from '../../../domain/geometry/mesh';
 import type { SpatialChunk } from './spatial-chunk';
 
 export { lodYield };
 export type { SpatialChunk } from './spatial-chunk';
 
+interface DisplayArcs extends ArcCollection {
+  getShapeIter(part: number[]): ArcIterator;
+}
+
 export interface DisplayChunk {
   chunk: SpatialChunk;
   level: number;
   geometry: GeometryBuffer;
-  arcs: ArcCollection | null;
+  arcs: DisplayArcs | null;
   shapes: (FeatureShape | null)[];
   points: number;
   bytes: number;
   omitted: number;
-  paths: readonly (readonly Point[])[];
 }
 const emptyBounds = (): [number, number, number, number] => [
   Infinity,
@@ -50,7 +53,7 @@ function merge(a: number[], b: readonly number[]): void {
 function intersects(a: Rect, b: Rect): boolean {
   return a[0] <= b[2] && a[1] <= b[3] && a[2] >= b[0] && a[3] >= b[1];
 }
-function displayArcs(paths: readonly (readonly Point[])[]): ArcCollection {
+function displayArcs(paths: readonly (readonly Point[])[]): DisplayArcs {
   const iterate = (ids: readonly number[]): ArcIterator => {
     let part = 0,
       point = 0;
@@ -396,7 +399,6 @@ export class FullGeometrySource {
       chunk,
       level,
       geometry,
-      paths,
       arcs: chunk.kind === 'point' ? null : displayArcs(paths),
       shapes,
       points: retained,
@@ -425,19 +427,27 @@ export interface DisplayPacket {
   omitted: number;
 }
 export function packDisplayChunk(display: DisplayChunk): DisplayPacket {
-  const paths =
-    display.chunk.kind === 'point' ? [display.shapes[0] as [number, number][]] : display.paths;
-  const coordinates = new Float64Array(display.points * 2),
-    offsets = new Uint32Array(paths.length + 1);
+  const { arcs, points } = display;
+  const count = arcs ? arcs.size() : 1;
+  const coordinates = new Float64Array(points * 2);
+  const offsets = new Uint32Array(count + 1);
   let cursor = 0;
-  for (let i = 0; i < paths.length; i++) {
-    offsets[i] = cursor / 2;
-    for (const p of paths[i]) {
-      coordinates[cursor++] = p[0];
-      coordinates[cursor++] = p[1];
+  if (arcs) {
+    for (let id = 0; id < count; id++) {
+      offsets[id] = cursor / 2;
+      const iter = arcs.getArcIter(id);
+      while (iter.hasNext()) {
+        coordinates[cursor++] = iter.x;
+        coordinates[cursor++] = iter.y;
+      }
+    }
+  } else {
+    for (const [x, y] of display.shapes[0] as Point[]) {
+      coordinates[cursor++] = x;
+      coordinates[cursor++] = y;
     }
   }
-  offsets[paths.length] = cursor / 2;
+  offsets[count] = cursor / 2;
   return {
     level: display.level,
     geometry: display.geometry,
@@ -474,7 +484,7 @@ export function unpackDisplayChunk(chunk: SpatialChunk, packet: DisplayPacket): 
       },
     };
   };
-  const arcs: ArcCollection = {
+  const arcs: DisplayArcs = {
     size: () => offsets.length - 1,
     getArcIter: (id) => iterate([id]),
     getShapeIter: iterate,
@@ -493,7 +503,6 @@ export function unpackDisplayChunk(chunk: SpatialChunk, packet: DisplayPacket): 
     level: packet.level,
     geometry,
     shapes,
-    paths: [],
     arcs: chunk.kind === 'point' ? null : arcs,
     points: packet.points,
     omitted: packet.omitted,

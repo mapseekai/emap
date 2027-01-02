@@ -1,4 +1,4 @@
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 interface Bucket {
   source: string;
   namespace: string;

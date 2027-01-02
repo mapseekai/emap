@@ -1,4 +1,4 @@
-import { colorizeRasterTile } from '../../../src/engine/rendering/raster/tile';
+import { colorizeRasterTile } from '../../../src/domain/raster/colorize';
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import { GeoTIFF } from 'geotiff';
 import { LocalRasterFileSource } from '../../../src/integrations/geotiff/file-source';
@@ -11,7 +11,7 @@ import { readNumericWindow } from '../../../src/integrations/geotiff/read-window
   const meta = app.metadata,
     level = meta.levels.find((l: any) => l.id === app.stats().level),
     base = meta.levels[0],
-    v = app.map.ctx.view.getTransform();
+    v = app.viewTransform();
   const dpr = app.stats().dimensions.dpr;
   const toSource = new AffineTransform(
     (meta.resolution[0] * base.width) / level.width,

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { DuckDbRuntimeScope } from './runtime-scope';
 import type { DuckDbPendingQueryConnection } from './pending-query';
 import { tableFromArrays, tableFromIPC, type Table } from 'apache-arrow';
@@ -485,6 +486,29 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
     );
   });
 
+  it('rejects empty IPC from a different Arrow module before sending a request', async () => {
+    const other = createRequire(import.meta.url)('apache-arrow') as typeof import('apache-arrow');
+    const runtime = await makeRuntime();
+    const conn = await runtime.connect();
+    try {
+      const foreign = other.tableFromArrays({ id: [1, 2] });
+      await expect(conn.insertArrowTable(foreign, { name: 'foreign' })).rejects.toThrow(
+        /apache-arrow/,
+      );
+      const table = tableFromArrays({ id: new Int32Array() });
+      await conn.insertArrowTable(table, { name: 'empty' });
+      const inserts = FakeAsyncDuckDB.instances[0].connections[0].insertCalls;
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0].opts.name).toBe('empty');
+      const decoded = tableFromIPC(inserts[0].buffer);
+      expect(decoded.numRows).toBe(0);
+      expect(decoded.schema.fields.map((field) => field.name)).toEqual(['id']);
+    } finally {
+      await conn.close?.();
+      await runtime.close?.();
+    }
+  });
+
   it('serializes Arrow tables before delegating inserts to a DuckDB connection', async () => {
     const runtime = await makeRuntime();
     const conn = await runtime.connect();
@@ -504,12 +528,17 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
 
   const extensionUrl = 'https://assets.test/duckdb-eh/spatial.duckdb_extension.wasm';
   const extensionBytes = new Uint8Array([1, 2, 3, 4]);
-  const virtualExtensionFile = 'spatial.duckdb_extension.wasm';
+  const extensionFile = 'blob:extension#/spatial.duckdb_extension.wasm';
+  const releaseUrl = vi.fn<(url: string) => void>();
+  const createUrl = vi.fn((file: Blob): string =>
+    file.type === 'text/javascript' ? 'blob:duckdb-worker' : 'blob:extension',
+  );
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    createUrl.mockClear();
+    releaseUrl.mockClear();
   });
-
   function stubExtensionFetch(impl?: () => Promise<Response>) {
     const fetchMock = vi.fn(impl ?? (async () => new Response(extensionBytes)));
     vi.stubGlobal('fetch', fetchMock);
@@ -524,8 +553,8 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       duckdb,
       spatialExtensionUrls,
       workerFactory: (url) => ({ url }) as unknown as Worker,
-      createObjectURL: vi.fn(() => 'blob:duckdb-worker'),
-      revokeObjectURL: vi.fn(),
+      createObjectURL: createUrl,
+      revokeObjectURL: releaseUrl,
     });
   }
 
@@ -534,7 +563,6 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       source: 'default',
       createRuntime: () => makeRuntime(),
       sql: 'INSTALL spatial; LOAD spatial;',
-      droppedFiles: [],
     },
     {
       source: 'bundled',
@@ -545,10 +573,9 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
           { eh: extensionUrl },
         );
       },
-      sql: `LOAD '${virtualExtensionFile}';`,
-      droppedFiles: [virtualExtensionFile],
+      sql: `LOAD '${extensionFile}';`,
     },
-  ])('$source spatial extension cleanup', ({ createRuntime, sql, droppedFiles }) => {
+  ])('$source spatial extension cleanup', ({ createRuntime, sql }) => {
     it.each([
       { queryFails: true, closeFails: false },
       { queryFails: false, closeFails: true },
@@ -575,10 +602,10 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
         await expect(ready).rejects.toBe(queryFails ? queryError : closeError);
       }
 
-      expect(db.droppedFiles).toEqual(droppedFiles);
+      expect(db.droppedFiles).toEqual([]);
       await runtime.ensureSpatial();
 
-      expect(db.droppedFiles).toEqual(droppedFiles);
+      expect(db.droppedFiles).toEqual([]);
       expect(db.connections.map((connection) => connection.queries)).toEqual([[sql], [sql]]);
       expect(db.connections.map((connection) => connection.closeCalls)).toEqual([1, 1]);
       expect(db.connections[1]?.closed).toBe(true);
@@ -586,7 +613,7 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
   });
 
   describe('bundled spatial extension', () => {
-    it('fetches the bundled URL but loads the extension from a fixed virtual file', async () => {
+    it('loads the fetched bytes via a worker-resolvable URL and releases it', async () => {
       const fetchMock = stubExtensionFetch();
       const runtime = await makeBundledRuntime(
         fakeDuckDbModuleWithMainModule('https://cdn.test/duckdb-eh.wasm'),
@@ -598,9 +625,12 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock).toHaveBeenCalledWith(extensionUrl);
       const db = FakeAsyncDuckDB.instances[0]!;
-      expect(db.registeredFiles).toEqual([{ name: virtualExtensionFile, buffer: extensionBytes }]);
+      expect(db.registeredFiles).toEqual([]);
+      const file = createUrl.mock.calls[1]![0];
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(extensionBytes);
+      expect(releaseUrl.mock.calls).toEqual([['blob:duckdb-worker'], ['blob:extension']]);
       expect(db.connections).toHaveLength(1);
-      expect(db.connections[0]?.queries).toEqual([`LOAD '${virtualExtensionFile}';`]);
+      expect(db.connections[0]?.queries).toEqual([`LOAD '${extensionFile}';`]);
       expect(db.connections[0]?.closed).toBe(true);
     });
 
@@ -616,7 +646,7 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
 
       expect(fetchMock).toHaveBeenCalledWith(mvpUrl);
       expect(FakeAsyncDuckDB.instances[0]?.connections[0]?.queries).toEqual([
-        `LOAD '${virtualExtensionFile}';`,
+        `LOAD '${extensionFile}';`,
       ]);
     });
 
@@ -682,45 +712,38 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('fetches and registers the bundled extension only once', async () => {
+    it('fetches and loads the bundled extension only once', async () => {
       const fetchMock = stubExtensionFetch();
       const runtime = await makeBundledRuntime(
         fakeDuckDbModuleWithMainModule('https://cdn.test/duckdb-eh.wasm'),
         { eh: extensionUrl },
       );
 
-      await runtime.ensureSpatial();
+      await Promise.all([runtime.ensureSpatial(), runtime.ensureSpatial()]);
       await runtime.ensureSpatial();
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const db = FakeAsyncDuckDB.instances[0]!;
-      expect(db.registeredFiles).toHaveLength(1);
+      expect(createUrl).toHaveBeenCalledTimes(2);
       expect(db.connections).toHaveLength(1);
     });
 
-    it('reports a failed file rollback with the bundled load error and allows retry', async () => {
+    it('revokes the failed URL before retrying with fresh bytes', async () => {
       stubExtensionFetch();
       const runtime = await makeBundledRuntime(
         fakeDuckDbModuleWithMainModule('https://cdn.test/duckdb-eh.wasm'),
         { eh: extensionUrl },
       );
       const db = FakeAsyncDuckDB.instances[0]!;
-      const loadError = new Error('spatial extension load failed');
-      const rollbackError = new Error('spatial extension file rollback failed');
-      db.queryErrors.push(loadError);
-      const dropFile = vi.spyOn(db, 'dropFile').mockRejectedValueOnce(rollbackError);
-
-      const ready = runtime.ensureSpatial();
-      await expect(ready).rejects.toBeInstanceOf(AggregateError);
-      await expect(ready).rejects.toMatchObject({
-        cause: loadError,
-        errors: [loadError, rollbackError],
-      });
-      expect(dropFile).toHaveBeenCalledExactlyOnceWith(virtualExtensionFile);
-
+      db.queryErrors.push(new Error('load failed'));
+      await expect(runtime.ensureSpatial()).rejects.toThrow('load failed');
+      expect(releaseUrl).toHaveBeenLastCalledWith('blob:extension');
+      createUrl.mockReturnValueOnce('blob:retry');
       await runtime.ensureSpatial();
-      expect(db.registeredFiles).toHaveLength(2);
-      expect(db.connections[1]?.closed).toBe(true);
+      expect(db.connections[1]?.queries).toEqual([
+        "LOAD 'blob:retry#/spatial.duckdb_extension.wasm';",
+      ]);
+      expect(releaseUrl).toHaveBeenLastCalledWith('blob:retry');
     });
 
     it('retries the bundled load after a failed fetch', async () => {
@@ -754,16 +777,16 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       expect(db.connections).toHaveLength(0);
     });
 
-    it('requires dropFile support before fetching a bundled extension', async () => {
+    it('does not require virtual file cleanup when fetching a bundled extension', async () => {
       const fetchMock = stubExtensionFetch();
       const runtime = await makeBundledRuntime(
         fakeDuckDbModuleWithoutDropFile('https://cdn.test/duckdb-eh.wasm'),
         { eh: extensionUrl },
       );
 
-      await expect(runtime.ensureSpatial()).rejects.toThrow('does not support dropFile');
+      await runtime.ensureSpatial();
 
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledOnce();
     });
 
     it('does not place the extension download URL into SQL', async () => {
@@ -777,7 +800,7 @@ describe('createDuckDbRuntimeFromJsDelivr', () => {
       await runtime.ensureSpatial();
 
       expect(FakeAsyncDuckDB.instances[0]?.connections[0]?.queries).toEqual([
-        `LOAD '${virtualExtensionFile}';`,
+        `LOAD '${extensionFile}';`,
       ]);
     });
 

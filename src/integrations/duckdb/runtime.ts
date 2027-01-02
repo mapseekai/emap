@@ -1,4 +1,5 @@
-import { tableToIPC, type Table } from 'apache-arrow';
+import type { Table } from 'apache-arrow';
+import { encodeArrowIPC } from '../arrow/ipc';
 import { runPendingQuery, type DuckDbPendingQueryConnection } from './pending-query';
 
 /**
@@ -24,18 +25,18 @@ export interface DuckDbRuntime {
   close?(): Promise<void>;
 }
 
-interface DuckDbWasmWorkerBundle {
+export interface DuckDbWasmWorkerBundle {
   mainModule: string;
   mainWorker: string;
 }
 
-interface DuckDbWasmBundles {
+export interface DuckDbWasmBundles {
   mvp: DuckDbWasmWorkerBundle;
   eh?: DuckDbWasmWorkerBundle;
   coi?: DuckDbWasmWorkerBundle & { pthreadWorker: string };
 }
 
-interface DuckDbWasmLogger {
+export interface DuckDbWasmLogger {
   log(entry: never): void;
 }
 
@@ -77,15 +78,14 @@ export interface DuckDbSpatialExtensionUrls {
 
 /**
  * @example
- * const options: CreateDuckDbRuntimeOptions = { customExtensionRepository: '/duckdb/extensions' };
+ * const options: CreateDuckDbRuntimeOptions = { customExtensionRepository: 'https://assets.example.org/duckdb/extensions' };
  */
 export interface CreateDuckDbRuntimeOptions {
   duckdb?: DuckDbWasmModule;
   customExtensionRepository?: string;
   /**
    * Self-hosted spatial extension files. When set, `ensureSpatial()` fetches the URL
-   * matching the selected bundle once and loads it from DuckDB's in-memory filesystem
-   * instead of installing the extension from the DuckDB extension repository.
+   * matching the selected bundle and loads the bytes via a temporary Blob URL.
    */
   spatialExtensionUrls?: DuckDbSpatialExtensionUrls;
   workerFactory?: (url: string) => Worker | Promise<Worker>;
@@ -93,7 +93,7 @@ export interface CreateDuckDbRuntimeOptions {
   revokeObjectURL?: (url: string) => void;
 }
 
-interface DuckDbWasmConnectionLike extends DuckDbPendingQueryConnection {
+export interface DuckDbWasmConnectionLike extends DuckDbPendingQueryConnection {
   insertArrowFromIPCStream(
     buffer: Uint8Array,
     options: { name: string; create: boolean },
@@ -102,7 +102,7 @@ interface DuckDbWasmConnectionLike extends DuckDbPendingQueryConnection {
   close(): Promise<void>;
 }
 
-interface DuckDbWasmDatabaseLike {
+export interface DuckDbWasmDatabaseLike {
   connect(): Promise<DuckDbWasmConnectionLike>;
   dropFile?(name: string): Promise<unknown>;
   instantiate(mainModule: string, pthreadWorker?: string): Promise<unknown>;
@@ -217,20 +217,17 @@ async function terminateDuckDbRuntime(db: DuckDbWasmDatabaseLike, worker: Worker
 
 /**
  * Creates a DuckDB-Wasm runtime in a browser worker. The caller owns the runtime.
- * Pass it as the final argument to standalone DuckDB operations and reuse it
- * across calls. After the last call finishes, release it with {@link closeDuckDbRuntime}.
+ * Reuse it across tool calls. After the last call finishes, release it with {@link closeDuckDbRuntime}.
  *
  * @example
  * ```ts
- * import type { MapshaperDataset } from '@mapseekai/emap';
- * import { centroid, closeDuckDbRuntime, createDuckDbRuntimeFromJsDelivr } from '@mapseekai/emap/duckdb';
+ * import { readVector } from '@mapseekai/emap/data';
+ * import { runDuckDbTool, closeDuckDbRuntime, createDuckDbRuntimeFromJsDelivr } from '@mapseekai/emap/duckdb';
  *
- * const points: MapshaperDataset = {
- *   layers: [{ geometry_type: 'point', shapes: [[[0, 0]]] }],
- * };
+ * const input = await readVector({type: 'Point', coordinates: [0, 0]}, {id:'points'});
  * const runtime = await createDuckDbRuntimeFromJsDelivr();
  * try {
- *   const result = await centroid(points, {}, runtime);
+ *   const result = await runDuckDbTool(runtime, 'centroid', {inputs:{input}});
  * } finally {
  *   await closeDuckDbRuntime(runtime);
  * }
@@ -319,37 +316,24 @@ export async function createDuckDbRuntimeFromJsDelivr(
   }
 
   async function loadBundledSpatialExtension(url: string): Promise<void> {
-    if (typeof db.registerFileBuffer !== 'function') {
-      throw new Error('DuckDB-Wasm runtime does not support registerFileBuffer');
-    }
-    if (typeof db.dropFile !== 'function') {
-      throw new Error('DuckDB-Wasm runtime does not support dropFile for bundled extensions');
-    }
     const response = await fetch(url);
     if (!response.ok) {
       throw new Error(
         `DuckDB-Wasm spatial extension fetch failed with HTTP ${response.status} for ${url}`,
       );
     }
-    await db.registerFileBuffer(
-      SPATIAL_EXTENSION_FILE,
-      new Uint8Array(await response.arrayBuffer()),
-    );
+    // DuckDB-Wasm resolves LOAD via XHR in a Blob worker. The fragment gives
+    // DuckDB its extension name without changing the URL used to read the bytes.
+    const file = await response.blob();
+    const objectUrl = opts.createObjectURL ? opts.createObjectURL(file) : URL.createObjectURL(file);
     try {
       await withSpatialConnection(async (conn) => {
-        await conn.query(`LOAD ${quoteSqlString(SPATIAL_EXTENSION_FILE)};`);
+        const path = `${objectUrl}#/${SPATIAL_EXTENSION_FILE}`;
+        await conn.query(`LOAD ${quoteSqlString(path)};`);
       });
-    } catch (error) {
-      try {
-        await db.dropFile(SPATIAL_EXTENSION_FILE);
-      } catch (rollbackError) {
-        throw new AggregateError(
-          [error, rollbackError],
-          'DuckDB-Wasm spatial extension setup and file rollback failed',
-          { cause: error },
-        );
-      }
-      throw error;
+    } finally {
+      if (opts.revokeObjectURL) opts.revokeObjectURL(objectUrl);
+      else URL.revokeObjectURL(objectUrl);
     }
   }
 
@@ -375,7 +359,7 @@ export async function createDuckDbRuntimeFromJsDelivr(
       return {
         insertArrowTable(table, insertOpts) {
           return serial(() =>
-            conn.insertArrowFromIPCStream(tableToIPC(table, 'stream'), {
+            conn.insertArrowFromIPCStream(encodeArrowIPC(table, 'stream'), {
               name: insertOpts.name,
               create: true,
             }),

@@ -1,7 +1,7 @@
 import { TasklaneTestWorker, flushTasks } from '../../../test/utils/tasklane-worker';
 import { output } from '@mapseekai/tasklane/host';
 import { createEmapWorkerRuntime } from '../tasklane/runtime';
-import { planRasterTile } from '../../engine/rendering/raster/tile';
+import { planRasterTile } from '../../domain/raster/tile';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openGeoTIFF, openGeoTIFFHandle, type OpenGeoTIFFOptions } from './source';
 import { GEOTIFF_WORKER_PROTOCOL_VERSION } from './worker-protocol';
@@ -570,6 +570,7 @@ describe('parallel raster pipeline pool', () => {
       ],
     };
     const { source, worker } = await opened(2, 1000, tiled, { workerScheduling: 'cache-aware' });
+    expect(source.getProcessingStats?.()?.workerScheduling).toBe('cache-aware');
     await flushTasks();
     const replica = FakeWorker.instances[1];
     replica.reply(1, { type: 'metadata', metadata: tiled, directoryBytes: 1000 });
@@ -974,6 +975,7 @@ describe('parallel raster pipeline pool', () => {
       });
       await Promise.all([left, right]);
       expect(source.getProcessingStats?.()).toMatchObject({
+        workerScheduling: 'spatial',
         physicalBlockRequests: 0,
         uniquePhysicalBlocks: 0,
         blockLoads: 0,

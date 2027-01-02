@@ -1,12 +1,7 @@
-import { slicePathMembers } from './path-members';
+import { geometryMeshes } from './geometry-meshes';
 import { spatialStrokeGeometry } from './stroke-ranges';
-import {
-  compactStrokeParts,
-  COMPACT_STROKE_STRIDE,
-  COMPACT_STROKE_XY_STRIDE,
-} from './compact-stroke';
+import { compactStrokeParts } from './compact-stroke';
 import { compactFillStorage } from './fill-storage';
-import { buildFillRanges, spatialFillGeometry } from './fill-ranges';
 import type { FeatureGeometryCache } from './feature-geometry-cache';
 import { lineGeometry, type Point } from './geometry';
 import { flatPolygonGeometry, flatSingleRingIndices } from './flat-polygon';
@@ -16,11 +11,10 @@ import {
   flatScreenPathGeometry,
   flatScreenPathParts,
 } from './flat-path';
-import { PATH_STRIDE } from './path-geometry';
 import { buildScreenPaths, type ScreenPathStats } from './screen-paths';
 import { MAX_GEOMETRY_JOB_VERTICES, type GeometryPacket } from './geometry-jobs';
 import type { ArcVertexData } from '../../../shared/types/mapshaper-types';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 
 export interface GeometryResult {
   preparationMs?: number;
@@ -31,114 +25,6 @@ export interface GeometryResult {
   geometries: GeometryBuffer[];
   screenSpace: boolean;
   screenStats?: ScreenPathStats;
-}
-const MAX_VERTICES = 65536;
-export function splitGeometry(geometry: GeometryBuffer): GeometryBuffer[] {
-  return [...geometryMeshes(geometry)];
-}
-function* geometryMeshes(geometry: GeometryBuffer): Generator<GeometryBuffer> {
-  if (!geometry.count) return;
-  if (geometry.kind !== 'fill') {
-    const stride = geometry.compactStroke
-      ? geometry.compactStrokeXY
-        ? COMPACT_STROKE_XY_STRIDE
-        : COMPACT_STROKE_STRIDE
-      : geometry.kind === 'path'
-        ? geometry.solidPath === 'xy'
-          ? 3
-          : geometry.solidPath
-            ? 5
-            : PATH_STRIDE
-        : geometry.kind === 'point'
-          ? 4
-          : 10;
-    const limit = geometry.compactStroke ? 28672 : MAX_VERTICES;
-    const length =
-      (geometry.count + (geometry.kind === 'path' && !geometry.compactStroke ? 3 : 0)) * stride;
-    const input = geometry.vertices;
-    const vertices =
-      input.byteOffset === 0 && input.buffer.byteLength === length * 4
-        ? input
-        : input.slice(0, length);
-    for (let first = 0; first < geometry.count; first += limit) {
-      const count = Math.min(limit, geometry.count - first);
-      yield {
-        kind: geometry.kind,
-        ...(geometry.compactStroke
-          ? { compactStroke: true, compactStrokeXY: geometry.compactStrokeXY }
-          : {}),
-        ...(geometry.solidPath ? { solidPath: geometry.solidPath } : {}),
-        count,
-        ...(geometry.memberRanges
-          ? { memberRanges: slicePathMembers(geometry.memberRanges, first, count) }
-          : {}),
-        vertices: vertices.subarray(
-          first * stride,
-          (first + count + (geometry.kind === 'path' && !geometry.compactStroke ? 3 : 0)) * stride,
-        ),
-        ...(geometry.pathRanges && first % geometry.pathRanges.blockSize === 0
-          ? {
-              pathRanges: {
-                blockSize: geometry.pathRanges.blockSize,
-                bounds: geometry.pathRanges.bounds.slice(
-                  (first / geometry.pathRanges.blockSize) * 4,
-                  Math.ceil((first + count) / geometry.pathRanges.blockSize) * 4,
-                ),
-                ...(geometry.pathRanges.envelopeHalfWidths
-                  ? {
-                      envelopeHalfWidths: geometry.pathRanges.envelopeHalfWidths,
-                      uncullable: geometry.pathRanges.uncullable?.slice(
-                        first / geometry.pathRanges.blockSize,
-                        Math.ceil((first + count) / geometry.pathRanges.blockSize),
-                      ),
-                    }
-                  : {}),
-                segments: geometry.pathRanges.segments.slice(
-                  first / geometry.pathRanges.blockSize,
-                  Math.ceil((first + count) / geometry.pathRanges.blockSize),
-                ),
-              },
-            }
-          : {}),
-      };
-    }
-    return;
-  }
-  geometry = spatialFillGeometry(geometry);
-  const source = geometry.indices!;
-  const seen = new Uint32Array(geometry.vertices.length / 4),
-    remap = new Uint32Array(seen.length);
-  let generation = 0;
-  for (let first = 0; first < source.length; ) {
-    const end = Math.min(source.length, first + Math.floor(MAX_VERTICES / 3) * 3);
-    const indices = new Uint16Array(end - first),
-      storage = new Float32Array(Math.min(end - first, seen.length) * 4);
-    let n = 0,
-      k = 0;
-    generation++;
-    for (; first < end; first++) {
-      const id = source[first];
-      if (seen[id] !== generation) {
-        seen[id] = generation;
-        remap[id] = n;
-        const from = id * 4,
-          to = n++ * 4;
-        storage[to] = geometry.vertices[from];
-        storage[to + 1] = geometry.vertices[from + 1];
-        storage[to + 2] = geometry.vertices[from + 2];
-        storage[to + 3] = geometry.vertices[from + 3];
-      }
-      indices[k++] = remap[id];
-    }
-    const mesh: GeometryBuffer = {
-      kind: 'fill',
-      vertices: n * 4 === storage.length ? storage : storage.slice(0, n * 4),
-      indices,
-      count: indices.length,
-    };
-    mesh.fillRanges = buildFillRanges(mesh);
-    yield mesh;
-  }
 }
 export function buildGeometryPacket(
   packet: GeometryPacket,
@@ -236,8 +122,19 @@ export function buildGeometryPacket(
       screenSpace = !filtered.fallback;
       geometry = screenSpace
         ? filtered.geometry
-        : flatPathGeometry(coordinates, offsets, true, !!packet.compactStroke);
-    } else geometry = flatPathGeometry(coordinates, offsets, true, !!packet.compactStroke);
+        : flatPathGeometry(
+            coordinates,
+            offsets,
+            true,
+            packet.compactStroke ? 'compact' : 'measured',
+          );
+    } else
+      geometry = flatPathGeometry(
+        coordinates,
+        offsets,
+        true,
+        packet.compactStroke ? 'compact' : 'measured',
+      );
   } else if (packet.kind === 'arrow') geometry = lineGeometry(readPaths());
   else if (packet.kind === 'point') geometry = flatPointGeometry(coordinates);
   else if (packet.kind === 'fill') {

@@ -11,8 +11,8 @@ import type {
   RasterReadRequest,
   RasterRenderRequest,
 } from '../../domain/raster/types';
-import { rasterBands, validateRasterStyle } from '../../engine/rendering/raster/tile';
-import { validateRasterRender } from '../../engine/rendering/raster/warp';
+import { rasterBands, validateRasterStyle } from '../../domain/raster/paint';
+import { validateRasterRender } from '../../domain/raster/warp';
 import { isRowStripedLevel } from './worker-routing';
 
 export function planRasterRenderBatch(

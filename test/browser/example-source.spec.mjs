@@ -14,7 +14,7 @@ test('source: formats HTML and provides readable JavaScript with line numbers', 
   await expect(page.locator('.example-source-code .shiki')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'JavaScript', exact: true })).toHaveAttribute('aria-selected', 'true');
   expect(await page.locator('.example-source-line-number').count()).toBeGreaterThan(30);
-  expect(await codeText(page)).toContain('const map = await Emap.create(');
+  expect(await codeText(page)).toMatch(/(?:createViewer|createEditor|Emap\.create)\(/);
   await page.getByRole('tab', { name: '完整 HTML', exact: true }).click();
   await expect(page.locator('.example-source-code')).toHaveAttribute('aria-busy', 'false');
   expect(await codeText(page)).toContain('\n  <head>\n');

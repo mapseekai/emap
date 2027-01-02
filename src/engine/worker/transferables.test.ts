@@ -29,3 +29,31 @@ describe('typed worker transfer buffers', () => {
     expect(collectTransferables({ coordinates })).toEqual([coordinates.buffer]);
   });
 });
+
+it('retains the entire backing allocation if one reachable subview has another owner', () => {
+  const storage = new Float64Array(256);
+  const view = storage.subarray(2, 4);
+  const transferable = new Uint8Array(4);
+  const payload = { storage, view, transferable };
+  const transfer = collectTransferables(payload);
+  expect(transfer).toEqual([transferable.buffer]);
+  const copy = structuredClone(payload, { transfer });
+  expect(storage.byteLength).toBe(2048);
+  expect(view.byteLength).toBe(16);
+  expect(copy.view.buffer).not.toBe(storage.buffer);
+  expect(transferable.byteLength).toBe(0);
+});
+
+it('transfers the complete union of overlapping mesh slices once and retains gapped windows', () => {
+  const values = new Uint8Array(48);
+  const head = values.subarray(0, 17),
+    middle = values.subarray(14, 30),
+    tail = values.subarray(27);
+  expect(collectTransferables([tail, head])).toEqual([]);
+  const parts = [tail, middle, head];
+  const transfer = collectTransferables(parts);
+  expect(transfer).toEqual([values.buffer]);
+  const copy = structuredClone(parts, { transfer });
+  expect(values.byteLength).toBe(0);
+  expect(copy[0]!.buffer).toBe(copy[2]!.buffer);
+});

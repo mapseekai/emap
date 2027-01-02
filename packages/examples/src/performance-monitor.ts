@@ -9,6 +9,7 @@ export interface ExampleRenderMetrics {
   pending?: number;
   labels?: number;
   cpuMs?: number;
+  gpuMs?: number;
 }
 type ReadMetrics = () => ExampleRenderMetrics | null;
 type Source = { read: ReadMetrics; previous: ExampleRenderMetrics | null };
@@ -86,11 +87,12 @@ export class PerformanceMonitor {
       ['blocking', '阻塞 / s（超出 50ms）'],
       ['heap', 'JS 堆（估算）'],
       ['backend', '渲染器'],
-      ['frames', 'GPU 提交 / s'],
+      ['frames', '绘制帧 / s'],
       ['calls', 'Draw calls / s'],
       ['upload', 'GPU 上传 / s'],
       ['gpu', 'GPU 资源（估算）'],
       ['cpu', '最近 CPU 提交'],
+      ['execution', '最近 GPU 执行（可用时）'],
       ['pending', '待准备块'],
       ['labels', '已放置标注'],
       ['canvas', '画布 / DPR'],
@@ -282,6 +284,7 @@ export class PerformanceMonitor {
         'pending',
         'labels',
         'cpuMs',
+        'gpuMs',
       ] as const) {
         const value = current[key];
         if (value === undefined || !Number.isFinite(value)) continue;
@@ -296,7 +299,9 @@ export class PerformanceMonitor {
               : ((value - previous) * 1000) / elapsed;
         }
         totals[key] =
-          key === 'cpuMs' ? Math.max(totals[key] ?? 0, amount) : (totals[key] ?? 0) + amount;
+          key === 'cpuMs' || key === 'gpuMs'
+            ? Math.max(totals[key] ?? 0, amount)
+            : (totals[key] ?? 0) + amount;
       }
       source.previous = current;
     }
@@ -307,6 +312,7 @@ export class PerformanceMonitor {
     this.set('gpu', bytes(totals.gpuBytes));
     this.set('pending', number(totals.pending));
     this.set('labels', number(totals.labels));
+    this.set('execution', totals.gpuMs === undefined ? '—' : `${number(totals.gpuMs, 2)} ms`);
     this.set('cpu', totals.cpuMs === undefined ? '—' : `${number(totals.cpuMs, 2)} ms`);
   }
 

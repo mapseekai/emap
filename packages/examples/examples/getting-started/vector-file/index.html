@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Emap 示例 - 打开矢量文件</title>
-  
+
 </head>
 <body class="emap-example-with-floating-header">
   <div id="header">
@@ -15,7 +15,7 @@
   <details class="emap-example-workbench panel" open>
     <summary><h1>打开矢量文件</h1></summary>
     <div class="emap-example-workbench-body">
-      
+
       <section class="emap-example-section">
         <div class="emap-example-field">
           <label for="file-input">文件</label>
@@ -42,12 +42,13 @@
     </div>
   </details>
   <script type="module">
+import { fitExampleSource, unloadExampleSource } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource } = emap;
+const { Emap } = emap;
 const SOURCE_ID = 'vector-file';
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.composePresets(emap.editorPreset, { emap: [emap.autoStylePlugin] }) });
 await map.addControl(new emap.NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 const fileInput = document.getElementById('file-input');
@@ -73,8 +74,7 @@ function showCrs(file) {
   return zip;
 }
 async function showDataset(file) {
-  const source = map.getSource(SOURCE_ID);
-  map.setExtent(source.getExtent());
+  await fitExampleSource(map,SOURCE_ID);
   status.textContent = `当前: ${file.name}`;
 }
 async function loadVector(file) {
@@ -85,25 +85,17 @@ async function loadVector(file) {
     return;
   }
   status.textContent = `处理 ${file.name} 中...`;
-  const source = new TopologySource(SOURCE_ID);
-  const content = new Uint8Array(await file.arrayBuffer());
-  await source.setData({ filename: file.name, content });
-  if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-  if (!zip) {
-    await map.addSource(SOURCE_ID, source);
-    await showDataset(file);
+  await unloadExampleSource(map, SOURCE_ID);
+  const entry = { id: SOURCE_ID, type: 'vector', data: file };
+  if (crs) entry.sourceCrs = emap.parseCRS(crs);
+  const result = await map.sources.preflightSource({entry});
+  if (result.status === 'needs-input') {
+    map.sources.cancelPlan(result.requestId);
+    status.textContent = result.questions.join(' ');
     return;
   }
-  const request = { id: SOURCE_ID, source, ...(crs ? { sourceCrs: crs } : {}) };
-  const result = await map.preflightSource(request);
-  if (result.status === 'needs-input' && !crs) {
-    status.textContent = 'ZIP 中没有可用的 .prj。请选择一个输入 CRS 后重试。';
-    return;
-  }
-  if (result.status !== 'ready') {
-    throw new Error(result.diagnostics?.[0]?.message || result.requirements?.[0]?.reason || '数据源预检未通过。');
-  }
-  await map.confirmSource(result.plan);
+  if (result.status !== 'ready') throw new Error(result.code);
+  await map.sources.confirmSource(result.plan);
   await showDataset(file);
 }
 fileInput.addEventListener('change', async (event) => {

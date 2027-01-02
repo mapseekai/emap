@@ -1,110 +1,51 @@
-import { describe, expect, it } from 'vitest';
-import {
-  type MapshaperDataset,
-  type MapshaperLayer,
-  bumpAttributeVersion,
-} from '../../../src/shared/types/mapshaper-types';
-import type { TopologySource } from '../../../src/domain/source/source';
-import {
-  BulkFeatureDeleteCommand,
-  FeatureDeleteCommand,
-} from '../../../src/domain/edit/commands/feature-delete';
-import { FieldAddCommand } from '../../../src/domain/edit/commands/field-add';
-import { FeaturePropertyChangeCommand } from '../../../src/domain/edit/commands/feature-property-change';
+import { it, expect, onTestFinished } from 'vitest';
+import { createWorkspace, editorPreset } from '../../../src';
 
-function makeDataset(overrides: Partial<MapshaperDataset> = {}): MapshaperDataset {
-  return { layers: [], ...overrides };
-}
-
-function makeSource(dataset: MapshaperDataset): TopologySource {
-  const source = {
-    getDataset: () => dataset,
-    getArcs: () => null,
-    markDisplayArcsDirty: () => {},
-    fire: () => {},
-  };
-  return source as unknown as TopologySource;
-}
-
-function makeLayer(records: Record<string, unknown>[]): MapshaperLayer {
-  const layer = {
-    shapes: [[[0]], [[1]]],
-    data: { getRecords: () => records },
-  };
-  return layer as unknown as MapshaperLayer;
-}
-
-describe('bumpAttributeVersion', () => {
-  it('initialises undefined to 0 then increments', () => {
-    const dataset = makeDataset();
-    bumpAttributeVersion(dataset);
-    expect(dataset.attributeVersion).toBe(1);
-    bumpAttributeVersion(dataset);
-    expect(dataset.attributeVersion).toBe(2);
-    expect(() => bumpAttributeVersion(null)).not.toThrow();
+it.each([
+  'feature.delete',
+  'bulk',
+  'field.add',
+  'attribute.update',
+] as const)('advances only the affected revisions on %s, undo and redo', async (type) => {
+  const w = await createWorkspace({ preset: editorPreset });
+  onTestFinished(() => w.dispose());
+  await w.addSource('points', {
+    type: 'vector',
+    data: {
+      type: 'FeatureCollection',
+      features: [0, 1, 2].map((id) => ({
+        type: 'Feature',
+        id,
+        properties: { n: id },
+        geometry: { type: 'Point', coordinates: [id, 1] },
+      })),
+    },
   });
-});
-
-describe('shape-count commands bump attributeVersion (same-reference)', () => {
-  it('FeatureDeleteCommand do/undo bump both counters', () => {
-    const dataset = makeDataset({ editVersion: 0, attributeVersion: 0 });
-    const records = [{ a: 0 }, { a: 1 }];
-    const layer = makeLayer(records);
-    const cmd = new FeatureDeleteCommand({
-      layer,
-      featureId: 1,
-      shape: layer.shapes![1]!,
-      record: records[1]!,
-      source: makeSource(dataset),
-    });
-    cmd.do();
-    expect(dataset.editVersion).toBe(1);
-    expect(dataset.attributeVersion).toBe(1);
-    cmd.undo();
-    expect(dataset.attributeVersion).toBe(2);
+  const target = { sourceId: 'points', dataLayerId: w.getSource('points')!.getLayers()[0].id };
+  const row = (featureId: number) => ({ ...target, featureId });
+  const changed = type === 'feature.delete' || type === 'bulk';
+  let before = w.features.describe(target);
+  const outcome = await w.mutation.apply({
+    base: [before.snapshot],
+    changes: changed
+      ? (type === 'bulk' ? [0, 2] : [0]).map((id) => ({ type: 'feature.delete', target: row(id) }))
+      : type === 'field.add'
+        ? [{ type, target, field: { name: 'active', type: 'boolean', defaultValue: false } }]
+        : [{ type: 'attribute.update', target: row(2), set: { n: 42 } }],
   });
-
-  it('BulkFeatureDeleteCommand do/undo bump attributeVersion', () => {
-    const dataset = makeDataset({ attributeVersion: 0 });
-    const records = [{ a: 0 }, { a: 1 }];
-    const layer = makeLayer(records);
-    const cmd = new BulkFeatureDeleteCommand({
-      layer,
-      snapshots: [{ id: 0, shape: [[0]], record: { a: 0 } }],
-      source: makeSource(dataset),
-    });
-    cmd.do();
-    expect(dataset.attributeVersion).toBe(1);
-    cmd.undo();
-    expect(dataset.attributeVersion).toBe(2);
-  });
-});
-
-describe('attribute commands bump attributeVersion only', () => {
-  it('FieldAddCommand do/undo bump attributeVersion, not editVersion', () => {
-    const dataset = makeDataset({ editVersion: 0, attributeVersion: 0 });
-    const records = [{ name: 'A' }];
-    const layer = makeLayer(records);
-    const cmd = new FieldAddCommand({ layer, field: 'pop', defaultValue: 0, dataset });
-    cmd.do();
-    expect(dataset.attributeVersion).toBe(1);
-    expect(dataset.editVersion).toBe(0);
-    cmd.undo();
-    expect(dataset.attributeVersion).toBe(2);
-  });
-
-  it('FeaturePropertyChangeCommand do/undo bump attributeVersion', () => {
-    const dataset = makeDataset({ attributeVersion: 0 });
-    const records = [{ name: 'A' }];
-    const layer = makeLayer(records);
-    const cmd = new FeaturePropertyChangeCommand({
-      layer,
-      featureId: 0,
-      prev: {},
-      next: { pop: 1 },
-      dataset,
-    });
-    cmd.do();
-    expect(dataset.attributeVersion).toBe(1);
-  });
+  expect(outcome.changed).toBe(true);
+  for (const phase of ['apply', 'undo', 'redo']) {
+    if (phase === 'undo') expect(await w.history.undoAsync()).toBe(true);
+    if (phase === 'redo') expect(await w.history.redoAsync()).toBe(true);
+    const after = w.features.describe(target);
+    expect(after.snapshot.revision).toBeGreaterThan(before.snapshot.revision);
+    expect(after.rowRevision - before.rowRevision).toBe(changed ? 1 : 0);
+    expect(after.attributeRevision - before.attributeRevision).toBe(1);
+    expect(after.schemaRevision - before.schemaRevision).toBe(type === 'field.add' ? 1 : 0);
+    expect(after.snapshot.geometryRevision - before.snapshot.geometryRevision).toBe(
+      changed ? 1 : 0,
+    );
+    expect(after.count).toBe(phase === 'undo' || !changed ? 3 : type === 'bulk' ? 1 : 2);
+    before = after;
+  }
 });

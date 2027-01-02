@@ -18,77 +18,86 @@
     <summary><h1>撤销 / 重做</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
-        </div>
-        <p id="status" class="emap-example-status">加载文件以开始</p>
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="target">编辑对象</label><select id="target"></select></div>
         <p id="last-action" class="emap-example-hint"></p>
-        <p class="emap-example-hint">左侧叠放顶点编辑 / 绘制工具。Ctrl/Cmd+Z 撤销,Ctrl+Shift+Z (或 Ctrl+Y) 重做。</p>
+        <p class="emap-example-hint">拖动顶点后，使用地图左上角的撤销与重做按钮。地图获得焦点时，也可按 Ctrl / ⌘ + Z 和 Shift + Ctrl / ⌘ + Z。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl, EditToolbar, VertexEditControl, DrawFeatureControl, } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-document.getElementById('map').focus();
-map.on('historychange', (e) => {
-    document.getElementById('last-action').textContent =
-        e.label ? `最近操作: ${e.label}` : '';
-});
-const fileInput = document.getElementById('file-input');
-const status = document.getElementById('status');
-const SOURCE_ID = 'undo-source';
-let editToolbar = null;
-fileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            status.textContent = '试试: 平移 / 绘制 / 拖动顶点 / 右键顶点删除,然后 Ctrl+Z 撤销。';
-            map.clearHistory();
-            if (editToolbar)
-                await map.removeControl(editToolbar);
-            editToolbar = new EditToolbar({
-                controls: [
-                    new VertexEditControl(),
-                    new DrawFeatureControl({ source: SOURCE_ID, type: 'polyline' }),
-                    new DrawFeatureControl({ source: SOURCE_ID, type: 'polygon' }),
-                    new DrawFeatureControl({ source: SOURCE_ID, type: 'point' }),
-                ],
-            });
-            await map.addControl(editToolbar, 'top-left');
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      editorExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: editorExamplePreset(emap),
+    });
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
     };
-    reader.readAsArrayBuffer(file);
-});
-await autoLoadExampleFixtures('undo-redo');
-</script>
-</body>
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const targets = el('target');
+    function activateLayer() {
+      const chosen = targets.value;
+      if (!chosen) return;
+      map.selection.clear();
+      map.editing.setTarget(exampleLayer(sourceId, chosen));
+      map.tools.activate('vertex');
+      status.textContent = '拖动顶点，松开提交。使用历史按钮撤销或重做。';
+    }
+    function setup(source) {
+      const layers = source.getLayers().filter((layer) => layer.geometry_type !== 'table');
+      targets.replaceChildren(...layers.map((layer) => new Option(layer.name, layer.id)));
+      if (!layers.length) throw new Error('请选择包含几何图形的数据。');
+      activateLayer();
+    }
+    targets.onchange = activateLayer;
+    map.addControl(new emap.EditToolbar(), 'top-left');
+    map.on('error', ({ error }) => report(error));
+    map.on('commit', (event) => {
+      const label =
+        '提交 ' +
+        event.commitId.slice(0, 8) +
+        ' · ' +
+        event.origin +
+        ' · ' +
+        event.impact.changed.join('、');
+      el('last-action').textContent = label;
+    });
 
+    await autoLoadExampleFixtures('undo-redo');
+  </script>
+</body>
 </html>

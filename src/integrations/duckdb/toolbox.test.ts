@@ -7,24 +7,14 @@ import { datasetFromGeoJSON } from '../../../test/utils/arrow';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import type { DuckDbConnection, DuckDbRuntime } from './runtime';
 import { duckDbToolbox } from './toolbox';
-import {
-  attributeJoin,
-  collect,
-  densify,
-  difference,
-  dissolve,
-  extractVertices,
-  lineToPolygon,
-  merge,
-  multipartToSinglepart,
-  nearest,
-  pointToLine,
-  reproject,
-  spatialFilter,
-  spatialJoin,
-  symmetricDifference,
-  union,
-} from './index';
+import { attributeJoin, spatialJoin } from './join';
+import { collect, dissolve } from './aggregate';
+import { densify, extractVertices, multipartToSinglepart } from './geometry';
+import { lineToPolygon, pointToLine } from './transform';
+import { difference, union, symmetricDifference } from './overlay';
+import { nearest } from './proximity';
+import { merge, reproject } from './data-management';
+import { spatialFilter } from './selection';
 
 const POLYGON_FC = {
   type: 'FeatureCollection',
@@ -840,5 +830,82 @@ describeDuckDbIntegration('DuckDB toolbox integration', () => {
 
     const projected = await reproject(left, { sourceCrs: 'EPSG:3857', targetCrs: 'EPSG:4326' }, rt);
     expect(projected.layers[0]?.shapes?.length).toBe(2);
+  });
+});
+
+describe('DuckDB form validation', () => {
+  it('exposes the same conditional form constraints enforced by both execution entries', async () => {
+    const projected = await polygonDataset();
+    const geographic = { ...projected, info: { crs_string: 'EPSG:4326' } };
+    const inputs = { input: projected, reference: projected };
+    const runtime = runtimeFor(projected);
+    const open = vi.spyOn(runtime, 'connect');
+    for (const id of ['spatialFilter', 'spatialRelation']) {
+      const tool = duckDbToolbox.list().find((item) => item.id === id);
+      expect(tool?.rules).toContainEqual({
+        parameter: 'predicate',
+        value: 'distanceWithin',
+        requires: 'distance',
+        crs: 'projected',
+      });
+      const params = { predicate: 'distanceWithin', distance: 1 };
+      expect(duckDbToolbox.validate(id, { inputs, params, runtime })).toMatchObject(params);
+      for (const [field, context] of [
+        ['distance', { inputs, params: { predicate: 'distanceWithin' } }],
+        ['distance', { inputs, params: { ...params, distance: 0 } }],
+        ['crs', { inputs: { ...inputs, reference: geographic }, params }],
+      ] as const) {
+        expect(() => duckDbToolbox.validate(id, { ...context, runtime })).toThrowError(
+          expect.objectContaining({ field }),
+        );
+        await expect(duckDbToolbox.execute(id, { ...context, runtime })).rejects.toMatchObject({
+          field,
+        });
+      }
+    }
+    const tool = duckDbToolbox.require('spatialRelation');
+    expect(tool.rules).toContainEqual({
+      parameter: 'predicate',
+      value: 'distance',
+      equals: { mode: 'attribute' },
+      crs: 'projected',
+    });
+    const implicit = { inputs, params: { predicate: 'distance' }, runtime };
+    expect(() => tool.validate(implicit)).toThrowError(expect.objectContaining({ field: 'mode' }));
+    await expect(tool.execute(implicit)).rejects.toMatchObject({ field: 'mode' });
+    expect(
+      tool.validate({ ...implicit, params: { predicate: 'distance', mode: 'attribute' } }),
+    ).toMatchObject({ mode: 'attribute' });
+    expect(open).not.toHaveBeenCalled();
+  });
+  it('reads defaults and distance constraints without invoking the database', async () => {
+    const dataset = await polygonDataset();
+    const inputs = { input: dataset, reference: dataset };
+    const params = { predicate: 'distanceWithin', distance: 2 };
+    expect(duckDbToolbox.validate('spatialRelation', { inputs, params })).toMatchObject({
+      ...params,
+      mode: 'filter',
+    });
+    for (const distance of [undefined, 0, -1, NaN]) {
+      const context = { inputs, params: { ...params, distance } };
+      expect(() => duckDbToolbox.validate('spatialRelation', context)).toThrowError(
+        expect.objectContaining({ field: 'distance' }),
+      );
+      await expect(duckDbToolbox.execute('spatialRelation', context)).rejects.toMatchObject({
+        field: 'distance',
+      });
+    }
+    for (const crs_string of ['EPSG:4326', undefined]) {
+      const context = {
+        inputs: { ...inputs, reference: { ...dataset, info: { crs_string } } },
+        params,
+      };
+      expect(() => duckDbToolbox.validate('spatialRelation', context)).toThrowError(
+        expect.objectContaining({ field: 'crs' }),
+      );
+      await expect(duckDbToolbox.execute('spatialRelation', context)).rejects.toMatchObject({
+        field: 'crs',
+      });
+    }
   });
 });

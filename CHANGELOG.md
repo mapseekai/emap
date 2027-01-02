@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The next package is `@mapseekai/emap@0.19.0`. Applications upgrading from
+`0.18.x` should review the [migration inventory](docs/migration.md) before
+replacing the dependency.
+
+### Breaking changes
+
+- The SDK now has separate runtime, workspace, viewer and editor entry points.
+  Hosts that used string presets, provider barrels or the editable Mapshaper
+  source facade need to [migrate to the workspace API](docs/integration.md).
+- Data references use a source ID, a native layer ID and a stable feature ID.
+  Display layers and cameras belong to individual maps. Editors share committed
+  data through the workspace.
+- Use the mutation service for atomic edits, the operation registry for named
+  analyses and separate workspace and map snapshots for durable projects.
+  Old application archives require an explicit migration or a fresh import.
+- Optional display, persistence, collaboration, analysis, compute and format
+  adapters have distinct imports. Ship the worker and vendor assets from the
+  same release as the host library.
+- The ESM Arrow adapter now uses the host's `apache-arrow@^17` peer. Exchange
+  IPC bytes between distinct Arrow installations. The standalone Mapshaper
+  bundle keeps codecs and projection aliases private to the vendor module.
+
+### Added
+
+- Source preflight, access-aware commit events, versioned reads, bounded undo,
+  cancellable operations and per-instance tool activation.
+- Packed native geometry columns, shared arc and node indexes, incremental
+  display updates and a headless reader with no map initialization.
+- A clean-package consumer check with independent tile, GeoTIFF and shared
+  boundary scenarios.
+
+### Performance
+
+- Large vertex drags prepare a private copy and a candidate edit during the
+  gesture. Releasing the pointer checks the final coordinate, workspace state
+  and permissions before publishing one edit. Small native vertex moves can
+  prepare polygon index bounds and undo data during preview. Publication
+  still enforces the history budget and validates the current index.
+- Canvas2D updates the affected area of eligible native line and polygon layers
+  when a vertex move commits. For opaque polygon fills the next frame can
+  reuse the painted area after checking the view, layers and index versions.
+  Complex scenes still use the regular frame redraw. Empty edit and region
+  overlays skip redundant redraws when their dimensions are unchanged.
+- WebGPU discards multisample color data after resolving the frame. WebGL2
+  skips blending for opaque, solid polygon fills. Translucent fills keep
+  their original blending behavior.
+- Completion probes now use WebGPU queue notifications and nonblocking WebGL2
+  fence checks. They can finish between animation frames and stop when the
+  rendering device is replaced or disposed.
+
 ## [0.18.0] - 2026-12-16
 
 ### Changed

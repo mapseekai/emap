@@ -1,10 +1,9 @@
 import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from './example-map-style';
-import type { Emap, LayerSpecification, TopologySource } from '@mapseekai/emap';
-import { importGeoPackageInWorker } from '@mapseekai/emap/geopackage';
-import { autoLoadExampleFixtures } from './example-runtime';
+import type { MapInstance, LayerSpecification } from '@mapseekai/emap';
+import { autoLoadExampleFixtures, fitExampleSource, unloadExampleSource } from './example-runtime';
 
 export async function mountGeometryLodExample(
-  map: Emap,
+  map: MapInstance,
   runtime: typeof globalThis.emap,
 ): Promise<void> {
   const enabled = document.querySelector<HTMLInputElement>('#geometry-lod')!;
@@ -13,33 +12,38 @@ export async function mountGeometryLodExample(
   const status = document.getElementById('status')!;
   const stats = document.getElementById('geometry-stats')!;
   const lifetime = new AbortController();
-  let source: TopologySource | null = null;
+  let source: string | undefined;
   let sourceName = '';
   let generation = 0;
-  let applyGeneration = 0;
   let disposed = false;
   let loading = false;
   let loadController: AbortController | undefined;
-  let appliedTolerance = 0;
   let statsTimer: number | undefined;
-  let thresholdTask: { source: TopologySource; promise: Promise<void> } | undefined;
 
-  function updateStats(): void {
+  function updateStats() {
     if (!source || disposed || loading) return;
-    const raw = source.getArcs();
-    const pixelSize = 1 / Math.abs(map.getTransform().mx);
-    const arcs = source.getDisplayArcs()?.getScaledArcs(pixelSize, appliedTolerance) ?? raw;
-    const data = arcs?.getVertexData?.();
-    let displayed = data?.xx.length ?? 0;
-    const interval = Math.max(source.getSimplifyFloor(), pixelSize * appliedTolerance);
-    if (data?.zz && interval > 0) {
-      displayed = 0;
-      for (let i = 0; i < data.zz.length; i++) if (data.zz[i] >= interval) displayed++;
+    const data = map.geometryStats(source);
+    if (!data) {
+      stats.textContent = '';
+      delete stats.dataset.original;
+      delete stats.dataset.displayed;
+      delete stats.dataset.source;
+      delete stats.dataset.generation;
+      return;
     }
-    const original = raw?.getPointCount?.() ?? 0;
-    stats.textContent = `原始顶点 ${original.toLocaleString()} · 几何精度顶点 ${displayed.toLocaleString()}（不含屏幕去重）`;
+    if (stats.dataset.source === source && stats.dataset.generation === String(data.generation))
+      return;
+    stats.dataset.source = source;
+    const { original, displayed } = data;
+    stats.textContent =
+      '原始顶点 ' +
+      original.toLocaleString() +
+      ' · 显示顶点 ' +
+      displayed.toLocaleString() +
+      '（不含屏幕去重）';
     stats.dataset.original = String(original);
     stats.dataset.displayed = String(displayed);
+    stats.dataset.generation = String(data.generation);
   }
 
   function queueStats(): void {
@@ -50,72 +54,24 @@ export async function mountGeometryLodExample(
     }, 150);
   }
 
-  async function prepareThresholds(next: TopologySource): Promise<void> {
-    if (next.getArcs()?.getVertexData?.().zz) return;
-    if (thresholdTask?.source !== next) {
-      const promise = map.ops
-        .simplifyLayer({
-          source: next.id,
-          percentage: 100,
-          planar: true,
-          keepShapes: true,
-          noRepair: true,
-        })
-        .then((result) => {
-          if (!result.ok) throw new Error('无法准备显示简化阈值。');
-        });
-      thresholdTask = { source: next, promise };
-    }
-    const task = thresholdTask;
-    try {
-      await task.promise;
-    } finally {
-      if (thresholdTask === task) thresholdTask = undefined;
-    }
-  }
-
-  async function apply(updateStatus = true): Promise<void> {
-    const revision = ++applyGeneration;
+  function apply(updateStatus = true): void {
     if (disposed || loading) return;
-    if (enabled.checked && !tolerance.reportValidity()) return;
-    const target = source;
-    const current = generation;
-    if (enabled.checked && target && !target.getArcs()?.getVertexData?.().zz) {
-      if (updateStatus) {
-        status.textContent = '正在准备显示简化阈值…';
-        status.dataset.state = 'loading';
-      }
-      try {
-        await prepareThresholds(target);
-      } catch (error) {
-        if (disposed || current !== generation || revision !== applyGeneration || target !== source)
-          return;
-        if (enabled.checked) {
-          enabled.checked = false;
-          map.setGeometryLod(false);
-          appliedTolerance = 0;
-          tolerance.disabled = true;
-          if (updateStatus) {
-            status.textContent = error instanceof Error ? error.message : String(error);
-            status.dataset.state = 'error';
-          }
-          queueStats();
-          return;
-        }
-      }
-      if (disposed || current !== generation || revision !== applyGeneration || target !== source)
-        return;
-    }
-    if (enabled.checked && !tolerance.reportValidity()) return;
-    const next = enabled.checked ? Number(tolerance.value) : 0;
-    map.setGeometryLod(next ? { pixelTolerance: next } : false);
-    appliedTolerance = next;
     tolerance.disabled = !enabled.checked;
-    queueStats();
-    if (target && updateStatus) {
-      status.textContent = `${sourceName} · 可独立调整几何简化与屏幕去重`;
-      status.dataset.state = 'ready';
+    if (enabled.checked && !tolerance.reportValidity()) return;
+    try {
+      map.setGeometryLod(enabled.checked ? { pixelTolerance: Number(tolerance.value) } : false);
+      if (source && updateStatus) {
+        status.textContent = sourceName + ' · 可独立调整几何简化与屏幕去重';
+        status.dataset.state = 'ready';
+      }
+    } catch (error) {
+      enabled.checked = false;
+      tolerance.disabled = true;
+      map.setGeometryLod(false);
+      status.textContent = error instanceof Error ? error.message : String(error);
+      status.dataset.state = 'error';
     }
+    queueStats();
   }
 
   function applyScreenFiltering(): void {
@@ -132,45 +88,56 @@ export async function mountGeometryLodExample(
     status.textContent = `正在加载 ${file.name}…`;
     status.dataset.state = 'loading';
     try {
-      let next: TopologySource;
-      const bytes = await file.arrayBuffer();
-      if (/\.gpkg$/i.test(file.name)) {
-        const layers = document
-          .querySelector<HTMLInputElement>('#gpkg-layers')!
-          .value.split(',')
-          .map((name) => name.trim())
-          .filter(Boolean);
-        const base = '/mapseekai/emap/examples/';
-        const dataset = await importGeoPackageInWorker(bytes, {
-          workerUrl: base + 'emap-geopackage-worker.js',
-          wasmUrl: base + 'sql-wasm.wasm',
-          layers: layers.length ? layers : undefined,
-          transferInput: true,
-          signal: controller.signal,
-          onProgress: (progress) => {
-            if (!disposed && current === generation)
-              status.textContent = `${file.name} · ${progress.phase} · ${progress.table ?? ''} · ${progress.rows.toLocaleString()} 条`;
-          },
-        });
-        next = new runtime.TopologySource(id);
-        next.setDataset(dataset, false);
-      } else {
-        next = await runtime.TopologySource.fromBytes(id, bytes, { filename: file.name });
-      }
+      const layers = document
+        .querySelector<HTMLInputElement>('#gpkg-layers')!
+        .value.split(',')
+        .map((name) => name.trim())
+        .filter(Boolean);
+      const base = new URL(import.meta.env.BASE_URL, location.href);
+      const next = await runtime.readVector(file, {
+        id,
+        name: file.name,
+        sourceId: id,
+        layerId: id + '-data',
+        signal: controller.signal,
+        ...(/\.gpkg$/i.test(file.name)
+          ? {
+              geoPackageWasmUrl: new URL('sql-wasm.wasm', base).href,
+              geoPackage: {
+                workerUrl: new URL('emap-geopackage-worker.js', base).href,
+                layers: layers.length ? layers : undefined,
+                onProgress: (progress) => {
+                  if (!disposed && current === generation)
+                    status.textContent =
+                      file.name +
+                      ' · ' +
+                      progress.phase +
+                      ' · ' +
+                      (progress.table ?? '') +
+                      ' · ' +
+                      progress.rows.toLocaleString() +
+                      ' 条';
+                },
+              },
+            }
+          : {}),
+      });
       if (disposed || current !== generation) return;
       if (
-        !next
-          .getLayers()
-          .some((layer) => layer.geometry_type === 'polyline' || layer.geometry_type === 'polygon')
+        !next.layers.some(
+          (layer) => layer.geometry_type === 'polyline' || layer.geometry_type === 'polygon',
+        )
       )
         throw new Error('请选择包含线或面的文件。');
-      await map.addSource(id, next);
+      await map.addSource(id, { type: 'vector', format: 'native', data: next });
       added = true;
       if (disposed || current !== generation) {
-        if (!disposed) map.removeSource(id);
+        if (!disposed) await unloadExampleSource(map, id);
         return;
       }
-      for (const [index, layer] of next.getLayers().entries()) {
+      const published = map.getSource(id);
+      if (!published) throw new Error('导入的数据源已不可用。');
+      for (const [index, layer] of published.getLayers().entries()) {
         if (layer.geometry_type !== 'polyline' && layer.geometry_type !== 'polygon') continue;
         map.addLayer({
           id: `${id}-${index}`,
@@ -188,25 +155,22 @@ export async function mountGeometryLodExample(
               : { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 2 },
         } as LayerSpecification);
       }
-      if (source) {
-        source.off('display', queueStats);
-        map.removeSource(source.id);
-      }
-      source = next;
+      await fitExampleSource(map, id);
+      controller.signal.throwIfAborted();
+      if (source) await unloadExampleSource(map, source);
+      source = id;
       sourceName = file.name;
-      source.on('display', queueStats);
-      map.reset();
-      loading = false;
-      await apply();
       if (disposed || current !== generation) return;
+      loading = false;
+      apply();
       applyScreenFiltering();
     } catch (error) {
-      if (!disposed && added && source?.id !== id) map.removeSource(id);
+      if (!disposed && added && source !== id) await unloadExampleSource(map, id);
       if (!disposed && current === generation) {
         status.textContent = error instanceof Error ? error.message : String(error);
         status.dataset.state = 'error';
         loading = false;
-        if (source) await apply(false);
+        if (source) apply(false);
       }
     } finally {
       if (current === generation) {
@@ -230,9 +194,13 @@ export async function mountGeometryLodExample(
     },
     { signal: lifetime.signal },
   );
-  document
-    .getElementById('fit')!
-    .addEventListener('click', () => map.reset(), { signal: lifetime.signal });
+  document.getElementById('fit')!.addEventListener(
+    'click',
+    () => {
+      if (source) void fitExampleSource(map, source);
+    },
+    { signal: lifetime.signal },
+  );
   document.getElementById('file-input')!.addEventListener(
     'change',
     (event) => {
@@ -241,7 +209,7 @@ export async function mountGeometryLodExample(
     },
     { signal: lifetime.signal },
   );
-  for (const event of ['move', 'moveend', 'resize', 'data'] as const) map.on(event, queueStats);
+  for (const event of ['move', 'resize', 'commit', 'render'] as const) map.on(event, queueStats);
   window.addEventListener(
     'pagehide',
     () => {
@@ -250,14 +218,13 @@ export async function mountGeometryLodExample(
       loadController?.abort();
       lifetime.abort();
       if (statsTimer !== undefined) clearTimeout(statsTimer);
-      source?.off('display', queueStats);
-      for (const event of ['move', 'moveend', 'resize', 'data'] as const)
+      for (const event of ['move', 'resize', 'commit', 'render'] as const)
         map.off(event, queueStats);
-      map.remove();
+      void map.dispose();
     },
     { once: true },
   );
-  await apply();
+  apply();
   applyScreenFiltering();
   await autoLoadExampleFixtures('geometry-lod');
 }

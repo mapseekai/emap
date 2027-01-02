@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Emap 示例 - 排序要素</title>
-  
+
 </head>
 <body class="emap-example-with-floating-header">
   <div id="header">
@@ -15,95 +15,110 @@
   <details class="emap-example-workbench panel" open>
     <summary><h1>排序要素</h1></summary>
     <div class="emap-example-workbench-body">
-      
+
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
-        </div>
-        <div class="emap-example-field">
-          <label for="target">目标图层</label>
-          <select id="target"></select>
-        </div>
-        
-        <div class="emap-example-field">
-          <label for="sort-expr">表达式</label>
-          <input id="sort-expr" type="text" placeholder="例如 POP 或 -this.area" />
-        </div>
-        <div class="emap-example-field">
-          <label class="emap-example-check"><input id="sort-desc" type="checkbox" /> 降序</label>
-        </div>
-        <button id="run" class="emap-example-primary-button" disabled>排序</button>
-        <p id="status" class="emap-example-status">加载数据后选择目标图层。</p>
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="target">目标图层</label><select id="target"></select></div>
+        <div class="emap-example-field"><label for="field">属性字段</label><select id="field"></select></div>
+        <label class="emap-example-check"><input id="sort-desc" type="checkbox"/> 降序排列</label><button id="run" class="emap-example-primary-button" disabled>排序</button>
+        <p id="values" class="emap-example-hint"></p>
+        <p class="emap-example-hint">检查前八条记录的字段值，使用历史控件恢复原顺序。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
-  <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'sort-features';
-const targetSel = document.getElementById('target');
-const status = document.getElementById('status');
-const runButton = document.getElementById('run');
-function populate(source) {
-  targetSel.innerHTML = '';
-  source.getLayers().forEach((layer, index) => {
-    const name = layer?.name || `layer-${index}`;
-    targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, layer.id));
-  });
-  runButton.disabled = source.getLayers().length === 0;
-}
-document.getElementById('file-input').addEventListener('change', (event) => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  status.textContent = `正在加载 ${file.name}...`;
-  const reader = new FileReader();
-  reader.onload = async (loadEvent) => {
-    try {
-      const source = new TopologySource(SOURCE_ID);
-      if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-      await source.setData({ filename: file.name, content: new Uint8Array(loadEvent.target.result) });
-      await map.addSource(SOURCE_ID, source);
-      map.setExtent(source.getExtent());
-      populate(source);
-      status.textContent = `已加载 ${file.name}。`;
-    } catch (error) {
-      console.error(error);
-      status.textContent = `错误: ${error?.message ?? error}`;
-    }
-  };
-  reader.readAsArrayBuffer(file);
-});
-runButton.addEventListener('click', async () => {
-  const target = targetSel.value;
-  if (!target) return;
-  runButton.disabled = true;
-  status.textContent = '执行中...';
-  try {
-    const result = await ((target) => {
-    const expression = document.getElementById('sort-expr').value.trim();
-    if (!expression) return false;
-    return map.ops.sortFeatures({ source: SOURCE_ID, target, expression, descending: document.getElementById('sort-desc').checked });
-  })(target);
-    status.textContent = result !== false && result.ok ? '完成。Ctrl+Z 撤销。' : '失败 (检查参数)。';
-    const source = map.getSource(SOURCE_ID);
-    if (source) populate(source);
-  } catch (error) {
-    status.textContent = `错误: ${error?.message ?? error}`;
-    console.error(error);
-  } finally {
-    runButton.disabled = false;
-  }
-});
-await autoLoadExampleFixtures('sort-features');
 
-</script>
+  <script type="module">
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      analysisExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: analysisExamplePreset(emap),
+    });
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
+    };
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const target = el('target'),
+      field = el('field'),
+      run = el('run');
+    const layer = () => exampleLayer(sourceId, target.value);
+    function listFields() {
+      const columns = target.value ? map.attributes.fields(layer()) : [];
+      field.replaceChildren(...columns.map(({ name }) => new Option(name, name)));
+      field.value = columns.some((item) => item.name === 'group') ? 'group' : (columns[0]?.name ?? '');
+      run.disabled = !field.value;
+      el('values').textContent = field.value ? sample() : '';
+      status.textContent = field.value
+        ? '已读取 ' + map.features.describe(layer()).count + ' 条记录。'
+        : '当前图层没有可用字段。';
+    }
+    function setup(source) {
+      target.replaceChildren(...source.getLayers().map((item) => new Option(item.name, item.id)));
+      listFields();
+    }
+    target.addEventListener('change', listFields);
+    function sample() {
+      const page = map.features.page(layer(), { fields: [field.value], limit: 8 });
+      return page.items.map((row) => String(row.properties?.[field.value] ?? '空')).join('、');
+    }
+    map.on('commit', () => {
+      if (target.value && map.getSource(sourceId)) el('values').textContent = sample();
+    });
+    field.addEventListener('change', () => {
+      el('values').textContent = sample();
+    });
+    run.addEventListener('click', async () => {
+      const ref = layer();
+      const count = map.features.describe(ref).count;
+      run.disabled = true;
+      try {
+        const result = await map.operations.run('features.sort', {
+          layer: ref,
+          field: field.value,
+          descending: el('sort-desc').checked,
+        });
+        status.textContent = result.changed
+          ? '已按 ' + field.value + ' 排序，共 ' + count + ' 条。'
+          : '记录已按该顺序排列。';
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = !field.value;
+      }
+    });
+
+    await autoLoadExampleFixtures('sort-features');
+  </script>
 </body>
 </html>

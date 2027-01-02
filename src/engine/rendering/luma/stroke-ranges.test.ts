@@ -4,7 +4,7 @@ import { compactStrokeGeometry } from './compact-stroke';
 import { pathGeometry } from './path-geometry';
 import { PathRangeIndex } from './path-ranges';
 import { AffineTransform } from '../../../domain/geo/transform';
-import { splitGeometry } from './geometry-packet';
+import { splitGeometry } from './geometry-meshes';
 describe('spatial compact stroke envelopes', () => {
   it('retains every endpoint/join record and selects only conservative spatial ranges', () => {
     const paths = Array.from({ length: 4096 }, (_, i) => {

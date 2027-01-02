@@ -1,5 +1,5 @@
 import createBidi from 'bidi-js';
-import type { Glyph } from '../../../integrations/glyphs/glyph-store';
+import type { Glyph } from '../../../domain/style/glyph';
 
 const bidi = createBidi();
 const complexText =

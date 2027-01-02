@@ -17,7 +17,6 @@ export interface GeoPackageProgress {
   table?: string;
   rows: number;
 }
-/** Vector-only GeoPackage import. No GeoJSON is constructed in this pipeline. */
 export interface ImportGeoPackageOptions {
   /** Feature table names; omitted means all feature tables, not tile/attribute tables. */
   layers?: readonly string[];
@@ -73,7 +72,7 @@ export function assertNotAborted(signal?: AbortSignal): void {
     throw signal.reason ?? new DOMException('GeoPackage import cancelled', 'AbortError');
 }
 
-/** Geometry and attribute storage remains editable native mapshaper data. */
+/** Source table details and the names of all derived native layers. */
 export interface GeoPackageTableMetadata {
   table: string;
   geometryColumn: string;

@@ -1,189 +1,110 @@
-import { createRequire } from 'node:module';
-import { unzipSync } from 'fflate';
-import mproj from 'mproj';
-import { describe, expect, it } from 'vitest';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { FormatRegistry } from '../../../src/domain/source/format-registry';
-import { DefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
-import type { MapshaperDataset } from '../../../src/shared/types/mapshaper-types';
+import { it, expect } from 'vitest';
+import { readVector, writeVector, layerToGeoJSON } from '../../../src/runtime/plugins/data/io';
+import { projectVectorDataset } from '../../../src/engine/data/project';
+import { defaultDataAdapters } from '../../../src/runtime/plugins/data/adapters';
+import { parseCRS } from '../../../src/domain/geo/crs/crs';
 
-interface MixedProjection {
-  a: number;
-  x0: number;
-  __mixed_crs: object;
-  addFrame(options: ReturnType<typeof frame>): MixedProjection;
-}
-interface NativeProjects {
-  internal: { parseCrsString(value: string): MixedProjection };
-}
-const require = createRequire(import.meta.url);
-const installed = require('mapshaper') as NativeProjects;
-// This separate, unmodified upstream bundle has no eMAP frame-snapshot support.
-const upstream = require('mapshaper/www/mapshaper.js') as NativeProjects;
-const pj = mproj as {
-  pj_fwd_deg(point: { lam: number; phi: number }, projection: object): { x: number; y: number };
-};
-const definition = 'albersusa +PR +AK.scale=0.5';
-function frame(lon: number, lat: number) {
-  return {
-    name: 'custom',
-    proj: '+proj=merc +datum=WGS84',
-    bbox: [lon - 2, lat - 2, lon + 2, lat + 2],
-    origin: [lon, lat],
-    placement: [24, 57],
-    scale: 0.75,
-    rotation: 17,
+it.each([
+  'EPSG:3857',
+  '+proj=merc +datum=WGS84 +units=m +pm=2d20\'14.025"E +no_defs',
+])('isolates simultaneous exports and transformations of %s coordinates', async (definition) => {
+  const input = await readVector(
+    {
+      type: 'LineString',
+      coordinates: [
+        [12, 45],
+        [12.1, 44.5],
+      ],
+    },
+    { id: 'line' },
+  );
+  const original = layerToGeoJSON(input.layers[0], input.arcs);
+  const target = parseCRS(definition);
+  const dataset = await projectVectorDataset(input, target, undefined, defaultDataAdapters);
+  const stored = layerToGeoJSON(dataset.layers[0], dataset.arcs);
+  const before = structuredClone(dataset.arcs);
+  expect(stored).not.toEqual(original);
+  const [output, copy, other] = await Promise.all([
+    writeVector(dataset, { format: 'geojson' }),
+    projectVectorDataset(dataset, parseCRS(4326), undefined, defaultDataAdapters),
+    writeVector(dataset, { format: 'geojson' }),
+  ]);
+  expect(output[0].content).toEqual(other[0].content);
+  expect(output[0].content.buffer).not.toBe(other[0].content.buffer);
+  const shape = layerToGeoJSON(copy.layers[0], copy.arcs).features[0].geometry;
+  expect(shape).toMatchObject({
+    coordinates: [
+      [expect.closeTo(12, 7), expect.closeTo(45, 7)],
+      [expect.closeTo(12.1, 7), expect.closeTo(44.5, 7)],
+    ],
+  });
+  expect(dataset.arcs).toEqual(before);
+  expect(dataset.info.crs).toEqual(target);
+  expect(layerToGeoJSON(input.layers[0], input.arcs)).toEqual(original);
+});
+
+it('does not reassign CRS or mutate the caller after a cancelled or invalid projection', async () => {
+  const data = await readVector({ type: 'Point', coordinates: [139, 35] }, { id: 'office' });
+  const initial = layerToGeoJSON(data.layers[0]);
+  await expect(
+    projectVectorDataset(data, parseCRS(3857), AbortSignal.abort(), defaultDataAdapters),
+  ).rejects.toThrow();
+  await expect(
+    projectVectorDataset(
+      data,
+      parseCRS({ type: 'unknown', coordinateSystem: null }),
+      undefined,
+      defaultDataAdapters,
+    ),
+  ).rejects.toThrow();
+  expect(layerToGeoJSON(data.layers[0])).toEqual(initial);
+  expect(data.info.crs).toEqual(parseCRS(4326));
+});
+
+it('refuses an unrepresentable inset projection instead of labelling frame offsets with the main coordinate system', async () => {
+  const frames = {
+    type: 'mixed' as const,
+    coordinateSystem: 'EPSG:4326',
+    frames: [{ origin: [12, 45], placement: [20, 12] }],
   };
-}
-function makeProjection(native: NativeProjects) {
-  return native.internal.parseCrsString(definition).addFrame(frame(139, 35));
-}
-function project(crs: MixedProjection, lon: number, lat: number) {
-  return pj.pj_fwd_deg({ lam: lon, phi: lat }, crs.__mixed_crs);
-}
-function dataset(crs: MixedProjection): MapshaperDataset {
-  return {
-    info: { crs },
-    layers: [{ name: 'insets', geometry_type: 'point', shapes: [[[24, 57]]] }],
-  };
-}
-function projections(projection: MixedProjection) {
-  return [
-    [-100, 40],
-    [-152, 63],
-    [-66.431, 18.228],
-    [139, 35],
-    [140, 36],
-  ].map(([x, y]) => project(projection, x!, y!));
-}
+  await expect(
+    readVector(
+      { type: 'Point', coordinates: [3, 4] },
+      { id: 'mixed', crs: JSON.stringify(frames) },
+    ),
+  ).rejects.toThrow();
+});
 
-describe('exporting a mixed projection supplied by another producer', () => {
-  it('isolates ordered, mutable inset frames across overlapping plugin exports', async () => {
-    const original = makeProjection(installed);
-    const formats = new FormatRegistry();
-    const source = new TopologySource('insets', { formats });
-    // This label predates the custom frame. The live projection is authoritative.
-    const data = dataset(original);
-    data.info!.crs_string = definition;
-    source.setDataset(data);
-    const expected = projections(original);
-    const received: MixedProjection[] = [];
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    formats.register({
-      name: 'inspect',
-      extensions: [],
-      importBinary: async () => data,
-      exportFormats: {
-        geojson: async (copy) => {
-          received.push(copy.info!.crs as MixedProjection);
-          await gate;
-          return [{ filename: 'points.json', content: '[]' }];
-        },
-      },
-    });
-    const first = source.export({ format: 'geojson' });
-    original.addFrame(frame(12, 45));
-    const second = source.export({ format: 'geojson' });
-    try {
-      expect(projections(received[0]!)).toEqual(expected);
-      expect(project(received[0]!, 12, 45).x).toBe(Infinity);
-      expect(project(received[1]!, 12, 45)).toEqual(project(original, 12, 45));
-      received[0]!.addFrame(frame(32, -10));
-      expect(project(received[0]!, 32, -10)).toEqual(
-        project(makeProjection(installed).addFrame(frame(32, -10)), 32, -10),
-      );
-      expect(project(received[1]!, 32, -10).x).toBe(Infinity);
-      expect(project(original, 32, -10).x).toBe(Infinity);
-    } finally {
-      release();
-      await Promise.all([first, second]);
-    }
-  });
-
-  it('round-trips custom, rotated and standard frames and live offsets through MSX', async () => {
-    const original = makeProjection(installed);
-    original.x0 += 123;
-    const source = new TopologySource('insets');
-    source.setDataset(dataset(original));
-    const bytes = new Uint8Array(await (await source.export({ format: 'msx' })).arrayBuffer());
-    const restored = await TopologySource.fromBytes('restored', bytes, { filename: 'insets.msx' });
-    const copy = restored.getDataset()!.info!.crs as MixedProjection;
-    expect(projections(copy)).toEqual(projections(original));
-    expect(copy.x0).toBe(original.x0);
-    expect(restored.getDataset()!.info).not.toHaveProperty('emap_mixed_crs_v1');
-    original.addFrame(frame(12, 45));
-    expect(project(copy, 12, 45).x).toBe(Infinity);
-  });
-
-  it('matches the original native geometry and .prj for an uninstrumented producer', async () => {
-    const original = makeProjection(upstream);
-    const data = dataset(original);
-    const adapter = new DefaultMapshaperAdapter();
-    data.layers[0]!.data = adapter.createDataTable([{ name: 'inset' }]);
-    const source = new TopologySource('legacy');
-    source.setDataset(data);
-    for (const format of ['geojson', 'topojson', 'dsv', 'json', 'dbf', 'shapefile']) {
-      const expected = adapter.exportFileContent(data, { format, no_quantization: true });
-      const bytes = new Uint8Array(await (await source.export({ format })).arrayBuffer());
-      const files = format === 'shapefile' ? unzipSync(bytes) : { [expected[0]!.filename]: bytes };
-      for (const { filename, content } of expected) {
-        expect(Array.from(files[filename]!)).toEqual(
-          Array.from(
-            typeof content === 'string'
-              ? new TextEncoder().encode(content)
-              : new Uint8Array(content),
-          ),
-        );
-      }
-    }
-    expect((await source.export({ format: 'msx' })).size).toBeGreaterThan(0);
-    expect(project(original, 139, 35)).toEqual(project(makeProjection(upstream), 139, 35));
-  });
-
-  it.each([
+it.each([
+  'shapefile',
+  'msx',
+  'geojson',
+] as const)('reopens the projected %s copy with its CRS and inverse transform intact', async (format) => {
+  const source = await readVector(
+    {
+      type: 'Feature',
+      id: 'one',
+      properties: { name: 'pin' },
+      geometry: { type: 'Point', coordinates: [2, 1] },
+    },
+    { id: 'source' },
+  );
+  const output = await projectVectorDataset(source, parseCRS(3857), undefined, defaultDataAdapters);
+  const [file] = await writeVector(output, { format });
+  const dataset = await readVector(file.content, { id: 'copy', format });
+  expect(dataset.info.crs).toEqual(parseCRS(3857));
+  const restored = await projectVectorDataset(
+    dataset,
+    parseCRS(4326),
     undefined,
-    definition,
-  ])('requires a complete producer copy for a plugin overriding the native writer (saved label %s)', async (label) => {
-    const original = makeProjection(upstream);
-    const data = dataset(original);
-    const formats = new FormatRegistry();
-    // The original label still describes Alaska and Puerto Rico after addFrame() adds Japan.
-    if (label) data.info!.crs_string = label;
-    formats.register({
-      name: 'plugin',
-      extensions: [],
-      importBinary: async () => data,
-      exportFormats: {
-        geojson: async (copy) => {
-          const fresh = copy.info!.crs as MixedProjection;
-          expect(projections(fresh)).toEqual(projections(original));
-          fresh.addFrame(frame(12, 45));
-          return [{ filename: 'points.json', content: 'ok' }];
-        },
-      },
-    });
-    const legacy = new TopologySource('legacy', { formats });
-    legacy.setDataset(data);
-    await expect(legacy.export({ format: 'geojson' })).rejects.toThrow(/cloneProjectionForExport/);
-    const adapter = Object.assign(new DefaultMapshaperAdapter(), {
-      cloneProjectionForExport: () => makeProjection(installed),
-    });
-    const shared = new TopologySource('shared', {
-      formats,
-      adapter: Object.assign(new DefaultMapshaperAdapter(), {
-        cloneProjectionForExport: () => original,
-      }),
-    });
-    shared.setDataset(data);
-    await expect(shared.export({ format: 'geojson' })).rejects.toThrow(
-      /independent native methods/,
-    );
-    const source = new TopologySource('custom', { adapter, formats });
-    source.setDataset(data);
-    expect(await (await source.export({ format: 'geojson' })).text()).toBe('ok');
-    expect(project(original, 12, 45).x).toBe(Infinity);
+    defaultDataAdapters,
+  );
+  const feature = layerToGeoJSON(restored.layers[0], restored.arcs).features[0];
+  expect(feature).toMatchObject({
+    id: 'one',
+    properties: { name: 'pin' },
+    geometry: { type: 'Point', coordinates: [expect.closeTo(2, 7), expect.closeTo(1, 7)] },
   });
+  expect(source.info.crs).toEqual(parseCRS(4326));
+  expect(output.info.crs).toEqual(parseCRS(3857));
 });

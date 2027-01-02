@@ -46,7 +46,9 @@ describe('renderer controls cover the complete example manifest', () => {
         function visit(node: ts.Node): void {
           if (
             ts.isCallExpression(node) &&
-            /^(?:emap\.)?Emap\.create$/.test(node.expression.getText(ast))
+            /^(?:(?:emap|runtime|sdk)\.)?(?:Emap\.create|createViewer|createEditor)$/.test(
+              node.expression.getText(ast),
+            )
           ) {
             creationSites.push(file);
             const options = node.arguments[0];

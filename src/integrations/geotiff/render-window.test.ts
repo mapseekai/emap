@@ -1,8 +1,9 @@
-import { rasterWarpLocator } from '../../engine/rendering/raster/warp';
+import { rasterWarpLocator } from '../../domain/raster/warp';
 import { describe, expect, it, vi } from 'vitest';
 import { GeoTIFFReader } from './reader';
 import { renderRasterBatch } from './render-window';
-import { planRasterTile, colorizeRasterTile } from '../../engine/rendering/raster/tile';
+import { colorizeRasterTile } from '../../domain/raster/colorize';
+import { planRasterTile } from '../../domain/raster/tile';
 import type { RasterRenderRequest } from '../../domain/raster/types';
 import { makeRasterFixture } from '../../../test/utils/raster-fixture';
 

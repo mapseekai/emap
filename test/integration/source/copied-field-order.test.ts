@@ -1,46 +1,50 @@
-import { expect, it } from 'vitest';
+import { it, expect, onTestFinished } from 'vitest';
 import { copyTableFieldOrder } from '../../../src/domain/source/layer-fields';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { Emap } from '../../../src/engine/map/map';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
+import { createWorkspace, editorPreset } from '../../../src';
+import { readVector } from '../../../src/runtime/plugins/data/io';
 
-it('updates copied field order after filtering a reprojected structural table', async () => {
-  const source = new TopologySource('ordered');
-  const rows = [null, { keep: 7, drop: 'old' }];
-  await source.replaceDataset({
-    info: { crs_string: '+proj=merc +a=6378137 +b=6378137 +units=m' },
-    layers: [
-      {
-        name: 'points',
-        geometry_type: 'point',
-        shapes: [[[0, 0]], [[1000, 1000]]],
-        data: { getFields: () => ['declared', 'drop', 'keep'], getRecords: () => rows },
-      },
+it('retains provider-declared order for a projected sparse layer through field remove, rename and history replay', async () => {
+  const w = await createWorkspace({ preset: editorPreset, crs: 'EPSG:4326' });
+  onTestFinished(() => w.dispose());
+  const data = await readVector(
+    {
+      type: 'FeatureCollection',
+      features: [{}, { keep: 7, drop: 'old' }].map((properties, id) => ({
+        id,
+        type: 'Feature',
+        properties,
+        geometry: { type: 'Point', coordinates: [id * 1000, id * 1000] },
+      })),
+    },
+    { id: 'order', crs: 3857 },
+  );
+  data.layers[0].fields = [
+    { name: 'declared', type: 'string' },
+    { name: 'drop', type: 'string' },
+    { name: 'keep', type: 'int32' },
+  ];
+  await w.addSource('ordered', { type: 'vector', format: 'native', data });
+  const target = { sourceId: 'ordered', dataLayerId: w.getSource('ordered')!.getLayers()[0].id };
+  const names = () => w.attributes.fields(target).map((field) => field.name);
+  const record = { ...target, featureId: 1 };
+  expect(names()).toEqual(['declared', 'drop', 'keep']);
+  expect(w.features.bounds(record)?.[0]).toBeCloseTo(0.00898315, 7);
+  await w.mutation.apply({
+    base: [w.mutation.snapshot(target)],
+    changes: [
+      { type: 'field.remove', target, name: 'drop' },
+      { type: 'field.rename', target, fields: { declared: 'new' } },
     ],
   });
-  await source.reproject('+proj=longlat +datum=WGS84');
-  const map = await Emap.create({ preset: 'headless' });
-  try {
-    await map.addSource('ordered', source);
-    const getFields = () => source.getLayers()[0].data?.getFields?.();
-    expect(getFields()).toEqual(['declared', 'drop', 'keep']);
-    const result = await map.ops.filterFields({
-      source: 'ordered',
-      target: 'points',
-      fields: ['keep', 'declared'],
-    });
-    expect(result.ok).toBe(true);
-    expect(getFields()).toEqual(['keep', 'declared']);
-    expect(source.getLayers()[0].fields).toBeUndefined();
-    expect(map.undo()).toBe(true);
-    expect(getFields()).toEqual(['declared', 'drop', 'keep']);
-    expect(map.redo()).toBe(true);
-    expect(getFields()).toEqual(['keep', 'declared']);
-  } finally {
-    await map.dispose();
-  }
+  expect(names()).toEqual(['new', 'keep']);
+  expect(w.getProperties(record)).toEqual({ keep: 7 });
+  await w.history.undoAsync();
+  expect(names()).toEqual(['declared', 'drop', 'keep']);
+  expect(w.getProperties(record)).toEqual({ keep: 7, drop: 'old' });
+  await w.history.redoAsync();
+  expect(names()).toEqual(['new', 'keep']);
 });
-
 it('maps copied name-only columns through native rename and inverted filter', async () => {
   const adapter = getDefaultMapshaperAdapter();
   const table = adapter.createDataTable([{ keep: 7, drop: 'old' }]);

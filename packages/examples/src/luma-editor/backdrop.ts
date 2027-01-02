@@ -1,6 +1,6 @@
 import { AffineTransform } from '../../../../src/domain/geo/transform';
 import type { GpuRenderer } from '../../../../src/integrations/luma/gpu-renderer';
-import type { Rect } from '../../../../src/integrations/luma/types';
+import type { Rect } from '../../../../src/domain/geometry/mesh';
 
 export class EditorBackdrop {
   private image: ImageBitmap | null = null;

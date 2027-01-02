@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { examples } from '../../docs-meta/examples';
 
-const topojson = 'https://geojson.cn/api/china/1.6.3/china.topo.json';
-const geojson = 'https://geojson.cn/api/china/1.6.3/china.json';
+const topojson = 'https://geojson.cn/api/data/atlas/china/1.6.3/100000.topo.json';
+const geojson = 'https://geojson.cn/api/data/atlas/china/1.6.3/100000.json';
 const shapefile =
   'https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip';
 
@@ -25,22 +25,22 @@ async function openExample() {
   document.body.innerHTML = parsed.body.innerHTML;
   const calls: string[] = [];
   const failed = new Set<string>();
-  const sources = new Map<string, FakeSource>();
+  const sources = new Map<string, unknown>();
   const options: unknown[] = [];
-  class FakeSource {
-    constructor(readonly id: string) {}
-    static async fromUrl(id: string, url: string) {
-      calls.push(url);
-      if (failed.has(url)) throw new Error('HTTP 503');
-      return new FakeSource(id);
-    }
-    getExtent() {
-      return [73, 18, 135, 54];
-    }
-  }
+  const fetchFile = vi.fn(async (url: URL, options: RequestInit) => {
+    const key = String(url);
+    expect(options.credentials).toBe('omit');
+    calls.push(key);
+    if (failed.has(key)) return { ok: false, status: 503 };
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: new Uint8Array([1, 2, 3]) })
+      .mockResolvedValue({ done: true });
+    return { ok: true, body: { getReader: () => ({ read, cancel: vi.fn() }) } };
+  });
   const map = {
     addControl: vi.fn(),
-    addSource: vi.fn(async (id: string, source: FakeSource) => {
+    addSource: vi.fn(async (id: string, source: unknown) => {
       sources.set(id, source);
     }),
     removeSource: vi.fn((id: string) => {
@@ -51,13 +51,12 @@ async function openExample() {
     dispose: vi.fn(async () => {}),
   };
   const runtime = {
-    Emap: class {
-      static async create(value: unknown) {
-        options.push(value);
-        return map;
-      }
-    },
-    TopologySource: FakeSource,
+    createViewer: vi.fn(async (value: unknown) => {
+      options.push(value);
+      return map;
+    }),
+    autoStylePlugin: { name: 'auto-style' },
+    readVector: vi.fn(async (file: File) => ({ name: file.name })),
     NavigationControl: class {},
   };
   try {
@@ -66,11 +65,17 @@ async function openExample() {
       'getExampleRenderer',
       'installExampleMapUi',
       'loadExampleRuntime',
+      'fetch',
+      'fitExampleSource',
+      'unloadExampleSource',
       script,
     )(
       () => 'canvas2d',
       async () => {},
       async () => runtime,
+      fetchFile,
+      vi.fn(),
+      async (_map: unknown, id: string) => map.removeSource(id),
     );
   } catch (error) {
     document.head.innerHTML = oldHead;
@@ -79,6 +84,7 @@ async function openExample() {
   }
   return {
     calls,
+    runtime,
     failed,
     sources,
     options,
@@ -95,13 +101,23 @@ describe('online vector data example', () => {
     const result = await openExample();
     try {
       expect(result.calls).toEqual([topojson]);
-      expect(result.options).toEqual([expect.objectContaining({ preset: 'viewer' })]);
+      expect(result.runtime.createViewer).toHaveBeenCalledOnce();
+      expect(result.runtime.readVector).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '100000.topo.json' }),
+        expect.objectContaining({
+          resourceLimits: { maxInputBytes: 67108864 },
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      expect(result.options).toEqual([
+        expect.objectContaining({ container: 'map', plugins: [result.runtime.autoStylePlugin] }),
+      ]);
       expect(result.map.addControl).toHaveBeenCalledTimes(1);
       expect(result.sources.size).toBe(1);
       expect(document.querySelector('#status')?.textContent).toContain('已加载');
       expect(examples.find((example) => example.id === 'online-vector-data')).toMatchObject({
         category: 'data-layers',
-        api: ['TopologySource.fromUrl'],
+        api: expect.arrayContaining(['readVector']),
         fixtures: [],
       });
     } finally {

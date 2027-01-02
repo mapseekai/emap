@@ -13,6 +13,8 @@ const cdnFiles = {
   'mapshaper-vendor.js': 'vendor fixture\n',
   'emap.js': 'core fixture\n',
   'emap.css': 'css fixture\n',
+  'maplibre-gl-worker.mjs': 'worker fixture\n',
+  'maplibre-gl-shared.mjs': 'shared fixture\n',
 } as const;
 
 async function writeCdnFixture(root: string): Promise<string> {
@@ -102,13 +104,12 @@ describe('examples build routes', () => {
     try {
       await mkdir(resolve(dist, 'assets'), { recursive: true });
       await mkdir(resolve(dist, 'fixtures'), { recursive: true });
-      await mkdir(resolve(dist, 'vendor'), { recursive: true });
       await mkdir(resolve(dist, 'examples/buffer'), { recursive: true });
       await mkdir(resolve(dist, 'examples/getting-started/points'), { recursive: true });
       await writeFile(resolve(dist, 'index.html'), '<!doctype html>');
       await writeFile(resolve(dist, 'assets/main.js'), 'export {};');
       await writeFile(resolve(dist, 'fixtures/points.geojson'), '{}');
-      await writeFile(resolve(dist, 'vendor/emap.js'), 'globalThis.emap = {};');
+      await writeFile(resolve(dist, 'emap.js'), 'globalThis.emap = {};');
       await writeFile(resolve(dist, 'examples/buffer/index.html'), 'buffer');
       await writeFile(resolve(dist, 'examples/getting-started/points/index.html'), 'points');
 
@@ -122,7 +123,7 @@ describe('examples build routes', () => {
       expect(await exists(resolve(dist, 'examples'))).toBe(false);
       expect(await exists(resolve(dist, 'assets/main.js'))).toBe(true);
       expect(await exists(resolve(dist, 'fixtures/points.geojson'))).toBe(true);
-      expect(await exists(resolve(dist, 'vendor/emap.js'))).toBe(true);
+      expect(await exists(resolve(dist, 'emap.js'))).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -249,6 +250,8 @@ describe('published examples CDN assets', () => {
         'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/mapshaper-vendor.js',
         'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/emap.js',
         'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/emap.css',
+        'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/maplibre-gl-worker.mjs',
+        'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/maplibre-gl-shared.mjs',
       ]);
     } finally {
       await rm(root, { recursive: true, force: true });

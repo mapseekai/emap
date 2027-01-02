@@ -69,11 +69,14 @@ describe('full-precision spatial chunk contracts', () => {
     expect(near.shapes[0]).toHaveLength(2);
     const packet = packDisplayChunk(near),
       restored = unpackDisplayChunk(fill, packet);
-    const iter = restored.arcs!.getShapeIter!((restored.shapes[0] as number[][])[0]);
+    const iter = restored.arcs!.getShapeIter((restored.shapes[0] as number[][])[0]);
     let count = 0;
     while (iter.hasNext()) count++;
     expect(count).toBe(5);
     expect(restored.geometry.vertices).toEqual(near.geometry.vertices);
+    const forwarded = packDisplayChunk(restored);
+    expect(forwarded.offsets).toEqual(packet.offsets);
+    expect(forwarded.coordinates).toEqual(packet.coordinates);
     expect(raw.xx).toEqual(x);
     expect(raw.yy).toEqual(y);
     expect(JSON.stringify(dataset.layers[0].shapes)).toBe(shapes);

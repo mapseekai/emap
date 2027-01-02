@@ -1,4 +1,5 @@
-import { colorizeRasterTile, planRasterTile } from '../../engine/rendering/raster/tile';
+import { colorizeRasterTile } from '../../domain/raster/colorize';
+import { planRasterTile } from '../../domain/raster/tile';
 import { describe, expect, it, vi } from 'vitest';
 import { GeoTIFFImage } from 'geotiff';
 import { GeoTIFFReader, readBudgetForRequest } from './reader';

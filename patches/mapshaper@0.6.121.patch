@@ -383,7 +383,11 @@ index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..be53f66ca6085548e4beb1e8970f061b
        // load external files (e.g. epsg definitions) if needed in GUI
        await initProjLibrary({crs: o.crs_string});
        o.crs = parseCrsString$1(o.crs_string);
-@@ -39930,9 +40045,11 @@ ${svg}
+@@ -36985,2 +37100,3 @@
++    setDatasetCrsInfo(dataset2, dataset.info);
+     return mergeOutputLayersIntoDataset(lyr, dataset, dataset2, opts);
+   }
+@@ -39930,9 +40046,11 @@ ${svg}
        // message('Use save-as=<field> to save to a different field');
      }
  
@@ -398,7 +402,15 @@ index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..be53f66ca6085548e4beb1e8970f061b
    };
  
    function formatValuesForLogging(arr) {
-@@ -44165,14 +44282,14 @@ ${svg}
+@@ -40358,6 +40476,7 @@
+     if (bbox) {
+       clipDataset = convertClipBounds(bbox);
++      setDatasetCrsInfo(clipDataset, targetDataset.info);
+       clipLyr = clipDataset.layers[0];
+     } else if (!clipSrc) {
+       stop$1("Command requires a source file, layer id or bbox");
+     } else if (clipSrc.layer && clipSrc.dataset) {
+@@ -44165,14 +44284,14 @@ ${svg}
      if (opts.invert) {
        map = invertFieldMap(map, table.getFields());
      }
@@ -415,7 +427,7 @@ index ed0cb0ffb5f1537cca9f0ceb5fe83644609a4d9a..be53f66ca6085548e4beb1e8970f061b
    };
  
    function invertFieldMap(map, fields) {
-@@ -44198,6 +44315,7 @@ ${svg}
+@@ -44198,6 +44317,7 @@ ${svg}
    function getRecordMapper(map) {
      var fields = Object.keys(map);
      return function(src) {

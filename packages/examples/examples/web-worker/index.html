@@ -50,230 +50,188 @@
     <summary><h1>Web Worker 卸载重命令</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
         <div class="emap-example-field">
-          <span class="emap-example-label emap-example-check"><span id="freeze-dot" title="Main-thread heartbeat — pauses when blocked"></span> 主线程心跳</span>
-        </div>
-        <div class="emap-example-field">
-          <label for="mode">Worker 模式</label>
-          <select id="mode">
-            <option value="off">off (主线程)</option>
-            <option value="on">on (始终用 worker)</option>
-            <option value="auto" selected>auto (按阈值)</option>
-          </select>
-        </div>
-        <div class="emap-example-field" id="threshold-label">
-          <label for="threshold">阈值(顶点数)</label>
-          <input id="threshold" type="number" value="50000" />
-        </div>
-        <div class="emap-example-row">
-          <button id="rebuild-btn">应用模式</button>
-        </div>
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
-        </div>
-        <div class="emap-example-row">
-          <button id="dissolve-btn" disabled>Dissolve 全部</button>
-          <button id="simplify-btn" disabled>Simplify 5%</button>
-          <button id="union-btn" disabled>Union 全部多边形层</button>
-          <button id="clean-btn" disabled>Clean</button>
-        </div>
-        <div class="emap-example-row">
-          <button id="cancel-btn">取消 (cancelWorkerJobs)</button>
-          <button id="clear-log-btn">清空日志</button>
-        </div>
-        <p id="stats">layers: -, arcs: -, vertices: -</p>
-        <div id="event-log">事件日志(workerjobstart / workerjobend)将在此显示...</div>
-        <p class="emap-example-hint">
-          模式 = <code>auto</code>:小数据集走主线程,大数据集走 worker。心跳点连续闪 → 主线程响应中。
-          取消按钮硬终止 worker(mapshaper 不可中途取消,但能整体放弃),pool 仍可用,下一次操作会新起一个 worker。
-        </p>
+        <span class="emap-example-label emap-example-check"><span id="freeze-dot"></span> 主线程心跳</span></div>
+        <div class="emap-example-field"><label for="mode">执行位置</label><select id="mode"><option value="auto" selected>按文件大小选择</option><option value="on">Worker</option><option value="off">主线程</option></select></div>
+        <div class="emap-example-field" id="threshold-label"><label for="threshold">切换到 Worker 的文件字节数</label><input id="threshold" type="number" min="1" step="1" value="50000"/></div>
+        <button id="rebuild-btn">应用模式并重载</button>
+        <div class="emap-example-row"><button id="dissolve-btn" disabled>融合</button>
+        <button id="simplify-btn" disabled>保留 5%</button>
+        <button id="union-btn" disabled>面镶嵌</button>
+        <button id="clean-btn" disabled>修复几何</button></div>
+        <div class="emap-example-row"><button id="cancel-btn" disabled>取消当前任务</button>
+        <button id="clear-log-btn">清空日志</button></div>
+        <p id="stats"></p>
+        <div id="event-log"></div>
+        <p class="emap-example-hint">应用模式后重载原始文件。操作结果替换当前图层。取消时，已提交的图层仍可用。下一次操作可重新分配 Worker。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      exampleWorkerUrl,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+      exampleFeatures,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
 
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, exampleWorkerUrl, loadExampleRuntime, } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const SOURCE_ID = 'worker-demo-source';
-let map = null;
-let lastFile = null;
-let lastFileBytes = null;
-const modeSel = document.getElementById('mode');
-const thresholdLabel = document.getElementById('threshold-label');
-const thresholdInput = document.getElementById('threshold');
-const rebuildBtn = document.getElementById('rebuild-btn');
-const dissolveBtn = document.getElementById('dissolve-btn');
-const simplifyBtn = document.getElementById('simplify-btn');
-const unionBtn = document.getElementById('union-btn');
-const cleanBtn = document.getElementById('clean-btn');
-const cancelBtn = document.getElementById('cancel-btn');
-const clearLogBtn = document.getElementById('clear-log-btn');
-const stats = document.getElementById('stats');
-const eventLog = document.getElementById('event-log');
-const allOpsBtns = [dissolveBtn, simplifyBtn, unionBtn, cleanBtn];
-const inFlightStart = new Map();
-function logEvent(html, klass) {
-    const line = document.createElement('div');
-    line.className = klass || '';
-    line.innerHTML = `<span style="opacity:0.6">${new Date().toLocaleTimeString()}</span> ${html}`;
-    eventLog.appendChild(line);
-    eventLog.scrollTop = eventLog.scrollHeight;
-}
-function updateThresholdVisibility() {
-    thresholdLabel.style.display = modeSel.value === 'auto' ? '' : 'none';
-}
-modeSel.addEventListener('change', updateThresholdVisibility);
-updateThresholdVisibility();
-async function buildMap() {
-    if (map) {
+    let map, pool, current, file, ref;
+    const el = (id) => document.getElementById(id);
+    const input = el('file-input'),
+      mode = el('mode'),
+      log = el('event-log'),
+      status = el('status');
+    const commands = [
+      ['clean-btn', 'geometry.clean', {}],
+      ['simplify-btn', 'geometry.simplify', { percentage: 5, keepShapes: true }],
+      ['dissolve-btn', 'geometry.dissolve', {}],
+      ['union-btn', 'geometry.mosaic', { noSnap: true }],
+    ];
+    function note(text, kind = '') {
+      const row = document.createElement('div');
+      row.className = kind;
+      row.textContent = text;
+      log.append(row);
+      log.scrollTop = log.scrollHeight;
+    }
+    function availability(busy) {
+      for (const [button] of commands) el(button).disabled = busy || !ref;
+      el('rebuild-btn').disabled = busy;
+      input.disabled = busy;
+      el('cancel-btn').disabled = !current;
+    }
+    function heartbeat(t) {
+      el('freeze-dot').style.opacity = String(0.6 + 0.4 * Math.cos(t / 170));
+      requestAnimationFrame(heartbeat);
+    }
+    requestAnimationFrame(heartbeat);
+    function stats() {
+      if (!ref) return 0;
+      let vertices = 0;
+      function visit(arr) {
+        if (!Array.isArray(arr)) return;
+        if (typeof arr[0] === 'number') vertices++;
+        else for (const c of arr) visit(c);
+      }
+      for (const item of exampleFeatures(map, ref, { geometry: true }))
+        visit(item.geometry && 'coordinates' in item.geometry ? item.geometry.coordinates : []);
+      el('stats').textContent =
+        '图层 ' +
+        map.getSource(ref.sourceId).getLayers().length +
+        ' · 顶点 ' +
+        vertices +
+        ' · 要素 ' +
+        map.features.describe(ref).count;
+      return vertices;
+    }
+    async function rebuild() {
+      availability(true);
+      status.textContent = '正在装配工作区…';
+      try {
+        if (map) await map.dispose();
+        if (pool) await pool.dispose();
+        pool = undefined;
+        map = undefined;
+        ref = undefined;
+        const threshold = Number(el('threshold').value);
+        if (mode.value === 'auto' && (!Number.isSafeInteger(threshold) || threshold <= 0))
+          throw new Error('字节阈值必须是正整数。');
+        const useWorker =
+          mode.value === 'on' || (mode.value === 'auto' && file && file.size >= threshold);
+        if (useWorker)
+          pool = emap.createEmapWorkerRuntime({
+            urls: { mapshaper: exampleWorkerUrl() },
+            sizes: { mapshaper: 1 },
+          });
+        const preset = emap.composePresets(emap.editorPreset, {
+          workspace: [emap.computePlugin, emap.createAnalysisPlugin({ workerRuntime: pool })],
+          emap: [emap.autoStylePlugin],
+        });
+        map = await emap.Emap.create({ container: 'map', renderer: getExampleRenderer(), preset });
+        map.addControl(new emap.NavigationControl(), 'top-left');
+        await installExampleMapUi(map, emap);
+        map.addControl(new emap.HistoryControl(), 'top-left');
+        note('useWorker=' + Boolean(useWorker) + ' · ' + mode.value);
+        if (!file) {
+          status.textContent = '请加载多边形文件。';
+          return;
+        }
+        const source = await loadExampleVector(map, 'worker-demo-source', file);
+        const subject = source.getLayers().find((layer) => layer.geometry_type === 'polygon');
+        if (!subject) throw new Error('当前文件没有面图层。');
+        ref = exampleLayer(source.id, subject.id);
+        stats();
+        status.textContent = file.name + ' 已加载。';
+      } catch (error) {
+        note(error.message, 'err');
+        status.textContent = error.message;
+      } finally {
+        availability(false);
+      }
+    }
+    for (const [button, id, options] of commands) {
+      el(button).onclick = async () => {
+        if (current || !ref) return;
+        const request = {
+          id,
+          input: { input: { type: 'layer', ref }, options },
+          output: { mode: 'replace', target: ref },
+        };
+        const started = performance.now();
+        availability(true);
         try {
-            await map.dispose();
+          const plan = await map.operations.plan(request);
+          current = map.operations.submit(request);
+          el('cancel-btn').disabled = false;
+          note(current.id + ' · ' + id + ' · ' + plan.location, 'start');
+          status.textContent = '计算中…';
+          await current.result;
+          const duration = (performance.now() - started).toFixed(1);
+          note(current.id + ' → ok · ' + duration + ' ms', 'ok');
+          status.textContent = '操作已提交，可撤销。';
+          stats();
+        } catch (error) {
+          note(id + ' → ' + (error.code ?? error.message), 'err');
+          status.textContent = error.message;
+        } finally {
+          current = undefined;
+          availability(false);
         }
-        catch (_) { }
+      };
     }
-    const mode = modeSel.value;
-    const useWorker = mode === 'on' ? true : mode === 'auto' ? 'auto' : false;
-    const workerThreshold = Number(thresholdInput.value) || 50000;
-    map = await Emap.create({ renderer: getExampleRenderer(),
-        container: 'map',
-        useWorker,
-        workerThreshold,
-        workerUrl: exampleWorkerUrl(),
-    });
-    await map.addControl(new NavigationControl(), 'top-left');
-    await installExampleMapUi(map, emap);
-    await map.addControl(new HistoryControl(), 'top-left');
-    map.bindHistoryShortcuts();
-    map.on('error', (e) => {
-        console.error('emap error:', e);
-        logEvent(`<span class="err">[error]</span> ${e?.error?.message ?? e}`);
-    });
-    map.on('workerjobstart', (e) => {
-        inFlightStart.set(e.id, performance.now());
-        logEvent(`<span class="start">[start#${e.id}]</span> ${e.label} (${e.datasetVertexCount.toLocaleString()} verts)`);
-    });
-    map.on('workerjobend', (e) => {
-        inFlightStart.delete(e.id);
-        if (e.ok) {
-            logEvent(`<span class="ok">[end#${e.id}]</span> ✓ ${e.durationMs.toFixed(0)}ms`);
-        }
-        else {
-            logEvent(`<span class="err">[end#${e.id}]</span> ✗ ${e.errorMessage} (${e.durationMs.toFixed(0)}ms)`);
-        }
-    });
-    logEvent(`Emap rebuilt: useWorker=${useWorker}${useWorker === 'auto' ? ` threshold=${workerThreshold}` : ''}`);
-}
-function refreshStats() {
-    const src = map?.getSource(SOURCE_ID);
-    const ds = src?.getDataset();
-    if (!ds) {
-        stats.textContent = 'layers: -, arcs: -, vertices: -';
-        return;
-    }
-    const arcCount = ds.arcs?.size?.() ?? 0;
-    const vertCount = ds.arcs?.getPointCount?.() ?? 0;
-    stats.textContent = `layers: ${ds.layers.length}, arcs: ${arcCount}, vertices: ${vertCount.toLocaleString()}`;
-}
-async function reloadCurrentFile() {
-    if (!lastFile || !lastFileBytes) {
-        for (const b of allOpsBtns)
-            b.disabled = true;
-        refreshStats();
-        return;
-    }
-    const source = new TopologySource(SOURCE_ID);
-    if (map.getSource(SOURCE_ID))
-        map.removeSource(SOURCE_ID);
-    try {
-        await source.setData({ filename: lastFile.name, content: lastFileBytes });
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
-        for (const b of allOpsBtns)
-            b.disabled = false;
-        refreshStats();
-    }
-    catch (err) {
-        console.error(err);
-        logEvent(`<span class="err">[error]</span> ${err?.message ?? err}`);
-    }
-}
-await buildMap();
-rebuildBtn.addEventListener('click', async () => {
-    await buildMap();
-    await reloadCurrentFile();
-});
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        lastFile = file;
-        lastFileBytes = new Uint8Array(ev.target.result);
-        await reloadCurrentFile();
+    el('rebuild-btn').onclick = rebuild;
+    el('cancel-btn').onclick = () => current?.cancel();
+    el('clear-log-btn').onclick = () => log.replaceChildren();
+    input.onchange = async () => {
+      if (input.files[0]) {
+        file = input.files[0];
+        await rebuild();
+        input.value = '';
+      }
     };
-    reader.readAsArrayBuffer(file);
-});
-function pickPolygonLayer() {
-    const ds = map.getSource(SOURCE_ID)?.getDataset();
-    return ds?.layers?.find((l) => l.geometry_type === 'polygon')?.name;
-}
-function pickAllPolygonLayers() {
-    const ds = map.getSource(SOURCE_ID)?.getDataset();
-    return ds?.layers?.filter((l) => l.geometry_type === 'polygon').map((l) => l.name) ?? [];
-}
-dissolveBtn.addEventListener('click', async () => {
-    const t = pickPolygonLayer();
-    if (!t) {
-        alert('未找到多边形图层');
-        return;
-    }
-    const t0 = performance.now();
-    const result = await map.ops.dissolveLayer({ source: SOURCE_ID, target: t });
-    logEvent(`Dissolve(${t}) → ${result.ok ? 'ok' : 'failed'}, total ${(performance.now() - t0).toFixed(0)}ms`);
-    refreshStats();
-});
-simplifyBtn.addEventListener('click', async () => {
-    const t = pickPolygonLayer();
-    const t0 = performance.now();
-    const result = await map.ops.simplifyLayer({ source: SOURCE_ID, target: t, percentage: 5 });
-    logEvent(`Simplify(${t}, 5%) → ${result.ok ? 'ok' : 'failed'}, total ${(performance.now() - t0).toFixed(0)}ms`);
-    refreshStats();
-});
-unionBtn.addEventListener('click', async () => {
-    const ts = pickAllPolygonLayers();
-    if (ts.length < 2) {
-        alert('需要至少 2 个多边形图层');
-        return;
-    }
-    const t0 = performance.now();
-    const result = await map.ops.unionLayers({ source: SOURCE_ID, targets: ts });
-    logEvent(`Union(${ts.length} layers) → ${result.ok ? 'ok' : 'failed'}, total ${(performance.now() - t0).toFixed(0)}ms`);
-    refreshStats();
-});
-cleanBtn.addEventListener('click', async () => {
-    const t = pickPolygonLayer();
-    const t0 = performance.now();
-    const result = await map.ops.cleanLayer({ source: SOURCE_ID, target: t });
-    logEvent(`Clean(${t}) → ${result.ok ? 'ok' : 'failed'}, total ${(performance.now() - t0).toFixed(0)}ms`);
-    refreshStats();
-});
-cancelBtn.addEventListener('click', () => {
-    const inFlightCount = inFlightStart.size;
-    map.cancelWorkerJobs();
-    logEvent(`<span class="err">cancelWorkerJobs() — abandoned ${inFlightCount} job(s)</span>`);
-});
-clearLogBtn.addEventListener('click', () => {
-    eventLog.textContent = '';
-});
-await autoLoadExampleFixtures('web-worker');
-</script>
-</body>
+    mode.onchange = () => {
+      el('threshold-label').hidden = mode.value !== 'auto';
+    };
+    window.addEventListener(
+      'pagehide',
+      async () => {
+        current?.cancel();
+        await map?.dispose();
+        await pool?.dispose();
+      },
+      { once: true },
+    );
+    await rebuild();
 
+    await autoLoadExampleFixtures('web-worker');
+  </script>
+</body>
 </html>

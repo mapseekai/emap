@@ -1,6 +1,6 @@
 import { yieldTimerTurn as geometryYield } from '../../../shared/yield-to-host';
 import { geometryBatchIds } from './geometry-batches';
-import { radixOrder } from './radix-order';
+import { radixOrder } from '../../../shared/radix-order';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import {
   absArcId,
@@ -8,10 +8,44 @@ import {
   type ArcVertexData,
   type PathShape,
 } from '../../../shared/types/mapshaper-types';
-import type { Rect } from '../../../integrations/luma/types';
+import type {
+  Rect,
+  GeometryBuffer,
+  PackedDatasetGeometry,
+  DatasetGeometryPacket,
+} from '../../../domain/geometry/mesh';
 import type { VertexGeometryEdits } from '../layer-presentation';
 import type { Shapes } from './geometry';
 import type { ScreenPathRequest } from './screen-paths';
+import type { DataLayer, VectorDataset } from '../../../domain/data/dataset';
+import type { FeaturePartition } from '../geometry/dataset-painter';
+import {
+  packDatasetGeometry,
+  buildDatasetGeometry,
+  type MeshStyle,
+  type ChunkMembers,
+} from './dataset-geometry';
+
+export type DatasetPackWorker = (
+  packet: DatasetGeometryPacket,
+  budget: number,
+  signal: AbortSignal,
+) => Promise<PackedDatasetGeometry>;
+export interface DatasetGeometryInput {
+  worker?: DatasetPackWorker;
+  bytes?: number;
+  reserve?: () => (() => void) | undefined;
+  dataset: VectorDataset;
+  layer: DataLayer;
+  style: MeshStyle;
+  bounds: Rect;
+  members: ChunkMembers;
+}
+interface DatasetGeometryJob {
+  chunk: number;
+  version: number;
+  layout: FeaturePartition;
+}
 
 export interface GeometryInput {
   kind: 'point' | 'path' | 'fill' | 'arrow';
@@ -253,11 +287,29 @@ export async function partitionGeometry(
       : {}),
   };
 }
-export async function selectGeometryJobs(
+export function selectGeometryJobs(
+  input: DatasetGeometryInput,
+  partition: FeaturePartition,
+  signal: AbortSignal,
+): Promise<DatasetGeometryJob[]>;
+export function selectGeometryJobs(
   input: GeometryInput,
   partition: GeometryPartition,
   signal: AbortSignal,
-): Promise<GeometryJob[]> {
+): Promise<GeometryJob[]>;
+export async function selectGeometryJobs(
+  input: GeometryInput | DatasetGeometryInput,
+  partition: GeometryPartition | FeaturePartition,
+  signal: AbortSignal,
+): Promise<GeometryJob[] | DatasetGeometryJob[]> {
+  signal.throwIfAborted();
+  if ('visible' in partition)
+    return partition.visible(input.bounds).map((chunk) => ({
+      chunk,
+      layout: partition,
+      version: partition.versions[chunk],
+    }));
+  if ('dataset' in input) throw new TypeError('Expected a dataset partition');
   let slice = performance.now();
   const groups = new Map<number, { members: number[]; components: number[] }>();
   const orderedGroups: { chunk: number; members: number[]; components: number[] }[] = [];
@@ -429,12 +481,50 @@ export interface GeometryPacket {
  * admission or exact count/write passes avoid a second graph of JS XY tuples on the UI thread. Native typed arcs
  * can yield inside a long ring without retaining mapshaper's shared mutable iterator.
  */
-export async function packGeometryJob(
+export function packGeometryJob(
+  input: DatasetGeometryInput,
+  job: DatasetGeometryJob,
+  signal: AbortSignal,
+): Promise<GeometryBuffer[]>;
+export function packGeometryJob(
   input: GeometryInput,
   job: GeometryJob,
   signal: AbortSignal,
-): Promise<GeometryPacket> {
+): Promise<GeometryPacket>;
+export async function packGeometryJob(
+  input: GeometryInput | DatasetGeometryInput,
+  job: GeometryJob | DatasetGeometryJob,
+  signal: AbortSignal,
+): Promise<GeometryPacket | GeometryBuffer[]> {
   signal.throwIfAborted();
+  if ('dataset' in input && 'layout' in job) {
+    await geometryYield(signal);
+    if (job.layout.versions[job.chunk] !== job.version) return [];
+    const release = input.reserve?.();
+    if (input.reserve && !release) return [];
+    try {
+      const packet = packDatasetGeometry(
+        input.dataset,
+        input.layer,
+        job.layout,
+        job.chunk,
+        input.style,
+        true,
+      );
+      if (!packet) return [];
+      const built =
+        input.worker && input.bytes
+          ? await input.worker(packet, input.bytes, signal)
+          : buildDatasetGeometry(packet);
+      signal.throwIfAborted();
+      if (job.layout.versions[job.chunk] !== job.version) return [];
+      input.members.offsets = built.members.offsets;
+      return built.geometry;
+    } finally {
+      release?.();
+    }
+  }
+  if ('dataset' in input || 'layout' in job) throw new TypeError('Geometry input and job differ');
   if (job.members.length > MAX_GEOMETRY_JOB_VERTICES)
     throw new RangeError('Geometry member packet exceeds its bounded limit.');
   const data = input.arcs?.getVertexData?.();

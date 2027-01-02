@@ -166,11 +166,13 @@ export async function attributeFilter(
   });
   let conn: Awaited<ReturnType<DuckDbRuntime['connect']>> | undefined;
   let primaryError: unknown;
+  let inserted = false;
   let failed = false;
   try {
     conn = await runtime.connect();
     signal?.throwIfAborted();
     await conn.insertArrowTable(input, { name: inputTableName });
+    inserted = true;
     signal?.throwIfAborted();
     const resultTable = await conn.query(validated.sql, signal);
     signal?.throwIfAborted();
@@ -214,7 +216,7 @@ export async function attributeFilter(
     throw wrapped;
   } finally {
     const cleanupErrors: unknown[] = [];
-    if (conn) {
+    if (conn && inserted) {
       try {
         await conn.query(`DROP TABLE IF EXISTS ${quoteIdentifier(inputTableName)}`);
       } catch (err) {

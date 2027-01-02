@@ -1,4 +1,5 @@
-import type { Emap, LabelOptions, LayerSpecification } from '../../../src';
+import type { LabelOptions, LayerSpecification } from '../../../src/runtime/contracts';
+import type { Emap } from '../../../src';
 declare const map: Emap;
 const label: LabelOptions = {
   field: 'name',
@@ -11,10 +12,10 @@ const label: LabelOptions = {
 };
 const layer: LayerSpecification = { id: 'roads', source: 'roads', type: 'line', label };
 map.addLayer(layer);
-map.setLayerLabel('roads', label);
-map.setLayerLabel('roads', null);
+map.setLabel('roads', label);
+map.setLabel('roads');
 // @ts-expect-error labels are not a separate render layer type
 const wrong: LayerSpecification = { id: 'text', source: 'roads', type: 'text' };
 void wrong;
 // @ts-expect-error arbitrary code callbacks are not a label expression
-map.setLayerLabel('roads', { text: (record: unknown) => String(record) });
+map.setLabel('roads', { text: (record: unknown) => String(record) });

@@ -162,7 +162,7 @@ describe('attributeFilter', () => {
     const inputTableName = runtime.connection.inserted[0]!.opts.name;
     expect(runtime.ensureSpatialCalls).toBe(0);
     expect(runtime.connection.inserted).toHaveLength(1);
-    expect(inputTableName).toMatch(/^emap_duckdb_query_input_\d+$/);
+    expect(inputTableName).toMatch(/^emap_duckdb_query_input_[a-f0-9]{32}$/);
     expect(runtime.connection.queries[0]).toContain(`FROM "${inputTableName}" AS "input"`);
     expect(runtime.connection.queries[0]).toContain('"input"."__emap_rowid" AS "__emap_rowid"');
     expect(runtime.connection.queries.at(-1)).toBe(`DROP TABLE IF EXISTS "${inputTableName}"`);

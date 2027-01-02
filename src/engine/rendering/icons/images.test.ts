@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { PointIconImages, type IconAsset } from './images';
+import type { IconAsset } from '../../../shared/types/point-icon';
+import { PointIconImages } from './images';
 const asset = (): IconAsset => ({
   image: {} as ImageBitmap,
   width: 64,

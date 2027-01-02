@@ -23,98 +23,78 @@
           <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
         </div>
         <div class="emap-example-field">
-          <label for="target">目标折线图层</label>
+          <label for="target">目标线或面图层</label>
           <select id="target"></select>
-        </div>
-        <div class="emap-example-field">
-          <label for="gap">缝隙容差 (gap-tolerance)</label>
-          <input id="gap" type="text" placeholder="可选,源 CRS 单位" />
-        </div>
-        <div class="emap-example-field">
-          <label class="emap-example-check"><input id="from-rings" type="checkbox" /> from-rings (输入已闭合)</label>
         </div>
         <button id="btn" class="emap-example-primary-button" disabled>形成多边形</button>
         <p id="status" class="emap-example-status">加载一个含折线图层的数据文件</p>
         <p class="emap-example-hint">
-          mapshaper <code>-polygons</code> 把折线层闭合为面层。默认会吸附小缝隙;
-          <code>from-rings</code> 跳过吸附,用于已闭合的环路输入。Ctrl+Z 可撤销。
+          上传线数据建面，或先提取输入面的边界再重建多边形。Ctrl+Z 可逐步回退。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
+import { analysisExamplePreset, loadExampleVector, exampleLayer } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: analysisExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'polygons-source';
 const targetSel = document.getElementById('target');
-const gapInput = document.getElementById('gap');
-const fromRingsInput = document.getElementById('from-rings');
 const btn = document.getElementById('btn');
 const status = document.getElementById('status');
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
-        if (lyr?.geometry_type !== 'polyline')
+        if (!['polyline','polygon'].includes(lyr?.geometry_type))
             return;
         const name = lyr?.name || lyr?.id || `layer-${i}`;
         targetSel.appendChild(new Option(name, lyr.id));
     });
     btn.disabled = targetSel.options.length === 0;
 }
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = targetSel.options.length === 0
-                ? `${file.name} 中没有折线图层。`
-                : `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        populate(source);
+        status.textContent = targetSel.options.length === 0
+            ? `${file.name} 中没有折线图层。`
+            : `已加载 ${file.name}。`;
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = `错误: ${err?.message ?? err}`;
+    }
 });
 btn.addEventListener('click', async () => {
     const target = targetSel.value;
     if (!target)
         return;
-    const opts = { source: SOURCE_ID, target };
-    const g = gapInput.value.trim();
-    if (g && !isNaN(Number(g)))
-        opts.gapTolerance = Number(g);
-    if (fromRingsInput.checked)
-        opts.fromRings = true;
     const targetLabel = targetSel.selectedOptions[0].text;
     status.textContent = `正在把 "${targetLabel}" 转换为面...`;
     btn.disabled = true;
     try {
-        const result = await map.ops.polygonsLayer(opts);
-        status.textContent = result.ok ? `"${targetLabel}" 已转换为面,Ctrl+Z 撤销。` : '转换失败。';
+        const ref = exampleLayer(SOURCE_ID,target);
+        if(map.features.describe(ref).geometryType==='polygon'){
+            await map.operations.execute({id:'geometry.lines',input:{input:{type:'layer',ref},options:{}},output:{mode:'replace',target:ref}});
+        }
+
+        await map.operations.execute({id:'geometry.polygons',input:{input:{type:'layer',ref},options:{}},output:{mode:'replace',target:ref}});
+        status.textContent = `"${targetLabel}" 已转换为面,Ctrl+Z 撤销。`;
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

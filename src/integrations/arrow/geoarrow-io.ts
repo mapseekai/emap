@@ -1,4 +1,5 @@
-import { Table, tableFromIPC, tableToIPC } from 'apache-arrow';
+import { Table, tableFromIPC } from 'apache-arrow';
+import { encodeArrowIPC } from './ipc';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { fromArrowTable, type FromArrowTableOptions } from './table-to-dataset';
 import { toCachedArrowTable, type ToArrowTableOptions } from './dataset-to-table';
@@ -32,5 +33,5 @@ export function exportGeoArrow(
     ...opts,
     encoding: opts.encoding ?? 'native',
   });
-  return tableToIPC(table, 'file');
+  return encodeArrowIPC(table, 'file');
 }

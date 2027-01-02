@@ -8,7 +8,7 @@ import {
   type ScreenPathRequest,
 } from '../../../../src/engine/rendering/luma/screen-paths';
 import type { GpuMesh, GpuRenderer } from '../../../../src/integrations/luma/gpu-renderer';
-import type { MeshPaint } from '../../../../src/integrations/luma/types';
+import type { MeshPaint } from '../../../../src/domain/geometry/mesh';
 
 export interface ScreenPathEntry {
   packet: ScreenPathPacket;

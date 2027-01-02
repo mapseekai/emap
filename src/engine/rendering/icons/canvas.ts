@@ -1,7 +1,7 @@
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import type { AffineTransform } from '../../../domain/geo/transform';
 import type { FeatureShape } from '../../../shared/types/mapshaper-types';
-import type { PointIcon } from './images';
+import type { PointIcon } from '../../../shared/types/point-icon';
 export class CanvasPointIcons {
   private variants = new Map<
     PointIcon,

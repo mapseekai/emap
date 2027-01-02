@@ -7,18 +7,26 @@
     "types": ["node", "vite/client"],
     "paths": {
       "@mapseekai/emap": ["./src/index.ts"],
+      "@mapseekai/emap/runtime": ["./src/runtime/sdk/runtime.ts"],
+      "@mapseekai/emap/controls": ["./src/ui/map-controls/index.ts"],
+      "@mapseekai/emap/data": ["./src/runtime/plugins/data/io.ts"],
+      "@mapseekai/emap/display": ["./src/runtime/plugins/display/index.ts"],
+      "@mapseekai/emap/collaboration": ["./src/runtime/plugins/collaboration/plugin.ts"],
+      "@mapseekai/emap/compute": ["./src/runtime/plugins/compute/index.ts"],
+      "@mapseekai/emap/analysis": ["./src/runtime/plugins/analysis/index.ts"],
+      "@mapseekai/emap/presets/editor": ["./src/runtime/presets/editor.ts"],
+      "@mapseekai/emap/persistence": ["./src/runtime/plugins/persistence/index.ts"],
+      "@mapseekai/emap/presets/viewer": ["./src/runtime/presets/viewer.ts"],
+      "@mapseekai/emap/contracts": ["./src/runtime/contracts/index.ts"],
+      "@mapseekai/emap/presets/headless": ["./src/runtime/presets/headless.ts"],
       "@mapseekai/emap/arrow": ["./src/integrations/arrow/index.ts"],
       "@mapseekai/emap/duckdb": ["./src/integrations/duckdb/index.ts"],
-      "@mapseekai/emap/style.css": ["./src/shared/types/style.css.d.ts"],
-      "@mapseekai/emap/context": ["./src/runtime/context/index.ts"],
-      "@mapseekai/emap/services": ["./src/runtime/services/index.ts"],
-      "@mapseekai/emap/providers": ["./src/runtime/providers/index.ts"],
-      "@mapseekai/emap/plugins": ["./src/runtime/plugins/index.ts"],
-      "@mapseekai/emap/presets": ["./src/runtime/presets/index.ts"],
       "@mapseekai/emap/ai": ["./src/runtime/ai/index.ts"],
-      "@mapseekai/emap/maplibre": ["./src/integrations/maplibre/index.ts"],
+      "@mapseekai/emap/maplibre": ["./src/runtime/plugins/basemap/plugin.ts"],
       "@mapseekai/emap/geopackage": ["./src/integrations/geopackage/index.ts"],
-      "@mapseekai/emap/geotiff": ["./src/integrations/geotiff/index.ts"]
+      "@mapseekai/emap/geotiff": ["./src/integrations/geotiff/index.ts"],
+      "@mapseekai/emap/style.css": ["./src/shared/types/style.css.d.ts"],
+      "@mapseekai/emap/browser": ["./src/browser.ts"]
     }
   },
   "include": [
@@ -27,7 +35,9 @@
     "packages/**/*.test.ts",
     "packages/**/*.test.tsx",
     "test/**/*.ts",
+    "test/types/runtime/packed-contracts.mts",
     "src/shared/types/**/*.d.ts"
   ],
-  "exclude": []
+  "exclude": [],
+  "files": ["src/runtime/sdk/runtime.ts"]
 }

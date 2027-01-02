@@ -27,37 +27,34 @@
           <select id="target"></select>
         </div>
         <div class="emap-example-field">
-          <label for="where">过滤条件 (A &amp; B)</label>
-          <input id="where" type="text" placeholder="可选,JS 表达式" />
-        </div>
-        <div class="emap-example-field">
           <label class="emap-example-check"><input id="no-replace" type="checkbox" /> 保留原图层</label>
         </div>
         <button id="btn" class="emap-example-primary-button" disabled>抽取共享边</button>
         <p id="status" class="emap-example-status">加载多边形数据</p>
         <p class="emap-example-hint">
-          示例 —— 留空抽取所有内部边线;<code>A.STATE !== B.STATE</code> 仅保留跨州边线。
+          所有相邻多边形之间的共享弧段会提取为一个折线图层。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
+import { analysisExamplePreset, loadExampleVector, exampleLayer } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: analysisExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'inner-source';
 const targetSel = document.getElementById('target');
-const whereInput = document.getElementById('where');
+
 const noReplace = document.getElementById('no-replace');
 const btn = document.getElementById('btn');
 const status = document.getElementById('status');
@@ -69,46 +66,36 @@ function populate(source) {
     });
     btn.disabled = source.getLayers().length === 0;
 }
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        populate(source);
+        status.textContent = `已加载 ${file.name}。`;
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = "处理文件出错";
+    }
 });
 btn.addEventListener('click', async () => {
     const target = targetSel.value;
     if (!target)
         return;
     const opts = { source: SOURCE_ID, target };
-    if (whereInput.value.trim())
-        opts.where = whereInput.value;
+
     if (noReplace.checked)
         opts.noReplace = true;
     const targetLabel = targetSel.selectedOptions[0].text;
     status.textContent = `正在从 ${targetLabel} 抽取共享边...`;
     btn.disabled = true;
     try {
-        const result = await map.ops.innerlinesLayer(opts);
-        status.textContent = result.ok ? `已抽取 ${targetLabel} 的共享边线,Ctrl+Z 撤销。` : '抽取失败。';
+        const ref = exampleLayer(SOURCE_ID,target);
+        await map.operations.execute({id:'geometry.innerlines',input:{input:{type:'layer',ref},options:{}},output:opts.noReplace?{mode:'create'}:{mode:'replace',target:ref}});
+        status.textContent = `已抽取 ${targetLabel} 的共享边线,Ctrl+Z 撤销。`;
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

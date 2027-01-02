@@ -40,209 +40,276 @@
 </div>
 </details>
 <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { EXAMPLE_GLYPHS, EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '/src/example-map-style.ts';
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '/src/example-map-style.ts';
 
-import { installFlatGeobufFormat } from '/src/flatgeobuf-format.ts';
-import { listGeoTIFFs, openRasterPair } from '/src/local-raster-directory.ts';
-import { loadExampleArrow, loadExampleRuntime, installExampleMapUi } from '/src/example-runtime.ts';
-import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
-import { rasterPlugin, geoTIFFPlugin } from '@mapseekai/emap/geotiff';
-const emap = await loadExampleRuntime();
-const emapArrow = await loadExampleArrow();
-const base = '/mapseekai/emap/examples/';
-await emapArrow.initParquetWasm();
-const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer(), ...EXAMPLE_GLYPHS }).catch(error => { document.getElementById('status').textContent = String(error); throw error; });
-await map.ctx.use(emapArrow.arrowFormatsPlugin);
-await map.ctx.use(geoPackagePlugin({ workerUrl: base + 'emap-geopackage-worker.js', wasmUrl: base + 'sql-wasm.wasm' }));
-const releaseFlatGeobuf = installFlatGeobufFormat(emap, map.formats);
-const rasterFiber = map.ctx.use(rasterPlugin({ cacheBytes: 48 * 1024 ** 2, concurrency: 2 }));
-await rasterFiber;
-const geotiffFiber = map.ctx.use(geoTIFFPlugin({ workerUrl: base + 'emap-geotiff-worker.js' }));
-await geotiffFiber;
+    import { readFlatGeobuf } from '/src/flatgeobuf-format.ts';
+    import { listGeoTIFFs, openRasterPair } from '/src/local-raster-directory.ts';
+    import {
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      unloadExampleSource,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.createViewer({
+      container: 'map',
+      renderer: getExampleRenderer(),
+      crs: 'EPSG:3857',
+      preset: emap.composePresets(emap.viewerPreset, { workspace: [emap.rasterPlugin] }),
+      plugins: [emap.rasterDisplayPlugin],
+    });
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    map.addControl(new emap.LayerControl(), 'top-left');
+    const status = document.getElementById('status');
+    const vectorSources = new Map();
+    const rasterLayers = new Map();
+    let sequence = 0;
+    let directoryHandle = null;
+    let rasterQueue = Promise.resolve();
 
-const status = document.getElementById('status');
-const vectorSources = new Map();
-const rasterLayers = new Map();
-let sequence = 0;
-let directoryHandle = null;
-let rasterQueue = Promise.resolve();
-
-function updateCounts() {
-  document.getElementById('vector-source-count').textContent = String(vectorSources.size);
-  document.getElementById('vector-layer-count').textContent = String(Array.from(vectorSources.values()).reduce((sum, item) => sum + item.layerIds.length, 0));
-  document.getElementById('raster-layer-count').textContent = String(rasterLayers.size);
-  document.getElementById('map-crs').textContent = map.getCRS?.() ?? map.ctx.view?.getCRS?.() ?? '—';
-  document.getElementById('log').textContent = JSON.stringify({
-    vector: Array.from(vectorSources.values(), item => ({ filename:item.filename, layers:item.source.getLayers().map(layer => layer.name) })),
-    raster: Array.from(rasterLayers.keys()),
-  }, null, 2);
-}
-
-function addVectorRenderLayers(sourceId, source) {
-  const layerIds = [];
-  for (const [index, layer] of source.getLayers().entries()) {
-    const type = layer.geometry_type === 'point' ? 'circle' : layer.geometry_type === 'polyline' ? 'line' : layer.geometry_type === 'polygon' ? 'fill' : null;
-    if (!type) continue;
-    const layerId = `${sourceId}-layer-${index}`;
-    const paint = type === 'fill'
-      ? { 'fill-color': EXAMPLE_FEATURE_COLOR, 'fill-opacity': EXAMPLE_FILL_OPACITY }
-      : type === 'line'
-        ? { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 2.5 }
-        : { 'circle-color': EXAMPLE_FEATURE_COLOR, 'circle-radius': 5 };
-    map.addLayer({ id: layerId, source: sourceId, 'source-layer': layer.name, type, paint });
-    layerIds.push(layerId);
-  }
-  return layerIds;
-}
-
-function removeVectorSource(id) {
-  const item = vectorSources.get(id);
-  if (!item) return;
-  for (const layerId of item.layerIds) if (map.getLayer(layerId)) map.removeLayer(layerId);
-  if (map.getSource(id)) map.removeSource(id);
-  item.row.remove();
-  vectorSources.delete(id);
-  updateCounts();
-}
-async function addVectorFile(file) {
-  const id = `vector-${++sequence}`;
-  status.textContent = `正在加载矢量：${file.name}`;
-  const source = new emap.TopologySource(id, { formats: map.formats });
-  await source.setData({ filename:file.name, content:new Uint8Array(await file.arrayBuffer()) });
-  await map.addSource(id, source);
-  const layerIds = addVectorRenderLayers(id, source);
-  const row = document.createElement('div');
-  row.className = 'vector-row';
-  const label = document.createElement('span');
-  label.textContent = `${file.name} · ${source.getLayers().length} 图层`;
-  const remove = document.createElement('button');
-  remove.type = 'button'; remove.textContent = '移除';
-  row.append(label, remove);
-  document.getElementById('vector-list').append(row);
-  remove.onclick = () => removeVectorSource(id);
-  vectorSources.set(id, { filename:file.name, source, layerIds, row });
-  updateCounts();
-  status.textContent = `已加载矢量：${file.name}`;
-}
-
-function removeRaster(filename) {
-  const item = rasterLayers.get(filename);
-  if (!item) return;
-  map.ctx.raster.remove(item.id);
-  rasterLayers.delete(filename);
-  updateCounts();
-}
-
-async function setRasterChecked(filename, checked) {
-  if (!directoryHandle) return;
-  if (!checked) {
-    removeRaster(filename);
-    status.textContent = `已移除栅格：${filename}`;
-    return;
-  }
-  if (rasterLayers.has(filename)) return;
-  status.textContent = `正在加载栅格：${filename}`;
-  const pair = await openRasterPair(directoryHandle, filename);
-  const id = `raster-${++sequence}`;
-  try {
-    const metadata = await map.ctx.geoTIFF.addFile(id, pair.file, { overviewFile:pair.overviewFile });
-    rasterLayers.set(filename, { id, metadata, file:pair.file });
-    updateCounts();
-    status.textContent = pair.overviewFile
-      ? `已加载栅格：${filename} + ${pair.overviewFile.name}`
-      : `已加载栅格：${filename}`;
-  } catch (error) {
-    map.ctx.raster.remove(id);
-    const input = Array.from(document.querySelectorAll('#raster-list input[type="checkbox"]')).find(node => node.value === filename);
-    if (input) input.checked = false;
-    throw error;
-  }
-}
-
-async function chooseRasterDirectory() {
-  if (typeof window.showDirectoryPicker !== 'function') return;
-  try {
-    const handle = await window.showDirectoryPicker({ mode:'read' });
-    for (const filename of Array.from(rasterLayers.keys())) removeRaster(filename);
-    directoryHandle = handle;
-    const names = await listGeoTIFFs(handle);
-    const list = document.getElementById('raster-list');
-    list.replaceChildren();
-    for (const name of names) {
-      const row = document.createElement('label');
-      row.className = 'layer-row';
-      const input = document.createElement('input');
-      input.type = 'checkbox'; input.value = name;
-      const text = document.createElement('span'); text.textContent = name;
-      row.append(input, text, document.createElement('span'));
-      list.append(row);
+    function updateCounts() {
+      document.getElementById('vector-source-count').textContent = String(vectorSources.size);
+      document.getElementById('vector-layer-count').textContent = String(
+        Array.from(vectorSources.values()).reduce((sum, item) => sum + item.layerIds.length, 0),
+      );
+      document.getElementById('raster-layer-count').textContent = String(rasterLayers.size);
+      document.getElementById('map-crs').textContent = map.getDisplayCRS().coordinateSystem ?? '—';
+      document.getElementById('log').textContent = JSON.stringify(
+        {
+          vector: Array.from(vectorSources.values(), (item) => ({
+            filename: item.filename,
+            layers: item.source.getLayers().map((layer) => layer.name),
+          })),
+          raster: Array.from(rasterLayers.keys()),
+        },
+        null,
+        2,
+      );
     }
-    document.getElementById('raster-row').hidden = false;
-    document.getElementById('directory-status').textContent = names.length
-      ? `已授权 ${handle.name}，找到 ${names.length} 个 TIFF。`
-      : '该目录没有 .tif / .tiff 文件。';
+
+    function addVectorRenderLayers(sourceId, source) {
+      const layerIds = [];
+      for (const [index, layer] of source.getLayers().entries()) {
+        const type =
+          layer.geometry_type === 'point'
+            ? 'circle'
+            : layer.geometry_type === 'polyline'
+              ? 'line'
+              : layer.geometry_type === 'polygon'
+                ? 'fill'
+                : null;
+        if (!type) continue;
+        const layerId = `${sourceId}-layer-${index}`;
+        const paint =
+          type === 'fill'
+            ? { 'fill-color': EXAMPLE_FEATURE_COLOR, 'fill-opacity': EXAMPLE_FILL_OPACITY }
+            : type === 'line'
+              ? { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 2.5 }
+              : { 'circle-color': EXAMPLE_FEATURE_COLOR, 'circle-radius': 5 };
+        map.addLayer({ id: layerId, source: sourceId, 'source-layer': layer.id, type, paint });
+        layerIds.push(layerId);
+      }
+      return layerIds;
+    }
+
+    async function removeVectorSource(id) {
+      const item = vectorSources.get(id);
+      if (!item) return;
+      for (const layerId of item.layerIds) if (map.getLayer(layerId)) map.removeLayer(layerId);
+      await unloadExampleSource(map, id);
+      item.row.remove();
+      vectorSources.delete(id);
+      updateCounts();
+    }
+    async function addVectorFile(file) {
+      const id = `vector-${++sequence}`;
+      status.textContent = `正在加载矢量：${file.name}`;
+      const decoded = file.name.toLowerCase().endsWith('.fgb') ? await readFlatGeobuf(file) : undefined;
+      const input = decoded?.data ?? file;
+      const vector = await emap.readVector(input, {
+        id,
+        name: file.name,
+        layerId: id + '-data',
+        sourceId: id,
+        geoPackage: {
+          workerUrl: new URL(
+            'emap-geopackage-worker.js',
+            new URL(import.meta.env.BASE_URL, location.href),
+          ).href,
+        },
+        geoPackageWasmUrl: new URL('sql-wasm.wasm', new URL(import.meta.env.BASE_URL, location.href))
+          .href,
+        crs: decoded?.crs ? emap.parseCRS(decoded.crs) : undefined,
+      });
+      await map.addSource(id, { type: 'vector', format: 'native', data: vector });
+      const source = map.getSource(id);
+      const layerIds = addVectorRenderLayers(id, source);
+      const row = document.createElement('div');
+      row.className = 'vector-row';
+      const label = document.createElement('span');
+      label.textContent = `${file.name} · ${source.getLayers().length} 图层`;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '移除';
+      row.append(label, remove);
+      document.getElementById('vector-list').append(row);
+      remove.onclick = () =>
+        void removeVectorSource(id).catch((error) => {
+          status.textContent = error.message;
+        });
+      vectorSources.set(id, { filename: file.name, source, layerIds, row });
+      updateCounts();
+      await fitAll();
+      status.textContent = `已加载矢量：${file.name}`;
+    }
+
+    async function removeRaster(filename) {
+      const item = rasterLayers.get(filename);
+      if (!item) return;
+      await map.raster.remove(item.id);
+      rasterLayers.delete(filename);
+      updateCounts();
+    }
+
+    async function setRasterChecked(filename, checked) {
+      if (!directoryHandle) return;
+      if (!checked) {
+        await removeRaster(filename);
+        status.textContent = `已移除栅格：${filename}`;
+        return;
+      }
+      if (rasterLayers.has(filename)) return;
+      status.textContent = `正在加载栅格：${filename}`;
+      const pair = await openRasterPair(directoryHandle, filename);
+      const id = `raster-${++sequence}`;
+      try {
+        const metadata = await map.raster.addFile(id, pair.file, { overviewFile: pair.overviewFile });
+        const firstVector = map.getLayers().find((layer) => layer.type !== 'raster');
+        if (firstVector) map.moveLayer(id, firstVector.id);
+        rasterLayers.set(filename, { id, metadata, file: pair.file });
+        updateCounts();
+        status.textContent = pair.overviewFile
+          ? `已加载栅格：${filename} + ${pair.overviewFile.name}`
+          : `已加载栅格：${filename}`;
+      } catch (error) {
+        if (map.getLayer(id)) await map.raster.remove(id);
+        const input = Array.from(document.querySelectorAll('#raster-list input[type="checkbox"]')).find(
+          (node) => node.value === filename,
+        );
+        if (input) input.checked = false;
+        throw error;
+      }
+    }
+
+    async function chooseRasterDirectory() {
+      if (typeof window.showDirectoryPicker !== 'function') return;
+      try {
+        const handle = await window.showDirectoryPicker({ mode: 'read' });
+        await rasterQueue;
+        for (const filename of Array.from(rasterLayers.keys())) await removeRaster(filename);
+        directoryHandle = handle;
+        const names = await listGeoTIFFs(handle);
+        const list = document.getElementById('raster-list');
+        list.replaceChildren();
+        for (const name of names) {
+          const row = document.createElement('label');
+          row.className = 'layer-row';
+          const input = document.createElement('input');
+          input.type = 'checkbox';
+          input.value = name;
+          const text = document.createElement('span');
+          text.textContent = name;
+          row.append(input, text, document.createElement('span'));
+          list.append(row);
+        }
+        document.getElementById('raster-row').hidden = false;
+        document.getElementById('directory-status').textContent = names.length
+          ? `已授权 ${handle.name}，找到 ${names.length} 个 TIFF。`
+          : '该目录没有 .tif / .tiff 文件。';
+        updateCounts();
+      } catch (error) {
+        if (error?.name !== 'AbortError') status.textContent = `目录选择失败：${error.message}`;
+      }
+    }
+    async function fitAll() {
+      const extents = [];
+      for (const item of vectorSources.values()) {
+        const extent = item.source.getBounds();
+        if (extent) extents.push(extent);
+      }
+      for (const item of rasterLayers.values()) extents.push(await map.raster.getBounds(item.id));
+      if (!extents.length) throw new Error('没有可缩放的数据。');
+      map.fitBounds([
+        Math.min(...extents.map((e) => e[0])),
+        Math.min(...extents.map((e) => e[1])),
+        Math.max(...extents.map((e) => e[2])),
+        Math.max(...extents.map((e) => e[3])),
+      ]);
+      map.setInitialExtent();
+    }
+    async function clearAll() {
+      await rasterQueue;
+      for (const id of Array.from(vectorSources.keys())) await removeVectorSource(id);
+      for (const filename of Array.from(rasterLayers.keys())) await removeRaster(filename);
+      document.getElementById('vector-list').replaceChildren();
+      document.querySelectorAll('#raster-list input[type="checkbox"]').forEach((input) => {
+        input.checked = false;
+      });
+      updateCounts();
+      status.textContent = '已清空全部矢量与栅格数据';
+    }
+
+    document.getElementById('vector-input').onchange = async (event) => {
+      const files = Array.from(event.target.files ?? []);
+      for (const file of files) {
+        try {
+          await addVectorFile(file);
+        } catch (error) {
+          console.error(error);
+          status.textContent = `矢量导入失败（${file.name}）：${error.message}`;
+        }
+      }
+      event.target.value = '';
+    };
+    const directoryPicker = document.getElementById('directory-picker');
+    if (typeof window.showDirectoryPicker !== 'function') {
+      directoryPicker.disabled = true;
+      directoryPicker.textContent = '当前浏览器不支持目录授权';
+    }
+    directoryPicker.onclick = () => void chooseRasterDirectory();
+    document.getElementById('raster-list').onchange = (event) => {
+      const input = event.target.closest('input[type="checkbox"]');
+      if (!input) return;
+      const filename = input.value,
+        checked = input.checked;
+      rasterQueue = rasterQueue
+        .then(() => setRasterChecked(filename, checked))
+        .catch((error) => {
+          console.error(error);
+          status.textContent = `栅格导入失败（${filename}）：${error.message}`;
+        });
+    };
+    document.getElementById('fit-all').onclick = () =>
+      void fitAll().catch((error) => {
+        status.textContent = error.message;
+      });
+    document.getElementById('clear-all').onclick = () =>
+      void clearAll().catch((error) => {
+        status.textContent = error.message;
+      });
+
+    window.addEventListener(
+      'pagehide',
+      () => {
+        void map.dispose();
+      },
+      { once: true },
+    );
+
     updateCounts();
-  } catch (error) {
-    if (error?.name !== 'AbortError') status.textContent = `目录选择失败：${error.message}`;
-  }
-}
-async function fitAll() {
-  const bounds = new emap.Bounds();
-  for (const item of vectorSources.values()) {
-    const extent = item.source.getExtent();
-    if (extent.hasBounds()) bounds.merge(extent);
-  }
-  for (const item of rasterLayers.values()) {
-    const rasterBounds = await map.ctx.raster.getBounds(item.id);
-    bounds.merge(new emap.Bounds(...rasterBounds));
-  }
-  if (bounds.hasBounds()) map.fitBounds(bounds, { padding:40, duration:0 });
-}
-
-async function clearAll() {
-  for (const id of Array.from(vectorSources.keys())) removeVectorSource(id);
-  for (const filename of Array.from(rasterLayers.keys())) removeRaster(filename);
-  document.getElementById('vector-list').replaceChildren();
-  document.querySelectorAll('#raster-list input[type="checkbox"]').forEach(input => { input.checked = false; });
-  updateCounts();
-  status.textContent = '已清空全部矢量与栅格数据';
-}
-
-document.getElementById('vector-input').onchange = async event => {
-  const files = Array.from(event.target.files ?? []);
-  for (const file of files) {
-    try { await addVectorFile(file); }
-    catch (error) { console.error(error); status.textContent = `矢量导入失败（${file.name}）：${error.message}`; }
-  }
-  event.target.value = '';
-};
-const directoryPicker = document.getElementById('directory-picker');
-if (typeof window.showDirectoryPicker !== 'function') {
-  directoryPicker.disabled = true;
-  directoryPicker.textContent = '当前浏览器不支持目录授权';
-}
-directoryPicker.onclick = () => void chooseRasterDirectory();
-document.getElementById('raster-list').onchange = event => {
-  const input = event.target.closest('input[type="checkbox"]');
-  if (!input) return;
-  const filename = input.value, checked = input.checked;
-  rasterQueue = rasterQueue.then(() => setRasterChecked(filename, checked)).catch(error => {
-    console.error(error);
-    status.textContent = `栅格导入失败（${filename}）：${error.message}`;
-  });
-};
-document.getElementById('fit-all').onclick = () => void fitAll();
-document.getElementById('clear-all').onclick = () => void clearAll();
-
-window.addEventListener('pagehide', () => {
-  releaseFlatGeobuf();
-  void map.dispose();
-}, { once:true });
-
-updateCounts();
-status.textContent = '可同时添加多个矢量文件，并从目录勾选多个 GeoTIFF。';
-await installExampleMapUi(map, emap);
-</script>
+    status.textContent = '可同时添加多个矢量文件，并从目录勾选多个 GeoTIFF。';
+    await installExampleMapUi(map, emap);
+  </script>
 </body>
 </html>

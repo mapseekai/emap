@@ -5,7 +5,7 @@ import {
   resolveRendererColor,
   type ThemeColorRole,
 } from '../../shared/theme-colors';
-import type { Rgba } from './types';
+import type { Rgba } from '../../domain/geometry/mesh';
 import { sampleCanvasColor } from '../../shared/canvas-color';
 export class GpuColors {
   private context: CanvasRenderingContext2D;

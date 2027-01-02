@@ -58,11 +58,11 @@ describe('example presentation', () => {
     expect(group?.getAttribute('role')).toBe('group');
     expect(
       [...document.querySelectorAll('.example-plugin-tag')].map((node) => node.textContent),
-    ).toEqual(['rasterPlugin', 'geoTIFFPlugin']);
+    ).toEqual(['rasterDisplayPlugin']);
   });
   it('does not show a plugin group when the example has no optional plugin', () => {
     mount();
-    window.history.replaceState(null, '', '/mapseekai/emap/examples/plugin-capability/');
+    window.history.replaceState(null, '', '/mapseekai/emap/examples/getting-started/lines/');
     dispose = installExamplePresentation();
     expect(document.querySelector('.example-plugin-tags')).toBeNull();
   });

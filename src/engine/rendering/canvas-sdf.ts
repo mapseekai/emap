@@ -1,5 +1,9 @@
-import type { LabelFrame } from './labels/manager';
-import type { SdfAtlasPage, SdfGlyphQuad, SdfTextRaster } from './labels/text-types';
+import type {
+  LabelFrame,
+  SdfAtlasPage,
+  SdfGlyphQuad,
+  SdfTextRaster,
+} from '../../domain/style/label-frame';
 
 const SHADED_TEXT_BYTES = 8 * 1024 ** 2;
 const SHADED_TEXT_LIMIT = 4096;

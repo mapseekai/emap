@@ -1,5 +1,5 @@
 import { Buffer, type Device } from '@luma.gl/core';
-import type { GeometryBuffer } from './types';
+import type { GeometryBuffer } from '../../domain/geometry/mesh';
 
 export const PAGE_SLACK_RESERVE = 16 * 1024 ** 2;
 interface PageSlot {

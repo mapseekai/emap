@@ -1,3 +1,9 @@
+import type {
+  LabelFrame,
+  PlacedLabel,
+  SdfGlyphQuad,
+  SdfAtlasPage,
+} from '../../domain/style/label-frame';
 import {
   Buffer,
   type Device,
@@ -11,9 +17,7 @@ import {
   type BufferLayout,
 } from '@luma.gl/core';
 import { cleanupGpu } from './gpu-cleanup';
-import type { LabelFrame, PlacedLabel } from '../../engine/rendering/labels/manager';
-import type { SdfGlyphQuad, SdfAtlasPage } from '../../engine/rendering/labels/text-types';
-import { LabelCollisionGrid } from '../../engine/rendering/labels/geometry';
+import { LabelCollisionGrid } from '../../domain/style/label-collision';
 
 // MapLibre PBF has a 0.75 contour and an eight-texel distance range.
 const SDF_CUTOFF = 0.75;

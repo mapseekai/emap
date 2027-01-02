@@ -1,8 +1,5 @@
 import earcut from 'earcut';
-import {
-  intersectingContours,
-  tessellateEvenOdd,
-} from '../../../integrations/luma/polygon-tessellation';
+import { intersectingContours, tessellateEvenOdd } from './polygon-tessellation';
 import Flatbush from 'flatbush';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import {
@@ -12,7 +9,7 @@ import {
   type PathShape,
   type PointMarkerShape,
 } from '../../../shared/types/mapshaper-types';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 
 export type Point = readonly [number, number];
 export type Shapes = readonly (FeatureShape | null | undefined)[];

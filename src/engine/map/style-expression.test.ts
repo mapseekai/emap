@@ -13,6 +13,44 @@ describe('compileStyleExpression atoms', () => {
     expect(compileStyleExpression(['get', 'missing'])(rec)).toBeNull();
     expect(compileStyleExpression(['get', 'pop'])(null)).toBeNull();
   });
+  it('only resolves own record fields', () => {
+    const value = compileStyleExpression(['get', 'toString']);
+    expect(value({})).toBeNull();
+    expect(value({ toString: 'survey' })).toBe('survey');
+  });
+  it('rejects cyclic or excessive expressions before evaluating feature rows', () => {
+    const cyclic: unknown[] = ['!'];
+    cyclic.push(cyclic);
+    expect(() => compileStyleExpression(cyclic)).toThrow(StyleExpressionError);
+    expect(() =>
+      compileStyleExpression(['all', ...Array.from({ length: 10000 }, () => true)]),
+    ).toThrow(StyleExpressionError);
+    expect(() => compileStyleExpression(['==', NaN, 1])).toThrow(StyleExpressionError);
+  });
+  it('selects the first matching case without evaluating the other outputs', () => {
+    const color = compileStyleExpression([
+      'case',
+      ['get', 'flag'],
+      'green',
+      ['==', ['get', 'pop'], 100],
+      'blue',
+      ['get', 'fallback'],
+    ]);
+    expect(
+      color({
+        ...rec,
+        get fallback() {
+          throw new Error('unselected fallback');
+        },
+      }),
+    ).toBe('green');
+    expect(color({ pop: 100 })).toBe('blue');
+    expect(color({ flag: false, pop: 3, fallback: 'grey' })).toBe('grey');
+    expect(() => compileStyleExpression(['case', true, 'green'])).toThrow(StyleExpressionError);
+    expect(() => compileStyleExpression(['case', true, 'green', ['bad']])).toThrow(
+      StyleExpressionError,
+    );
+  });
   it('literal scalars evaluate to themselves', () => {
     expect(compileStyleExpression(5)(rec)).toBe(5);
     expect(compileStyleExpression('#fff')(rec)).toBe('#fff');

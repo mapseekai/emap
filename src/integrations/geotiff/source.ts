@@ -606,6 +606,7 @@ class WorkerRasterSource implements RasterSource {
   getProcessingStats(): RasterProcessingStats {
     const slots = this.slots.filter((slot) => !slot.session.reclaimed);
     return {
+      workerScheduling: this.scheduling,
       workers: slots.length,
       busyWorkers: slots.reduce(
         (sum, slot) => sum + (slot.ready ? slot.client.runningCount : 0),

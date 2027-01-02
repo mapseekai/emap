@@ -1,25 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { cloneIconOptions, iconMetrics, validateIconOptions } from './icon';
-import { cloneLayerSpecification } from './layer';
 
 describe('point-bound icon configuration', () => {
-  it('deep copies icon options without creating a new layer type', () => {
+  it('isolates the image size, anchor and crop in the copied icon', () => {
     const icon = {
       url: '/pin.png',
       size: [24, 40] as [number, number],
       anchor: [0.5, 1] as [number, number],
       rect: [4, 5, 20, 30] as [number, number, number, number],
     };
-    const original = { id: 'points', type: 'circle' as const, source: 's', icon };
-    const copied = cloneLayerSpecification(original);
-    expect(copied.type).toBe('circle');
-    expect(copied).toEqual(original);
+    const copied = cloneIconOptions(icon);
+    expect(copied).toEqual(icon);
     icon.size[0] = 99;
     icon.anchor[0] = 0;
     icon.rect[0] = 100;
-    expect((copied as typeof original).icon.size).toEqual([24, 40]);
-    expect((copied as typeof original).icon.anchor).toEqual([0.5, 1]);
-    expect((copied as typeof original).icon.rect).toEqual([4, 5, 20, 30]);
+    expect(copied.size).toEqual([24, 40]);
+    expect(copied.anchor).toEqual([0.5, 1]);
+    expect(copied.rect).toEqual([4, 5, 20, 30]);
   });
   it('rejects unsafe schemes and malformed dimensions before loading', () => {
     for (const patch of [
@@ -34,7 +31,11 @@ describe('point-bound icon configuration', () => {
       { rect: [0, 0, 0, 10] },
       { unknown: true },
     ])
-      expect(() => validateIconOptions({ url: '/pin.png', ...patch } as any)).toThrow();
+      expect(() =>
+        validateIconOptions({ url: '/pin.png', ...patch } as Parameters<
+          typeof validateIconOptions
+        >[0]),
+      ).toThrow();
     expect(
       cloneIconOptions({ url: 'data:image/svg+xml,%3Csvg%3E%3C/svg%3E', size: 32 }),
     ).toHaveProperty('size', 32);

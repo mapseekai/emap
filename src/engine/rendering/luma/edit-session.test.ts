@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { LumaEditSession } from './edit-session';
+import { fromMapshaperDataset } from '../../../integrations/mapshaper/formats/decode';
+import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
+
+function openSession(data: MapshaperDataset) {
+  return new LumaEditSession(
+    data,
+    fromMapshaperDataset(data, { sourceId: 'editor', layerId: 'geometry', name: 'editor' }),
+    getDefaultMapshaperAdapter(),
+  );
+}
 
 function polygons() {
   const a = getDefaultMapshaperAdapter(),
@@ -40,10 +50,9 @@ const transform = new AffineTransform(10, -10, 40, 160);
 describe('luma original vertex editing', () => {
   it('selects original geometry, ignores polygon holes and exposes original coordinates', () => {
     const d = polygons(),
-      s = new LumaEditSession(d),
+      s = openSession(d),
       zoom = new AffineTransform(40, -40, 0, 500);
-    s.setView(zoom, 1000, 600, 40);
-    s.initialize();
+    s.setView(zoom);
     expect(s.pick(zoom.project(3, 3))).toBeNull();
     expect(s.pick(zoom.project(5, 5))?.id).toBe(0);
     expect(s.properties.name).toBe('west');
@@ -56,8 +65,8 @@ describe('luma original vertex editing', () => {
       raw = d.arcs!.getVertexData!(),
       x = raw.xx.slice(),
       y = raw.yy.slice();
-    const s = new LumaEditSession(d);
-    s.setView(transform, 400, 200);
+    const s = openSession(d);
+    s.setView(transform);
     s.selectId(0, 0);
     const draft = s.begin(transform.project(10, 0))!;
     expect(draft.target.vertices.length).toBeGreaterThan(1);
@@ -83,9 +92,9 @@ describe('luma original vertex editing', () => {
   });
   it('cancels a vertex preview without changing revision, coordinates or history', () => {
     const d = polygons(),
-      s = new LumaEditSession(d),
+      s = openSession(d),
       before = d.arcs!.getVertexData!().xx.slice();
-    s.setView(transform, 400, 200);
+    s.setView(transform);
     s.selectId(0, 0);
     s.begin(transform.project(0, 0));
     s.move(transform.project(-3, 2));
@@ -95,6 +104,35 @@ describe('luma original vertex editing', () => {
     expect(s.history.size()).toBe(0);
     expect(d.editVersion).toBeUndefined();
     s.dispose();
+  });
+  it('updates the original point index through a drag and invalidates redo on a new branch', () => {
+    const dataset: MapshaperDataset = {
+      layers: [{ geometry_type: 'point', shapes: [[[0, 0]], [[12, 3]]] }],
+    };
+    const session = openSession(dataset);
+    try {
+      session.setView(transform);
+      const position = (x: number) => transform.project(x, 0);
+      const move = (from: number, to: number) => {
+        expect(session.begin(position(from))).toBeDefined();
+        session.move(position(to));
+        expect(session.commit()?.points[0].x).toEqual(to);
+      };
+      expect(session.pick(position(0))?.id).toBe(0);
+      move(0, 5);
+      expect(session.pick(position(0))).toBeNull();
+      expect(session.pick(position(5))?.id).toBe(0);
+      session.undo();
+      expect(session.pick(position(5))).toBeNull();
+      expect(session.pick(position(0))?.id).toBe(0);
+      move(0, -4);
+      expect(session.history.canRedo()).toBe(false);
+      expect(session.redo()).toBeNull();
+      expect(session.pick(position(-4))?.id).toBe(0);
+      expect(session.history.size()).toBe(1);
+    } finally {
+      session.dispose();
+    }
   });
   it('edits only the chosen MultiPoint component and restores exact floats', () => {
     const d = {
@@ -111,9 +149,9 @@ describe('luma original vertex editing', () => {
         },
       ],
     };
-    const s = new LumaEditSession(d);
+    const s = openSession(d);
     const t = new AffineTransform(10, -10, -1200, 600);
-    s.setView(t, 300, 300);
+    s.setView(t);
     s.selectId(0, 0);
     s.begin(t.project(130, 50));
     s.move(t.project(131, 51));

@@ -37,9 +37,9 @@ async function coverage(page) {
     const missing = []; let valid = 0;
     for (const u of [0.1, 0.3, 0.5, 0.7, 0.9]) for (const v of [0.1, 0.3, 0.5, 0.7, 0.9]) {
       const x = left + (right-left)*u, y = top - (top-bottom)*v;
-      const source = await s.map.ctx.raster.queryPixel(s.currentId, x, y);
+      const source = await s.map.readPixel(s.currentId,s.map.project(x,y)).then(hit=>hit?.samples);
       if (!source || source.some(n => !Number.isFinite(n) || n === s.metadata.noData)) continue;
-      const [px, py] = s.map.ctx.view.project(x, y);
+      const [px, py] = s.map.project(x, y);
       const cx = Math.floor(px * canvas.width / rect.width), cy = Math.floor(py * canvas.height / rect.height);
       if (cx < 0 || cy < 0 || cx >= canvas.width || cy >= canvas.height) continue;
       valid++;
@@ -77,7 +77,7 @@ test('classic Worker accepts a three-band MINISBLACK source with RGB external ov
     expect(result.stats.cachedBytes).toBeLessThanOrEqual(32*1024**2);
     expect(await page.evaluate(() => {
       const s = window.geotiffDemo;
-      return s.map.ctx.raster.queryPixel(s.currentId, 116.005, 39.995);
+      return s.map.readPixel(s.currentId,s.map.project(116.005,39.995)).then(hit=>hit?.samples);
     })).toEqual([40, 100, 160]);
   } finally { await page.close(); await rm(directory, { recursive: true, force: true }); }
 });
@@ -94,10 +94,10 @@ test('local external-pyramid imagery remains complete through navigation', async
   for (const action of ['initial', 'zoom', 'pan', 'zoom', 'fit']) {
     const beforeReads = await page.evaluate(() => window.geotiffDemo.stats().readRequests);
     if (action === 'zoom') await page.evaluate(() => {
-      const view = window.geotiffDemo.map.ctx.view;
-      view.jumpTo({ scale: Math.abs(view.getTransform().mx) * 2 });
+      const view = window.geotiffDemo.map;
+      view.jumpTo({ ...view.getCamera(),scale: Math.abs(view.getCamera().scale) * 2 });
     });
-    if (action === 'pan') await page.evaluate(() => window.geotiffDemo.map.panBy([100, -60], { duration: 0 }));
+    if (action === 'pan') await page.evaluate(() => window.geotiffDemo.map.jumpTo({ ...window.geotiffDemo.map.getCamera(), center: window.geotiffDemo.map.unproject(...window.geotiffDemo.map.project(...window.geotiffDemo.map.getCenter()).map((v,i)=>v-[100,-60][i])) }));
     if (action === 'fit') await page.evaluate(() => window.geotiffDemo.fit());
     await idle(page);
     const result = await presentedCoverage(page);
@@ -134,7 +134,7 @@ test('classic Worker uses direct chunky RGB8 nearest rendering without deinterle
     await page.locator('#performance-reset').click();
     await page.evaluate(() => {
       const state = window.geotiffDemo;
-      state.map.ctx.raster.setStyle(state.currentId, { stretch: 'minmax' });
+      state.map.raster.setStyle(state.currentId, { stretch: 'minmax' });
     });
     await expect.poll(() => page.evaluate(() => {
       const diagnostics = window.geotiffDemo.performanceDiagnostics;

@@ -1,10 +1,6 @@
+import { createWorkspace } from '../../src/runtime/presets/headless';
 import { describe, expect, it } from 'vitest';
-import {
-  buildFixtureSource,
-  loadFixtureBytes,
-  loadFixtureDataset,
-  loadFixtureText,
-} from './fixtures';
+import { loadFixtureBytes, loadFixtureDataset, loadFixtureText } from './fixtures';
 
 describe('test-utils/fixtures', () => {
   it('loadFixtureText decodes UTF-8 and parses as JSON', () => {
@@ -29,11 +25,20 @@ describe('test-utils/fixtures', () => {
     expect(ds.layers[0].geometry_type).toBe('polygon');
   });
 
-  it('buildFixtureSource resolves once data fires', async () => {
-    const source = await buildFixtureSource('topology-shared.geojson', 'shared');
-    expect(source.id).toBe('shared');
-    expect(source.type).toBe('topology');
-    const ds = source.getDataset();
-    expect(ds?.layers[0].shapes).toHaveLength(3);
+  it('loads the shared topology fixture through the public source service', async () => {
+    const workspace = await createWorkspace();
+    try {
+      await workspace.addSource('shared', {
+        type: 'vector',
+        format: 'geojson',
+        data: loadFixtureBytes('topology-shared.geojson'),
+      });
+      const source = workspace.getSource('shared');
+      expect(source?.id).toBe('shared');
+      expect(source?.type).toBe('vector');
+      expect(source?.getLayers()[0].featureCount).toBe(3);
+    } finally {
+      await workspace.dispose();
+    }
   });
 });

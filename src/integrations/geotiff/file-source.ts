@@ -1,4 +1,5 @@
 import { RasterError } from '../../domain/raster/policy';
+import { RangeFile } from './range-file';
 
 type Slice = { offset: number; length: number };
 export class LocalRasterFileSource {
@@ -105,7 +106,7 @@ export class LocalRasterFileSource {
         target += part.end - part.start;
       }
       data = output.buffer;
-    } else data = await this.readBytes(offset, length);
+    } else data = await this.readBytes(offset, length, signal);
     signal?.throwIfAborted();
     if (this.closed) throw new RasterError('SOURCE_CLOSED', 'Raster file source has been closed.');
     return { ...slice, data };
@@ -141,9 +142,21 @@ export class LocalRasterFileSource {
       throw new RasterError('RASTER_IO_BUDGET', 'Gathered TIFF read exceeds the I/O budget.');
     this.bytes += length;
     const started = performance.now();
-    const data = await new Blob(
-      slices.map((r) => file.slice(r.offset, r.offset + r.length)),
-    ).arrayBuffer();
+    let data: ArrayBuffer;
+    if (file instanceof RangeFile) {
+      const output = new Uint8Array(length);
+      let at = 0;
+      for (const range of slices) {
+        const bytes = await file.read(range.offset, range.length, signal);
+        output.set(new Uint8Array(bytes), at);
+        at += bytes.byteLength;
+      }
+      data = output.buffer;
+    } else {
+      data = await new Blob(
+        slices.map((r) => file.slice(r.offset, r.offset + r.length)),
+      ).arrayBuffer();
+    }
     this.readOps++;
     this.readBytesTotal += data.byteLength;
     this.readMs += performance.now() - started;
@@ -153,7 +166,11 @@ export class LocalRasterFileSource {
       throw new RasterError('TRUNCATED_TIFF_RANGE', 'Incomplete gathered pixel read.');
     return data;
   }
-  private async readBytes(offset: number, length: number): Promise<ArrayBuffer> {
+  private async readBytes(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+  ): Promise<ArrayBuffer> {
     const file = this.file;
     if (this.closed || !file)
       throw new RasterError('SOURCE_CLOSED', 'Raster source has been closed.');
@@ -164,7 +181,10 @@ export class LocalRasterFileSource {
         'TIFF physical range reads exceed the bounded I/O budget.',
       );
     const started = performance.now();
-    const bytes = await file.slice(offset, offset + length).arrayBuffer();
+    const bytes =
+      file instanceof RangeFile
+        ? await file.read(offset, Math.min(length, this.fileSize - offset), signal)
+        : await file.slice(offset, offset + length).arrayBuffer();
     this.readMs += performance.now() - started;
     this.readOps++;
     this.readBytesTotal += bytes.byteLength;
@@ -190,7 +210,7 @@ export class LocalRasterFileSource {
       return this.readPage(offset, signal);
     }
     this.pageMisses++;
-    const request = this.readBytes(offset, this.pageSize);
+    const request = this.readBytes(offset, this.pageSize, signal);
     this.pendingPages.set(offset, request);
     try {
       const bytes = await request;
@@ -204,6 +224,7 @@ export class LocalRasterFileSource {
     }
   }
   async close(): Promise<void> {
+    if (this.file instanceof RangeFile) this.file.close();
     this.closed = true;
     this.file = null;
     this.pages.clear();

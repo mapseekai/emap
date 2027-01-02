@@ -1,4 +1,4 @@
-import { findArcIdForVertex } from '../../../domain/edit/commands/_shared';
+import { findArcIdForVertex } from '../../../domain/data/arcs';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 

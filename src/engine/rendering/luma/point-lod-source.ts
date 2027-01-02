@@ -2,7 +2,7 @@ import { PointLod } from '../point-lod';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { normalizePointShape } from '../../../domain/source/layer-utils';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 import { pointsFromShapes } from './geometry';
 import type { SpatialChunk } from './spatial-chunk';
 

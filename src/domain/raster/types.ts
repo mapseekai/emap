@@ -1,3 +1,4 @@
+import type { CancellationSignal } from '../../shared/cancellation-signal';
 /** Serializable raster metadata. No DOM, storage, decoder or plugin ownership here. */
 export type RasterWindow = readonly [number, number, number, number];
 export type RasterSamples =
@@ -107,6 +108,13 @@ export interface RasterWarpMesh {
   readonly step: number;
   readonly points: Float64Array;
 }
+export interface NativeRasterTile {
+  readonly key: string;
+  readonly level: RasterLevel;
+  readonly core: RasterWindow;
+  readonly window: RasterWindow;
+  readonly bounds: RasterWindow;
+}
 export interface RasterRenderRequest {
   readonly read: RasterReadRequest;
   readonly width: number;
@@ -203,6 +211,8 @@ export interface RasterWorkerBlockStats {
   readonly duplicateLoads: number;
 }
 export interface RasterProcessingStats {
+  /** Configured routing for tiled GeoTIFF levels. Row strips use the primary reader. */
+  readonly workerScheduling?: 'spatial' | 'cache-aware';
   readonly workers: number;
   /** Source-owned tasks occupying physical Workers, including prepare/cancellation barriers. */
   readonly busyWorkers: number;
@@ -268,15 +278,21 @@ export interface RasterProcessingStats {
 }
 export interface RasterSource {
   readonly metadata: RasterMetadata;
-  readWindow(request: RasterReadRequest, signal?: AbortSignal): Promise<RasterReadResult>;
+  readWindow(request: RasterReadRequest, signal?: CancellationSignal): Promise<RasterReadResult>;
   /** Optional lossless upload layout. Requests select all original bands in order. */
-  readTexture?(request: RasterReadRequest, signal?: AbortSignal): Promise<RasterTextureResult>;
+  readTexture?(
+    request: RasterReadRequest,
+    signal?: CancellationSignal,
+  ): Promise<RasterTextureResult>;
   /** Optional provider capability: render off-thread instead of returning raw windows. */
-  renderTile?(request: RasterRenderRequest, signal?: AbortSignal): Promise<RasterRenderResult>;
+  renderTile?(
+    request: RasterRenderRequest,
+    signal?: CancellationSignal,
+  ): Promise<RasterRenderResult>;
   /** Optional storage-aware batch path. Providers may share one physical source read across tiles. */
   renderTiles?(
     requests: readonly RasterRenderRequest[],
-    signal?: AbortSignal,
+    signal?: CancellationSignal,
   ): Promise<readonly RasterRenderResult[]>;
   getProcessingStats?(): RasterProcessingStats;
   /** Internal cumulative counters used to derive per-task diagnostics in a Worker. */

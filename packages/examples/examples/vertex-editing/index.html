@@ -37,88 +37,109 @@
 <body class="emap-example-with-floating-header">
   <div id="header">
     <a class="emap-example-banner-brand" href="/mapseekai/emap/examples/" aria-label="返回 Emap 示例目录"><img src="/mapseekai/emap/examples/emap.svg" alt="" /><span>Emap / Examples</span></a>
-    <strong>顶点编辑演示</strong>
+    <strong>顶点编辑</strong>
   </div>
   <div id="map" tabindex="0">
     <div id="event-log">
-      <div class="log-title">vertex_moved 事件日志:</div>
+      <div class="log-title">已提交的编辑:</div>
     </div>
   </div>
 
   <details class="emap-example-workbench panel" open>
-    <summary><h1>顶点编辑演示</h1></summary>
+    <summary><h1>顶点编辑</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input type="file" id="file-input" accept=".json,.geojson,.zip" />
-        </div>
-        <p id="status" class="emap-example-status">上传 GeoJSON 文件开始</p>
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="target">编辑对象</label><select id="target"></select></div>
+        <label class="emap-example-check"><input type="checkbox" id="detach"> 仅移动当前要素，脱开共享边界</label>
+        <label class="emap-example-check"><input type="checkbox" id="snap"> 在 7 像素内吸附到可见顶点</label>
+        <p class="emap-example-hint">拖动角点调整形状。相邻面共享的节点会一起移动。每次提交都会在地图上方列出受影响的内容。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, EditToolbar } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: "map" });
-await map.addControl(new emap.NavigationControl(), "top-left");
-await installExampleMapUi(map, emap);
-await map.addControl(new EditToolbar(), "top-left");
-map.bindHistoryShortcuts();
-const logEl = document.getElementById("event-log");
-map.on("vertex_moved", (e) => {
-    const entry = document.createElement("div");
-    entry.className = "log-entry";
-    const coords = e.coords
-        ? `[${e.coords[0].toFixed(6)}, ${e.coords[1].toFixed(6)}]`
-        : "?";
-    const moved = Array.isArray(e.vertexIds) ? e.vertexIds.join(",") : "?";
-    entry.textContent = `id=${e.id} vtx=[${moved}] → ${coords}`;
-    logEl.appendChild(entry);
-    logEl.scrollTop = logEl.scrollHeight;
-});
-const fileInput = document.getElementById("file-input");
-const status = document.getElementById("status");
-fileInput.addEventListener("change", async (ev) => {
-    const file = ev.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `处理 ${file.name} 中...`;
-    try {
-        const reader = new FileReader();
-        reader.onload = async (event) => {
-            const content = new Uint8Array(event.target.result);
-            const source = new TopologySource("test-source");
-            if (map.getSource("test-source")) {
-                map.removeSource("test-source");
-            }
-            try {
-                await source.setData({ filename: file.name, content });
-                await map.addSource("test-source", source);
-                map.setExtent(source.getExtent());
-                status.textContent = `当前: ${file.name} —— 点击 ✏ 进入编辑模式；右击共享节点可分离；Ctrl/Cmd+Z 撤销`;
-            }
-            catch (e) {
-                console.error(e);
-                status.textContent = "处理文件出错";
-            }
-        };
-        reader.readAsArrayBuffer(file);
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      editorExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: editorExamplePreset(emap),
+    });
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
+    };
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const targets = el('target');
+    function activateLayer() {
+      const chosen = targets.value;
+      if (!chosen) return;
+      map.selection.clear();
+      map.editing.setTarget(exampleLayer(sourceId, chosen));
+      map.tools.activate('vertex');
+      status.textContent = '拖动顶点，松开提交。切换到选择工具后可删除所选要素。';
     }
-    catch (err) {
-        console.error(err);
-        status.textContent = "处理文件出错";
+    function setup(source) {
+      const layers = source.getLayers().filter((layer) => layer.geometry_type !== 'table');
+      targets.replaceChildren(...layers.map((layer) => new Option(layer.name, layer.id)));
+      if (!layers.length) throw new Error('请选择包含几何图形的数据。');
+      activateLayer();
     }
-});
-window.addEventListener("resize", () => map.resize());
-await autoLoadExampleFixtures('vertex-editing');
-</script>
+    targets.onchange = activateLayer;
+    el('detach').onchange = () => map.editing.setDetached(el('detach').checked);
+    el('snap').onchange = () =>
+      map.editing.setSnapping(el('snap').checked ? { pixels: 7, segments: false } : undefined);
+    map.addControl(new emap.EditToolbar(), 'top-left');
+    map.on('error', ({ error }) => report(error));
+    map.on('commit', (event) => {
+      const label =
+        '提交 ' +
+        event.commitId.slice(0, 8) +
+        ' · ' +
+        event.origin +
+        ' · ' +
+        event.impact.changed.join('、');
+
+      if (el('event-log')) {
+        const item = document.createElement('div');
+        item.className = 'log-entry';
+        item.textContent = label;
+        el('event-log').appendChild(item);
+        el('event-log').scrollTop = el('event-log').scrollHeight;
+      }
+    });
+
+    await autoLoadExampleFixtures('vertex-editing');
+  </script>
 </body>
-
 </html>

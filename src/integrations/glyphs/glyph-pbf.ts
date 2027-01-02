@@ -1,4 +1,5 @@
 import { PbfReader } from 'pbf';
+import type { Glyph } from '../../domain/style/glyph';
 
 const RANGE_SIZE = 256;
 const SDF_BORDER = 3;
@@ -7,17 +8,6 @@ const MAX_GLYPH_METRIC = 1024;
 const MAX_FONT_STACKS = 32;
 const MAX_GLYPH_RECORDS = 1024;
 const EMPTY_BITMAP = new Uint8Array();
-
-/** A 24 px glyph with signed bearings and a padded, single-channel SDF bitmap. */
-export interface Glyph {
-  readonly id: number;
-  readonly width: number;
-  readonly height: number;
-  readonly left: number;
-  readonly top: number;
-  readonly advance: number;
-  readonly bitmap: Uint8Array;
-}
 
 /** The decoded records for one 256-code-point range and their retained bitmap bytes. */
 export interface DecodedGlyphRange {

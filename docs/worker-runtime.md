@@ -1,100 +1,148 @@
-# Worker 运行时与资源预算
+# Deploy and share browser workers
 
-`emap` 管理的全部 Web Worker 均基于 `@mapseekai/tasklane@0.2.0`（Wire 协议 v7）调度。DuckDB-Wasm 保留其官方 Worker、协议与生命周期，不由 Tasklane 托管。
+Create a worker runtime when multiple decoders or analysis workspaces need a common queue and memory budget. Keep the runtime in the host and pass it to each consumer that shares these limits. Each workspace owns its data and each map owns its renderer.
 
-| 工作负载 | 所有权与取消语义 |
-| --- | --- |
-| Mapshaper 数据操作 | 运行时作用域，支持有界异步打包、硬取消与独立 Worker 槽位调度 |
-| GPU 几何准备 | 独占 Session，持有有界精确三角化缓存、transferable 批次、硬取消与重试新代际 |
-| GeoTIFF 解码 | 每个解码副本一个 Session；主读取器常驻，可选副本按需回收，物理释放后才归还槽位 |
-| GeoPackage 导入 | 独占导入 Session，采用拉取式（pull-based）按块租约读取，末尾单独发送结束哨兵 |
-| 示例 Benchmark Worker | 模块 Worker Session，持有示例导入的渲染数据集与 LOD 源 |
+## Deploy matching assets
 
-## 运行时所有权与部署
+Copy the files for each workload from the installed package's `dist/` directory. Serve each row together from one directory. Use the same package build for the host, worker scripts and their companion assets. When you deploy a new build, update the URLs together.
 
-地图默认按需创建懒加载运行时，并在 Cordis 生命周期结束时释放（同时等待几何与栅格 Provider 的物理清理屏障，清理失败的 owner 保留以便后续 `dispose()` 重试）。Mapshaper、几何与未自定义 URL 的 GeoTIFF Provider 共用该运行时；独立使用的导入/源/几何客户端各自维护独立的兜底运行时。
+| Workload | Browser assets | Public entry |
+| --- | --- | --- |
+| Geometry operations | `emap-worker.js` and its sibling `mapshaper-vendor.js` | `@mapseekai/emap/analysis` |
+| Resident dataset | `emap-worker.js` and its sibling `mapshaper-vendor.js` | `@mapseekai/emap/compute` |
+| Script-tag MapLibre basemap | Keep `maplibre-gl-worker.mjs` and `maplibre-gl-shared.mjs` beside `emap.js`. Serve both modules as JavaScript. | [MapLibre](provider-integrations.md#maplibre) |
+| GeoTIFF file decoding | `emap-geotiff-worker.js` | `@mapseekai/emap/geotiff` or the [raster display plugin](raster-gpu.md) |
+| GeoPackage vector import | `emap-geopackage-worker.js`, `mapshaper-vendor.js` and `sql-wasm.wasm` | `@mapseekai/emap/geopackage` |
 
-多实例共享同一运行时时，由应用显式创建并在全部消费者销毁后释放：
+The runtime uses classic workers and resolves default asset URLs relative to the installed module. If a bundler relocates the modules, configure `urls` explicitly. The ESM vendor file and the classic worker dependency have different formats. Copy the `.js` file for worker imports. Keep the main JavaScript bundle and its generated module chunks together as well.
 
-```ts
-import { createEmapWorkerRuntime, Emap } from '@mapseekai/emap';
-import { geoTIFFPlugin } from '@mapseekai/emap/geotiff';
-import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
+## Run geometry operations in a worker
 
-const workers = createEmapWorkerRuntime({
-  urls: {
-    mapshaper: '/assets/emap-worker.js',
-    geometry: '/assets/emap-geometry-worker.js',
-    geotiff: '/assets/emap-geotiff-worker.js',
-    geopackage: '/assets/emap-geopackage-worker.js',
-  },
-  sizes: { mapshaper: 2 },
-});
-
-const map = await Emap.create({
-  container: 'map',
-  workerRuntime: workers,
-  useWorker: 'auto',
-  plugins: [
-    geoTIFFPlugin(),
-    geoPackagePlugin({
-      workerUrl: '/assets/emap-geopackage-worker.js',
-      workerRuntime: workers,
-    }),
-  ],
-});
-
-await map.dispose();
-await workers.dispose();
-```
-
-- **借用隔离**：地图与客户端绝不销毁外部注入的 `workerRuntime`；运行时中配置的 pool URL 优先于单客户端 URL。`openGeoTIFF` 与 `importGeoPackageInWorker` 均支持传入 `workerRuntime`。
-- **同构构建部署**：主包与全部 Worker 资源必须来自同一构建（协议 v7）。Mapshaper 与 GeoPackage Worker 依赖同级 `mapshaper-vendor` 文件，GeoPackage 依赖 `sql-wasm.wasm`。
-
-## 池容量与内存准入预算
-
-以下数值均为 Tasklane 准入预留上限（用于背压控制，不代表预分配，也不等同于浏览器进程 RSS）。
-
-| 维度 | 默认配置 |
-| --- | --- |
-| 共享运行时全局上限 | 最多 **15** 个物理 Worker、**4** 个并发活跃任务、**1** 个异步准备、**64** 个排队任务 |
-| 各池并发槽位 | Mapshaper `1`、Geometry `4`、GeoTIFF `8`、GeoPackage `2` |
-| 批量任务信封 | 导入任务上限 **2 GiB**；共享运行时在 2 GiB 基础上额外预留 **192 MiB** 输入与 **768 MiB** 输出余量，允许 3 个交互任务与 1 个满载批量任务并行；暂存预留 **4 GiB** |
-| Worker 缓存预留 | Geometry **64 MiB**；GeoTIFF **256 MiB / Worker**；GeoPackage **2 GiB** |
-| 栅格解码常驻租约 | 每套 emap 运行时共享 **256 MiB**（可通过 `limits.budgets.residentBytes` 覆盖）；独立运行时互不占用配额 |
-| Mapshaper 超时 | `MapshaperWorkerPool.jobTimeoutMs` 须为 `1`–`2147483647` 整数，拒绝旧版 `0`（无界执行） |
-
-- 协作取消会立即拒绝调用方，但物理槽位与暂存额度直到 `handle.settled` 后才归还。
-- Mapshaper 与导入数据集通过二进制信封传输，保留 `Date`（含 Invalid Date）、TypedArray 元素类型与精确视图字节、以及 `__proto__` 等属性键，明确拒绝循环引用、getter 访问器与不支持对象。大缓冲走独立 transferable 附件，避免 MessagePack 复制；GeoPackage 通过 `createSizedResultSource` / `iterateSizedResults` 逐块声明输出大小并维持单块背压。
-
-## GeoTIFF 缓存感知调度与自适应容量
-
-GeoTIFF 默认使用 `workerScheduling: 'spatial'`。需要多副本亲和调度时可显式开启 `cache-aware` 与自适应池控制：
+Use `replacePlugin` to configure the analysis preset before you create a workspace. Pass a GeoJSON file of lines. The example requests 50% vertex retention, preserves small shapes and exports the new source. The [headless example](../README.md#analyze-lines-without-a-map) runs simplification in the host.
 
 ```ts
-const workers = createEmapWorkerRuntime({
-  adaptive: { geotiff: { sampleMs: 1000, idleMs: 30_000 } },
-});
+import { createWorkspace, replacePlugin } from '@mapseekai/emap';
+import {
+	analysisPlugin, analysisPreset, createAnalysisPlugin, createEmapWorkerRuntime,
+} from '@mapseekai/emap/analysis';
 
-const source = await openGeoTIFF(file, {
-  workerRuntime: workers,
-  workerScheduling: 'cache-aware',
-});
+export async function simplifyInWorker(file: File, signal?: AbortSignal) {
+	const workers = createEmapWorkerRuntime({
+		urls: { mapshaper: '/assets/emap-worker.js' },
+		sizes: { mapshaper: 1 },
+	});
+	try {
+		const preset = replacePlugin(analysisPreset, analysisPlugin,
+			createAnalysisPlugin({ workerRuntime: workers }));
+		const workspace = await createWorkspace({ preset });
+		try {
+			await workspace.addSource('roads', { type: 'vector', format: 'geojson', data: file });
+			const layer = workspace.getSource('roads')!.getLayers()[0];
+			if (layer?.geometry_type !== 'polyline') throw new Error('Expected line data');
+			const result = await workspace.operations.run('geometry.simplify', {
+				input: { type: 'layer', ref: { sourceId: 'roads', dataLayerId: layer.id } },
+				options: { percentage: 50, keepShapes: true },
+			}, { signal });
+			return await workspace.sources.exportSource(result.layer.sourceId);
+		} finally {
+			await workspace.dispose();
+		}
+	} finally {
+		await workers.dispose();
+	}
+}
 ```
 
-- **主读取器与可回收副本**：主读取器通过 `scope.acquireSession` 获取必选槽位，副本标记为可回收。全部槽位被必选主读取器占满时立即返回 `RASTER_WORKER_CAPACITY`；存在可回收副本或空闲普通 Worker 时，准入等待上限为队列超时与 5 秒取消上限的较小值。被回收的副本立即退出空间路由，容量恢复后可重建。
-- **缓存感知路由**：分块层级通过 Tasklane `SessionGroup` 调度，每个读取器最多上报 128 个最近常驻块键。命中温缓存的请求路由至对应常驻副本，避免空闲冷副本重复解码；冷请求受就绪副本数限制，溢出保留在源队列以复用新就绪副本。条带层级仍使用扩大的主缓存。单源共享 16 请求与 64 MiB 解码并发上限。
-- **自适应池与收缩下限**：默认关闭自适应控制以保留突发吞吐。启用后，未显式配置下限时默认保留至少 2 个初始槽位（不超过池上限）与每 Worker 256 MiB 缓存预留。读取器目录、压缩页与基础状态保留 **128 MiB** 保守底线，低于该底线的缩减回调会报告维护失败但保持主读取器可用。内存压力缓解后，后续读取按当前池容量恢复解码缓存上限（不主动预取）。
+The analysis plugin dispatches eligible geometry work through the `mapshaper` pool when you pass `workerRuntime`. Reprojection stays on the host. Await `workspace.operations.plan(request)` to inspect `location`, estimated bytes and outputs. Pass the signal to each operation you want to cancel. You can also call `task.cancel()` on the handle returned by `workspace.operations.submit(request)`. Await `task.result` to observe the outcome.
 
-## 验证入口
+## Query an owned worker snapshot
 
-```bash
-pnpm exec vitest run \
-  test/integration/worker/tasklane-regressions.test.ts \
-  test/integration/worker/tasklane-lifecycle.test.ts
-pnpm exec playwright test \
-  test/browser/tasklane-migration.spec.mjs \
-  test/browser/raster-scheduling.spec.mjs
+Keep one dataset in a worker when many requests need only a few fields. Configure `residentVectorBytes` for each worker that can hold a snapshot. Its default is zero. The runtime also enforces its total `limits.budgets.residentBytes`. Leave enough memory for the encoded input, the retained dataset and in-flight results.
+
+```ts
+import type { SnapshotRef } from '@mapseekai/emap';
+import { createEmapWorkerRuntime } from '@mapseekai/emap/analysis';
+import { retainDataset, type FieldProjection } from '@mapseekai/emap/compute';
+import type { VectorDataset } from '@mapseekai/emap/data';
+
+export async function readFields(
+	data: VectorDataset, version: SnapshotRef, requests: FieldProjection[], signal?: AbortSignal,
+) {
+	const runtime = createEmapWorkerRuntime({
+		urls: { mapshaper: '/assets/emap-worker.js' },
+		residentVectorBytes: 64 * 1024 ** 2,
+	});
+	try {
+		const session = await retainDataset(runtime, data, version, signal);
+		try {
+			const results = [];
+			for (const request of requests) {
+				const batches = await session.fields(request, signal);
+				results.push(batches.flatMap(batch => batch.rows));
+			}
+			return results;
+		} finally {
+			await session.dispose();
+		}
+	} finally {
+		await runtime.dispose();
+	}
+}
 ```
 
-对本地 TIFF 运行三轮冷/温调度对照时，可通过环境变量 `EMAP_SCHEDULING_FILE` 指定输入文件、`EMAP_SCHEDULING_OUT` 指定输出 JSON 路径，原文件只读不写。
+Use the dataset's actual ID, generation and revision. After reserving memory, `retainDataset` captures the data synchronously before it yields. Later edits to the input cannot alter this worker copy. The method leaves the caller's buffers attached. A session occupies one worker until disposal. If the worker stops, open a new session from the authoritative dataset.
+
+`fields()` selects matching IDs in layer order. It can return several batches for a wide or long table, or none for an empty selection. Each batch includes its corresponding IDs. A missing field from a declared schema yields an own property with value `undefined`. Use `read()` only when you need a complete detached dataset, including the original numeric ID storage type.
+
+## Share decoder capacity
+
+Keep a shared runtime alive until all readers, imports and analysis jobs finish. This example reads one pixel from a file. The host owns the runtime and the reader. If you pass the reader to a workspace, remove the source or close the workspace before you dispose the reader.
+
+```ts
+import { createEmapWorkerRuntime } from '@mapseekai/emap/analysis';
+import { openGeoTIFF } from '@mapseekai/emap/geotiff';
+
+export async function readFirstCell(file: File, signal?: AbortSignal) {
+	const runtime = createEmapWorkerRuntime({
+		urls: { geotiff: '/assets/emap-geotiff-worker.js' },
+		sizes: { geotiff: 2 },
+		limits: { budgets: { residentBytes: 128 * 1024 ** 2 } },
+	});
+	try {
+		const reader = await openGeoTIFF(file, {
+			workerRuntime: runtime, workerCount: 2,
+			workerScheduling: 'cache-aware', blockCacheBytes: 32 * 1024 ** 2, signal,
+		});
+		try {
+			const base = reader.metadata.levels[0];
+			const result = await reader.readWindow({
+				level: base.id, window: [0, 0, 1, 1], samples: [0],
+			}, signal);
+			return result.data[0][0];
+		} finally {
+			reader.dispose();
+			await reader.settled;
+		}
+	} finally {
+		await runtime.dispose();
+	}
+}
+```
+
+A local reader holds a primary worker session until it closes. `workerCount` accepts 1–4 and defaults to two on machines with at least three logical cores, one otherwise. The default `'spatial'` scheduler routes requests by location. Use `'cache-aware'` for repeated tiled reads. It favors replicas with matching blocks. Row-striped levels use the primary. Check `source.getProcessingStats()?.workerScheduling` on the GeoTIFF reader to confirm the configured mode. Adjust `blockCacheBytes` between 8 and 256 MiB across the reader's replicas.
+
+For GeoPackage, pass `workerUrl`, `workerRuntime` and an optional `signal` to `importGeoPackageInWorker(bytes, options)`. If you set `transferInput: true`, supply a view that spans its entire owned ArrayBuffer. The worker takes ownership of the buffer. The default copies the input. The runtime's pool URL takes precedence over a per-request URL.
+
+## Size the pools
+
+| Default for `createEmapWorkerRuntime()` | Limit |
+| --- | --- |
+| `sizes` | 1 for `mapshaper`, 4 for `geometry`, 8 for `geotiff` and 2 for `geopackage` |
+| `limits` | 15 workers, 4 active tasks, 1 preparing task and 64 queued tasks |
+| Queue and execution timeouts | 120 seconds each, unless a task sets its own deadline |
+| `limits.budgets.residentBytes` | 256 MiB across consumers of this runtime |
+| Idle timeout | 30 seconds for idle workers eligible for retirement |
+
+These budgets govern task admission. Browser memory also includes live data, files, decoder scratch buffers, canvases and device allocations. Use `runtime.diagnostics()` to inspect pool capacity and `runtime.stats.reserved` to inspect memory reservations. A cancelled request can reject while the worker still holds its slot. Close views before workspaces, then dispose any borrowed readers you own. Release the shared runtime last. Await reader cleanup and runtime disposal before measuring the released resources.
+
+If a new file cannot acquire a primary reader, close unused readers first. Check the GeoTIFF pool size and global worker limit. For a cache admission failure, reduce the number of open images or the per-source block cache. Hand the same runtime to each participating client to enforce a combined budget.

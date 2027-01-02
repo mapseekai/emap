@@ -1,7 +1,7 @@
 import { groundBounds } from '../../../domain/geo/perspective-transform';
 import Flatbush from 'flatbush';
 import { AffineTransform } from '../../../domain/geo/transform';
-import type { PathDrawRange, PathRangeData, Rect } from '../../../integrations/luma/types';
+import type { PathDrawRange, PathRangeData, Rect } from '../../../domain/geometry/mesh';
 import type { Point } from './geometry';
 
 export function buildPathRanges(

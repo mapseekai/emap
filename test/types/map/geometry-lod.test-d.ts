@@ -1,18 +1,17 @@
-import type { Emap, EmapOptions } from '../../../src';
-
+import type { Emap } from '../../../src';
 declare const map: Emap;
-const options: EmapOptions = { container: 'map', geometryLod: { pixelTolerance: 2 } };
-void options;
-map.setGeometryLod({ pixelTolerance: 1 });
-map.setGeometryLod({});
-map.setGeometryLod(false);
-map.setGeometryLod();
-map.setScreenPathFiltering(true);
-map.setScreenPathFiltering(false);
-map.setScreenPathFiltering();
-// @ts-expect-error screen filtering takes a boolean
+map.setGeometryLod({ pixelTolerance: 2 }).setScreenPathFiltering(true);
+map.setGeometryLod(false).setScreenPathFiltering(false);
+const counts: ReturnType<Emap['geometryStats']> = map.geometryStats('roads');
+if (counts) {
+  const delta: number = counts.original - counts.displayed;
+  void delta;
+  // @ts-expect-error counters are exposed read-only
+  counts.generation++;
+}
+// @ts-expect-error screen filtering needs a boolean
 map.setScreenPathFiltering('false');
-// @ts-expect-error enabling uses a validated options object
+// @ts-expect-error enabling specifies the display error budget
 map.setGeometryLod(true);
-// @ts-expect-error pixel tolerance is numeric
+// @ts-expect-error error tolerance is numeric
 map.setGeometryLod({ pixelTolerance: '2' });

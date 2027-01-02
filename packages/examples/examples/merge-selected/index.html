@@ -39,131 +39,74 @@
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'merge-source';
-const fileInput = document.getElementById('file-input');
-const mergeBtn = document.getElementById('merge-btn');
-const clearBtn = document.getElementById('clear-btn');
-const attributeSourceSelect = document.getElementById('attribute-source');
-const status = document.getElementById('status');
-const mapContainer = map.getCanvasContainer();
-const selectedByKey = new Map();
-function selectionIsMergeable(selected) {
-    if (selected.length < 2)
-        return false;
-    const { source, layer } = selected[0];
-    return selected.every((ref) => ref.source === source && ref.layer === layer);
-}
-function syncSelection(selected) {
-    const previousAttributeSource = attributeSourceSelect.value;
-    const mergeable = selectionIsMergeable(selected);
-    selectedByKey.clear();
-    attributeSourceSelect.replaceChildren();
-    for (const ref of selected) {
-        const key = JSON.stringify([ref.source, ref.layer, ref.id]);
-        selectedByKey.set(key, ref);
-        const properties = map.features.get(ref)?.properties ?? {};
-        const readableName = [properties.name, properties.fullname].find((value) => typeof value === 'string' && value.trim());
-        const label = readableName ? `要素 ${ref.id} — ${readableName}` : `要素 ${ref.id}`;
-        attributeSourceSelect.add(new Option(label, key));
+    import { dataEditor, bindFileInput, report } from '/src/data-example.ts';
+    const { map } = await dataEditor();
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    const sourceId = 'merge-source';
+    const merge = byId('merge-btn'),
+      clear = byId('clear-btn'),
+      donor = byId('attribute-source');
+    map.tools.activate('select');
+    function refresh() {
+      const selected = map.selection.getAll();
+      const previous = donor.value;
+      donor.replaceChildren();
+      for (const ref of selected) {
+        const properties = map.getProperties(ref);
+        const label = properties.name ?? properties.fullname;
+        donor.add(
+          new Option(
+            '要素 ' + ref.featureId + (label ? ' · ' + label : ''),
+            JSON.stringify(ref.featureId),
+          ),
+        );
+      }
+      const canMerge =
+        selected.length > 1 &&
+        selected.every(
+          (ref) => ref.sourceId === sourceId && ref.dataLayerId === selected[0].dataLayerId,
+        );
+      if (!canMerge) donor.replaceChildren(new Option('请选择同一图层中的至少两个要素', ''));
+      else if (selected.some((ref) => JSON.stringify(ref.featureId) === previous))
+        donor.value = previous;
+      donor.disabled = merge.disabled = !canMerge;
+      clear.disabled = !selected.length;
+      status.dataset.state = 'ready';
+      status.textContent =
+        selected.length > 1 && !canMerge
+          ? '请选择同一图层中的要素。'
+          : '已选 ' + selected.length + ' 个要素。按住 Shift 单击可增减选择。';
     }
-    if (selected.length === 0) {
-        attributeSourceSelect.add(new Option('请选择至少两个同图层要素', ''));
-    }
-    else if (!mergeable) {
-        attributeSourceSelect.add(new Option('所选要素必须属于同一图层', ''));
+    map.on('selection', refresh);
+    clear.onclick = () => map.selection.clear();
+    merge.onclick = async () => {
+      const selected = map.selection.getAll();
+      if (merge.disabled || selected.length < 2) return;
+      merge.disabled = donor.disabled = true;
+      const attributeSource = JSON.parse(donor.value);
+      const target = { sourceId, dataLayerId: selected[0].dataLayerId };
+      try {
+        await map.editing.advanced({
+          type: 'mergeSelected',
+          target,
+          featureIds: selected.map((ref) => ref.featureId),
+          attributeSource,
+        });
+        map.selection.set([{ ...target, featureId: attributeSource }]);
+        refresh();
         status.textContent =
-            selected.length < 2 ? '请至少选择两个要素。' : '只能合并同一数据源、同一图层的要素。';
-    }
-    if (mergeable) {
-        attributeSourceSelect.value = selectedByKey.has(previousAttributeSource)
-            ? previousAttributeSource
-            : attributeSourceSelect.options[0].value;
-    }
-    mergeBtn.disabled = !mergeable;
-    attributeSourceSelect.disabled = !mergeable;
-    clearBtn.disabled = selected.length === 0;
-    if (selected.length === 0)
-        map.clearHighlightedFeatures();
-    else
-        map.setHighlightedFeatures(selected, { color: '#1e88e5', width: 3 });
-}
-map.on('selectionchange', (event) => syncSelection(event.selected));
-fileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            status.textContent = `已加载 ${file.name}。单击选中要素,Shift+单击 加入。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
+          '已合并 ' + selected.length + ' 个要素，保留了要素 ' + attributeSource + ' 的属性。';
+      } catch (error) {
+        refresh();
+        report(error);
+      }
     };
-    reader.readAsArrayBuffer(file);
-});
-mapContainer.addEventListener('click', (e) => {
-    const rect = mapContainer.getBoundingClientRect();
-    const point = [e.clientX - rect.left, e.clientY - rect.top];
-    const features = map.queryFeatures(point);
-    if (!features.length) {
-        if (!e.shiftKey && !e.ctrlKey && !e.metaKey)
-            map.clearSelection();
-        return;
-    }
-    const mode = e.shiftKey ? 'add' : (e.ctrlKey || e.metaKey) ? 'toggle' : 'replace';
-    map.select(features, { mode });
-});
-mergeBtn.addEventListener('click', async () => {
-    const selected = map.getSelection();
-    const attributeSource = selectedByKey.get(attributeSourceSelect.value);
-    const attributeSourceLabel = attributeSourceSelect.selectedOptions[0]?.textContent;
-    if (!selectionIsMergeable(selected) || !attributeSource) {
-        status.textContent = '请选择同一图层中的至少两个要素，并指定属性来源。';
-        return;
-    }
-    status.textContent = `正在合并 ${selected.length} 个要素...`;
-    mergeBtn.disabled = true;
-    attributeSourceSelect.disabled = true;
-    try {
-        const result = await map.ops.mergeSelected({ attributeSource });
-        status.textContent = result.ok
-            ? `已合并 ${selected.length} 个要素，属性来自 ${attributeSourceLabel}，Ctrl+Z 撤销。`
-            : `合并失败: ${result.error.kind}`;
-    }
-    catch (error) {
-        status.textContent = `错误: ${error instanceof Error ? error.message : String(error)}`;
-        console.error(error);
-    }
-    finally {
-        syncSelection(map.getSelection());
-    }
-});
-clearBtn.addEventListener('click', () => map.clearSelection());
-await autoLoadExampleFixtures('merge-selected');
-</script>
+    await bindFileInput(map, 'merge-selected', sourceId, () => {
+      map.selection.clear();
+      refresh();
+    });
+  </script>
 </body>
 
 </html>

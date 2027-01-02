@@ -1,69 +1,53 @@
 import { expect, it } from 'vitest';
-import { asMutableTopologySource } from '../../../src/domain/source/source';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { FilterResolver } from '../../../src/engine/map/filter-resolver';
-import { StyleResolver } from '../../../src/engine/map/style-resolver';
-import { toArrowTableFromSource } from '../../../src/integrations/arrow';
-import type { MapshaperDataset } from '../../../src/shared/types/mapshaper-types';
+import { compileStyleExpression } from '../../../src/engine/map/style-expression';
+import { toArrowTable } from '../../../src/integrations/arrow';
+import { createWorkspace } from '../../../src';
+import { readVector } from '../../../src/runtime/plugins/data/io';
 
-it.each([
-  'bulk',
-  'indexed',
-] as const)('keeps %s attribute rows aligned across styling, filtering and Arrow export', async (reader) => {
-  const rows: Record<string, unknown>[] = [{ label: 'first' }, {}, {}, { label: 'last' }];
-  Reflect.deleteProperty(rows, '1');
-  Reflect.deleteProperty(rows, '2');
-  const input: MapshaperDataset = {
-    info: { crs_string: 'EPSG:4326' },
-    layers: [
-      {
-        name: 'points',
-        geometry_type: 'point',
-        shapes: Array.from({ length: rows.length }, (_, index) => [[index, index]]),
-        data:
-          reader === 'indexed'
-            ? { getRecordAt: (id) => rows[id] }
-            : {
-                getRecords: () => rows,
-                getRecordAt() {
-                  throw new Error('Expected the bulk reader to take precedence');
-                },
-              },
-      },
-    ],
-  };
-  const source = new TopologySource('positional');
-  await source.replaceDataset(input);
-  const dataset = asMutableTopologySource(source).getDataset()!;
-  const args = { layerId: 'points', dataset, layer: dataset.layers[0] };
-
-  expect
-    .soft(
-      new StyleResolver().resolveCircle({
-        ...args,
-        styleSource: undefined,
-        paint: {
-          'circle-color': [
-            'match',
-            ['get', 'label'],
-            'first',
-            '#111111',
-            'last',
-            '#999999',
-            '#777777',
-          ],
-        },
-      }),
-    )
-    .toMatchObject({
-      styles: ['#111111', '#777777', '#999999'],
-      buckets: [Uint32Array.of(0), Uint32Array.of(1, 2), Uint32Array.of(3)],
+it('aligns sparse properties across page, expression, selected row and Arrow export', async () => {
+  const rows = [{ label: 'first' }, {}, {}, { label: 'last' }];
+  const vector = await readVector(
+    {
+      type: 'FeatureCollection',
+      features: rows.map((properties, id) => ({
+        type: 'Feature',
+        id,
+        properties,
+        geometry: { type: 'Point', coordinates: [id, id] },
+      })),
+    },
+    { id: 'rows' },
+  );
+  const w = await createWorkspace();
+  try {
+    await w.addSource('points', { type: 'vector', format: 'native', data: vector });
+    const layer = { sourceId: 'points', dataLayerId: w.getSource('points')!.getLayers()[0].id };
+    const page = w.features.page(layer, { geometry: true });
+    const label = compileStyleExpression(['get', 'label']);
+    const visible = compileStyleExpression(['==', ['get', 'label'], 'last']);
+    expect(page.items.map((row) => row.properties)).toStrictEqual(rows);
+    expect(page.items.map((row) => label(row.properties ?? {}))).toEqual([
+      'first',
+      null,
+      null,
+      'last',
+    ]);
+    expect(page.items.map((row) => visible(row.properties ?? {}))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+    const last = page.items.filter((row) => visible(row.properties ?? {}));
+    expect(last).toHaveLength(1);
+    expect(last[0]).toMatchObject({
+      feature: { featureId: 3 },
+      geometry: { type: 'Point', coordinates: [3, 3] },
     });
-  expect
-    .soft(new FilterResolver().mask({ ...args, filter: ['==', ['get', 'label'], 'last'] }))
-    .toEqual(Uint8Array.of(0, 0, 0, 1));
-
-  const arrow = toArrowTableFromSource(source);
-  expect(arrow.numRows).toBe(4);
-  expect(arrow.getChild('label')?.toArray()).toEqual(['first', null, null, 'last']);
+    const table = await toArrowTable(vector);
+    expect(table.numRows).toBe(4);
+    expect(table.getChild('label')?.toArray()).toEqual(['first', null, null, 'last']);
+  } finally {
+    await w.dispose();
+  }
 });

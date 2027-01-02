@@ -36,82 +36,58 @@
     </div>
   </details>
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'rename-fields';
-const targetSel = document.getElementById('target');
-const status = document.getElementById('status');
-const runButton = document.getElementById('run');
-function populate(source) {
-  targetSel.innerHTML = '';
-  source.getLayers().forEach((layer, index) => {
-    const name = layer?.name || `layer-${index}`;
-    targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, layer.id));
-  });
-  runButton.disabled = source.getLayers().length === 0;
-}
-document.getElementById('file-input').addEventListener('change', (event) => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  status.textContent = `正在加载 ${file.name}...`;
-  const reader = new FileReader();
-  reader.onload = async (loadEvent) => {
-    try {
-      const source = new TopologySource(SOURCE_ID);
-      if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-      await source.setData({ filename: file.name, content: new Uint8Array(loadEvent.target.result) });
-      await map.addSource(SOURCE_ID, source);
-      map.setExtent(source.getExtent());
-      populate(source);
-      status.textContent = `已加载 ${file.name}。`;
-    } catch (error) {
-      console.error(error);
-      status.textContent = `错误: ${error?.message ?? error}`;
-    }
-  };
-  reader.readAsArrayBuffer(file);
-});
-runButton.addEventListener('click', async () => {
-  const target = targetSel.value;
-  if (!target) return;
-  runButton.disabled = true;
-  status.textContent = '执行中...';
-  try {
-    const mapping = Object.create(null);
-    for (const pair of document.getElementById('rf-map').value.split(',')) {
-      const names = pair.split('=').map((name) => name.trim());
-      if (names.length !== 2 || !names[0] || !names[1]) {
-        status.textContent = '请按「旧名=新名」填写每一组映射。';
-        return;
+    import {
+      dataEditor,
+      bindFileInput,
+      report,
+      layerOptions,
+      selectedLayer,
+    } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor('analysis');
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    const sourceId = 'rename-fields';
+    const select = byId('target');
+    const run = byId('run');
+    const input = byId('rf-map');
+    const refresh = () => {
+      const source = map.getSource(sourceId);
+      run.disabled = !source || !layerOptions(source, select);
+      if (source && select.value) {
+        const current = map.features.describe(selectedLayer(map, sourceId, select));
+        input.placeholder = current.fields.map((field) => field.name).join(', ');
       }
-      const [from, to] = names;
-      if (Object.hasOwn(mapping, from)) {
-        status.textContent = `旧字段「${from}」重复出现。`;
-        return;
+    };
+    map.on('commit', refresh);
+    select.addEventListener('change', refresh);
+    run.addEventListener('click', async () => {
+      run.disabled = true;
+      try {
+        const layer = selectedLayer(map, sourceId, select);
+        const fields = Object.create(null);
+        for (const entry of input.value.split(',')) {
+          const pair = entry.split('=').map((value) => value.trim());
+          if (pair.length !== 2 || !pair[0] || !pair[1])
+            throw new Error('请按「原名=新名」填写每组映射。');
+          const [name, next] = pair;
+          if (Object.hasOwn(fields, name)) throw new Error('重复字段：' + name);
+          fields[name] = next;
+        }
+        const result = await map.operations.run('fields.rename', { layer, fields });
+        refresh();
+        const info = map.features.describe(layer);
+        status.textContent =
+          (result.changed ? '已重命名。' : '名称未变。') + info.fields.map((f) => f.name).join(', ');
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = !select.value;
       }
-      mapping[from] = to;
-    }
-    const result = await map.ops.renameFields({ source: SOURCE_ID, target, mapping, direction: 'old-to-new' });
-    status.textContent = result.ok ? '完成。Ctrl+Z 撤销。'
-      : result.error.kind === 'validation' ? `失败：${result.error.reason}` : '失败 (检查参数)。';
-    const source = map.getSource(SOURCE_ID);
-    if (source) populate(source);
-  } catch (error) {
-    status.textContent = `错误: ${error?.message ?? error}`;
-    console.error(error);
-  } finally {
-    runButton.disabled = false;
-  }
-});
-await autoLoadExampleFixtures('rename-fields');
-
-</script>
+    });
+    await bindFileInput(map, 'rename-fields', sourceId, (source) => {
+      refresh();
+      status.textContent = '已加载 ' + source.name + '，可使用左上角的历史控件撤销或重做。';
+    });
+  </script>
 </body>
 </html>

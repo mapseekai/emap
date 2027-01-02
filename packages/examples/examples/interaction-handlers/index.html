@@ -23,9 +23,9 @@
           <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
         </div>
         <div class="emap-example-field">
-          <label class="emap-example-check"><input id="toggle-pan" type="checkbox" checked /> map.dragPan</label>
-          <label class="emap-example-check"><input id="toggle-zoom" type="checkbox" checked /> map.scrollZoom</label>
-          <label class="emap-example-check"><input id="toggle-shift" type="checkbox" checked /> dragPan.skipShiftDrag</label>
+          <label class="emap-example-check"><input id="toggle-pan" type="checkbox" checked /> pan</label>
+          <label class="emap-example-check"><input id="toggle-zoom" type="checkbox" checked /> wheel</label>
+          <label class="emap-example-check"><input id="toggle-shift" type="checkbox" checked /> Shift 拖动拦截</label>
         </div>
         <div class="emap-example-row">
           <button id="btn-stop">全部禁用 (interactive:false 等价)</button>
@@ -33,25 +33,22 @@
         </div>
         <p id="status" class="emap-example-status">加载一个数据文件,然后用上面的开关切换交互</p>
         <p class="emap-example-hint">
-          0.3.0 起每个交互都是 map 上一个具名 <code>Handler</code>:<code>map.dragPan</code> /
-          <code>map.scrollZoom</code>,各有 <code>enable() / disable() / isEnabled() / setOptions()</code>。
-          可单独关滚轮保留拖拽,无需碰私有内部。构造期 <code>new Emap({ scrollZoom:false })</code> 或
-          <code>interactive:false</code>(等价于全部禁用)亦可。
-          <code>skipShiftDrag</code> 为 Phase-1 已知限制:可经 setOptions 存值,运行时生效留待后续阶段。
+          <code>map.tools</code> 管理平移、滚轮和自定义工具。拖动和滚轮可以独立开关，按住 Shift 时由自定义工具接管拖动。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
+import { loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.composePresets(emap.editorPreset, { emap: [emap.autoStylePlugin] }) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 const SOURCE_ID = 'handlers-source';
@@ -59,61 +56,54 @@ const status = document.getElementById('status');
 const togglePan = document.getElementById('toggle-pan');
 const toggleZoom = document.getElementById('toggle-zoom');
 const toggleShift = document.getElementById('toggle-shift');
+map.tools.register({id:'shift-capture',pointerDown:({shiftKey})=>shiftKey});
+if(toggleShift.checked)map.tools.activate('shift-capture');
 function refreshStatus() {
     status.textContent =
-        `dragPan: ${map.dragPan.isEnabled() ? '启用' : '禁用'} · ` +
-            `scrollZoom: ${map.scrollZoom.isEnabled() ? '启用' : '禁用'} · ` +
-            `skipShiftDrag: ${map.dragPan.getOptions().skipShiftDrag}`;
+        `dragPan: ${map.tools.enabled('pan') ? '启用' : '禁用'} · ` +
+            `scrollZoom: ${map.tools.enabled('wheel') ? '启用' : '禁用'} · ` +
+            `skipShiftDrag: ${toggleShift.checked}`;
 }
 togglePan.addEventListener('change', () => {
-    togglePan.checked ? map.dragPan.enable() : map.dragPan.disable();
+    togglePan.checked ? map.tools.enable('pan') : map.tools.disable('pan');
     refreshStatus();
 });
 toggleZoom.addEventListener('change', () => {
-    toggleZoom.checked ? map.scrollZoom.enable() : map.scrollZoom.disable();
+    toggleZoom.checked ? map.tools.enable('wheel') : map.tools.disable('wheel');
     refreshStatus();
 });
 toggleShift.addEventListener('change', () => {
-    map.dragPan.setOptions({ skipShiftDrag: toggleShift.checked });
+    if (toggleShift.checked) map.tools.activate('shift-capture');
+    else map.tools.disable('shift-capture');
     refreshStatus();
 });
 document.getElementById('btn-stop').addEventListener('click', () => {
-    map.dragPan.disable();
-    map.scrollZoom.disable();
+    map.tools.disable('pan');
+    map.tools.disable('wheel');
     togglePan.checked = false;
     toggleZoom.checked = false;
     refreshStatus();
 });
 document.getElementById('btn-go').addEventListener('click', () => {
-    map.dragPan.enable();
-    map.scrollZoom.enable();
+    map.tools.enable('pan');
+    map.tools.enable('wheel');
     togglePan.checked = true;
     toggleZoom.checked = true;
     refreshStatus();
 });
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            refreshStatus();
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = '处理文件出错';
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        refreshStatus();
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = '处理文件出错';
+    }
 });
 refreshStatus();
 window.addEventListener('resize', () => map.resize());

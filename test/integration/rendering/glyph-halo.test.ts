@@ -1,3 +1,4 @@
+import type { PlacedLabel } from '../../../src/domain/style/label-frame';
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,7 +6,6 @@ import { NullDevice } from '@luma.gl/core/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CanvasSdfText } from '../../../src/engine/rendering/canvas-sdf';
 import { SdfLabelAtlas } from '../../../src/engine/rendering/labels/atlas';
-import type { PlacedLabel } from '../../../src/engine/rendering/labels/manager';
 import { GlyphStore } from '../../../src/integrations/glyphs/glyph-store';
 import { GpuTextRenderer } from '../../../src/integrations/luma/text-renderer';
 

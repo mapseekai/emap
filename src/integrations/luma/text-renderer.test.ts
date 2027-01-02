@@ -1,7 +1,7 @@
+import type { SdfAtlasPage } from '../../domain/style/label-frame';
 import { describe, expect, it, vi } from 'vitest';
 import type { RenderPass, TextureProps, TextureWriteOptions } from '@luma.gl/core';
 import { GpuTextRenderer } from './text-renderer';
-import type { SdfAtlasPage } from '../../engine/rendering/labels/text-types';
 function setup() {
   const framebuffer = { width: 100, height: 100 };
   const resources: { destroy: ReturnType<typeof vi.fn> }[] = [];

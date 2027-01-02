@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { createPolygonDrawing } from '../../utils/drawn-polygon';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
@@ -12,14 +13,14 @@ describe('DuckDB cancellation during geometry preparation', () => {
     'union',
     'spatialFilter',
   ] as const)('%s preserves cancellation before converting a legacy wrong-winding mask', async (operation) => {
-    const { source, draw } = await createPolygonDrawing();
-    draw([
+    const { draw, dataset } = await createPolygonDrawing();
+    await draw([
       [0, 0],
       [10, 0],
       [10, 10],
       [0, 10],
     ]);
-    const good = source.getDataset()!;
+    const good = await dataset();
     const bad = getDefaultMapshaperAdapter().copyDataset(good);
     bad.layers[0]!.shapes![0] = (bad.layers[0]!.shapes![0] as PathShape).map((part) =>
       part
@@ -28,6 +29,8 @@ describe('DuckDB cancellation during geometry preparation', () => {
         .map((id) => ~id),
     );
     const runtime = { ensureSpatial: vi.fn(), connect: vi.fn() };
+    const inputBefore = structuredClone(good.layers[0].shapes);
+    const maskBefore = structuredClone(bad.layers[0].shapes);
     const controller = new AbortController();
     const reason = new Error('cancel during CRS alignment');
     const pending =
@@ -45,5 +48,7 @@ describe('DuckDB cancellation during geometry preparation', () => {
     await expect(pending).rejects.toBe(reason);
     expect(runtime.ensureSpatial).not.toHaveBeenCalled();
     expect(runtime.connect).not.toHaveBeenCalled();
+    expect(good.layers[0].shapes).toEqual(inputBefore);
+    expect(bad.layers[0].shapes).toEqual(maskBefore);
   });
 });

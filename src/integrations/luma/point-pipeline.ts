@@ -1,7 +1,7 @@
-import type { MeshPaint } from './types';
+import type { MeshPaint } from '../../domain/geometry/mesh';
 
 export function isFilledCircle(paint: MeshPaint): boolean {
-  return paint.filled !== false && !paint.marker?.length;
+  return paint.filled !== false && !paint.marker?.length && !paint.markerStroke;
 }
 
 export function opaqueCircleGroup(

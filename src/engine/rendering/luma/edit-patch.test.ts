@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCoordinatePatch } from './edit-patch';
 import { FullGeometrySource } from './spatial-chunks';
+import { readPart } from './geometry';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 it('rejects an invalid patch atomically and rejects stale revisions', () => {
@@ -79,10 +80,11 @@ describe('coordinate-patch full-precision invalidation', () => {
     );
     expect(changed.some((c) => c.kind === 'line')).toBe(true);
     expect(changed.filter((c) => c.kind === 'fill')).toHaveLength(2);
-    for (const c of changed.filter((c) => c.kind === 'fill'))
-      expect(
-        source.build(c, -20).paths.some((p) => p.some((v) => v[0] === 11 && v[1] === -2)),
-      ).toBe(true);
+    for (const c of changed.filter((c) => c.kind === 'fill')) {
+      const { arcs } = source.build(c, -20);
+      const paths = Array.from({ length: arcs!.size() }, (_, id) => readPart(arcs!, [id]));
+      expect(paths.flat()).toContainEqual([11, -2]);
+    }
     source.dispose();
   });
 });

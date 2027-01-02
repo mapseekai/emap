@@ -8,7 +8,7 @@ import {
 } from '../../../src/engine/rendering/luma/geometry';
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import { Bounds } from '../../../src/domain/geo/bounds';
-import type { MeshPaint } from '../../../src/integrations/luma/types';
+import type { MeshPaint } from '../../../src/domain/geometry/mesh';
 (window as any).verifyLinePixels = async (backend: 'webgl' | 'webgpu') => {
   const d = (window as any).lumaBenchmark.scene.dataset;
   const paths: [number, number][][] = [];

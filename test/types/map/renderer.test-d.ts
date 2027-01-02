@@ -1,18 +1,25 @@
-import { Emap, type RendererBackend, type EmapOptions } from '../../../src';
-const renderer: RendererBackend = 'webgl2';
-const options: EmapOptions = { container: 'map', renderer };
-void Emap.create(options);
-void Emap.create({ container: 'map', renderer: 'canvas2d' });
-void Emap.create({
-  container: 'map',
-  renderer: 'webgpu',
-  glyphs: 'https://example.test/fonts/{fontstack}/{range}.pbf',
-  defaultFontStack: ['Noto Sans Regular'],
-  geometryWorkerUrl: new URL('https://example.test/emap-geometry-worker.js'),
-  screenPathFiltering: false,
-});
+import { Emap, type EmapOptions, type Renderer } from '../../../src';
 declare const map: Emap;
-const actual: RendererBackend | null = map.getRenderer();
-void actual;
-// @ts-expect-error backend spellings are explicit, not a device selection heuristic
+const backend: Renderer = map.getRenderer();
+for (const renderer of ['canvas2d', 'webgl2', 'webgpu'] as const) {
+  const options = { container: 'map', renderer, gpuMeshBudgetBytes: 0 } satisfies EmapOptions;
+  void Emap.create(options);
+}
+const stats = map.rendering.stats();
+const submit: number | undefined = stats.cpuSubmitMs;
+const gpu: readonly number[] | undefined = stats.gpuTimings;
+const evictions: number | undefined = stats.evictions;
+map.rendering.enableTiming(true);
+void [backend, submit, gpu, evictions];
+// @ts-expect-error GPU cache budgets are byte counts
+void Emap.create({ container: 'map', gpuMeshBudgetBytes: '32MiB' });
+void Emap.create({ container: 'map', limits: { maxInputBytes: 2 ** 33 } });
+// @ts-expect-error import limits use byte counts
+void Emap.create({ container: 'map', limits: { maxInputBytes: '8GiB' } });
+// @ts-expect-error a renderer is a declared backend identifier
 void Emap.create({ container: 'map', renderer: 'webgl' });
+// @ts-expect-error CPU submission time can be unavailable
+const elapsed: number = stats.cpuSubmitMs;
+void elapsed;
+// @ts-expect-error counters are read-only
+stats.frames++;

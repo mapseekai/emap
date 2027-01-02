@@ -1,7 +1,7 @@
 import { chromium } from '@playwright/test';
 import { build } from 'esbuild';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -27,17 +27,8 @@ const allViews = [['full', 1], ['in-2', 2], ['in-4', 4], ['in-8', 8], ['in-16', 
 const selectedViews = arg('--views', '').split(',').filter(Boolean);
 if (selectedViews.some((label) => !allViews.some((view) => view[0] === label))) throw new Error('Unknown view name');
 const sequence = selectedViews.length ? selectedViews.map((label) => allViews.find((view) => view[0] === label)) : allViews;
-const workerAssets = (await readdir('packages/examples/dist/assets')).filter((name) => /^import-worker-.*\.js$/.test(name));
-if (workerAssets.length !== 1) throw new Error('Build examples first; expected one import-worker asset');
 const probe = await build({
   entryPoints: ['test/browser/fixtures/performance-matrix.mjs'], bundle: true, write: false, format: 'iife', platform: 'browser',
-  define: { 'import.meta.env.BASE_URL': JSON.stringify(base.pathname), 'import.meta.url': JSON.stringify(new URL('emap.js', base).href) },
-  alias: { mapshaper: resolve('packages/examples/src/mapshaper-global.ts') },
-  external: ['fs', 'path'],
-  plugins: [{ name: 'built-example-worker', setup(builder) {
-    builder.onResolve({ filter: /\?worker&url$/ }, () => ({ path: 'import-worker', namespace: 'built-worker' }));
-    builder.onLoad({ filter: /.*/, namespace: 'built-worker' }, () => ({ contents: `export default ${JSON.stringify(new URL('assets/' + workerAssets[0], base).href)}` }));
-  } }],
 });
 const result = { started: new Date().toISOString(), viewport: { width: 1280, height: 900, dpr: 1 }, frames, profileLoad, sequence, host: { platform: os.platform(), arch: os.arch(), release: os.release(), cpu: os.cpus()[0].model, cores: os.cpus().length, memory: os.totalmem() }, inputs: [], cases: [] };
 const checkpoint = () => writeFile(out + '/results.json', JSON.stringify(result, null, 2));
@@ -101,7 +92,7 @@ for (const input of result.inputs) for (const renderer of renderers) {
     item.baseline = await page.evaluate(async () => {
       const t = [];
       for (let i = 0; i < 61; i++) t.push(await new Promise(requestAnimationFrame));
-      return { fps: 60000 / (t.at(-1) - t[0]), maxFrameMs: Math.max(...t.slice(1).map((v, i) => v - t[i])), visible: document.visibilityState, device: matrixProbe.map.ctx.render._painter.gpu?.device?.info ?? null };
+      return { fps: 60000 / (t.at(-1) - t[0]), maxFrameMs: Math.max(...t.slice(1).map((v, i) => v - t[i])), visible: document.visibilityState, device: matrixProbe.map.rendering.stats().renderer };
     });
     if (item.baseline.fps < 45) throw new Error('Invalid throttled baseline: ' + item.baseline.fps);
     await page.evaluate(() => {
@@ -132,8 +123,11 @@ for (const input of result.inputs) for (const renderer of renderers) {
     if (process.argv.includes('--wait-lod')) {
       item.displayLodWaitMs = await page.evaluate(async () => {
         const start = performance.now();
-        await geopackageDemo.source.getDisplayArcs()?.ready;
-        geopackageDemo.map.render();
+        const map=geopackageDemo.map;
+        map.setGeometryLod({pixelTolerance:1});
+        const selection=map.geometryStats('gpkg');
+        if(!selection)throw Error('Missing display geometry');
+        await new Promise(resolve=>map.once('render',resolve));
         await matrixProbe.settle();
         return performance.now() - start;
       });
@@ -149,13 +143,21 @@ for (const input of result.inputs) for (const renderer of renderers) {
         view = { label, zoom, failure: String(error) };
         view.diagnostic = await page.evaluate(() => ({ state: matrixProbe.snapshot(), residency: matrixProbe.residency() }));
         await page.screenshot({ path: directory + '/' + label + '-failed.png' });
-        await page.evaluate(() => matrixProbe.map.stop());
+        await page.evaluate(() => matrixProbe.map.jumpTo(matrixProbe.map.getCamera()));
       }
       item.views.push(view);
       await checkpoint();
       console.log(JSON.stringify({ case: name, view: label, redrawFps: view.redraw?.fps, cpuP95: view.redraw?.cpuMs.p95, navigationFps: view.navigation?.fps, transitionMs: view.transitionMs, pixels: view.pixels?.nonTransparent, failure: view.failure }));
     }
-    item.disposal = await page.evaluate(async () => { const p = matrixProbe.map.ctx.render._painter; await matrixProbe.map.dispose(); return p.stats ?? null; });
+    item.disposal = await page.evaluate(async () => { const {map}=matrixProbe;
+      const service=map.rendering,previous=service.stats(),container=map.getContainer();
+      const surfaces=[...container.querySelectorAll('canvas[data-renderer]')];
+      await map.dispose();
+      let revoked=false;
+      try{service.stats();}catch(error){if(error.code!=='SERVICE_DISPOSED'&&error.code!=='SCOPE_DISPOSED')throw error;revoked=true;}
+      const released=surfaces.length>0&&surfaces.every(c=>!c.isConnected&&c.width===0&&c.height===0);
+      if(!released||!revoked)throw new Error('Display resources or a service handle survived disposal');
+      return {previous,revoked,released}; });
     item.status = item.errors.length || item.consoleErrors.length || item.views.some((view) => view.failure) ? 'completed-with-errors' : 'passed';
   } catch (error) {
     item.status = 'failed';

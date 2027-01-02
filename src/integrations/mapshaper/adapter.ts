@@ -7,6 +7,7 @@
 
 import { copyDatasetForExport } from './export-snapshot';
 import { prepareDisplayLod as buildDisplayLod } from './display-lod';
+import type { ArcCutPoint } from '../../domain/edit/path-operations';
 import { createCrsResolver } from '../../domain/geo/crs-resolver';
 import type { GeographicCoordinateTransformer } from '../../domain/geo/coordinate-transformer';
 import { bindLayerFields, copyTableFieldOrder } from '../../domain/source/layer-fields';
@@ -73,18 +74,6 @@ export interface MapshaperBBox {
 export interface PointToShapeInfo {
   distance: number;
   [key: string]: unknown;
-}
-
-/**
- * A point where an arc segment is split, keyed by its start vertex id.
- *
- * @example
- * const cut: ArcCutPoint = { x: 121.5, y: 31.2, i: 42 };
- */
-export interface ArcCutPoint {
-  x: number;
-  y: number;
-  i: number;
 }
 
 /**
@@ -467,8 +456,6 @@ interface MprojInternals {
   get_normalized_proj_defn(projection: unknown): string;
   wkt2_to_proj4(wkt: string): string;
   wkt_from_proj4(definition: string): string;
-  mproj_search_libcache(name: string): string | null;
-  mproj_insert_libcache(name: string, contents: string): void;
 }
 
 interface MprojProjection {
@@ -683,21 +670,8 @@ function mapshaperCrsEqual(left: string, right: string): boolean {
   return Math.abs(a.primeMeridian - b.primeMeridian) <= 2 * Number.EPSILON * maxOffset;
 }
 
-function prepareBrowserEpsgAliases(): void {
-  if (typeof window === 'undefined') return;
-  const runtime = window as Window & { modules?: { mproj?: { internal: MprojInternals } } };
-  const internal = runtime.modules?.mproj?.internal;
-  if (!internal) return;
-
-  // Native exports and older snapshots can trigger an EPSG init-file lookup in the browser.
-  const epsg = internal.mproj_search_libcache('epsg') ?? '';
-  const aliases = ['4326', '3857']
-    .filter((code) => !epsg.includes(`<${code}>`))
-    .map((code) => {
-      const definition = resolveMapshaperCrsSignature(normalizeProjectCrs(`EPSG:${code}`));
-      return `<${code}> ${definition} <>`;
-    });
-  if (aliases.length) internal.mproj_insert_libcache('epsg', [epsg, ...aliases].join('\n'));
+export function unpackSession(bytes: Uint8Array) {
+  return mapshaper.internal.unpackSessionData(bytes);
 }
 
 function createStandaloneArcCollection(arcsToAppend: AppendedArc[]): ArcCollection {
@@ -1247,8 +1221,7 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
   }
 
   unpackSessionData(bytes: Uint8Array): Promise<PackedSession> {
-    prepareBrowserEpsgAliases();
-    return mapshaper.internal.unpackSessionData(bytes);
+    return unpackSession(bytes);
   }
 
   exportPackedDatasets(
@@ -1262,7 +1235,6 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     dataset: MapshaperDataset,
     opts: { format: string; no_quantization?: boolean },
   ): ExportedFile[] {
-    prepareBrowserEpsgAliases();
     return mapshaper.internal.exportFileContent(dataset, opts);
   }
 
@@ -1432,7 +1404,6 @@ export class DefaultMapshaperAdapter implements MapshaperAdapter {
     dataset: MapshaperDataset,
     inputFiles?: RunnerInputFiles,
   ): Promise<MapshaperDataset> {
-    prepareBrowserEpsgAliases();
     return runDatasetCommands(mapshaper.internal, dataset, commands, inputFiles, (records) =>
       this.createDataTable(records),
     );

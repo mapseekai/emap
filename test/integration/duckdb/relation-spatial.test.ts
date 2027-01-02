@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
-import { spatialRelation } from '@mapseekai/emap/duckdb';
+import { runDuckDbTool } from '@mapseekai/emap/duckdb';
+import { readVector } from '@mapseekai/emap/data';
 import { tableToIPC, type Table } from 'apache-arrow';
 import type * as DuckDBBundles from '@duckdb/duckdb-wasm/blocking';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -252,19 +253,16 @@ describeDuckDbIntegration('DuckDB-Wasm relation integration', () => {
   }, 60_000);
 
   it('adds intersects attributes with true and false values', async () => {
-    const input = await relationDataset();
-    const mask = await maskDataset();
-    const duckDbRuntime = await getIntegrationRuntime();
-
-    const result = await spatialRelation(
-      input,
-      mask,
-      { predicate: 'intersects', mode: 'attribute' },
-      duckDbRuntime,
-    );
+    const input = await readVector(INPUT_FC, { id: 'input', crs: 3857 });
+    const reference = await readVector(MASK_FC, { id: 'mask', crs: 3857 });
+    const data = await runDuckDbTool(await getIntegrationRuntime(), 'spatialRelation', {
+      inputs: { input, reference },
+      params: { predicate: 'intersects', mode: 'attribute' },
+    });
+    const result = data.layers[0].data!.getRecords();
 
     expect(
-      records(result).map((record) => ({
+      result.map((record) => ({
         id: record.id,
         intersects: record.duckdb_intersects,
       })),
@@ -276,19 +274,16 @@ describeDuckDbIntegration('DuckDB-Wasm relation integration', () => {
   }, 60_000);
 
   it('adds minimum distance attributes', async () => {
-    const input = await relationDataset();
-    const mask = await maskDataset();
-    const duckDbRuntime = await getIntegrationRuntime();
-
-    const result = await spatialRelation(
-      input,
-      mask,
-      { predicate: 'distance', mode: 'attribute' },
-      duckDbRuntime,
-    );
+    const input = await readVector(INPUT_FC, { id: 'input', crs: 3857 });
+    const reference = await readVector(MASK_FC, { id: 'mask', crs: 3857 });
+    const data = await runDuckDbTool(await getIntegrationRuntime(), 'spatialRelation', {
+      inputs: { input, reference },
+      params: { predicate: 'distance', mode: 'attribute' },
+    });
+    const result = data.layers[0].data!.getRecords();
 
     expect(
-      records(result).map((record) => ({
+      result.map((record) => ({
         id: record.id,
         distance: record.duckdb_distance,
       })),
@@ -300,34 +295,28 @@ describeDuckDbIntegration('DuckDB-Wasm relation integration', () => {
   }, 60_000);
 
   it('filters rows by distanceWithin threshold when mode is omitted', async () => {
-    const input = await relationDataset();
-    const mask = await maskDataset();
-    const duckDbRuntime = await getIntegrationRuntime();
+    const input = await readVector(INPUT_FC, { id: 'input', crs: 3857 });
+    const reference = await readVector(MASK_FC, { id: 'mask', crs: 3857 });
+    const data = await runDuckDbTool(await getIntegrationRuntime(), 'spatialRelation', {
+      inputs: { input, reference },
+      params: { predicate: 'distanceWithin', distance: 4 },
+    });
+    const result = data.layers[0].data!.getRecords();
 
-    const result = await spatialRelation(
-      input,
-      mask,
-      { predicate: 'distanceWithin', distance: 4 },
-      duckDbRuntime,
-    );
-
-    expect(records(result).map((record) => record.id)).toEqual(['touching', 'near']);
-    expect(result.layers[0]?.shapes).toHaveLength(2);
+    expect(result.map((record) => record.id)).toEqual(['touching', 'near']);
+    expect(data.layers[0].featureIds).toHaveLength(2);
   }, 60_000);
 
   it('adds distanceWithin attributes under the default output column', async () => {
-    const input = await relationDataset();
-    const mask = await maskDataset();
-    const duckDbRuntime = await getIntegrationRuntime();
+    const input = await readVector(INPUT_FC, { id: 'input', crs: 3857 });
+    const reference = await readVector(MASK_FC, { id: 'mask', crs: 3857 });
+    const data = await runDuckDbTool(await getIntegrationRuntime(), 'spatialRelation', {
+      inputs: { input, reference },
+      params: { predicate: 'distanceWithin', mode: 'attribute', distance: 4 },
+    });
+    const result = data.layers[0].data!.getRecords();
 
-    const result = await spatialRelation(
-      input,
-      mask,
-      { predicate: 'distanceWithin', mode: 'attribute', distance: 4 },
-      duckDbRuntime,
-    );
-
-    expect(records(result).map((record) => [record.id, record.duckdb_distance_within])).toEqual([
+    expect(result.map((record) => [record.id, record.duckdb_distance_within])).toEqual([
       ['touching', true],
       ['near', true],
       ['far', false],

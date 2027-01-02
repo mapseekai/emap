@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { spatialFillGeometry, buildFillRanges, FillRangeIndex } from './fill-ranges';
 import { AffineTransform } from '../../../domain/geo/transform';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 function grid(): GeometryBuffer {
   const vertices: number[] = [],
     indices: number[] = [];

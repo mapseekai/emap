@@ -3,7 +3,6 @@ import {
   perspectiveActive,
   groundBounds,
 } from '../../domain/geo/perspective-transform';
-import type { RasterTextureResult } from '../../domain/raster/types';
 import {
   Buffer,
   Texture,
@@ -16,13 +15,18 @@ import {
 } from '@luma.gl/core';
 import { WebGLDevice } from '@luma.gl/core/webgl';
 import type { AffineTransform } from '../../domain/geo/transform';
-import type { RasterMetadata, RasterReadResult, RasterStyle } from '../../domain/raster/types';
+import type {
+  NativeRasterTile,
+  RasterMetadata,
+  RasterReadResult,
+  RasterStyle,
+  RasterTextureResult,
+  RasterWindow,
+} from '../../domain/raster/types';
 import { resolveRasterRanges } from '../../domain/raster/statistics';
-import { rasterBands, validateRasterStyle } from '../../engine/rendering/raster/tile';
-import type { NativeRasterTile } from '../../engine/rendering/raster/native-tiles';
+import { rasterBands, validateRasterStyle } from '../../domain/raster/paint';
 import { rasterVS, rasterFS, rasterWGSL } from './raster-shaders';
 import { packRasterWindow } from './raster-packing';
-import type { RasterWindow } from '../../domain/raster/types';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
 import { waitForWebglFence } from './webgl-fence';
 

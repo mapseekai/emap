@@ -1,0 +1,23 @@
+import { expect, it, vi } from 'vitest';
+import { ToolController } from './tools';
+it('cancels the previous preview, chooses one owner and restores navigation independently', () => {
+  const controller = new ToolController();
+  const cancel = vi.fn();
+  const deactivate = vi.fn();
+  controller.register({ id: 'pan', mode: 'navigation' });
+  controller.register({ id: 'vertices', cancel, deactivate });
+  const remove = controller.register({ id: 'draw' });
+  controller.enable('pan');
+  controller.activate('vertices');
+  controller.activate('draw');
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(deactivate).toHaveBeenCalledOnce();
+  expect(controller.active()).toBe('draw');
+  expect(controller.enabled('pan')).toBe(true);
+  expect(() => controller.activate('unavailable')).toThrow();
+  expect(controller.active()).toBe('draw');
+  remove();
+  remove();
+  expect(controller.active()).toBeUndefined();
+  expect(controller.enabled('pan')).toBe(true);
+});

@@ -3,91 +3,133 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  createWorkspace,
+  editorPreset,
+  type Workspace,
+  type FeatureRef,
+  type CommitOutcome,
+} from '../../src/index';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-function example(path: string): string {
-  const markdown = readFileSync(resolve(root, path), 'utf8');
-  const blocks = [...markdown.matchAll(/```(?:ts|typescript)\s*\n([\s\S]*?)```/g)]
-    .map((m) => m[1])
-    .filter((text) => text.includes('export async function cleanAndSimplify'));
-  expect(blocks).toHaveLength(1);
-  return blocks[0]!;
+const guides = ['README.md', 'README.zh-CN.md'];
+function examples(path: string) {
+  const readme = readFileSync(resolve(root, path), 'utf8');
+  return [...readme.matchAll(/```(?:ts|typescript)\s*\n([\s\S]*?)```/g)].map((m) => m[1]);
 }
 
-describe('README transaction examples match the live API', () => {
-  it.each(['README.md', 'README.zh-CN.md'])('%s compiles against current source', (path) => {
-    const code = example(path);
-    const configPath = resolve(root, 'tsconfig.browser.json');
-    const config = ts.readConfigFile(configPath, ts.sys.readFile);
+type ApprovePair = (
+  workspace: Workspace,
+  left: FeatureRef,
+  right: FeatureRef,
+  confirm: () => Promise<void>,
+) => Promise<CommitOutcome>;
+
+function getTransaction(path: string): ApprovePair {
+  const parts = examples(path).filter((code) => code.includes('export async function approvePair'));
+  expect(parts).toHaveLength(1);
+  const { outputText } = ts.transpileModule(parts[0], {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const exports: { approvePair?: ApprovePair } = {};
+  runInNewContext(outputText, { exports });
+  return exports.approvePair!;
+}
+
+describe('the getting started guides', () => {
+  it('type-checks each standalone example against the public entries', () => {
+    const config = ts.readConfigFile(resolve(root, 'tsconfig.browser.json'), ts.sys.readFile);
     const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
     const options: ts.CompilerOptions = {
       ...parsed.options,
       noEmit: true,
-      paths: { ...parsed.options.paths, '@mapseekai/emap': [resolve(root, 'src/index.ts')] },
-    };
-    const virtual = resolve(root, '__readme_audit_virtual__.ts');
-    const host = ts.createCompilerHost(options);
-    const getSourceFile = host.getSourceFile.bind(host);
-    host.getSourceFile = (name, languageVersion, onError, fresh) =>
-      resolve(name) === virtual
-        ? ts.createSourceFile(name, code, languageVersion, true)
-        : getSourceFile(name, languageVersion, onError, fresh);
-    const program = ts.createProgram([...parsed.fileNames, virtual], options, host);
-    const diagnostics = ts.getPreEmitDiagnostics(program);
-    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual(
-      [],
-    );
-  }, 60_000);
-
-  it.each([
-    'clean',
-    'simplify',
-    'success',
-    'throw',
-  ] as const)('handles the %s path', async (scenario) => {
-    const compiled = ts.transpileModule(example('README.md'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText;
-    const exports: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
-    runInNewContext(compiled, { exports });
-    const ok = { ok: true, value: undefined };
-    const failure = {
-      ok: false,
-      error: { kind: 'validation', field: 'target', reason: 'test failure' },
-    };
-    const transaction = {
-      isOpen: true,
-      rollback: vi.fn(() => {
-        transaction.isOpen = false;
-      }),
-      commit: vi.fn(async () => {
-        transaction.isOpen = false;
-        return ok;
-      }),
-    };
-    const map = {
-      beginTransaction: () => transaction,
-      ops: {
-        cleanLayer: vi.fn(async () => {
-          if (scenario === 'throw') throw new Error('Unexpected failure');
-          return scenario === 'clean' ? failure : ok;
-        }),
-        simplifyLayer: vi.fn(async () => (scenario === 'simplify' ? failure : ok)),
+      paths: {
+        '@mapseekai/emap': [resolve(root, 'src/index.ts')],
+        '@mapseekai/emap/presets/*': [resolve(root, 'src/runtime/presets/*')],
+        '@mapseekai/emap/analysis': [resolve(root, 'src/runtime/plugins/analysis/index.ts')],
+        '@mapseekai/emap/compute': [resolve(root, 'src/runtime/plugins/compute/index.ts')],
       },
     };
-    const result = exports.cleanAndSimplify!(map, 'source', 'layer');
-    if (scenario === 'throw') await expect(result).rejects.toThrow('Unexpected failure');
-    else expect(await result).toEqual(scenario === 'success' ? ok : failure);
-    if (scenario === 'success') {
-      expect(transaction.commit).toHaveBeenCalledWith('Clean and simplify');
-      expect(transaction.rollback).not.toHaveBeenCalled();
-    } else {
-      expect(transaction.rollback).toHaveBeenCalledTimes(1);
-      expect(transaction.commit).not.toHaveBeenCalled();
+    const snippets = new Map<string, string>();
+    for (const path of guides) {
+      const blocks = examples(path);
+      expect(blocks.length).toBeGreaterThanOrEqual(3);
+      blocks.forEach((code, index) =>
+        snippets.set(resolve(root, path + '.' + index + '.ts'), code),
+      );
     }
-    if (scenario === 'clean' || scenario === 'throw')
-      expect(map.ops.simplifyLayer).not.toHaveBeenCalled();
-    expect(map.ops.cleanLayer).toHaveBeenCalledWith({ source: 'source', target: 'layer' });
+    const host = ts.createCompilerHost(options);
+    const getSourceFile = host.getSourceFile.bind(host);
+    host.getSourceFile = (name, languageVersion, onError, fresh) => {
+      const code = snippets.get(resolve(name));
+      return code === undefined
+        ? getSourceFile(name, languageVersion, onError, fresh)
+        : ts.createSourceFile(name, code, languageVersion, true);
+    };
+    const program = ts.createProgram([...parsed.fileNames, ...snippets.keys()], options, host);
+    const diagnostics = ts.getPreEmitDiagnostics(program);
+    expect(ts.formatDiagnostics(diagnostics, host)).toBe('');
+  }, 60_000);
+
+  describe.each(guides)('%s', (path) => {
+    it.each([
+      'first missing',
+      'second missing',
+      'cancelled',
+      'confirmed',
+    ])('publishes the pair atomically when %s', async (scenario) => {
+      const approvePair = getTransaction(path);
+      const workspace = await createWorkspace({ preset: editorPreset });
+      try {
+        await workspace.addSource('tasks', {
+          type: 'vector',
+          data: {
+            type: 'FeatureCollection',
+            features: [1, 2].map((id) => ({
+              type: 'Feature',
+              id,
+              geometry: { type: 'Point', coordinates: [id, 1] },
+              properties: { review: 'open' },
+            })),
+          },
+        });
+        await workspace.history.clear();
+        const layer = workspace.getSource('tasks')!.getLayers()[0];
+        const ref = (featureId: number) => ({
+          sourceId: 'tasks',
+          dataLayerId: layer.id,
+          featureId,
+        });
+        const reviews = () => [1, 2].map((id) => workspace.getProperties(ref(id)).review);
+        const listener = vi.fn();
+        workspace.on('commit', listener);
+        const confirm = vi.fn(async () => {
+          expect(reviews()).toEqual(['open', 'open']);
+          if (scenario === 'cancelled') throw new Error('Review cancelled');
+        });
+        const result = approvePair(
+          workspace,
+          ref(scenario === 'first missing' ? 0 : 1),
+          ref(scenario === 'second missing' ? 0 : 2),
+          confirm,
+        );
+        if (scenario === 'confirmed') {
+          await expect(result).resolves.toMatchObject({ changed: true });
+          expect(reviews()).toEqual(['approved', 'approved']);
+          expect(listener).toHaveBeenCalledOnce();
+          await expect(workspace.history.undoAsync()).resolves.toBe(true);
+        } else {
+          if (scenario === 'cancelled') await expect(result).rejects.toThrow('Review cancelled');
+          else await expect(result).rejects.toThrow();
+          expect(listener).not.toHaveBeenCalled();
+        }
+        expect(confirm).toHaveBeenCalledTimes(scenario.endsWith('missing') ? 0 : 1);
+        expect(reviews()).toEqual(['open', 'open']);
+        expect(workspace.history.canUndo()).toBe(false);
+      } finally {
+        await workspace.dispose();
+      }
+    });
   });
 });

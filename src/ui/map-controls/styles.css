@@ -1,0 +1,416 @@
+:root {
+  --emap-background: var(--background, oklch(0.9900 0.0020 149));
+  --emap-foreground: var(--foreground, oklch(0.2500 0.0100 149));
+  --emap-card: var(--card, oklch(1 0 0));
+  --emap-card-foreground: var(--card-foreground, oklch(0.2500 0.0100 149));
+  --emap-surface-bg: var(--popover, oklch(1 0 0));
+  --emap-popover-foreground: var(--popover-foreground, oklch(0.2500 0.0100 149));
+  --emap-accent: var(--primary, oklch(0.6270 0.1940 149));
+  --emap-primary-foreground: var(--primary-foreground, oklch(1 0 0));
+  --emap-secondary: var(--secondary, oklch(0.9600 0.0050 149));
+  --emap-muted: var(--muted, oklch(0.9700 0.0020 149));
+  --emap-muted-foreground: var(--muted-foreground, oklch(0.5000 0.0200 149));
+  --emap-interactive-accent: var(--accent, oklch(0.9600 0.0100 149));
+  --emap-selection-bg: var(--selection-bg, oklch(0.9500 0.0300 149));
+  --emap-surface-border: var(--border, oklch(0.9200 0.0050 149));
+  --emap-border-strong: var(--border-strong, oklch(0.8500 0.0080 149));
+  --emap-input: var(--input, oklch(0.9400 0.0050 149));
+  --emap-ring: var(--ring, oklch(0.6270 0.1940 149));
+  --emap-danger: var(--destructive, oklch(0.6000 0.1800 25));
+  --emap-warning: var(--warning, oklch(0.769 0.188 70.08));
+  --emap-info: var(--info, oklch(0.623 0.17 245));
+  --emap-radius: 0;
+  --emap-surface-shadow: none;
+  --emap-control-size: 32px;
+  --emap-font: 13px/1.3333 "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.dark {
+  --emap-background: var(--background, oklch(0.1500 0.0100 149));
+  --emap-foreground: var(--foreground, oklch(0.9500 0.0050 149));
+  --emap-card: var(--card, oklch(0.2000 0.0100 149));
+  --emap-card-foreground: var(--card-foreground, oklch(0.9500 0.0050 149));
+  --emap-surface-bg: var(--popover, oklch(0.2000 0.0100 149));
+  --emap-popover-foreground: var(--popover-foreground, oklch(0.9500 0.0050 149));
+  --emap-accent: var(--primary, oklch(0.6800 0.1940 149));
+  --emap-primary-foreground: var(--primary-foreground, oklch(0.1500 0.0100 149));
+  --emap-secondary: var(--secondary, oklch(0.2500 0.0100 149));
+  --emap-muted: var(--muted, oklch(0.2400 0.0080 149));
+  --emap-muted-foreground: var(--muted-foreground, oklch(0.6500 0.0200 149));
+  --emap-interactive-accent: var(--accent, oklch(0.2500 0.0100 149));
+  --emap-selection-bg: var(--selection-bg, oklch(0.2700 0.0300 149));
+  --emap-surface-border: var(--border, oklch(1 0 0 / 12%));
+  --emap-border-strong: var(--border-strong, oklch(1 0 0 / 20%));
+  --emap-input: var(--input, oklch(1 0 0 / 15%));
+  --emap-ring: var(--ring, oklch(0.6270 0.1940 149));
+  --emap-danger: var(--destructive, oklch(0.7000 0.1800 25));
+  --emap-warning: var(--warning, oklch(0.82 0.17 85));
+  --emap-info: var(--info, oklch(0.7 0.15 240));
+}
+
+.emap-ctrl {
+  --emap-current-foreground: var(--foreground, var(--emap-foreground));
+  --emap-current-card: var(--card, var(--emap-card));
+  --emap-current-card-foreground: var(--card-foreground, var(--emap-card-foreground));
+  --emap-current-popover: var(--popover, var(--emap-surface-bg));
+  --emap-current-popover-foreground: var(--popover-foreground, var(--emap-popover-foreground));
+  --emap-current-primary: var(--primary, var(--emap-primary, var(--emap-accent)));
+  --emap-current-primary-foreground: var(--primary-foreground, var(--emap-primary-foreground));
+  --emap-current-muted-foreground: var(--muted-foreground, var(--emap-muted-foreground));
+  --emap-current-selection-bg: var(--selection-bg, var(--emap-selection-bg));
+  --emap-current-border: var(--border, var(--emap-surface-border));
+  --emap-current-input: var(--input, var(--emap-input));
+  --emap-current-ring: var(--ring, var(--emap-ring));
+  --emap-current-destructive: var(--destructive, var(--emap-destructive, var(--emap-danger)));
+  --emap-current-hover-bg: var(--emap-hover-bg, color-mix(in oklch, var(--accent, var(--emap-interactive-accent)), transparent 50%));
+}
+
+.emap-ctrl-group,
+.emap-basemap-ctrl {
+  display: flex;
+  overflow: hidden;
+  color: var(--emap-current-card-foreground);
+  background: var(--emap-current-card);
+  border: 1px solid var(--emap-current-border);
+  border-radius: var(--emap-radius);
+  box-shadow: var(--emap-surface-shadow);
+  font: var(--emap-font);
+}
+
+.emap-ctrl-group { flex-direction: column; }
+.emap-edit-toolbar > .emap-ctrl-group {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.emap-edit-toolbar > .emap-ctrl-group:not(:last-child) > button:last-child {
+  box-shadow: inset 0 -1px 0 var(--emap-current-border);
+}
+.emap-ctrl-auto-complete > svg { width: 20px; height: 20px; }
+.emap-basemap-ctrl { flex-direction: row; }
+
+.emap-ctrl-group > button {
+  position: relative;
+  box-sizing: border-box;
+  height: var(--emap-control-size);
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-block-end: 1px solid var(--emap-current-border);
+  font: inherit;
+  cursor: pointer;
+}
+
+.emap-ctrl-group > button {
+  display: flex;
+  width: var(--emap-control-size);
+  align-items: center;
+  justify-content: center;
+  border-block-end: 0;
+  box-shadow: inset 0 -1px 0 var(--emap-current-border);
+}
+.emap-ctrl-group > button:last-child { border-block-end: 0; }
+.emap-ctrl-group > button:last-child { box-shadow: none; }
+
+.emap-ctrl-group > button:hover:not(:disabled) { background: var(--emap-current-hover-bg); }
+
+.emap-ctrl-group > button:focus-visible,
+ .emap-panel-control button:focus-visible {
+  outline: 3px solid color-mix(in oklch, var(--emap-current-ring), transparent 80%);
+  outline-offset: -3px;
+}
+
+.emap-ctrl-group > button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+.emap-ctrl-group > button.active {
+  color: var(--emap-current-primary);
+  background: var(--emap-current-selection-bg);
+}
+
+.emap-ctrl-group > button.active::before {
+  position: absolute;
+  content: "";
+  background: var(--emap-current-primary);
+}
+
+.emap-ctrl-group > button.active::before {
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+}
+
+.emap-ctrl-icon {
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  line-height: var(--emap-control-size);
+}
+.emap-ctrl-icon svg {
+  display: block;
+  width: 1em;
+  height: 1em;
+}
+
+.emap-status-ctrl {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  color: var(--emap-current-card-foreground);
+  background: var(--emap-current-card);
+  border: 1px solid var(--emap-current-border);
+  border-radius: var(--emap-radius);
+  box-shadow: var(--emap-surface-shadow);
+  font: 11px/1.5 "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.emap-align-left { align-self: flex-start; }
+.emap-align-right { align-self: flex-end; }
+.emap-align-center { align-self: center; }
+
+.emap-status-zoom,
+.emap-status-mousepos,
+.emap-status-epsg {
+  display: inline-block;
+  margin-right: 15px;
+}
+
+.emap-status-epsg { margin-right: 0; }
+
+.emap-scale-ctrl {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  color: var(--emap-current-card-foreground);
+  background: var(--emap-current-card);
+  border: 1px solid var(--emap-current-border);
+  border-radius: var(--emap-radius);
+  box-shadow: var(--emap-surface-shadow);
+  font: var(--emap-font);
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.emap-scale-summary { margin-bottom: 2px; }
+
+.emap-scale-labels {
+  display: grid;
+  width: var(--emap-scale-width);
+  grid-template-columns: repeat(3, 1fr);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.emap-scale-labels > :nth-child(2) { text-align: center; }
+.emap-scale-labels > :nth-child(3) { text-align: end; }
+
+.emap-scale-labels-dual { grid-template-columns: max-content 1fr; }
+.emap-scale-labels-dual > :nth-child(2) { text-align: end; }
+
+.emap-scale-bar {
+  display: flex;
+  box-sizing: border-box;
+  width: var(--emap-scale-width);
+  height: 6px;
+  border: 1px solid var(--emap-current-card-foreground);
+}
+
+.emap-scale-segment { flex: 1; background: var(--emap-current-card); }
+.emap-scale-segment:nth-child(odd) { background: var(--emap-current-card-foreground); }
+
+.emap-scale-bar[hidden] { display: none; }
+
+.emap-scale-bar-text { display: none; }
+
+.emap-scale-ctrl-line .emap-scale-bar {
+  height: 7px;
+  border: none;
+  border-right: 1px solid var(--emap-current-card-foreground);
+  border-bottom: 2px solid var(--emap-current-card-foreground);
+  border-left: 1px solid var(--emap-current-card-foreground);
+}
+
+.emap-scale-ctrl-line .emap-scale-segment { display: none; }
+
+.emap-scale-ctrl-ruler .emap-scale-bar {
+  height: 7px;
+  border: none;
+  border-bottom: 2px solid var(--emap-current-card-foreground);
+  border-left: 1px solid var(--emap-current-card-foreground);
+}
+
+.emap-scale-ctrl-ruler .emap-scale-segment {
+  background: transparent;
+  border-right: 1px solid var(--emap-current-card-foreground);
+}
+
+.emap-scale-ctrl-steps .emap-scale-bar { height: 8px; border: none; }
+
+.emap-scale-ctrl-steps .emap-scale-segment:nth-child(odd) {
+  background: transparent;
+  border-top: 2px solid var(--emap-current-card-foreground);
+}
+
+.emap-scale-ctrl-steps .emap-scale-segment:nth-child(even) {
+  background: transparent;
+  border-bottom: 2px solid var(--emap-current-card-foreground);
+  border-left: 2px solid var(--emap-current-card-foreground);
+}
+
+.emap-scale-ctrl-steps .emap-scale-segment:first-child { border-left: 2px solid var(--emap-current-card-foreground); }
+
+.emap-scale-ctrl-solid .emap-scale-labels { display: none; }
+
+.emap-scale-ctrl-solid .emap-scale-bar { height: 18px; border: none; }
+
+.emap-scale-ctrl-solid .emap-scale-segment { display: none; }
+
+.emap-scale-ctrl-solid .emap-scale-bar-text {
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--emap-current-card);
+  background: var(--emap-current-card-foreground);
+  font-size: 0.75em;
+  white-space: nowrap;
+}
+
+.emap-scale-ctrl-minimal .emap-scale-labels {
+  grid-template-columns: 1fr;
+  border-bottom: 2px solid var(--emap-current-card-foreground);
+  text-align: center;
+}
+
+.emap-scale-ctrl-minimal .emap-scale-bar { display: none; }
+
+.emap-panel-control {
+  position: relative;
+  display: flex;
+  overflow: visible;
+  color: var(--emap-current-card-foreground);
+  background: var(--emap-current-card);
+  border: 1px solid var(--emap-current-border);
+  border-radius: var(--emap-radius);
+  box-shadow: var(--emap-surface-shadow);
+  font: var(--emap-font);
+}
+
+.emap-panel-trigger {
+  box-sizing: border-box;
+  display: flex;
+  width: var(--emap-control-size);
+  height: var(--emap-control-size);
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--emap-radius);
+  font: inherit;
+  cursor: pointer;
+}
+
+.emap-panel-trigger:hover { background: var(--emap-current-hover-bg); }
+.emap-panel-trigger[aria-expanded="true"] {
+  color: var(--emap-current-primary);
+  background: var(--emap-current-selection-bg);
+}
+
+.emap-panel-trigger:focus-visible,
+.emap-control-panel :is(button, input):focus-visible {
+  outline: 3px solid color-mix(in oklch, var(--emap-current-ring), transparent 80%);
+  outline-offset: -3px;
+}
+
+.emap-control-panel {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: calc(100% + 8px);
+  box-sizing: border-box;
+  min-width: 220px;
+  max-width: min(280px, calc(100vw - 40px));
+  max-height: min(360px, calc(100vh - 40px));
+  overflow-y: auto;
+  padding: 8px;
+  color: var(--emap-current-popover-foreground);
+  background: var(--emap-current-popover);
+  border: 1px solid var(--emap-current-border);
+  border-radius: var(--emap-radius);
+  box-shadow: var(--emap-surface-shadow);
+  font: var(--emap-font);
+}
+
+.emap-control-panel[hidden] { display: none; }
+
+.emap-ctrl-top-right .emap-control-panel,
+.emap-ctrl-bottom-right .emap-control-panel {
+  right: calc(100% + 8px);
+  left: auto;
+}
+
+.emap-ctrl-bottom-left .emap-control-panel,
+.emap-ctrl-bottom-right .emap-control-panel {
+  top: auto;
+  bottom: 0;
+}
+
+.emap-control-group + .emap-control-group,
+.emap-control-status {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--emap-current-border);
+}
+
+.emap-control-row {
+  display: flex;
+  min-height: 30px;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--emap-radius);
+  cursor: pointer;
+}
+
+.emap-control-row:hover { background: var(--emap-current-hover-bg); }
+.emap-control-row input { flex: 0 0 auto; margin: 0; }
+.emap-control-row input[type="radio"] { accent-color: var(--emap-current-primary); }
+
+.emap-control-status {
+  min-height: 1.5em;
+  font-size: 12px;
+}
+
+.emap-control-status--loading { font-weight: 600; }
+.emap-control-status--error {
+  padding-left: 6px;
+  color: var(--emap-current-destructive);
+  border-left: 3px solid var(--emap-current-destructive);
+  font-weight: 600;
+}
+
+.emap-layer-group-title {
+  padding: 0 6px 4px;
+  font-weight: 600;
+}
+
+/* Basemap container needs MapLibre CSS import */
+.emap-basemap { pointer-events: none; }
+.emap-maplibre.maplibregl-map { overflow: hidden; }
+.emap-maplibre .maplibregl-canvas { position: absolute; top: 0; left: 0; }
+
+.emap-ctrl-edit,
+.emap-ctrl-draw { font-size: 14px; }
+
+
+.emap-control-status--error { max-width: 220px; white-space: normal; }
+.emap-ctrl-group > .emap-control-status--error { padding: 4px 8px; }

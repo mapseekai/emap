@@ -24,9 +24,9 @@ test('uses native Cordis fibers for real pointer interaction disposal and reinst
   const errors = await openInspector(page);
   const identity = await page.evaluate(() => {
     const map = window.emapHarness.map;
-    return { native: window.emap.Context.is(map.ctx), customRuntime: 'runtime' in map, customServices: 'services' in map };
+    return { native: window.emap.Context.is(map.ctx), customRuntime: 'runtime' in map, services: map.services.has('rendering') };
   });
-  expect(identity).toEqual({ native: true, customRuntime: false, customServices: false });
+  expect(identity).toEqual({ native: true, customRuntime: false, services: true });
   const initial = await page.evaluate(() => window.emapHarness.map.getCenter());
   await pan(page);
   await expect.poll(() => page.evaluate(() => window.emapHarness.map.getCenter())).not.toEqual(initial);
@@ -80,7 +80,7 @@ test('invokes a capability from the dedicated capability example', async ({ page
   await page.goto('/mapseekai/emap/examples/plugin-capability/?parameters=open');
   await expect(page.locator('#runtime-proof')).toContainText('Context.is(map.ctx) = true');
   await expect.poll(() => page.evaluate(() => Boolean(window.emapHarness?.map))).toBe(true);
-  const actualCrs = await page.evaluate(() => window.emapHarness.map.getCRS());
+  const actualCrs = await page.evaluate(() => window.emapHarness.map.getDisplayCRS().coordinateSystem);
   await page.locator('#invoke-read').click();
   await expect.poll(async () => {
     try { return JSON.parse(await page.locator('#capability-result').textContent()).value; }

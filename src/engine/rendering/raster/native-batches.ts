@@ -1,6 +1,9 @@
 import { validateRasterWindow } from '../../../domain/raster/policy';
-import type { RasterReadRequest, RasterWindow } from '../../../domain/raster/types';
-import type { NativeRasterTile } from './native-tiles';
+import type {
+  NativeRasterTile,
+  RasterReadRequest,
+  RasterWindow,
+} from '../../../domain/raster/types';
 
 export interface NativeRasterBatch {
   readonly tiles: readonly NativeRasterTile[];

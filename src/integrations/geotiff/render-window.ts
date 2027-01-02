@@ -1,5 +1,5 @@
-import { colorizeRasterTile } from '../../engine/rendering/raster/tile';
-import { rasterWarpLocator } from '../../engine/rendering/raster/warp';
+import { colorizeRasterTile } from '../../domain/raster/colorize';
+import { rasterWarpLocator } from '../../domain/raster/warp';
 import { validateRasterWindow } from '../../domain/raster/policy';
 import { resolveRasterRanges, stretchRasterValue } from '../../domain/raster/statistics';
 import type {

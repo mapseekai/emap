@@ -8,7 +8,7 @@ const RETRY_DELAYS_MS = [150, 400];
 const NOT_FOUND_TTL_MS = 60_000;
 const TRANSIENT_FAILURE_TTL_MS = 5_000;
 
-interface GlyphRequestParameters {
+export interface GlyphRequestParameters {
   readonly url?: string;
   readonly headers?: HeadersInit;
   readonly credentials?: RequestCredentials;

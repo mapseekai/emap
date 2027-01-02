@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { projectLayer } from '../../../src/engine/map/ops/project';
-import type { OpContext } from '../../../src/engine/map/ops/_context';
-
+import { describe, it, expect } from 'vitest';
+import {
+  readVector,
+  writeVector,
+  layerToGeoJSON,
+  type VectorDataset,
+} from '../../../src/runtime/plugins/data/io';
+import { projectVectorDataset } from '../../../src/engine/data/project';
+import { defaultDataAdapters } from '../../../src/runtime/plugins/data/adapters';
+import { parseCRS } from '../../../src/domain/geo/crs/crs';
 const ring = [
   [116.123456789012, 39.234567890123],
   [117.987654321098, 39.345678901234],
@@ -19,74 +24,42 @@ const input = new TextEncoder().encode(
   }),
 );
 
-async function load(filename: string, bytes: Uint8Array): Promise<TopologySource> {
-  const source = new TopologySource('s');
-  await source.setData({ filename, content: bytes });
-  return source;
+async function cycle(source: VectorDataset, format: string) {
+  const [file] = await writeVector(source, { format });
+  return readVector(new File([new Uint8Array(file.content)], file.name), { id: 'restored' });
 }
-
-async function roundtrip(source: TopologySource): Promise<TopologySource> {
-  const blob = await source.export({ format: 'topojson' });
-  return load('stored.topojson', new Uint8Array(await blob.arrayBuffer()));
+function check(original: VectorDataset) {
+  const feature = layerToGeoJSON(original.layers[0], original.arcs).features[0];
+  expect(feature.geometry).toEqual({ type: 'Polygon', coordinates });
+  expect(feature.properties).toEqual({ name: 'precision' });
+  expect(original.info.crs?.coordinateSystem).toBe('EPSG:4326');
 }
-
-async function expectOriginalCoordinates(source: TopologySource): Promise<void> {
-  const json = JSON.parse(await (await source.export({ format: 'geojson' })).text());
-  expect(json.features[0].geometry.coordinates).toEqual(coordinates);
-  expect(source.getCRS()).toBe('EPSG:4326');
-}
-
-describe('TopoJSON coordinate precision', () => {
-  it('allows lossy automatic quantization only when explicitly requested', async () => {
-    const source = await load('input.geojson', input);
-    const blob = await source.export({ format: 'topojson', quantization: true });
-    const topology = JSON.parse(await blob.text());
-    expect(topology.transform.scale.every((step: number) => step > 0)).toBe(true);
-    const quantized = await load('quantized.topojson', new Uint8Array(await blob.arrayBuffer()));
-    const json = JSON.parse(await (await quantized.export({ format: 'geojson' })).text());
-    expect(json.features[0].geometry.coordinates).not.toEqual(coordinates);
-    await expectOriginalCoordinates(source);
-  });
-  it('preserves coordinates across repeated storage roundtrips without mutating the source', async () => {
-    const original = await load('input.geojson', input);
-    let stored = original;
+describe('TopoJSON precision', () => {
+  it('retains full precision and keeps the original isolated through four storage cycles', async () => {
+    const source = await readVector(input, { id: 'original' });
+    let current = source;
     for (let i = 0; i < 4; i++) {
-      stored = await roundtrip(stored);
-      await expectOriginalCoordinates(stored);
-      await expectOriginalCoordinates(original);
+      current = await cycle(current, 'topojson');
+      check(current);
+      check(source);
+      expect(current.arcs?.xx.buffer).not.toBe(source.arcs?.xx.buffer);
     }
   });
-
   it.each([
     'geojson',
     'shapefile',
     'topojson',
-  ] as const)('preserves coordinates through import, projectLayer %s export and reimport', async (format) => {
-    const source = await roundtrip(await load('input.geojson', input));
-    const context = {
-      host: {
-        _removed: false,
-        _sources: new Map([['s', source]]),
-        fire: () => {
-          throw new Error('unexpected engine error');
-        },
-      },
-    } as unknown as OpContext;
-    const result = await projectLayer(context, {
-      source: 's',
-      target: source.getLayers()[0].name!,
-      init: 'EPSG:4326',
-      crs: 'EPSG:4326',
-      output: { format },
-    });
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error('projectLayer failed');
-    const exported = await load(
-      format === 'shapefile' ? 'out.zip' : `out.${format}`,
-      new Uint8Array(await result.value.blob.arrayBuffer()),
+  ])('projects and exports full precision via %s without modifying the stored dataset', async (format) => {
+    const original = await cycle(await readVector(input, { id: 'original' }), 'topojson');
+    const projected = await projectVectorDataset(
+      original,
+      parseCRS(4326),
+      undefined,
+      defaultDataAdapters,
     );
-    await expectOriginalCoordinates(exported);
-    await expectOriginalCoordinates(await roundtrip(exported));
-    await expectOriginalCoordinates(source);
+    const exported = await cycle(projected, format);
+    check(exported);
+    check(await cycle(exported, 'topojson'));
+    check(original);
   });
 });

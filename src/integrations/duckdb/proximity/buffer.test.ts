@@ -186,7 +186,7 @@ describe('buffer', () => {
     ]);
     expect(runtime.connection.closed).toBe(true);
     expect(runtime.connection.inserted).toHaveLength(1);
-    expect(inputTableName).toMatch(/^emap_duckdb_geometry_input_\d+$/);
+    expect(inputTableName).toMatch(/^emap_duckdb_geometry_input_[a-f0-9]{32}$/);
 
     const insertedTable = runtime.connection.inserted[0]!.table;
     const geometryField = insertedTable.schema.fields.find((field) => field.name === 'geometry');

@@ -215,7 +215,6 @@ export class PointLodRenderCache {
                 geometry: { ...packet.geometry, vertices: new Float32Array() },
                 shapes: [points],
                 arcs: null,
-                paths: [],
                 points: packet.count,
                 bytes,
                 omitted: 0,

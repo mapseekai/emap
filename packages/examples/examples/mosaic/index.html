@@ -42,86 +42,65 @@
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'mosaic-source';
-const targetSel = document.getElementById('target');
-const snapInput = document.getElementById('snap-interval');
-const noSnap = document.getElementById('no-snap');
-const noReplace = document.getElementById('no-replace');
-const btn = document.getElementById('btn');
-const status = document.getElementById('status');
-function populate(source) {
-    targetSel.innerHTML = '';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
+    import {
+      dataEditor,
+      bindFileInput,
+      report,
+      layerOptions,
+      selectedLayer,
+    } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor('analysis');
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    const sourceId = 'mosaic-source';
+    const button = byId('btn'),
+      select = byId('target');
+    function populate() {
+      const source = map.getSource(sourceId);
+      if (!source) return;
+      layerOptions(source, select);
+      const polygons = source.getLayers().filter((layer) => layer.geometry_type === 'polygon');
+      for (const option of select.options)
+        option.disabled = !polygons.some((layer) => layer.id === option.value);
+      if (select.selectedOptions[0]?.disabled) select.value = polygons[0]?.id ?? '';
+      button.disabled = !select.value;
+    }
+    map.on('commit', populate);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      status.textContent = '正在切分重叠区域…';
+      try {
+        const ref = selectedLayer(map, sourceId, select);
+        const options = { noSnap: byId('no-snap').checked };
+        const raw = byId('snap-interval').value.trim();
+        if (raw && !options.noSnap) {
+          const value = Number(raw);
+          if (!Number.isFinite(value) || value <= 0) throw new Error('吸附距离必须大于零。');
+          options.snapInterval = value;
+        }
+        const keep = byId('no-replace').checked;
+        const result = await map.operations.execute({
+          id: 'geometry.mosaic',
+          input: { input: { type: 'layer', ref }, options },
+          output: keep ? { mode: 'create', name: '镶嵌结果' } : { mode: 'replace', target: ref },
+        });
+        if (result?.kind !== 'published') throw new Error('镶嵌未发布结果图层。');
+        const count = map.features.describe(result.layer).count;
+        status.textContent = '镶嵌完成，共 ' + count + ' 个面。可撤销。';
+      } catch (error) {
+        report(error);
+      } finally {
+        populate();
+      }
     });
-    btn.disabled = source.getLayers().length === 0;
-}
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
+    byId('no-snap').onchange = () => {
+      byId('snap-interval').disabled = byId('no-snap').checked;
     };
-    reader.readAsArrayBuffer(file);
-});
-btn.addEventListener('click', async () => {
-    const target = targetSel.value;
-    if (!target)
-        return;
-    const opts = { source: SOURCE_ID, target };
-    const sn = snapInput.value.trim();
-    if (sn && !isNaN(Number(sn)))
-        opts.snapInterval = Number(sn);
-    if (noSnap.checked)
-        opts.noSnap = true;
-    if (noReplace.checked)
-        opts.noReplace = true;
-    const targetLabel = targetSel.selectedOptions[0].text;
-    status.textContent = `正在平展 ${targetLabel}...`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.mosaicLayer(opts);
-        status.textContent = result.ok ? `${targetLabel} 已平展,Ctrl+Z 撤销。` : '平展失败。';
-        const src = map.getSource(SOURCE_ID);
-        if (src)
-            populate(src);
-    }
-    finally {
-        btn.disabled = false;
-    }
-});
-await autoLoadExampleFixtures('mosaic');
-</script>
+    await bindFileInput(map, 'mosaic', sourceId, () => {
+      populate();
+      if (!select.value) throw new Error('请选择面数据。');
+    });
+  </script>
 </body>
 
 </html>

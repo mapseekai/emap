@@ -18,197 +18,125 @@
     <summary><h1>几何简化 (Simplify)</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
-        </div>
-        <div class="emap-example-field">
-          <label for="scope">作用域</label>
-          <select id="scope">
-            <option value="">整个数据源 (推荐)</option>
-          </select>
-        </div>
-        <div class="emap-example-field">
-          <label for="threshold-mode">阈值方式</label>
-          <select id="threshold-mode">
-            <option value="percentage">percentage (百分比)</option>
-            <option value="interval">interval (距离)</option>
-            <option value="resolution">resolution (网格)</option>
-          </select>
-        </div>
-        <div class="emap-example-field">
-          <label for="threshold-value">值</label>
-          <input id="threshold-value" type="text" value="10" />
-        </div>
-        <div class="emap-example-field">
-          <label for="method">方法</label>
-          <select id="method">
-            <option value="">weighted (默认,加权 Visvalingam)</option>
-            <option value="weighted">weighted (显式)</option>
-            <option value="visvalingam">visvalingam</option>
-            <option value="dp">dp (Douglas-Peucker)</option>
-          </select>
-        </div>
-        <div class="emap-example-field">
-          <label class="emap-example-check"><input id="planar" type="checkbox" /> planar</label>
-          <label class="emap-example-check"><input id="keep-shapes" type="checkbox" checked /> keep-shapes</label>
-          <label class="emap-example-check"><input id="lock-box" type="checkbox" /> lock-box</label>
-          <label class="emap-example-check"><input id="no-repair" type="checkbox" /> no-repair</label>
-        </div>
-        <button id="btn" class="emap-example-primary-button" disabled>简化</button>
-        <p id="status" class="emap-example-status">加载一个含面或线的数据文件</p>
-        <p class="emap-example-hint">
-          mapshaper <code>-simplify</code> 会在弧上设置每顶点阈值 (<code>zz</code>),后续渲染、命令、导出都会自动遵循。
-          重新执行不同阈值会替换上一次的设置。Ctrl+Z 可撤销。
-        </p>
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="scope">目标图层</label><select id="scope"></select></div>
+        <div class="emap-example-field"><label for="threshold-mode">控制方式</label><select id="threshold-mode"><option value="percentage">保留百分比</option><option value="interval">距离（数据坐标单位）</option><option value="resolution">分辨率（宽 x 高）</option></select></div>
+        <div class="emap-example-field"><label for="threshold-value">阈值</label><input type="text" id="threshold-value" value="10"/></div>
+        <div class="emap-example-field"><label for="method">算法</label><select id="method"><option value="weighted">加权 Visvalingam</option><option value="dp">Douglas-Peucker</option><option value="visvalingam">Visvalingam</option></select></div>
+        <label class="emap-example-check"><input id="keep-shapes" type="checkbox" checked /> 保留小面</label><button id="btn" class="emap-example-primary-button" disabled>简化</button>
+        <p class="emap-example-hint">保留百分比越小，剩下的点越少。每次操作都会替换所选图层，可撤销上一次简化。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'simplify-source';
-const scopeSel = document.getElementById('scope');
-const thresholdModeSel = document.getElementById('threshold-mode');
-const thresholdValue = document.getElementById('threshold-value');
-const methodSel = document.getElementById('method');
-const planarInput = document.getElementById('planar');
-const keepShapesInput = document.getElementById('keep-shapes');
-const lockBoxInput = document.getElementById('lock-box');
-const noRepairInput = document.getElementById('no-repair');
-const btn = document.getElementById('btn');
-const status = document.getElementById('status');
-function populate(source) {
-    scopeSel.innerHTML = '<option value="">整个数据源 (推荐)</option>';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || `layer-${i}`;
-        const geom = lyr?.geometry_type ?? '?';
-        if (geom === 'polygon' || geom === 'polyline') {
-            scopeSel.appendChild(new Option(`${name} (${geom})`, lyr.id));
-        }
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      analysisExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+      exampleFeatures,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: analysisExamplePreset(emap),
     });
-    btn.disabled = source.getLayers().length === 0;
-}
-function placeholderForMode() {
-    const mode = thresholdModeSel.value;
-    if (mode === 'percentage')
-        return '0..100, 例如 10';
-    if (mode === 'interval')
-        return '> 0, 单位: 源 CRS';
-    if (mode === 'resolution')
-        return '例如 1000x500';
-    return '';
-}
-thresholdModeSel.addEventListener('change', () => {
-    thresholdValue.placeholder = placeholderForMode();
-});
-thresholdValue.placeholder = placeholderForMode();
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
     };
-    reader.readAsArrayBuffer(file);
-});
-btn.addEventListener('click', async () => {
-    const opts = { source: SOURCE_ID };
-    const scope = scopeSel.value;
-    if (scope)
-        opts.target = scope;
-    const mode = thresholdModeSel.value;
-    const raw = thresholdValue.value.trim();
-    if (mode === 'percentage') {
-        const n = Number(raw);
-        if (Number.isNaN(n)) {
-            status.textContent = 'percentage 必须是数字。';
-            return;
-        }
-        opts.percentage = n;
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const scope = el('scope'),
+      run = el('btn');
+    const ref = () => exampleLayer(sourceId, scope.value);
+    function setup(source) {
+      const paths = source
+        .getLayers()
+        .filter(({ geometry_type }) => geometry_type === 'polygon' || geometry_type === 'polyline');
+      scope.replaceChildren(...paths.map((layer) => new Option(layer.name, layer.id)));
+      run.disabled = !paths.length;
+      status.textContent = paths.length
+        ? '已加载 ' + paths.length + ' 个可处理的线面图层。'
+        : '请使用面或线数据。';
     }
-    else if (mode === 'interval') {
-        const n = Number(raw);
-        if (Number.isNaN(n)) {
-            status.textContent = 'interval 必须是数字。';
-            return;
-        }
-        opts.interval = n;
+    function countVertices(positions) {
+      if (!Array.isArray(positions)) return 0;
+      if (typeof positions[0] === 'number') return 1;
+      let count = 0;
+      for (const member of positions) count += countVertices(member);
+      return count;
     }
-    else {
-        opts.resolution = raw;
+    function vertices(target) {
+      let count = 0;
+      for (const item of exampleFeatures(map, target, { geometry: true }))
+        count += countVertices(
+          item.geometry && 'coordinates' in item.geometry ? item.geometry.coordinates : [],
+        );
+      return count;
     }
-    const method = methodSel.value;
-    if (method)
-        opts.method = method;
-    if (planarInput.checked)
-        opts.planar = true;
-    if (keepShapesInput.checked)
-        opts.keepShapes = true;
-    if (lockBoxInput.checked)
-        opts.lockBox = true;
-    if (noRepairInput.checked)
-        opts.noRepair = true;
-    const label = scope ? scopeSel.selectedOptions[0].text : '整个数据源';
-    status.textContent = `正在简化 ${label}...`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.simplifyLayer(opts);
-        if (result.ok) {
-            const arcs = map.getSource(SOURCE_ID)?.getArcs?.();
-            const total = arcs?.getPointCount?.() ?? 0;
-            const floor = arcs?.getRetainedInterval?.() ?? 0;
-            const kept = arcs?.getFilteredPointCount?.() ?? total;
-            const dropped = total - kept;
-            const pct = total > 0 ? ((kept / total) * 100).toFixed(1) : '0';
-            status.textContent =
-                `已简化 ${label} (${mode}=${raw}): 保留 ${kept}/${total} 顶点 (${pct}%, 丢弃 ${dropped}), ` +
-                    `floor=${floor.toExponential(2)}。Ctrl+Z 撤销。`;
-        }
-        else {
-            status.textContent = '简化失败 (检查阈值是否合法)。';
-        }
-        const src = map.getSource(SOURCE_ID);
-        if (src)
-            populate(src);
+    run.addEventListener('click', async () => {
+      run.disabled = true;
+      input.disabled = true;
+      try {
+        const layer = ref();
+        const options = parameters();
+        const before = vertices(layer);
+        await map.operations.execute({
+          id: 'geometry.simplify',
+          input: { input: { type: 'layer', ref: layer }, options },
+          output: { mode: 'replace', target: layer },
+        });
+        const after = vertices(layer);
+        status.textContent = '完成，顶点数 ' + before + ' → ' + after + '，可用历史控件撤销。';
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = false;
+        input.disabled = false;
+      }
+    });
+    el('threshold-mode').addEventListener('change', (event) => {
+      el('threshold-value').value = { percentage: '10', interval: '0.01', resolution: '800x600' }[
+        event.target.value
+      ];
+    });
+    function parameters() {
+      const mode = el('threshold-mode').value;
+      const text = el('threshold-value').value.trim();
+      if (!text) throw new Error('请指定阈值。');
+      return {
+        [mode]: mode === 'resolution' ? text : Number(text),
+        keepShapes: el('keep-shapes').checked,
+        method: el('method').value,
+      };
     }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
-    }
-    finally {
-        btn.disabled = false;
-    }
-});
-await autoLoadExampleFixtures('simplify');
-</script>
+    await autoLoadExampleFixtures('simplify');
+  </script>
 </body>
-
 </html>

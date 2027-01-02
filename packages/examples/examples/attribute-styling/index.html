@@ -85,8 +85,8 @@
       <section class="emap-example-section">
         <p id="status" class="emap-example-status">加载一个含 polygon 图层的文件</p>
         <p class="emap-example-hint">
-          分级烘焙:<code>map.ops.classifyFeatures()</code> 把颜色写入每条记录的 <code>fill</code> 字段(可 Ctrl+Z 撤销),
-          fill 图层声明 <code>styleSource: 'mapshaper'</code> 后按烘焙字段渲染。
+          分级烘焙:<code>map.mutation.apply()</code> 把颜色写入每条记录的 <code>fill</code> 字段(可 Ctrl+Z 撤销),
+          fill 图层声明 <code>paint: { 'fill-color': ['get','fill'] }</code> 后按烘焙字段渲染。
           表达式:<code>fill-color</code> 直接接受 <code>match</code> / <code>step</code> /
           <code>interpolate</code> 子集,无需烘焙;非法表达式在 <code>addLayer</code> 时抛错。
           字段为 null 的记录使用 null 色。
@@ -96,18 +96,19 @@
   </details>
 
   <script type="module">
+import { exampleFeatures, writeExampleColumns, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer:getExampleRenderer(),container:'map',preset:emap.editorPreset });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'style-source';
 const FILL_ID = 'style-fill';
 const OUTLINE_ID = 'style-outline';
@@ -149,10 +150,10 @@ function currentMode() {
 }
 function currentLayer() {
     const target = targetSel.value;
-    return target ? map.layers.resolve(SOURCE_ID, target) : null;
+    return target ? {sourceId:SOURCE_ID,dataLayerId:target} : null;
 }
 function fieldValues(field) {
-    const records = currentLayer()?.data?.getRecords?.() ?? [];
+    const records = Array.from(exampleFeatures(map,currentLayer()),row=>row.properties??{});
     return records.map((r) => r?.[field]);
 }
 function applyStyle(expression, extra) {
@@ -175,7 +176,7 @@ function applyStyle(expression, extra) {
         if (extra && kind === 'circle') spec.paint['circle-shape'] = extra;
     }
     else {
-        spec.styleSource = 'mapshaper';
+        spec.paint = { [paintProperty()]: ['get',kind === 'line'?'stroke':'fill'] };
     }
     map.addLayer(spec);
     if (kind === 'fill') {
@@ -224,12 +225,27 @@ async function runClassify() {
     }
     classifyBtn.disabled = true;
     try {
-        const result = await map.ops.classifyFeatures(opts);
-        if (!result.ok) {
-            status.textContent = `分级失败: ${result.error?.message ?? '未知错误'}`;
-            return;
+        const values=fieldValues(field);
+        const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);
+        const breaks=[];
+        if(method!=='categorical' && !sorted.length)throw new Error('请选择数字字段');
+        const span=sorted.at(-1)-sorted[0];
+        const unit=span?10**Math.floor(Math.log10(span/classes)):1;
+        for(let i=1;method!=='categorical' && i<classes;i++){
+           const boundary=sorted[0]+span*i/classes;
+           breaks.push(method==='quantile'?sorted[Math.floor(i*sorted.length/classes)]:method==='nice'?Math.round(boundary/unit)*unit:boundary);
         }
-        const v = result.value;
+        const counts=opts.colors.map(()=>0);
+        let nullCount=0;
+        const colors=values.map(value=>{
+            const category=opts.categories?opts.categories.indexOf(value):Number.isFinite(value)?breaks.filter(bound=>value>=bound).length:-1;
+            if(category<0){nullCount++;return NULL_COLOR;}
+            counts[category]++;
+            return opts.colors[category];
+        });
+        await writeExampleColumns(map,currentLayer(),new Map([[opts.saveAs,colors]]));
+        applyStyle();
+        const v={kind:method,categories:opts.categories,counts,nullCount,breaks};
         status.textContent = v.kind === 'categorical'
             ? `已按 ${field} 烘焙 ${v.categories.length} 类: ${v.categories.join(', ')}; 计数 ${v.counts.join(' / ')}; null ${v.nullCount} 条。Ctrl+Z 撤销。`
             : `已按 ${field} (${method}) 烘焙 ${v.counts.length} 类; 断点 ${v.breaks.map((b) => +b.toFixed(1)).join(', ')}; 计数 ${v.counts.join(' / ')}; null ${v.nullCount} 条。Ctrl+Z 撤销。`;
@@ -301,7 +317,7 @@ async function populate(source) {
     syncGeometryModes();
     fieldSel.innerHTML = '';
     exprFieldSel.innerHTML = '';
-    const records = first?.data?.getRecords?.() ?? [];
+    const records = first ? Array.from(exampleFeatures(map,currentLayer(),{limit:1}),row=>row.properties??{}) : [];
     Object.keys(records[0] || {}).forEach((field) => {
         fieldSel.appendChild(new Option(field, field));
         exprFieldSel.appendChild(new Option(field, field));
@@ -320,29 +336,19 @@ async function populate(source) {
         status.textContent = '此文件没有可渲染图层';
     }
 }
-fileInput.addEventListener('change', (e) => {
+fileInput.addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            await populate(source);
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        await populate(source);
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = `错误: ${err?.message ?? err}`;
+    }
 });
 function buildDashExpression() {
     const field = fieldSel.value;

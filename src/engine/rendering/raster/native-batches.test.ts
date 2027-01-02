@@ -1,6 +1,6 @@
+import type { NativeRasterTile } from '../../../domain/raster/types';
 import { describe, it, expect } from 'vitest';
 import { planNativeRasterBatch } from './native-batches';
-import type { NativeRasterTile } from './native-tiles';
 const level = {
   id: 0,
   width: 8192,

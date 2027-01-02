@@ -1,6 +1,6 @@
-import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { PathEditOperations } from '../../../domain/edit/path-operations';
 import type { MapshaperDataset, PathLayer, PathShape } from '../../../shared/types/mapshaper-types';
-import type { SplitCutter } from '../types';
+import type { SplitCutter } from '../../../domain/edit/advanced';
 import {
   arcEndpoints,
   type Coordinate,
@@ -20,7 +20,7 @@ function properCrossings(
   shape: PathShape,
   cutter: readonly Coordinate[],
   arcs: NonNullable<MapshaperDataset['arcs']>,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): Set<string> {
   const lengths = cutter
     .slice(1)
@@ -135,7 +135,7 @@ export function splitSelectedPolygons(
   layerIndex: number,
   selectedIds: ReadonlySet<number>,
   cutter: Extract<SplitCutter, { type: 'polyline' }>,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): SplitPieces[] {
   const arcs = dataset.arcs;
   const layer = dataset.layers[layerIndex];

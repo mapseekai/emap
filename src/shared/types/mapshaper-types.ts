@@ -75,7 +75,7 @@ export interface ArcCollection {
     nn: Int32Array | Uint32Array,
     xx: Float64Array,
     yy: Float64Array,
-    zz: Float64Array | null,
+    zz?: Float64Array | null,
   ): void;
   /** Recompute the bounding box of a single arc after in-place vertex mutation */
   updateArcBounds?(arcId: number): void;
@@ -240,6 +240,7 @@ export interface LayerFieldDefinition {
 export interface MapshaperLayer<Row extends DataTableRow = Record<string, unknown>> {
   /** Optional creation schema, retained even when there are no records. */
   fields?: readonly LayerFieldDefinition[];
+  fieldMetadata?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   name?: string;
   /** Stable UUID assigned when a native topology source installs this layer. */
   id?: string;

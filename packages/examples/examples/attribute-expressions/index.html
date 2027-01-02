@@ -70,54 +70,10 @@
         <div class="reference-list">
           <div><code>newField = oldField</code><span>新增或更新字段</span></div>
           <div><code>d.name</code><span>读取当前要素属性对象</span></div>
-          <div><code>$.area</code><span>读取当前要素内置几何值</span></div>
-          <div><code>$.properties.name</code><span>通过要素代理读取属性</span></div>
-          <div><code>where: area > 0</code><span>where 过滤需要返回 true / false</span></div>
-          <div><code>_.round(value, 2)</code><span>字段名与函数同名时使用 _ 访问上下文函数</span></div>
-        </div>
-        <p class="reference-note"><code>$</code> 是当前要素代理；支持 <code>$.area</code>，不支持 <code>$area</code> 这种变量名写法。</p>
-      </div>
-      <div class="panel-section">
-        <h3>内置字段</h3>
-        <div class="reference-list">
-          <div><code>id</code><span>当前要素序号</span></div>
-          <div><code>layer_name</code><span>当前图层名称</span></div>
-          <div><code>layer</code><span>图层代理，含 name / type / size / bbox 等</span></div>
-          <div><code>properties</code><span>当前要素属性对象</span></div>
-          <div><code>d</code><span>当前要素属性对象别名</span></div>
-          <div><code>partCount</code><span>当前要素部件数量</span></div>
-          <div><code>isNull</code><span>当前几何是否为空</span></div>
-          <div><code>bbox / bounds</code><span>当前要素范围 [xmin, ymin, xmax, ymax]</span></div>
-          <div><code>width / height</code><span>当前要素范围宽高</span></div>
-          <div><code>length</code><span>线图层长度</span></div>
-          <div><code>area</code><span>面图层面积</span></div>
-          <div><code>perimeter</code><span>面图层周长</span></div>
-          <div><code>compactness</code><span>面图层紧凑度</span></div>
-          <div><code>planarArea</code><span>面图层平面面积</span></div>
-          <div><code>originalArea</code><span>面图层原始面积</span></div>
-          <div><code>innerPct</code><span>面内点质量比例</span></div>
-          <div><code>centroidX / centroidY</code><span>面质心坐标</span></div>
-          <div><code>innerX / innerY</code><span>面内部点坐标</span></div>
-          <div><code>x / y</code><span>点图层坐标</span></div>
-          <div><code>coordinates</code><span>点图层坐标数组</span></div>
-        </div>
-      </div>
-      <div class="panel-section">
-        <h3>内置函数</h3>
-        <div class="reference-list">
-          <div><code>round(n, d)</code><span>按小数位四舍五入</span></div>
-          <div><code>sprintf(fmt, ...)</code><span>格式化字符串</span></div>
-          <div><code>blend(c1, w1, c2, w2)</code><span>按权重混合颜色</span></div>
-          <div><code>format_dms(value, fmt)</code><span>十进制度转 DMS 文本</span></div>
-          <div><code>parse_dms(text, fmt)</code><span>DMS 文本转十进制度</span></div>
-          <div><code>int_median(counts, breaks)</code><span>按分组计数估算中位数</span></div>
-          <div><code>bboxContainsPoint(x, y)</code><span>当前要素 bbox 是否包含点</span></div>
-          <div><code>bboxIntersectsRectangle(a,b,c,d)</code><span>当前要素 bbox 是否与矩形相交</span></div>
-          <div><code>bboxContainsRectangle(a,b,c,d)</code><span>当前要素 bbox 是否包含矩形</span></div>
-          <div><code>bboxContainedByRectangle(a,b,c,d)</code><span>当前要素 bbox 是否被矩形包含</span></div>
-          <div><code>layer.field_exists(name)</code><span>图层是否存在字段</span></div>
-          <div><code>layer.field_type(name)</code><span>读取字段类型</span></div>
-          <div><code>layer.field_includes(name, value)</code><span>字段是否包含某个值</span></div>
+          <div><code>字段 / 数字</code><span>两项四则运算</span></div>
+          <div><code>name.toUpperCase()</code><span>转换为大写</span></div>
+          <div><code>name.substr(0, 2)</code><span>截取文本</span></div>
+          <div><code>where: area &gt; 0</code><span>数字、字符串和布尔值比较</span></div>
         </div>
       </div>
     </div>
@@ -155,18 +111,19 @@
   </details>
 
   <script type="module">
+import { exampleFeatures, exampleCalculation, exampleMatches, writeExampleColumns, editorExamplePreset, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', expressionPolicy: 'trusted' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'expr-source';
 const fileInput = document.getElementById('file-input');
 const targetSel = document.getElementById('target');
@@ -175,7 +132,7 @@ const whereInput = document.getElementById('where');
 const applyBtn = document.getElementById('apply-btn');
 const status = document.getElementById('status');
 const attributes = document.getElementById('attributes');
-const mapContainer = map.getCanvasContainer();
+const mapContainer = map.getContainer();
 function populate(source) {
     targetSel.innerHTML = '';
     source.getLayers().forEach((lyr, i) => {
@@ -184,31 +141,21 @@ function populate(source) {
     });
     applyBtn.disabled = source.getLayers().length === 0;
 }
-fileInput.addEventListener('change', (e) => {
+fileInput.addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
     attributes.textContent = '(click a feature)';
-    map.clearHighlightedFeatures();
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。编辑表达式后点击 "执行"。`;
-        }
-        catch (err) {
-            console.error(err);
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    map.selection.clear();
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        populate(source);
+        status.textContent = `已加载 ${file.name}。编辑表达式后点击 "执行"。`;
+    }
+    catch (err) {
+        console.error(err);
+    }
 });
 applyBtn.addEventListener('click', async () => {
     const target = targetSel.value;
@@ -216,16 +163,19 @@ applyBtn.addEventListener('click', async () => {
     const where = whereInput.value;
     if (!target || !expression.trim())
         return;
-    const opts = { source: SOURCE_ID, target, expression };
-    if (where.trim())
-        opts.where = where;
+
     status.textContent = '正在执行表达式...';
     applyBtn.disabled = true;
     try {
-        const result = await map.ops.applyExpression(opts);
-        status.textContent = result.ok
-            ? `已执行,点击要素查看新属性。Ctrl+Z 撤销。`
-            : '执行失败,请检查表达式。';
+        const match=/^\s*([\p{L}_][\p{L}\d_]*)\s*=\s*(.+)$/u.exec(expression);
+        if(!match)throw new Error('请使用 字段名 = 计算式');
+        const ref={sourceId:SOURCE_ID,dataLayerId:target};
+        const values=Array.from(exampleFeatures(map,ref),item=>{
+            const fields=item.properties??{};
+            return exampleMatches(where,fields)?exampleCalculation(match[2].trim(),fields):fields[match[1]]??null;
+        });
+        await writeExampleColumns(map,ref,new Map([[match[1],values]]));
+        status.textContent='已执行，点击要素查看新属性。Ctrl+Z 撤销。';
     }
     catch (err) {
         status.textContent = `错误: ${err?.message ?? err}`;
@@ -239,18 +189,18 @@ mapContainer.addEventListener('click', (e) => {
     const rect = mapContainer.getBoundingClientRect();
     const point = [e.clientX - rect.left, e.clientY - rect.top];
     const layers = targetSel.value ? [targetSel.value] : undefined;
-    const features = map.queryFeatures(point, layers ? { layers } : undefined);
+    const features = map.queryFeatures(point).filter(hit=>hit.kind==='vector' && (!layers || hit.feature.dataLayerId===layers[0]));
     if (!features.length) {
         attributes.textContent = '(no feature hit)';
-        map.clearHighlightedFeatures();
+        map.selection.clear();
         return;
     }
-    map.setHighlightedFeatures(features, { color: '#1e88e5', width: 3, radius: 6, fill: true });
-    const feature = features[0];
-    const layerName = map.layers.resolve(feature.source, feature.layer)?.name ?? feature.layer;
+    map.selection.set(features.map(hit=>hit.feature));
+    const feature=features[0].feature;
+    const layerName=map.features.describe(feature).name;
     attributes.textContent =
-        `hit ${features.length} feature(s)\n${layerName}#${feature.id}\n\n` +
-            JSON.stringify(feature.properties, null, 2);
+        `hit ${features.length} feature(s)\n${layerName}#${feature.featureId}\n\n` +
+            JSON.stringify(map.getProperties(feature), null, 2);
 });
 await autoLoadExampleFixtures('attribute-expressions');
 </script>

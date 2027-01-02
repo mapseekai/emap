@@ -1,6 +1,6 @@
 export interface DuckDbSpatialAggregateRunRegistration<Source> {
   source: Source;
-  cleanup: () => void;
+  cleanup: () => Promise<void> | void;
 }
 
 export interface DuckDbSpatialAggregateRunOptions<Runtime, Dataset, Source> {
@@ -24,50 +24,6 @@ export interface DuckDbSpatialAggregateRunCoordinator {
   run: <Runtime, Dataset, Source>(
     options: DuckDbSpatialAggregateRunOptions<Runtime, Dataset, Source>,
   ) => Promise<void>;
-}
-
-export interface DuckDbSpatialAggregateSourceMap {
-  getLayers: () => ReadonlyArray<{ id: string; source?: string }>;
-  removeLayer: (id: string) => void;
-  removeSource: (id: string) => void;
-}
-
-export interface DuckDbSpatialAggregateMapOpResult<Dataset> {
-  ok: boolean;
-  value?: { dataset: Dataset };
-  error?: { id?: string; kind: string; reason?: string };
-}
-
-export interface DuckDbSpatialAggregateQueryOptions<Dataset> {
-  entrypoint: 'helper' | 'mapop';
-  runHelper: () => Promise<Dataset>;
-  runMapOp: () => Promise<DuckDbSpatialAggregateMapOpResult<Dataset>>;
-}
-
-export function removeDuckDbSpatialAggregateSource(
-  map: DuckDbSpatialAggregateSourceMap,
-  sourceId: string,
-) {
-  for (const layer of map.getLayers()) {
-    if (layer.source === sourceId) map.removeLayer(layer.id);
-  }
-  map.removeSource(sourceId);
-}
-
-export async function executeDuckDbSpatialAggregateQuery<Dataset>({
-  entrypoint,
-  runHelper,
-  runMapOp,
-}: DuckDbSpatialAggregateQueryOptions<Dataset>): Promise<Dataset> {
-  if (entrypoint === 'helper') return runHelper();
-
-  const result = await runMapOp();
-  if (!result.ok || !result.value) {
-    throw new Error(
-      `${result.error?.kind ?? 'unknown'}: ${result.error?.reason ?? result.error?.id}`,
-    );
-  }
-  return result.value.dataset;
 }
 
 export function createDuckDbSpatialAggregateRunCoordinator(
@@ -104,15 +60,11 @@ export function createDuckDbSpatialAggregateRunCoordinator(
 
       const registration = await register(dataset, isCurrent);
       if (!isCurrent()) {
-        registration?.cleanup();
+        await registration?.cleanup();
         return;
       }
       if (!registration) return;
 
-      if (!isCurrent()) {
-        registration.cleanup();
-        return;
-      }
       publish({ dataset, registration });
     } catch (error) {
       if (isCurrent()) publishError?.(error);

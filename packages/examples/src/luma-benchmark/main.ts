@@ -1,3 +1,10 @@
+import type {
+  SymbolStyle,
+  SymbolLayout,
+  SymbolPaint,
+  IconOptions,
+  LabelOptions,
+} from '@mapseekai/emap/contracts';
 import {
   getExampleRenderer,
   getExampleGpuBackend,
@@ -9,9 +16,6 @@ import {
   navigateExampleRenderer,
   syncExampleRendererToolbar,
 } from '../renderer-choice';
-import type { SymbolStyle, SymbolLayout, SymbolPaint } from '../../../../src/engine/map/symbol';
-import type { IconOptions } from '../../../../src/engine/map/icon';
-import type { LabelOptions } from '../../../../src/engine/map/label';
 import { loadExampleRuntime } from '../example-runtime';
 import { AffineTransform } from '../../../../src/domain/geo/transform';
 import { Bounds } from '../../../../src/domain/geo/bounds';
@@ -215,7 +219,7 @@ function draw() {
   try {
     const ms = renderers.drawInteractive(backend, transform);
     el('active-renderer').textContent =
-      backend === 'luma' ? (renderers.gpu?.label ?? 'GPU 不可用') : 'Canvas2D / 原始 CanvasPainter';
+      backend === 'luma' ? (renderers.gpu?.label ?? 'GPU 不可用') : 'Canvas2D / 分块参考渲染';
     el('last-frame').textContent = renderers.navigation.stats.active
       ? '快照变换 · 本帧未提交原始几何'
       : `${ms.toFixed(2)} ms · 主线程绘制/提交（非 GPU 执行时间）`;
@@ -562,7 +566,7 @@ async function compare(framesPerTrial = 60, screenMode = false) {
       const name = order[trial];
       renderers.show(name);
       el('active-renderer').textContent =
-        name === 'luma' ? (renderers.gpu?.label ?? 'GPU 不可用') : 'Canvas2D / 原始 CanvasPainter';
+        name === 'luma' ? (renderers.gpu?.label ?? 'GPU 不可用') : 'Canvas2D / 分块参考渲染';
       setStatus(
         `A/B ${trial + 1}/4 · ${name} · 每轮 ${framesPerTrial} 帧（先预热 12 帧）`,
         'running',
@@ -733,12 +737,17 @@ async function start() {
         dataset = imported.dataset;
         lodSource = imported.source;
       } else {
-        const source = await runtime.TopologySource.fromBytes(
-          'benchmark',
-          await file.arrayBuffer(),
-          { filename: file.name },
+        const decoded = await runtime.readVector(file, {
+          id: 'benchmark',
+          sourceId: 'benchmark',
+          layerId: 'benchmark-data',
+          name: file.name,
+          signal,
+        });
+        const { toMapshaperDataset } = await import(
+          '../../../../src/integrations/mapshaper/topology/native'
         );
-        dataset = source.getDataset() as MapshaperDataset | undefined;
+        dataset = toMapshaperDataset(decoded);
       }
       signal.throwIfAborted();
       if (!dataset) throw new Error('Vector import produced no dataset.');

@@ -230,8 +230,10 @@ const buildSql = () =>
   (duckDbSql as Record<string, unknown>).buildSpatialSummaryJoinSql as BuildSpatialSummaryJoinSql;
 
 describe('buildSpatialSummaryJoinSql', () => {
-  it('exports the canonical summary-join helper from the DuckDB barrel', () => {
-    expect(duckDb.spatialSummaryJoin).toBeTypeOf('function');
+  it('discovers summary joins through the native DuckDB registry', () => {
+    const tool = duckDb.duckDbToolbox.require('spatialSummaryJoin');
+    expect(tool.category).toBe('join');
+    expect(tool.execute).toBeTypeOf('function');
   });
 
   it('exports the builder', () => {

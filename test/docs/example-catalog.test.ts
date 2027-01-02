@@ -3,7 +3,6 @@ import {
   EXAMPLE_FEATURE_COLOR,
   EXAMPLE_FILL_OPACITY,
 } from '../../packages/examples/src/example-map-style';
-import { mapLibrePlugin } from '../../src/integrations/maplibre/plugin';
 // @vitest-environment jsdom
 import { access, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -91,20 +90,8 @@ async function executeOnlineMapServicesExample(
   let resolveCustomService: (() => void) | undefined;
   class FakeLayerControl {}
   class FakeNavigationControl {}
-  class FakeTopologySource {
-    public readonly id: string;
-    public constructor(id: string) {
-      this.id = id;
-    }
-    public async setData(): Promise<void> {}
-    public getExtent(): [number, number, number, number] {
-      return [-10, -10, 10, 10];
-    }
-  }
+  const basemapOptions: unknown[] = [];
   class FakeEmap {
-    static async create(...args: ConstructorParameters<typeof FakeEmap>) {
-      return new FakeEmap(...args);
-    }
     public readonly mapLibreServices = {
       addService: async (service: Record<string, unknown>): Promise<void> => {
         customServiceAdds.push(service);
@@ -131,18 +118,37 @@ async function executeOnlineMapServicesExample(
       controls.push(control);
       controlPositions.set(control, position);
     }
-    public async addSource(): Promise<void> {}
-    public addLayer(layer: Record<string, unknown>): void {
+    public addLayer(layer: Record<string, unknown>) {
       layers.push(layer);
     }
-    public setExtent(): void {}
-    public resize(): void {}
+    public getLayers() {
+      return layers;
+    }
+    public setPaintProperty = vi.fn();
+    public fitBounds = vi.fn();
+    public dispose = vi.fn();
   }
+  const createMapLibreServiceManager = vi.fn((_host: unknown, options: unknown) => {
+    basemapOptions.push(options);
+    return {
+      ...maps[0].mapLibreServices,
+      on: vi.fn(),
+      getServices: () => [],
+      initialize: vi.fn(async () => {}),
+      destroy: vi.fn(),
+    };
+  });
+  const loadExampleVector = vi.fn(async (map: FakeEmap, id: string, file: File) => {
+    expect(map).toBe(maps[0]);
+    expect(file.name).toBe('task-6-polygons.geojson');
+    map.addLayer({ id: 'business-polygons', source: id, type: 'fill' });
+    return { getBounds: () => [-10, -10, 10, 10] };
+  });
   const runtime = {
-    Emap: FakeEmap,
+    createViewer: async (options: unknown) => new FakeEmap(options),
+    autoStylePlugin: { name: 'auto-style' },
     LayerControl: FakeLayerControl,
     NavigationControl: FakeNavigationControl,
-    TopologySource: FakeTopologySource,
   };
   const installExampleMapUi = (map: unknown, suppliedRuntime: unknown): void => {
     sharedUiCalls.push({ map, runtime: suppliedRuntime });
@@ -172,7 +178,8 @@ async function executeOnlineMapServicesExample(
       'loadExampleRuntime',
       'document',
       'window',
-      'mapLibrePlugin',
+      'createMapLibreServiceManager',
+      'loadExampleVector',
       'EXAMPLE_FEATURE_COLOR',
       'EXAMPLE_FILL_OPACITY',
       script,
@@ -183,7 +190,8 @@ async function executeOnlineMapServicesExample(
       loadExampleRuntime,
       document,
       fakeWindow,
-      mapLibrePlugin,
+      createMapLibreServiceManager,
+      loadExampleVector,
       EXAMPLE_FEATURE_COLOR,
       EXAMPLE_FILL_OPACITY,
     );
@@ -248,6 +256,8 @@ async function executeOnlineMapServicesExample(
     }
     return {
       constructorOptions,
+      basemapOptions,
+      createMapLibreServiceManager,
       maps,
       controls,
       controlPositions,
@@ -363,29 +373,29 @@ describe('example catalog metadata', () => {
   });
   it('reports the optional plugins involved in each example', () => {
     const byId = new Map(examples.map((example) => [example.id, example.plugins]));
-    expect(byId.get('geotiff-viewer')).toEqual(['rasterPlugin', 'geoTIFFPlugin']);
-    expect(byId.get('mixed-data-viewer')).toEqual([
-      'arrowFormatsPlugin',
-      'geoPackagePlugin',
-      'flatgeobuf',
-      'rasterPlugin',
-      'geoTIFFPlugin',
-    ]);
-    expect(byId.get('flatgeobuf-viewer')).toEqual(['flatgeobuf']);
-    expect(byId.get('online-map-services')).toEqual(['mapLibrePlugin']);
+    expect(byId.get('geotiff-viewer')).toEqual(['rasterDisplayPlugin']);
+    expect(byId.get('mixed-data-viewer')).toEqual(['rasterDisplayPlugin']);
+    expect(byId.get('flatgeobuf-viewer')).toEqual(['autoStylePlugin']);
+    expect(byId.get('online-map-services')).toEqual(['autoStylePlugin']);
     expect(byId.get('plugin-install')).toEqual([
-      'mapLibrePlugin',
-      'arrowFormatsPlugin',
+      'autoStylePlugin',
+      'computePlugin',
+      'analysisPlugin',
+      'mapLibreBasemapPlugin',
+      'example.arrow',
       'duckDbPlugin',
     ]);
-    expect(byId.get('getting-started/vector-file')).toEqual([]);
-    expect(byId.get('online-vector-data')).toEqual([]);
-    expect(byId.get('duckdb/data-management/reproject')).toEqual([]);
+    expect(byId.get('measurement')).toEqual(['measurePlugin', 'autoStylePlugin']);
+    expect(byId.get('getting-started/vector-file')).toEqual(['autoStylePlugin']);
+    expect(byId.get('online-vector-data')).toEqual(['autoStylePlugin']);
+    expect(byId.get('duckdb/data-management/reproject')).toEqual(['autoStylePlugin']);
     expect(byId.get('luma-25d')).toEqual([]);
     for (const example of examples) {
-      expect(example.plugins.includes('mapLibrePlugin'), example.id).toBe(
-        example.id === 'online-map-services' || example.id === 'plugin-install',
+      expect(example.plugins.includes('mapLibreBasemapPlugin'), example.id).toBe(
+        example.id === 'plugin-install',
       );
+      if (example.id === 'online-map-services')
+        expect(example.api).toContain('createMapLibreServiceManager');
     }
   });
   it('preserves representative fixture and feature associations', () => {
@@ -440,7 +450,7 @@ describe('example catalog metadata', () => {
     expect(byId.get('online-map-services')).toMatchObject({
       category: 'data-layers',
       docs: ['/docs/guides/controls'],
-      api: ['MapLibreServiceManager'],
+      api: ['createMapLibreServiceManager'],
       featureFlags: ['maplibre', 'basemap', 'overlay', 'controls'],
       fixtures: ['fixtures/task-6-polygons.geojson'],
       route: '/examples/online-map-services/',
@@ -590,7 +600,7 @@ describe('example catalog metadata', () => {
     expect(
       Array.from(root.querySelectorAll('.example-card-title'), ({ textContent }) => textContent),
     ).toEqual(['打开矢量文件']);
-    search.value = '  topologySOURCE.FROMbytes  ';
+    search.value = '  sourceSERVICE.RESUMEsource  ';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect(
       Array.from(root.querySelectorAll('.example-card-title'), ({ textContent }) => textContent),
@@ -601,16 +611,16 @@ describe('example catalog metadata', () => {
     search.value = 'box-select';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect(root.querySelectorAll('a.example-card')).toHaveLength(1);
-    search.value = 'geoTIFFPlugin';
+    search.value = 'rasterDisplayPlugin';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect(
       Array.from(root.querySelectorAll('.example-card-title'), ({ textContent }) => textContent),
     ).toEqual(
       examples
-        .filter((example) => example.plugins.includes('geoTIFFPlugin'))
+        .filter((example) => example.plugins.includes('rasterDisplayPlugin'))
         .map((example) => example.title.zh),
     );
-    for (const example of examples.filter((item) => item.plugins.includes('geoTIFFPlugin'))) {
+    for (const example of examples.filter((item) => item.plugins.includes('rasterDisplayPlugin'))) {
       const sidebarLink = root.querySelector<HTMLAnchorElement>(
         `.catalog-example-navigation a[href="/mapseekai/emap/examples/${example.id}/"]`,
       );
@@ -634,7 +644,7 @@ describe('example catalog metadata', () => {
     root.querySelector<HTMLButtonElement>('[data-category="data-layers"]')?.click();
     const search = root.querySelector<HTMLInputElement>('.catalog-search-input');
     if (!search) throw new Error('Catalog search was not rendered');
-    search.value = 'TopologySource.fromBytes';
+    search.value = 'SourceService.resumeSource';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect(root.querySelectorAll('a.example-card')).toHaveLength(1);
     search.value = 'no-such-example';
@@ -661,7 +671,7 @@ describe('example catalog metadata', () => {
       const liveRegion = root.querySelector('.catalog-results-summary');
       const search = root.querySelector<HTMLInputElement>('.catalog-search-input');
       if (!search) throw new Error('Catalog search was not rendered');
-      search.value = 'TopologySource.fromBytes';
+      search.value = 'SourceService.resumeSource';
       search.dispatchEvent(new Event('input', { bubbles: true }));
       expect(root.querySelector('.catalog-results-summary')).toBe(liveRegion);
       const language = root.querySelector<HTMLSelectElement>('.catalog-language select');
@@ -691,9 +701,13 @@ describe('example catalog metadata', () => {
     const firstCard = root.querySelector<HTMLAnchorElement>(
       'a.example-card[href="/mapseekai/emap/examples/getting-started/vector-file/"]',
     );
-    expect(firstCard?.querySelector('.example-api-chip')?.textContent).toBe('TopologySource');
-    expect(firstCard?.querySelector('.example-card-plugins')).toBeNull();
-    expect(firstCard?.getAttribute('aria-label')).toBe('打开示例：打开矢量文件');
+    expect(firstCard?.querySelector('.example-api-chip')?.textContent).toBe(
+      'SourceService.preflightSource',
+    );
+    expect(firstCard?.querySelector('.example-card-plugin')?.textContent).toBe('autoStylePlugin');
+    expect(firstCard?.getAttribute('aria-label')).toBe(
+      '打开示例：打开矢量文件；插件：autoStylePlugin',
+    );
     const rasterCard = root.querySelector<HTMLAnchorElement>(
       'a.example-card[href="/mapseekai/emap/examples/geotiff-viewer/"]',
     );
@@ -702,12 +716,12 @@ describe('example catalog metadata', () => {
         rasterCard?.querySelectorAll('.example-card-plugin') ?? [],
         (node) => node.textContent,
       ),
-    ).toEqual(['rasterPlugin', 'geoTIFFPlugin']);
+    ).toEqual(['rasterDisplayPlugin']);
     expect(
       root.querySelector(
         'a.example-card[href="/mapseekai/emap/examples/online-map-services/"] .example-card-plugin',
       )?.textContent,
-    ).toBe('mapLibrePlugin');
+    ).toBe('autoStylePlugin');
     expect(
       root.querySelector(
         'a.example-card[href="/mapseekai/emap/examples/luma-25d/"] .example-card-plugins',
@@ -736,7 +750,7 @@ describe('example catalog metadata', () => {
       examples[0].description.zh,
     );
     expect(root.querySelector('a.example-card')?.getAttribute('aria-label')).toBe(
-      `打开示例：${examples[0].title.zh}`,
+      `打开示例：${examples[0].title.zh}；插件：autoStylePlugin`,
     );
     expect(root.textContent).not.toContain('packages/examples/');
     const language = root.querySelector<HTMLSelectElement>('.catalog-language select');
@@ -752,7 +766,7 @@ describe('example catalog metadata', () => {
     expect(document.title).toBe('Emap Examples');
     expect(root.querySelector('h1')?.textContent).toBe('Examples');
     expect(root.querySelector('a.example-card')?.getAttribute('aria-label')).toBe(
-      `Open example: ${examples[0].title.en}`,
+      `Open example: ${examples[0].title.en}; Plugins: autoStylePlugin`,
     );
     expect(root.textContent).not.toContain('packages/examples/');
   });
@@ -779,6 +793,16 @@ describe('example catalog metadata', () => {
     ).toEqual(['GeoParquet / GeoArrow viewer']);
   });
   it('ships one canonical runnable HTML page for every metadata entry', async () => {
+    const duckDbRunner = await readFile(
+      resolve('packages/examples/src/duckdb-spatial-example.ts'),
+      'utf8',
+    );
+    const duckDbWorkbench = await readFile(
+      resolve('packages/examples/src/duckdb-workbench.ts'),
+      'utf8',
+    );
+    expect(duckDbWorkbench).toContain('await installExampleMapUi(map, sdk)');
+    expect(duckDbWorkbench).toContain('await autoLoadExampleFixtures(id)');
     for (const example of examples) {
       const htmlPath = resolve(example.source.html);
       await expect(access(htmlPath), `${example.id} HTML exists`).resolves.toBeUndefined();
@@ -819,7 +843,7 @@ describe('example catalog metadata', () => {
         expect(html).toContain('/src/luma-raster/main.ts');
         const entry = await readFile(resolve('packages/examples/src/luma-raster/main.ts'), 'utf8');
         expect(entry).toContain('loadExampleRuntime');
-        expect(entry).toContain('emap.Emap.create(');
+        expect(entry).toContain('emap.createViewer(');
         expect(entry).toContain('NativeRasterLayer');
       } else if (example.id === 'luma-25d') {
         expect(parsed.querySelector('#stage #webgl')).not.toBeNull();
@@ -834,18 +858,33 @@ describe('example catalog metadata', () => {
         expect(parsed.querySelector('#backend')).not.toBeNull();
         expect(html).toContain('/src/luma-benchmark/main.ts');
       } else {
+        const editor =
+          /await dataEditor\((?:'analysis')?\)/.test(html) && html.includes('/src/data-example.ts')
+            ? await readFile(resolve('packages/examples/src/data-example.ts'), 'utf8')
+            : '';
         expect(
-          html.includes('installExampleMapUi(map') || html.includes('mountDuckDbSpatialExample'),
-          `${example.id} installs shared map UI directly or through its DuckDB spatial runner`,
+          html.includes('installExampleMapUi(map') ||
+            (html.includes("from '/src/duckdb-spatial-example.ts'") &&
+              html.includes('mountDuckDbSpatialExample(') &&
+              duckDbRunner.includes('await mountDuckDbWorkbench(config.id,')) ||
+            (html.includes("from '/src/duckdb-workbench.ts'") &&
+              html.includes(`await mountDuckDbWorkbench('${example.id}')`)) ||
+            editor.includes('await installExampleMapUi(map'),
+          `${example.id} installs shared map UI directly or through its example runner`,
         ).toBe(true);
       }
       if (example.id === 'create-layer') {
         expect(parsed.querySelector('form#create-form')).not.toBeNull();
         expect(parsed.querySelector('#create')).not.toBeNull();
-        expect(html).toContain('map.createLayer(');
+        expect(html).toContain('map.addSource(');
+        expect(html).toContain("type:'FeatureCollection',features:[]");
+        expect(html).toContain("type:'field.add'");
+        expect(html).toContain("map.tools.activate('draw')");
       } else if (example.id === 'online-vector-data') {
         expect(parsed.querySelector('input[type="url"]')).not.toBeNull();
-        expect(html).toContain('TopologySource.fromUrl(');
+        expect(html).toContain('emap.readVector(');
+        expect(html).toContain('await fetch(url,');
+        expect(html).toContain('maxInputBytes');
       } else if (example.id !== 'plugin-install') {
         expect(html, `${example.id} keeps a user upload`).toMatch(/type=["']file["']/);
       }
@@ -920,28 +959,36 @@ describe('example catalog metadata', () => {
       layers: 'demo:parcels',
       name: 'Parcel WMS',
     });
-    const options = result.constructorOptions[0] as {
-      container: string;
-      mapLibre: {
-        services: Array<{
-          id: string;
-          name: string;
-          role: string;
-          visible?: boolean;
-          sources?: Record<
-            string,
-            {
-              tiles: string[];
-            }
-          >;
-        }>;
-        defaultBasemap: string;
-      };
+    const options = result.basemapOptions[0] as {
+      services: Array<{
+        id: string;
+        name: string;
+        role: string;
+        visible?: boolean;
+        sources?: Record<
+          string,
+          {
+            tiles: string[];
+          }
+        >;
+      }>;
+      defaultBasemap: string;
     };
-    const { services } = options.mapLibre;
+    const { services } = options;
     expect(result.constructorOptions).toHaveLength(1);
-    expect(options.container).toBe('map');
-    expect(options.mapLibre.defaultBasemap).toBe('osm');
+    expect(result.constructorOptions[0]).toMatchObject({
+      container: 'map',
+      crs: 'EPSG:3857',
+      plugins: [result.runtime.autoStylePlugin],
+    });
+    expect(result.createMapLibreServiceManager).toHaveBeenCalledOnce();
+    expect(result.maps[0].setPaintProperty).toHaveBeenCalledWith(
+      'business-polygons',
+      'fill-opacity',
+      EXAMPLE_FILL_OPACITY,
+    );
+    expect(result.maps[0].fitBounds).toHaveBeenCalledWith([-10, -10, 10, 10]);
+    expect(options.defaultBasemap).toBe('osm');
     expect(
       services.filter(({ role }) => role === 'basemap').map(({ id, name }) => ({ id, name })),
     ).toEqual([
@@ -1309,7 +1356,7 @@ describe('example catalog metadata', () => {
   it('removes the draw-snap display layer before replacing uploaded source data', async () => {
     const html = await readFile(resolve('packages/examples/examples/draw-snap/index.html'), 'utf8');
     expect(html).toMatch(
-      /getLayer\('reference-line'\)[\s\S]*removeLayer\('reference-line'\)[\s\S]*removeSource\(SOURCE_ID\)/,
+      /getLayer\('reference-line'\)[\s\S]*removeLayer\('reference-line'\)[\s\S]*loadExampleVector\(map, SOURCE_ID, file\)/,
     );
   });
 });

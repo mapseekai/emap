@@ -57,9 +57,9 @@ export function resolveRuntimeAssets(options: RuntimeAssetOptions = {}): Runtime
   const mode = options.mode ?? configuredMode();
   const baseUrl = withTrailingSlash(options.baseUrl ?? import.meta.env.BASE_URL);
   const local = {
-    vendor: `${baseUrl}vendor/mapshaper-vendor.js`,
-    core: `${baseUrl}vendor/emap.js`,
-    css: `${baseUrl}vendor/emap.css`,
+    vendor: `${baseUrl}mapshaper-vendor.js`,
+    core: `${baseUrl}emap.js`,
+    css: `${baseUrl}emap.css`,
     worker: `${baseUrl}emap-worker.js`,
   };
 

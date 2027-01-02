@@ -38,20 +38,19 @@
           <button id="fit">完整范围</button>
         </div>
         <p id="geometry-stats" class="emap-example-hint" aria-live="polite"></p>
-      <p class="emap-example-hint">首次启用几何简化时才计算缺少的阈值，并保留全部顶点；关闭简化导入可直接查看完整精度。</p>
         <p id="status" class="emap-example-status" role="status" data-state="loading">正在加载示例…</p>
       </section>
     </div>
   </details>
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
-import { mountGeometryLodExample } from '/src/geometry-lod.ts';
-const emap = await loadExampleRuntime();
-const map = await emap.Emap.create({ container: 'map', renderer: getExampleRenderer(), preset: 'viewer', geometryLod: false });
-await map.addControl(new emap.NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await mountGeometryLodExample(map, emap);
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
+    import { mountGeometryLodExample } from '/src/geometry-lod.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.createViewer({ container: 'map', renderer: getExampleRenderer() });
+    await map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    await mountGeometryLodExample(map, emap);
   </script>
 </body>
 </html>

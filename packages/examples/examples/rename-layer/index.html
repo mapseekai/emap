@@ -33,90 +33,58 @@
         <button id="btn" class="emap-example-primary-button" disabled>重命名</button>
         <p id="status" class="emap-example-status">加载一个含至少一个图层的数据文件</p>
         <p class="emap-example-hint">
-          mapshaper <code>-rename-layers</code>。新名不能与已有图层重名。Ctrl+Z 可撤销。
+          用来源与原生图层 ID 定位数据。改名保留要素标识，可通过历史控件撤销。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'rename-source';
-const targetSel = document.getElementById('target');
-const nameInput = document.getElementById('name');
-const btn = document.getElementById('btn');
-const status = document.getElementById('status');
-function populate(source) {
-    targetSel.innerHTML = '';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
-    });
-    btn.disabled = source.getLayers().length === 0;
-}
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
+    import {
+      dataEditor,
+      bindFileInput,
+      report,
+      layerOptions,
+      selectedLayer,
+    } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor('analysis');
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    const sourceId = 'rename-layer';
+    const select = byId('target');
+    const run = byId('btn');
+    const input = byId('name');
+    const refresh = () => {
+      const source = map.getSource(sourceId);
+      run.disabled = !source || !layerOptions(source, select);
+      if (source && select.value) {
+        const current = map.features.describe(selectedLayer(map, sourceId, select));
+        input.placeholder = current.name;
+      }
     };
-    reader.readAsArrayBuffer(file);
-});
-btn.addEventListener('click', async () => {
-    const target = targetSel.value;
-    const name = nameInput.value.trim();
-    if (!target || !name)
-        return;
-    const targetLabel = targetSel.selectedOptions[0].text;
-    status.textContent = `正在把 "${targetLabel}" 重命名为 "${name}"...`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.renameLayer({ source: SOURCE_ID, target, name });
-        status.textContent = result.ok
-            ? `已重命名 ${targetLabel} → ${name},Ctrl+Z 撤销。`
-            : '重命名失败 (可能与已有图层重名)。';
-        const src = map.getSource(SOURCE_ID);
-        if (src)
-            populate(src);
-    }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
-    }
-    finally {
-        btn.disabled = false;
-    }
-});
-await autoLoadExampleFixtures('rename-layer');
-</script>
+    map.on('commit', refresh);
+    select.addEventListener('change', refresh);
+    run.addEventListener('click', async () => {
+      run.disabled = true;
+      try {
+        const layer = selectedLayer(map, sourceId, select);
+        const name = input.value.trim();
+        if (!name) throw new Error('请输入新图层名。');
+        const result = await map.operations.run('layers.rename', { layer, name });
+        refresh();
+        const info = map.features.describe(layer);
+        status.textContent = (result.changed ? '已重命名。' : '名称未变。') + info.name;
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = !select.value;
+      }
+    });
+    await bindFileInput(map, 'rename-layer', sourceId, (source) => {
+      refresh();
+      status.textContent = '已加载 ' + source.name + '，可使用左上角的历史控件撤销或重做。';
+    });
+  </script>
 </body>
 
 </html>

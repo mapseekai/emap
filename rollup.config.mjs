@@ -1,3 +1,4 @@
+import { presetBoundaries } from './scripts/preset-boundaries.mjs';
 import { lazyLzwDecoder } from './scripts/lazy-lzw-decoder.mjs';
 import { nodeResolve } from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
@@ -8,15 +9,20 @@ import json from '@rollup/plugin-json';
 import postcss from 'rollup-plugin-postcss';
 import { copyFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { transform } from 'esbuild';
 
-function copyControlsCss() {
+function copyBrowserAssets() {
   return {
-    name: 'copy-controls-css',
+    name: 'copy-browser-assets',
     writeBundle() {
       copyFileSync('node_modules/bidi-js/LICENSE.txt', 'dist/bidi-LICENSE.txt');
       copyFileSync('node_modules/pbf/LICENSE', 'dist/pbf-LICENSE.txt');
-      copyFileSync('src/ui/controls.css', 'dist/emap.css');
+      copyFileSync('node_modules/maplibre-gl/LICENSE.txt', 'dist/maplibre-gl-LICENSE.txt');
+      for (const file of ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs']) {
+        copyFileSync('node_modules/maplibre-gl/dist/' + file, 'dist/' + file);
+      }
+      copyFileSync('src/ui/map-controls/styles.css', 'dist/emap.css');
       copyFileSync('src/shared/types/style.css.d.ts', 'dist/style.css.d.ts');
     },
   };
@@ -31,22 +37,30 @@ function copyGeoPackageWasm() {
   };
 }
 
-// Vite's CJS shim supplies require even in the browser. Let Mapshaper use
-// the registry installed by browser-shim before bundling or minification.
-function preferBrowserMapshaperModules() {
+// Mapshaper's browser loader normally uses window.modules. Bind the shipped
+// dependencies inside the vendor bundle, including when it runs in a Worker.
+function bindMapshaperModules() {
+  const registry = resolve('src/integrations/mapshaper/browser-shim.ts');
   return {
-    name: 'prefer-browser-mapshaper-modules',
+    name: 'bind-mapshaper-modules',
     transform(code, id) {
       if (!id.replaceAll('\\', '/').endsWith('/node_modules/mapshaper/mapshaper.js')) return null;
-      const gate = "if (typeof require == 'function') {";
-      if (code.split(gate).length !== 2 || !code.includes('return window.modules[name]')) {
-        this.error('Mapshaper module loader changed; review the browser shim.');
+      const loader = /var f;\s+if \(typeof require == 'function'\) \{[\s\S]*?var require\$1 = f;/;
+      const browser =
+        "return typeof window !== 'undefined' && typeof window.document !== 'undefined';";
+      if (
+        !loader.exec(code)?.[0].includes('return window.modules[name]') ||
+        code.split(browser).length !== 2
+      ) {
+        this.error('Mapshaper module loader changed. Review the browser bindings.');
       }
       return {
-        code: code.replace(
-          gate,
-          "if (typeof window != 'object' && typeof require == 'function') {",
-        ),
+        code: code
+          .replace(
+            loader,
+            () => `var require$1 = require(${JSON.stringify(registry)}).getMapshaperModule;`,
+          )
+          .replace(browser, 'return true;'),
         map: null,
       };
     },
@@ -102,7 +116,7 @@ function quietKnownCircularWarnings(warning, warn) {
   if (
     warning.code === 'EMPTY_BUNDLE' &&
     warning.names?.length === 1 &&
-    warning.names[0] === 'emap-services'
+    warning.names[0] === 'emap-contracts'
   )
     return;
 
@@ -152,6 +166,76 @@ function esbuildTypeScript() {
   };
 }
 
+// All application formats load the same vendor bindings.
+function useExternalVendor() {
+  return {
+    name: 'external-mapshaper-vendor',
+    resolveId(source, importer) {
+      if (
+        source !== '../vendor-esm' ||
+        !importer?.replaceAll('\\', '/').includes('/src/integrations/mapshaper/')
+      )
+        return;
+      return { id: 'mapshaper', external: true };
+    },
+  };
+}
+
+// A table and its IPC writer must come from one Apache Arrow instance. Keep
+// the ESM peer optional for hosts that never open the Arrow codecs.
+function optionalArrowPeer() {
+  const peer = '\0emap-arrow-peer';
+  return {
+    name: 'optional-arrow-peer',
+    resolveId(id, importer) {
+      if (id !== 'apache-arrow') return null;
+      return importer === peer ? { id, external: true } : peer;
+    },
+    load(id) {
+      if (id !== peer) return null;
+      return {
+        syntheticNamedExports: true,
+        code: `
+          const arrow = await import('apache-arrow').catch(cause => {
+            throw new Error('Install apache-arrow before opening Arrow data', { cause });
+          });
+          if (typeof arrow.Table !== 'function') throw new Error('Missing apache-arrow peer');
+          export default arrow;
+        `,
+      };
+    },
+  };
+}
+
+// Keep runtime and workspace small. Let Rollup share view and edit code with individual plugins.
+function presetChunks() {
+  let groups;
+  return (id, { getModuleInfo }) => {
+    if (!groups) {
+      groups = new Map();
+      const collect = (moduleId, group) => {
+        const info = getModuleInfo(moduleId);
+        if (
+          !info ||
+          info.isExternal ||
+          groups.has(moduleId) ||
+          moduleId.endsWith('/promise-with-resolvers.ts')
+        )
+          return;
+        if (moduleId.startsWith('\0commonjsHelpers')) {
+          groups.set(moduleId, 'interop');
+          return;
+        }
+        groups.set(moduleId, group);
+        for (const dependency of info.importedIds) collect(dependency, group);
+      };
+      collect(resolve('src/runtime/sdk/runtime.ts'), 'runtime');
+      collect(resolve('src/runtime/presets/headless.ts'), 'workspace');
+    }
+    return groups.get(id);
+  };
+}
+
 function commonPlugins() {
   return [
     nodeResolve({
@@ -163,7 +247,7 @@ function commonPlugins() {
       ignoreDynamicRequires: true,
     }),
     json(),
-    nodePolyfills(),
+    nodePolyfills({ baseDir: resolve('.') }),
     browserSafeMprojInitFallback(),
     esbuildTypeScript(),
     isProduction && terser(),
@@ -174,7 +258,7 @@ function mapshaperVendorPlugins() {
   const require = createRequire(import.meta.url);
   const fromMapshaper = createRequire(require.resolve('mapshaper'));
   return [
-    preferBrowserMapshaperModules(),
+    bindMapshaperModules(),
     alias({
       entries: [
         {
@@ -232,8 +316,8 @@ export default [
     plugins: mapshaperVendorPlugins(),
   },
   {
-    input: 'src/index.ts',
-    external: ['mapshaper'],
+    input: 'src/browser.ts',
+    external: ['mapshaper', 'parquet-wasm'],
     onwarn: quietKnownCircularWarnings,
     output: {
       file: mainOutput,
@@ -244,9 +328,11 @@ export default [
       globals: mapshaperGlobal,
     },
     plugins: [
+      useExternalVendor(),
+      lazyLzwDecoder(),
       ...commonPlugins(),
       postcss({ inject: true, minimize: isProduction }),
-      copyControlsCss(),
+      copyBrowserAssets(),
     ],
   },
   // Browser ESM bundle for Vite/Webpack/Bun consumers. mapshaper is EXTERNAL
@@ -256,18 +342,26 @@ export default [
   {
     input: {
       emap: 'src/index.ts',
-      'emap-context': 'src/runtime/context/index.ts',
+      'emap-runtime': 'src/runtime/sdk/runtime.ts',
+      'emap-controls': 'src/ui/map-controls/index.ts',
+      'emap-data': 'src/runtime/plugins/data/io.ts',
+      'emap-display': 'src/runtime/plugins/display/index.ts',
+      'emap-collaboration': 'src/runtime/plugins/collaboration/plugin.ts',
+      'emap-compute': 'src/runtime/plugins/compute/index.ts',
+      'emap-analysis': 'src/runtime/plugins/analysis/index.ts',
+      'emap-editor': 'src/runtime/presets/editor.ts',
+      'emap-persistence': 'src/runtime/plugins/persistence/index.ts',
+      'emap-viewer': 'src/runtime/presets/viewer.ts',
+      'emap-contracts': 'src/runtime/contracts/index.ts',
+      'emap-headless': 'src/runtime/presets/headless.ts',
       'emap-promise-with-resolvers': 'src/runtime/context/promise-with-resolvers.ts',
-      'emap-services': 'src/runtime/services/index.ts',
-      'emap-providers': 'src/runtime/providers/index.ts',
-      'emap-plugins': 'src/runtime/plugins/index.ts',
-      'emap-presets': 'src/runtime/presets/index.ts',
       'emap-ai': 'src/runtime/ai/index.ts',
-      'emap-maplibre': 'src/integrations/maplibre/index.ts',
+      'emap-arrow': 'src/integrations/arrow/index.ts',
+      'emap-maplibre': 'src/runtime/plugins/basemap/plugin.ts',
       'emap-geopackage': 'src/integrations/geopackage/index.ts',
       'emap-geotiff': 'src/integrations/geotiff/index.ts',
     },
-    external: ['cordis', 'maplibre-gl', 'mapshaper'],
+    external: ['cordis', 'maplibre-gl', 'mapshaper', 'parquet-wasm'],
     onwarn: quietKnownCircularWarnings,
     output: {
       dir: 'dist',
@@ -275,25 +369,18 @@ export default [
       chunkFileNames: 'emap-shared-[name]-[hash].mjs',
       format: 'es',
       hoistTransitiveImports: false,
+      onlyExplicitManualChunks: true,
+      manualChunks: presetChunks(),
       sourcemap: shouldWriteSourcemap,
       paths: { mapshaper: './mapshaper-vendor.mjs' },
     },
-    plugins: [...commonPlugins(), postcss({ inject: true, minimize: isProduction })],
-  },
-  {
-    input: 'src/integrations/arrow/index.ts',
-    external: ['cordis', 'maplibre-gl', 'mapshaper', 'parquet-wasm'],
-    onwarn: quietKnownCircularWarnings,
-    treeshake: {
-      moduleSideEffects: (id) => id.includes('apache-arrow') || !id.includes('node_modules'),
-    },
-    output: {
-      file: 'dist/emap-arrow.mjs',
-      format: 'es',
-      sourcemap: shouldWriteSourcemap,
-      paths: { mapshaper: './mapshaper-vendor.mjs' },
-    },
-    plugins: commonPlugins(),
+    plugins: [
+      useExternalVendor(),
+      optionalArrowPeer(),
+      ...commonPlugins(),
+      presetBoundaries(),
+      postcss({ inject: true, minimize: isProduction }),
+    ],
   },
   {
     input: 'src/integrations/arrow/index.ts',
@@ -310,7 +397,7 @@ export default [
       inlineDynamicImports: true,
       globals: { ...mapshaperGlobal, 'parquet-wasm': 'parquetWasm' },
     },
-    plugins: commonPlugins(),
+    plugins: [useExternalVendor(), ...commonPlugins()],
   },
   {
     input: 'src/integrations/duckdb/index.ts',
@@ -331,7 +418,7 @@ export default [
   // mapshaper-vendor.js itself. Relative URL: vendor file is expected to
   // live in the same directory as the worker bundle.
   {
-    input: 'src/engine/worker/mapshaper-worker.ts',
+    input: 'src/runtime/worker/mapshaper-worker.ts',
     external: ['mapshaper'],
     onwarn: quietKnownCircularWarnings,
     output: {

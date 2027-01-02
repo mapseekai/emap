@@ -1,4 +1,4 @@
-import type { Rect } from '../../../integrations/luma/types';
+import type { Rect } from '../../../domain/geometry/mesh';
 import type { FeatureShape } from '../../../shared/types/mapshaper-types';
 import type { Point } from './geometry';
 

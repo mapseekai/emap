@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>eMAP 双图工作区验收</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:2rem;color:CanvasText;background:Canvas}
+main{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+article{min-width:0} .map{position:relative;height:280px;border:1px solid GrayText}
+button{padding:.45rem .9rem}footer,nav{display:flex;gap:.6rem;flex-wrap:wrap;margin:1rem 0}
+output{display:block;white-space:pre-wrap}h1,h2{font-size:1.25rem}h2{font-size:1rem}
+</style>
+<h1>站点工作区</h1>
+<main>
+<article><h2>主图</h2><div class="map" id="left" tabindex="0"></div></article>
+<article><h2>只读对照图</h2><div class="map" id="right" tabindex="0"></div></article>
+</main>
+<nav id="tools"></nav>
+<output id="status" role="status">正在加载地图</output>
+<div id="panel"></div>
+<script type="module" src="./main.mjs"></script>
+</html>

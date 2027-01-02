@@ -1,5 +1,5 @@
 import { buildPathRanges } from './path-ranges';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 import type { Point } from './geometry';
 
 /** XY hi/lo, cumulative distance hi/lo, segment flags. Coordinates are stored ONCE.

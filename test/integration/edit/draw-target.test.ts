@@ -1,74 +1,79 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
-import { Bounds } from '../../../src/domain/geo/bounds';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import type { Handler, NormalizedPointerEvent } from '../../../src/engine/core/handler';
-import { settleContext } from '../../../src/runtime/context/settle';
-import { drawFeaturePlugin } from '../../../src/runtime/plugins/interactions/draw-feature-plugin';
-import { createTestMap } from '../../utils/plugin-test-map';
+import { beforeEach, afterEach, it, vi, expect } from 'vitest';
+import { mount } from '../sdk/display-host';
+import { canvasInput } from '../interaction/canvas-input';
 
-function pointer(handler: Handler, kind: NormalizedPointerEvent['kind'], [x, y]: [number, number]) {
-  return handler.handlePointer({
-    kind,
-    point: { x, y },
-    button: 0,
-    modifiers: { shift: false, alt: false, ctrl: false, meta: false },
-    originalEvent: new MouseEvent(kind),
-  });
-}
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it.each([
-  { type: 'point', sourceLayer: undefined },
-  { type: 'point', sourceLayer: 'polygons' },
-  { type: 'polyline', sourceLayer: 'polygons' },
-] as const)('rejects $type for target $sourceLayer and starts the next line cleanly', async ({
-  type,
-  sourceLayer,
-}) => {
-  const map = await createTestMap();
-  try {
-    map.ctx.plugin(drawFeaturePlugin);
-    await settleContext(map.ctx);
-    const source = await TopologySource.create('editable', {
-      name: 'polygons',
-      geometryType: 'polygon',
-      crs: 'EPSG:4326',
-      fields: [{ name: 'label', type: 'string', defaultValue: 'new' }],
-    });
-    const lines = await TopologySource.create('lines', {
-      name: 'lines',
-      geometryType: 'polyline',
-      crs: 'EPSG:4326',
-    });
-    await map.addSource('editable', source);
-    await map.addSource('lines', lines);
-    map.ctx.view._viewport.updateSize(400, 300);
-    map.setExtent(new Bounds(-5, -5, 5, 5));
-
-    const draw = map.drawFeature;
-    draw.setOptions({ source: 'editable', sourceLayer, type });
-    draw.enable();
-    pointer(draw, 'click', map.project(0, 0));
-    if (type === 'polyline') {
-      pointer(draw, 'click', map.project(2, 2));
-      pointer(draw, 'dblclick', map.project(2, 2));
-    }
-
-    const layer = source.getLayers()[0];
-    expect.soft(layer.shapes).toEqual([]);
-    expect.soft(layer.data?.getRecords?.()).toEqual([]);
-    expect.soft(source.getArcs()?.size()).toBe(0);
-    expect(map.canUndo()).toBe(false);
-
-    draw.setOptions({ source: 'lines', sourceLayer: 'lines', type: 'polyline' });
-    pointer(draw, 'click', map.project(3, 3));
-    pointer(draw, 'click', map.project(4, 4));
-    pointer(draw, 'dblclick', map.project(4, 4));
-    expect(lines.getLayers()[0].shapes).toHaveLength(1);
-    expect(lines.getArcs()?.getPointCount?.()).toBe(2);
-    expect(map.undo()).toBe(true);
-    expect(lines.getLayers()[0].shapes).toEqual([]);
-  } finally {
-    await map.dispose();
+  'unknown',
+  'removed',
+  'wrong owner',
+  'name shadow',
+])('does not bind a %s layer when drawing, then recovers on a valid target', async (condition) => {
+  const map = await mount({}, true);
+  const data = {
+    type: 'Feature',
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [-5, 0],
+        [-5, 1],
+      ],
+    },
+    properties: { label: 'existing' },
+  };
+  await map.addSources(
+    ['roads', 'rails'].map((id) => ({ id, type: 'vector' as const, name: 'Networks', data })),
+  );
+  const target = (sourceId: string) => ({
+    sourceId,
+    dataLayerId: map.getSource(sourceId)!.getLayers()[0].id,
+  });
+  const original = target('roads'),
+    valid = target('rails');
+  if (condition === 'removed') {
+    await map.history.clear();
+    await map.removeSource('roads');
+    await map.addSource('roads', { type: 'vector', data });
   }
+  const stale =
+    condition === 'unknown'
+      ? 'missing'
+      : condition === 'wrong owner'
+        ? valid.dataLayerId
+        : condition === 'name shadow'
+          ? 'Networks'
+          : original.dataLayerId;
+  const { click, key } = canvasInput(map);
+  await map.history.clear();
+  const commit = vi.fn();
+  map.on('commit', commit);
+  expect(() => map.editing.setTarget({ sourceId: 'roads', dataLayerId: stale })).toThrow();
+  expect(map.editing.getTarget()).toBeUndefined();
+  expect(map.features.describe(target('roads')).count).toBe(1);
+  expect(map.features.describe(valid).count).toBe(1);
+  expect(map.history.canUndo()).toBe(false);
+  expect(commit).not.toHaveBeenCalled();
+  map.editing.setTarget(valid, { label: 'new' });
+  map.tools.activate('draw');
+  expect(map.editing.getTarget()).toEqual(valid);
+
+  const event = Promise.withResolvers<void>();
+  map.once('commit', () => event.resolve());
+  map.once('error', ({ error }) => event.reject(error));
+  click([0, 0]);
+  click([3, 3]);
+  key('Enter');
+  await event.promise;
+  expect(map.features.describe(valid).count).toBe(2);
+  expect(map.features.describe(target('roads')).count).toBe(1);
+  expect(commit).toHaveBeenCalledOnce();
+  expect(await map.undoAsync()).toBe(true);
+  expect(map.features.describe(valid).count).toBe(1);
 });

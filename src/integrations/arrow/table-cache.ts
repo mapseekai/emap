@@ -1,4 +1,5 @@
-import { tableFromIPC, tableToIPC, type Data, type Table } from 'apache-arrow';
+import { Table, tableFromIPC, type Data } from 'apache-arrow';
+import { encodeArrowIPC } from './ipc';
 import { transferExportSnapshotCache } from '../../shared/export-snapshot-cache';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import type { ToArrowTableOptions } from './table-options';
@@ -100,6 +101,9 @@ export function seedArrowTable(
   table: Table,
   geometryColumn?: string,
 ): void {
+  // A DuckDB result can come from another Arrow build. Its rows are already
+  // materialized, but our IPC writer cannot clone its table into the cache.
+  if (!(table instanceof Table)) return;
   if (dataset.layers.length !== 1 || dataset.layers[0].shapes?.length !== table.numRows) return;
   if (retainedBytes(table) > MAX_BYTES) return;
   const layer = dataset.layers[0];
@@ -117,7 +121,7 @@ export function seedArrowTable(
       if (grouped !== paths.filter((path) => (path.area ?? 0) !== 0).length) return;
     }
   }
-  const owned = tableFromIPC(tableToIPC(table, 'stream'));
+  const owned = tableFromIPC(encodeArrowIPC(table, 'stream'));
   cacheArrowTable(dataset, dataset.layers[0], undefined, owned, geometryColumn);
   Object.defineProperty(dataset, transferExportSnapshotCache, {
     configurable: true,

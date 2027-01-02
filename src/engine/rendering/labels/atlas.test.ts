@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { decodeGlyphPbf } from '../../../integrations/glyphs/glyph-pbf';
-import { type Glyph, GlyphStore } from '../../../integrations/glyphs/glyph-store';
+import type { Glyph } from '../../../domain/style/glyph';
+import { GlyphStore } from '../../../integrations/glyphs/glyph-store';
 import { SdfLabelAtlas } from './atlas';
 
 const noto = decodeGlyphPbf(readFileSync('test/fixtures/glyphs/NotoCJK/0-255.pbf'), 0).glyphs;

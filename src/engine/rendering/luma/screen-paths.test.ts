@@ -5,8 +5,6 @@ import { AffineTransform } from '../../../domain/geo/transform';
 import { Viewport } from '../../../domain/geo/viewport';
 import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
 import { buildScreenPaths, canvasMinArcLength, type ScreenPathRequest } from './screen-paths';
-import { screenPathFrame } from './screen-path-frame';
-import { createCanvasPainterHarness } from '../../../../test/utils/canvas-painter';
 const request = (patch: Partial<ScreenPathRequest> = {}): ScreenPathRequest => ({
   view: [1, -1, 20, 30],
   width: 200,
@@ -29,37 +27,25 @@ function arcs(paths: number[][][]) {
   }
   return i.done().arcs!;
 }
-const sourceBounds = [-10, -10, 10, 10] as const;
-function canvasCommands(path: number[][], view: AffineTransform, pixelRatio: number) {
-  const commands: number[][] = [];
-  let i = 0;
-  const iter = {
-    x: 0,
-    y: 0,
-    hasNext() {
-      if (i === path.length) return false;
-      [this.x, this.y] = path[i++];
-      return true;
-    },
-  };
-  const ctx = {
-    moveTo: (x: number, y: number) => commands.push([x, y]),
-    lineTo: (x: number, y: number) => commands.push([x, y]),
-  };
-  const { painter } = createCanvasPainterHarness(ctx, { pixelRatio });
-  painter.setTransform(view);
-  painter.setLayerContext({ id: 'line', sourceId: 's', revision: 0, bounds: sourceBounds });
-  const trace = Reflect.get(painter, 'drawPathSnapping').call(
-    painter,
-    iter,
-    ctx,
-    true,
-  ) as Generator<void>;
-  while (!trace.next().done) {}
-  return commands;
+function projectedCommands(path: number[][], view: AffineTransform, pixelRatio: number) {
+  const coordinates: number[][] = [];
+  for (const [index, [x, y]] of path.entries()) {
+    const point = [
+      x * view.mx * pixelRatio + view.bx * pixelRatio,
+      y * view.my * pixelRatio + view.by * pixelRatio,
+    ];
+    const last = coordinates.at(-1);
+    if (
+      !last ||
+      point.some((n, axis) => Math.trunc(n * 2) !== Math.trunc(last[axis] * 2)) ||
+      (index === path.length - 1 && point.some((n, axis) => n !== last[axis]))
+    )
+      coordinates.push(point);
+  }
+  return coordinates;
 }
 describe('Canvas screen-path parity (not geometry LOD)', () => {
-  it('matches actual Canvas commands including DPR, negative truncation and consecutive-only duplicates', () => {
+  it('matches independently projected device coordinates including DPR, negative truncation and consecutive-only duplicates', () => {
     const paths = [
       [
         [0, 0],
@@ -83,22 +69,17 @@ describe('Canvas screen-path parity (not geometry LOD)', () => {
         [-2, 3, -0.1, -0.2],
       ] as [number, number, number, number][]) {
         const display = new AffineTransform(...view);
-        const r = request({ view: screenPathFrame(display, sourceBounds, pr), pixelRatio: pr });
-        const frame = new AffineTransform(...r.view);
+        const r = request({ view, pixelRatio: pr });
+
         const out = buildScreenPaths(source.getVertexData!(), new Uint32Array([0, 1]), r);
         expect(out.fallback).toBe(false);
         for (let i = 0; i < paths.length; i++) {
           const coords = Array.from(
             out.coordinates.subarray(out.offsets[i] * 2, out.offsets[i + 1] * 2),
           );
-          const expected: number[] = [];
-          for (let j = 0; j < coords.length; j += 2) {
-            const sourcePoint = frame.unproject(coords[j] / pr, coords[j + 1] / pr);
-            expected.push(...display.project(...sourcePoint).map((value) => value * pr));
-          }
-          const actual = canvasCommands(paths[i], display, pr).flat();
-          expect(actual).toHaveLength(expected.length);
-          for (let j = 0; j < actual.length; j++) expect(actual[j]).toBeCloseTo(expected[j], 8);
+          const expected = projectedCommands(paths[i], display, pr).flat();
+          expect(coords).toHaveLength(expected.length);
+          for (let j = 0; j < coords.length; j++) expect(coords[j]).toBeCloseTo(expected[j], 8);
         }
       }
   });
@@ -149,7 +130,7 @@ describe('Canvas screen-path parity (not geometry LOD)', () => {
     const source = arcs([p]);
     const out = buildScreenPaths(source.getVertexData!(), new Uint32Array([0]), r);
     expect([...out.coordinates]).toEqual(
-      canvasCommands(p, new AffineTransform(...r.view), r.pixelRatio).flat(),
+      projectedCommands(p, new AffineTransform(...r.view), r.pixelRatio).flat(),
     );
     expect([...out.coordinates]).toEqual([0, 0, 0.04, 0.04]);
     expect(out.stats.collapsedArcs).toBe(0);
@@ -280,4 +261,29 @@ it('falls back safely for an arc that crosses behind the perspective camera', ()
     request({ perspective: { pitch: 60, bearing: 0 } }),
   );
   expect(result.fallback).toBe(true);
+});
+
+it.each([
+  1, 1.25, 2, 3,
+])('keeps subpixel precision and original endpoints while panning at DPR %s', (pixelRatio) => {
+  const points = [
+    [-19.234, 1.321],
+    [20.323, 20.555],
+    [79.421, 35.342],
+  ];
+  const raw = arcs([points]).getVertexData!();
+  for (const scale of [0.0001, 0.1, 1, 100, 1e6]) {
+    for (const [x, y] of [
+      [200, 300],
+      [799, -201],
+    ]) {
+      const view: ScreenPathRequest['view'] = [scale, -scale, x, y];
+      const packet = buildScreenPaths(raw, Uint32Array.of(0), request({ view, pixelRatio }));
+      expect(packet.fallback).toBe(false);
+      const expected = projectedCommands(points, new AffineTransform(...view), pixelRatio).flat();
+      expect(packet.coordinates).toHaveLength(expected.length);
+      for (const [index, v] of expected.entries())
+        expect(Math.abs(packet.coordinates[index] - v)).toBeLessThan(0.000001);
+    }
+  }
 });

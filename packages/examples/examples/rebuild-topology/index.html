@@ -47,157 +47,150 @@
       </section>
       <section class="emap-example-section">
         <div class="emap-example-field">
-          <label for="snap">snap-interval (可选)</label>
+          <label for="snap">吸附距离（可选）</label>
           <input id="snap" type="text" placeholder="自动" />
         </div>
         <div class="emap-example-field">
-          <label class="emap-example-check"><input id="no-snap" type="checkbox" /> no-snap</label>
-          <label class="emap-example-check"><input id="rebuild-flag" type="checkbox" /> rebuild_topology</label>
+          <label class="emap-example-check"><input id="no-snap" type="checkbox" /> 不吸附</label>
+          <label class="emap-example-check"><input id="rebuild-flag" type="checkbox" /> 先清理几何</label>
         </div>
         <button id="rebuild-btn" class="emap-example-primary-button" disabled>重建拓扑</button>
         <p id="stats">arcs: -, vertices: -</p>
         <p id="status" class="emap-example-status">加载一个含面/线的数据文件,点击要素选中,平移 → 拓扑可能错乱 → 重建拓扑修复</p>
         <p class="emap-example-hint">
-          <code>Emap.rebuildTopology</code> 调用 mapshaper 内部 <code>addIntersectionCuts</code> —— 重新检测共享弧、
-          在交点处插入顶点、清理退化形状。比 <code>cleanLayer</code> 轻量(后者还会消除毛刺/小面)。
-          作为历史屏障(此前细粒度撤销会被清空,但重建本身可撤销一次)。
+          <code>sources.regroup</code> 使用同一来源的全部线面重新构建共享弧。可先吸附附近顶点，或勾选清理以切分交点、清除退化部分。每一步均可通过历史控件撤销。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'rebuild-source';
-const dxInput = document.getElementById('dx');
-const dyInput = document.getElementById('dy');
-const translateBtn = document.getElementById('translate-btn');
-const snapInput = document.getElementById('snap');
-const noSnapInput = document.getElementById('no-snap');
-const rebuildFlagInput = document.getElementById('rebuild-flag');
-const rebuildBtn = document.getElementById('rebuild-btn');
-const stats = document.getElementById('stats');
-const status = document.getElementById('status');
-function refreshStats() {
-    const src = map.getSource(SOURCE_ID);
-    const ds = src?.getDataset();
-    if (!ds) {
-        stats.textContent = 'arcs: -, vertices: -';
-        return;
-    }
-    const arcCount = ds.arcs?.size?.() ?? 0;
-    const vertexCount = ds.arcs?.getPointCount?.() ?? 0;
-    const layerCount = ds.layers?.length ?? 0;
-    stats.textContent = `layers: ${layerCount}, arcs: ${arcCount}, vertices: ${vertexCount}`;
-}
-function refreshButtons() {
-    const ds = map.getSource(SOURCE_ID)?.getDataset();
-    const hasArcs = !!ds?.arcs;
-    rebuildBtn.disabled = !hasArcs;
-}
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            refreshStats();
-            refreshButtons();
-            translateBtn.disabled = false;
-            status.textContent = `已加载 ${file.name}。点击要素选中,然后 "平移所选" 或直接 "重建拓扑"。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
+    import {
+      dataEditor,
+      bindFileInput,
+      report,
+      layerOptions,
+      selectedLayer,
+    } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor('analysis');
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    import { exampleFeatures } from '/src/example-runtime.ts';
+    const sourceId = 'rebuild-source';
+    const move = byId('translate-btn'),
+      build = byId('rebuild-btn');
+    const stats = byId('stats');
+    byId('no-snap').onchange = () => {
+      byId('snap').disabled = byId('no-snap').checked;
     };
-    reader.readAsArrayBuffer(file);
-});
-map.on('click', (e) => {
-    const features = map.queryFeatures(e.point, { radius: 6 });
-    if (!features?.length)
-        return;
-    const f = features[0];
-    map.select([{ source: f.source, layer: f.layer, id: f.id }], 'toggle');
-    status.textContent = `已选: ${map.getSelection().length} 个要素`;
-});
-map.on('selectionchange', (ev) => {
-    if (ev.selected.length === 0) {
-        map.clearHighlightedFeatures();
+    map.tools.activate('select');
+    function paths() {
+      const source = map.getSource(sourceId);
+      return (
+        source
+          ?.getLayers()
+          .filter((layer) => ['polyline', 'polygon'].includes(layer.geometry_type))
+          .map((layer) => ({ sourceId, dataLayerId: layer.id })) ?? []
+      );
     }
-    else {
-        map.setHighlightedFeatures(ev.selected, { color: '#1e88e5', width: 3 });
+    function summary() {
+      const all = new Set();
+      let count = 0;
+      function vertices(positions) {
+        if (typeof positions[0] === 'number') {
+          count++;
+          return;
+        }
+        for (const item of positions) vertices(item);
+      }
+      const layers = paths();
+      for (const layer of layers) {
+        for (const row of exampleFeatures(map, layer, { geometry: true })) {
+          if (!row.geometry) continue;
+          vertices(row.geometry.coordinates);
+          for (const part of map.topology.parts(row.feature))
+            for (const ref of part) all.add(ref.arcId < 0 ? ~ref.arcId : ref.arcId);
+        }
+      }
+      stats.textContent = '图层：' + layers.length + '，引用的弧：' + all.size + '，路径顶点：' + count;
+      build.disabled = !layers.length;
+      move.disabled = !map.selection.getAll().length;
     }
-});
-translateBtn.addEventListener('click', () => {
-    const dx = Number(dxInput.value);
-    const dy = Number(dyInput.value);
-    if (Number.isNaN(dx) || Number.isNaN(dy)) {
-        status.textContent = 'dx / dy 必须是数字。';
-        return;
-    }
-    if (map.getSelection().length === 0) {
-        status.textContent = '请先点击要素选中。';
-        return;
-    }
-    const ok = map.editSession.translateSelected(dx, dy);
-    refreshStats();
-    status.textContent = ok
-        ? `已平移所选 (Δ ${dx}, ${dy})。可能产生新的交叉,点击 "重建拓扑" 修复。`
-        : '平移失败。';
-});
-rebuildBtn.addEventListener('click', async () => {
-    const opts = { source: SOURCE_ID };
-    const sn = snapInput.value.trim();
-    if (sn && !Number.isNaN(Number(sn)))
-        opts.snapInterval = Number(sn);
-    if (noSnapInput.checked)
-        opts.noSnap = true;
-    if (rebuildFlagInput.checked)
-        opts.rebuildTopology = true;
-    const before = stats.textContent;
-    status.textContent = '正在重建拓扑...';
-    rebuildBtn.disabled = true;
-    try {
-        const result = await map.ops.rebuildTopology(opts);
-        refreshStats();
-        const after = stats.textContent;
-        status.textContent = result.ok
-            ? `已重建。${before} → ${after}。Ctrl+Z 撤销。`
-            : '重建失败。';
-    }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
-    }
-    finally {
-        rebuildBtn.disabled = false;
-        refreshButtons();
-    }
-});
-refreshStats();
-await autoLoadExampleFixtures('rebuild-topology');
-</script>
+    map.on('selection', (selected) => {
+      move.disabled = !selected.length;
+      status.textContent = '已选 ' + selected.length + ' 个要素。';
+    });
+    move.onclick = async () => {
+      try {
+        const delta = [byId('dx').value, byId('dy').value].map((raw) =>
+          raw.trim() ? Number(raw) : NaN,
+        );
+        if (!delta.every(Number.isFinite)) throw new Error('dx 和 dy 必须是数字。');
+        const selected = map.selection.getAll();
+        if (!selected.length) throw new Error('请先选择要素。');
+        const changes = [];
+        for (const target of paths()) {
+          const ids = selected
+            .filter((feature) => feature.dataLayerId === target.dataLayerId)
+            .map((feature) => feature.featureId);
+          if (ids.length) changes.push({ type: 'feature.translate', target, ids, delta });
+        }
+        if (!changes.length) throw new Error('请选择线或面要素。');
+        await map.mutation.apply({ base: [map.mutation.snapshot(changes[0].target)], changes });
+        status.textContent = '已平移选区。点击重建拓扑可重新识别重合的边界。';
+      } catch (error) {
+        report(error);
+      }
+    };
+    build.onclick = async () => {
+      const before = stats.textContent;
+      build.disabled = true;
+      try {
+        const raw = byId('snap').value.trim();
+        const interval = raw ? Number(raw) : undefined;
+        if (!byId('no-snap').checked) {
+          if (raw && (!(interval > 0) || !Number.isFinite(interval)))
+            throw new Error('吸附距离必须大于零。');
+          for (const target of paths()) {
+            const bounds = map.getSource(sourceId).getBounds();
+            const distance = interval ?? Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) / 1e7;
+            if (!distance) continue;
+            await map.operations.execute({
+              id: 'geometry.snap',
+              input: { input: { type: 'layer', ref: target }, options: { interval: distance } },
+              output: { mode: 'replace', target },
+            });
+          }
+        }
+        if (byId('rebuild-flag').checked) {
+          for (const target of paths()) {
+            await map.operations.execute({
+              id: 'geometry.clean',
+              input: { input: { type: 'layer', ref: target }, options: {} },
+              output: { mode: 'replace', target },
+            });
+          }
+        }
+        await map.operations.run('sources.regroup', {
+          sources: [sourceId],
+          target: { source: sourceId },
+        });
+        summary();
+        status.textContent =
+          '重建完成。' + before + ' → ' + stats.textContent + '。历史控件可逐步撤销。';
+      } catch (error) {
+        report(error);
+      } finally {
+        build.disabled = !paths().length;
+      }
+    };
+    map.on('commit', summary);
+    await bindFileInput(map, 'rebuild-topology', sourceId, () => {
+      map.selection.clear();
+      summary();
+      status.textContent = '单击选择，Shift 增选，平移后可重新建立共享边界。';
+    });
+  </script>
 </body>
 
 </html>

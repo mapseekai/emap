@@ -1,173 +1,89 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { Bounds } from '../../../src/domain/geo/bounds';
-import type { Handler, NormalizedPointerEvent } from '../../../src/engine/core/handler';
-import { drawFeaturePlugin } from '../../../src/runtime/plugins/interactions/draw-feature-plugin';
-import { vertexEditPlugin } from '../../../src/runtime/plugins/interactions/vertex-edit-plugin';
-import { settleContext } from '../../../src/runtime/context/settle';
-import { createTestMap } from '../../utils/plugin-test-map';
-
-function pointer(handler: Handler, kind: NormalizedPointerEvent['kind'], [x, y]: [number, number]) {
-  return handler.handlePointer({
-    kind,
-    point: { x, y },
-    button: 0,
-    modifiers: { shift: false, alt: false, ctrl: false, meta: false },
-    originalEvent: new MouseEvent(kind),
-  });
-}
-
-it('restores a vertex preview at commit and rejects late draw and vertex input', async () => {
-  const map = await createTestMap();
-  try {
-    map.ctx.plugin(drawFeaturePlugin);
-    map.ctx.plugin(vertexEditPlugin);
-    await settleContext(map.ctx);
-    for (const id of ['queued', 'edited']) {
-      const source = await TopologySource.fromBytes(
-        id,
-        new TextEncoder().encode(
-          JSON.stringify({
-            type: 'LineString',
-            coordinates: [
-              [0, 0],
-              [10, 10],
-              [20, 0],
-            ],
-          }),
-        ),
-        { filename: 'lines.geojson' },
-      );
-      await map.addSource(id, source);
-    }
-    map.addLayer({ id: 'lines', source: 'edited', type: 'line' });
-    map.ctx.view._viewport.updateSize(400, 300);
-    map.setExtent(new Bounds(-5, -5, 25, 15));
-    const point = (x: number, y: number) => map.project(x, y);
-    const arcs = map.getSource('edited')!.getDataset()!.arcs!;
-    const centre = () => Array.from(arcs.getVertex2!(1)!);
-    const layer = map.layers.resolve('edited', 'lines')!;
-    const tx = map.beginTransaction();
-    map.vertexEdit.setOptions({ layers: ['lines'], snapToEdge: false, snapToVertex: false });
-    map.vertexEdit.enable();
-    pointer(map.vertexEdit, 'move', point(10, 10));
-    expect(pointer(map.vertexEdit, 'down', point(10, 10))).toBe('exclusive');
-    pointer(map.vertexEdit, 'move', point(11, 13));
-    expect(centre()[1]).toBeCloseTo(13);
-    const queued = map.ops.renameLayer({ source: 'queued', target: 'lines', name: 'renamed' });
-    const finished = tx.commit('Rename only');
-    expect(centre()).toEqual([10, 10]);
-    pointer(map.vertexEdit, 'move', point(10, 10));
-    pointer(map.vertexEdit, 'down', point(10, 10));
-    pointer(map.vertexEdit, 'move', point(15, 15));
-    pointer(map.vertexEdit, 'up', point(15, 15));
-    expect(centre()).toEqual([10, 10]);
-    map.drawFeature.setOptions({
-      source: 'edited',
-      type: 'polyline',
-      snapToVertex: false,
-      snapToEdge: false,
-    });
-    map.drawFeature.enable();
-    const drawLine = () => {
-      pointer(map.drawFeature, 'click', point(0, 0));
-      pointer(map.drawFeature, 'click', point(2, 2));
-      pointer(map.drawFeature, 'dblclick', point(2, 2));
-    };
-    drawLine();
-    expect(layer.shapes).toHaveLength(1);
-    expect((await queued).ok).toBe(true);
-    expect((await finished).ok).toBe(true);
-    drawLine();
-    expect(layer.shapes).toHaveLength(2);
-    expect(map.undo()).toBe(true);
-    expect(layer.shapes).toHaveLength(1);
-  } finally {
-    await map.dispose();
-  }
+import { it, vi, beforeEach, afterEach, expect } from 'vitest';
+import { mount, locations, layer } from '../sdk/display-host';
+import { canvasInput } from '../interaction/canvas-input';
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
 });
-
-async function startVertexPreview(map: Awaited<ReturnType<typeof createTestMap>>) {
-  map.ctx.plugin(vertexEditPlugin);
-  await settleContext(map.ctx);
-  const source = await TopologySource.fromBytes(
-    'edited',
-    new TextEncoder().encode(
-      JSON.stringify({
-        type: 'LineString',
-        coordinates: [
-          [0, 0],
-          [10, 10],
-          [20, 0],
-        ],
-      }),
-    ),
-    { filename: 'lines.geojson' },
-  );
-  await map.addSource('edited', source);
-  map.addLayer({ id: 'lines', source: 'edited', type: 'line' });
-  map.ctx.view._viewport.updateSize(400, 300);
-  map.setExtent(new Bounds(-5, -5, 25, 15));
-  map.vertexEdit.setOptions({ layers: ['lines'], snapToEdge: false, snapToVertex: false });
-  map.vertexEdit.enable();
-
-  const centre = () => Array.from(source.getDataset()?.arcs?.getVertex2?.(1) ?? []);
-  const vertex = map.project(10, 10);
-  const moved = map.project(11, 13);
-  pointer(map.vertexEdit, 'move', vertex);
-  expect(pointer(map.vertexEdit, 'down', vertex)).toBe('exclusive');
-  pointer(map.vertexEdit, 'move', moved);
-  expect(centre()[1]).toBeCloseTo(13);
-  return { source, centre, moved };
-}
-
-it('restores a vertex preview before an operation copies its source', async () => {
-  const map = await createTestMap();
-  try {
-    const { centre, moved } = await startVertexPreview(map);
-
-    await expect(
-      map.ops.renameLayer({ source: 'edited', target: 'lines', name: 'renamed' }),
-    ).resolves.toMatchObject({ ok: true });
-    expect(centre()).toEqual([10, 10]);
-    pointer(map.vertexEdit, 'up', moved);
-    expect(centre()).toEqual([10, 10]);
-    expect(map.undo()).toBe(true);
-    expect(map.layers.resolve('edited', 'lines')).toBeTruthy();
-    expect(centre()).toEqual([10, 10]);
-    expect(map.canUndo()).toBe(false);
-  } finally {
-    await map.dispose();
-  }
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 it.each([
-  'workspace snapshot',
-  'source GeoJSON',
-] as const)('saves committed coordinates during a preview through %s', async (format) => {
-  const map = await createTestMap();
-  const restored = await createTestMap();
-  try {
-    const { source, centre, moved } = await startVertexPreview(map);
-    if (format === 'workspace snapshot') {
-      await restored.loadSnapshot(await map.exportSnapshot());
-    } else {
-      const blob = await source.export({ format: 'geojson' });
-      await restored.addSource(
-        'edited',
-        await TopologySource.fromBytes('edited', new Uint8Array(await blob.arrayBuffer()), {
-          filename: 'lines.geojson',
-        }),
-      );
-    }
-
-    const restoredArcs = restored.getSource('edited')?.getDataset()?.arcs;
-    expect(restoredArcs?.getVertex2?.(1)).toEqual([10, 10]);
-    expect(centre()).toEqual([10, 10]);
-    pointer(map.vertexEdit, 'up', moved);
-    expect(map.canUndo()).toBe(false);
-  } finally {
-    await Promise.all([map.dispose(), restored.dispose()]);
+  'undo',
+  'redo',
+  'commit',
+  'dispose target',
+])('retires an active vertex preview on %s without replaying a late pointer release', async (action) => {
+  const map = await mount({}, true);
+  const { ref, target } = await locations(map);
+  map.addLayer(layer());
+  const { send } = canvasInput(map);
+  map.editing.setTarget(target);
+  map.tools.activate('vertex');
+  await map.history.clear();
+  await map.attributes.update(ref('c'), { name: 'changed' });
+  if (action === 'redo') await map.undoAsync();
+  const commit = vi.fn();
+  map.on('commit', commit);
+  vi.advanceTimersToNextFrame();
+  send('pointerdown', [0, 0]);
+  await vi.waitFor(() => expect(map.editing.previewing).toBe(true));
+  send('pointermove', [2, 3]);
+  expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+  switch (action) {
+    case 'undo':
+      await map.undoAsync();
+      break;
+    case 'redo':
+      await map.redoAsync();
+      break;
+    case 'commit':
+      await map.mutation.transaction(async (tx) => {
+        await tx.stage({ type: 'layer.rename', target, name: 'Renamed' });
+        expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+      });
+      break;
+    case 'dispose target':
+      map.editing.setTarget(undefined);
+      break;
   }
+  expect(map.editing.previewing).toBe(false);
+  send('pointerup', [2, 3]);
+  vi.advanceTimersToNextFrame();
+  expect(map.features.bounds(ref('c'))).toEqual([0, 0, 0, 0]);
+  expect(map.getProperties(ref('c')).name).toBe(action === 'undo' ? 'middle' : 'changed');
+  expect(commit).toHaveBeenCalledTimes(action === 'dispose target' ? 0 : 1);
+});
+
+it('discards a paused draw on source revision change and blocks trailing keyboard input', async () => {
+  const map = await mount({}, true);
+  const { ref, target } = await locations(map);
+  map.addLayer(layer());
+  const { click, key } = canvasInput(map);
+  map.editing.setTarget(target);
+  map.tools.activate('draw');
+  await map.history.clear();
+  const commit = vi.fn();
+  map.on('commit', commit);
+  await map.addSource('line', {
+    type: 'vector',
+    data: {
+      type: 'LineString',
+      coordinates: [
+        [-5, -5],
+        [0, -5],
+      ],
+    },
+  });
+  const line = { sourceId: 'line', dataLayerId: map.getSource('line')!.getLayers()[0].id };
+  map.editing.setTarget(line);
+  click([2, 0]);
+  click([3, 1]);
+  expect(map.editing.previewing).toBe(true);
+  await map.attributes.update(ref('b'), { name: 'published' });
+  expect(map.editing.previewing).toBe(false);
+  key('Enter');
+  expect(map.features.describe(line).count).toBe(1);
+  expect(commit).toHaveBeenCalledTimes(2);
 });

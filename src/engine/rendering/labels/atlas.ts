@@ -1,4 +1,5 @@
-import type { Glyph, GlyphStore } from '../../../integrations/glyphs/glyph-store';
+import type { Glyph, GlyphProvider } from '../../../domain/style/glyph';
+import type { SdfAtlasPage, SdfTextRaster } from '../../../domain/style/label-frame';
 import { createAbortScope } from '../../../shared/abort-scope';
 import { sampleCanvasColor } from '../../../shared/canvas-color';
 import type { LabelOptions } from '../../map/label';
@@ -10,19 +11,10 @@ import {
   layoutGlyphs,
   SDF_RANGE,
 } from './sdf-layout';
-import type {
-  LabelAtlasProvider,
-  LabelTextRequest,
-  SdfAtlasPage,
-  SdfTextRaster,
-} from './text-types';
+import type { LabelAtlasProvider, LabelTextRequest } from './text-types';
 
 type Rect = readonly [number, number, number, number];
 type Color = ReturnType<typeof sampleCanvasColor>;
-type GlyphSource = Pick<
-  GlyphStore,
-  'generation' | 'get' | 'getRangeRetryAt' | 'load' | 'waitForCapacity'
->;
 
 interface Shelf {
   x: number;
@@ -127,7 +119,7 @@ export class SdfLabelAtlas implements LabelAtlasProvider {
   private disposed = false;
 
   constructor(
-    private readonly store: GlyphSource,
+    private readonly store: GlyphProvider,
     defaultFontStack: readonly string[],
     private readonly document: Document,
   ) {
@@ -137,6 +129,13 @@ export class SdfLabelAtlas implements LabelAtlasProvider {
 
   get generation(): number {
     return this.store.generation;
+  }
+
+  pendingRanges(signal: AbortSignal): number {
+    const session = this.loads.get(signal);
+    return session && !signal.aborted && session.generation === this.generation
+      ? session.pending + session.deferred.size
+      : 0;
   }
 
   get bytes(): number {

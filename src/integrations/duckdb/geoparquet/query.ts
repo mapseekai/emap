@@ -1,15 +1,14 @@
 import type { Table } from 'apache-arrow';
 import { detectGeometryColumn } from '../../arrow/geometry-column';
-import { fromArrowTable, type FromArrowTableOptions } from '../../arrow/table-to-dataset';
+import { fromArrowTable } from '../../arrow/table-to-dataset';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import { DuckDbOperationError } from '../errors';
 import { quoteIdentifier, tableFieldNames } from '../core/pipeline';
 import { validateDuckDbSelectSql } from '../core/query-sql';
 import { quoteSqlString, type DuckDbRuntime } from '../runtime';
 
-export interface DuckDbGeoParquetQueryOptions extends FromArrowTableOptions {
-  sql: string;
-}
+import type { DuckDbGeoParquetQueryOptions } from './options';
+export type { DuckDbGeoParquetQueryOptions } from './options';
 
 export interface DuckDbGeoParquetQuerySource {
   query(opts: DuckDbGeoParquetQueryOptions): Promise<MapshaperDataset>;

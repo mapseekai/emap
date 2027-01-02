@@ -105,11 +105,11 @@ test('gallery: category search, language, and list view keep the matching exampl
   await page.locator('.catalog-category-tabs [data-category="style"]').click();
   await expect(page.locator('a.example-card')).toHaveCount(7);
   await page.locator('.catalog-category-button[data-category="data-layers"]').click();
-  await page.locator('.catalog-search-input').fill('TopologySource.fromBytes');
+  await page.locator('.catalog-search-input').fill('SourceService.resumeSource');
   await expect(page.locator('a.example-card')).toHaveCount(1);
   await expect(page).toHaveURL(/category=data-layers/);
   await page.reload();
-  await expect(page.locator('.catalog-search-input')).toHaveValue('TopologySource.fromBytes');
+  await expect(page.locator('.catalog-search-input')).toHaveValue('SourceService.resumeSource');
   await expect(page.locator('a.example-card')).toHaveCount(1);
   await page.locator('.catalog-language select').selectOption('en');
   await expect(page.locator('.example-card-title')).toHaveText('GeoParquet / GeoArrow viewer');

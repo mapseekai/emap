@@ -5,7 +5,7 @@ const gpuOnly = ['luma-25d','luma-vertex-editing'];
 const button = (page, renderer) => page.locator(`[data-example-renderer="${renderer}"]`);
 async function actual(page, renderer) {
   await expect(button(page, renderer)).toHaveAttribute('aria-pressed','true');
-  await expect(page.locator('#map canvas[data-emap-renderer]').first()).toHaveAttribute('data-emap-renderer',renderer);
+  await expect(page.locator('#map canvas[data-renderer]').first()).toHaveAttribute('data-renderer',renderer);
 }
 async function loadNativeVectorFixture(page, id) {
   if (['luma-raster', 'luma-benchmark', 'luma-vertex-editing'].includes(id) &&
@@ -77,7 +77,7 @@ test.describe('consistent rendering: device pixel ratio', () => {
     test(`${id} uses the device ratio for its actual render canvas`, async ({ page }) => {
       await page.goto(base + id + '/');
       await loadNativeVectorFixture(page, id);
-      const selector = id === 'luma-raster' ? '.numeric-raster' : id.startsWith('luma-') ? '#webgl' : '#map canvas[data-emap-renderer]';
+      const selector = id === 'luma-raster' ? '.numeric-raster' : id.startsWith('luma-') ? '#webgl' : '#map canvas[data-renderer]';
       const canvas = page.locator(selector).first();
       await expect(canvas).toBeVisible();
       await expect.poll(() => canvas.evaluate(node => node.width / node.getBoundingClientRect().width)).toBeCloseTo(3, 1);

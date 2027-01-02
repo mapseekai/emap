@@ -94,93 +94,128 @@
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '/src/example-map-style.ts';
 
-import { geoPackagePlugin } from '@mapseekai/emap/geopackage';
+import { unloadExampleSource, fitExampleSource } from '/src/example-runtime.ts';
 import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.editorPreset });
 await map.addControl(new NavigationControl(), 'top-left');
-const base = '/mapseekai/emap/examples/';
+const base = import.meta.env.BASE_URL;
 const status = document.getElementById('status');
-let generation = 0, currentFiber, controller, pendingImport;
+let generation = 0, controller, pendingImport;
+const cancelButton = document.getElementById('cancel');
 const crsRecovery = document.getElementById('crs-recovery');
 const sourceCrsInput = document.getElementById('source-crs');
 const continueButton = document.getElementById('crs-continue');
 const state = { map, source: null, dataset: null, worker: true, error: null, loading: false, needsCrs: false };
 window.geopackageDemo = state;
 
-async function load(bytes, filename, sourceCrs) {
-  const run = ++generation;
-  // Keep a retry copy: a worker is allowed to transfer its input buffer.
-  const retryBytes = bytes.slice(0);
-  controller?.abort();
-  const abort = controller = new AbortController();
-  pendingImport = null; crsRecovery.hidden = true; continueButton.disabled = true;
+function dismissQuestion() {
+  if (pendingImport) map.sources.cancelPlan(pendingImport.requestId);
+  pendingImport = undefined;
   state.needsCrs = false;
-  if (sourceCrs === undefined) sourceCrsInput.value = '';
-  if (currentFiber) await currentFiber.dispose();
-  const inWorker = document.getElementById('worker').checked;
-  state.loading = true; state.error = null; state.worker = inWorker;
+  crsRecovery.hidden = true;
+  continueButton.disabled = true;
+  sourceCrsInput.removeAttribute('aria-invalid');
+}
+
+async function load(bytes, filename, answer) {
+  if (state.loading) return;
+  const retry = answer ? pendingImport : undefined;
+  if (answer && !retry) return;
+  const id = retry?.id ?? (state.source ? 'gpkg-' + ++generation : 'gpkg');
+  const inWorker = retry?.inWorker ?? document.getElementById('worker').checked;
+  const abort = controller = new AbortController();
+  if (!retry) {
+    dismissQuestion();
+    sourceCrsInput.value = '';
+  }
+  state.loading = true; state.error = null;
   status.dataset.state = 'loading';
-  document.getElementById('cancel').disabled = false;
+  cancelButton.disabled = false;
+  continueButton.disabled = true;
+  document.getElementById('file-input').disabled = true;
+  document.getElementById('sample').disabled = true;
   const started = performance.now();
-  const fiber = currentFiber = map.ctx.use(geoPackagePlugin({
-    ...(inWorker ? { workerUrl: base + 'emap-geopackage-worker.js' } : {}),
-    wasmUrl: base + 'sql-wasm.wasm', signal: abort.signal,
-    onProgress: progress => { if (run === generation) status.textContent = `${inWorker ? 'Worker' : 'Main'} · ${progress.phase} · ${progress.table ?? ''} · ${progress.rows} 条`; },
-  }));
+  let staged = false;
   try {
-    await fiber;
-    const source = new TopologySource('gpkg', { formats: map.formats });
-    await source.setData({ filename, content: new Uint8Array(bytes) });
-    if (run !== generation || abort.signal.aborted) return;
-    const preflight = await map.preflightSource({ id: `gpkg-check-${run}`, source, sourceCrs });
-    if (run !== generation || abort.signal.aborted) return;
+    const dataset = retry?.dataset ?? await emap.readVector(new File([bytes],filename),{
+      id, name:filename, signal:abort.signal,
+      geoPackageWasmUrl:base + 'sql-wasm.wasm',
+      geoPackage:{
+        ...(inWorker ? {workerUrl:base+'emap-geopackage-worker.js'} : {}),
+        onProgress: progress => {
+          if (!abort.signal.aborted) status.textContent = `${inWorker ? 'Worker' : 'Main'} · ${progress.phase} · ${progress.table ?? ''} · ${progress.rows} 条`;
+        },
+      }
+    });
+    abort.signal.throwIfAborted();
+    const preflight = retry
+      ? await map.sources.resumeSource(retry.requestId, { sourceCrs: answer })
+      : await map.sources.preflightSource({entry:{id,type:'vector',data:dataset,format:'native',target:'new'}});
+    pendingImport = undefined;
+    if (abort.signal.aborted) {
+      if (preflight.status === 'needs-input') map.sources.cancelPlan(preflight.requestId);
+      if (preflight.status === 'ready') map.sources.cancelPlan(preflight.plan.planId);
+      abort.signal.throwIfAborted();
+    }
     if (preflight.status === 'needs-input') {
-      pendingImport = { bytes: retryBytes, filename };
+      pendingImport = {requestId:preflight.requestId, id, dataset, filename, inWorker};
       state.needsCrs = true; crsRecovery.hidden = false;
-      sourceCrsInput.setAttribute('aria-invalid', String(preflight.requirements.some(item => item.reason === 'invalid')));
-      document.getElementById('crs-message').textContent = preflight.diagnostics.map(item => item.message).join(' ') || '文件未声明坐标系，请选择正确的源坐标系后继续。';
+      sourceCrsInput.setAttribute('aria-invalid', String(Boolean(answer)));
+      document.getElementById('crs-message').textContent = '文件未声明坐标系，请选择正确的源坐标系后继续。';
       continueButton.disabled = !sourceCrsInput.value.trim();
       status.dataset.state = 'needs-input';
       status.textContent = '请选择源坐标系后继续导入。';
       return;
     }
-    if (preflight.status === 'rejected') throw new Error(preflight.diagnostics.map(item => item.message).join(' '));
-    if (map.getSource('gpkg')) map.removeSource('gpkg');
-    await map.addSource('gpkg', source, { sourceCrs: preflight.summary.sourceCrs });
-    if (run !== generation || abort.signal.aborted) return;
-    const dataset = source.getDataset();
-    state.source = source; state.dataset = dataset;
-    const body = document.getElementById('layer-rows'); body.replaceChildren();
+    dismissQuestion();
+    if (preflight.status === 'rejected') throw new Error(preflight.code);
+    await map.sources.confirmSource(preflight.plan);
+    staged = true;
+    abort.signal.throwIfAborted();
+    const source=map.getSource(id);
+    const body = document.createDocumentFragment();
     for (const [index, layer] of source.getLayers().entries()) {
       const tr = document.createElement('tr');
-      for (const value of [layer.name, layer.geometry_type ?? 'null', layer.shapes?.length ?? 0]) {
+      for (const value of [layer.name, layer.geometry_type ?? 'null', layer.featureCount]) {
         const td = document.createElement('td'); td.textContent = String(value); tr.append(td);
       }
       body.append(tr);
       const type = layer.geometry_type === 'point' ? 'circle' : layer.geometry_type === 'polygon' ? 'fill' : layer.geometry_type === 'polyline' ? 'line' : null;
       if (!type) continue;
       const paint = type === 'fill' ? { 'fill-color': EXAMPLE_FEATURE_COLOR, 'fill-opacity': EXAMPLE_FILL_OPACITY } : type === 'line' ? { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 3 } : { 'circle-color': EXAMPLE_FEATURE_COLOR, 'circle-radius': 6 };
-      map.addLayer({ id: `gpkg-${index}`, source: 'gpkg', 'source-layer': layer.name, type, paint });
+      map.addLayer({ id: `${id}-${index}`, source: id, 'source-layer': layer.id, type, paint });
     }
-    if (source.getExtent().hasBounds()) map.fitBounds(source.getExtent(), { padding: 35, duration: 0 });
+    await fitExampleSource(map,id);
+    abort.signal.throwIfAborted();
+    cancelButton.disabled = true;
+    if (state.source) await unloadExampleSource(map,state.source.id);
+    staged = false;
+    state.source = source;
+    state.worker = inWorker;
+    state.dataset = dataset;
+    document.getElementById('layer-rows').replaceChildren(body);
     document.getElementById('datasets').textContent = '1';
     document.getElementById('layers').textContent = String(source.getLayers().length);
-    document.getElementById('features').textContent = String(source.getLayers().reduce((count, layer) => count + (layer.shapes?.length ?? 0), 0));
-    document.getElementById('arcs').textContent = String(source.getArcs()?.size() ?? 0);
+    document.getElementById('features').textContent = String(source.getLayers().reduce((count, layer) => count + (layer.featureCount), 0));
+    document.getElementById('arcs').textContent = String(dataset.arcs?.nn.length ?? 0);
     document.getElementById('duration').textContent = `${Math.round(performance.now()-started)} ms`;
-    document.getElementById('log').textContent = JSON.stringify(dataset.info.geopackage, null, 2);
+    document.getElementById('log').textContent = JSON.stringify(dataset.info.metadata?.geopackage, null, 2);
     status.dataset.state = 'ready';
     status.textContent = `${filename} · ${inWorker ? 'Web Worker' : '主线程'} · 完成：全部矢量图层位于一个 dataset`;
   } catch (error) {
-    if (run !== generation) return;
+    dismissQuestion();
+    if (staged && map.hasSource(id)) await unloadExampleSource(map,id);
     status.dataset.state = abort.signal.aborted ? 'ready' : 'error';
-    state.error = String(error); status.textContent = abort.signal.aborted ? '已取消；没有提交部分数据' : `导入失败：${error.message}`;
-    if (!abort.signal.aborted) console.error(error);
+    state.error = abort.signal.aborted ? null : String(error);
+    status.textContent = abort.signal.aborted ? '已取消，仍显示原图层' : `导入失败：${error.message}`;
   } finally {
-    if (run === generation) { state.loading = false; document.getElementById('cancel').disabled = !pendingImport; }
+    state.loading = false;
+    cancelButton.disabled = !pendingImport;
+    document.getElementById('file-input').disabled = false;
+    document.getElementById('sample').disabled = false;
   }
 }
 state.load = load;
@@ -190,20 +225,35 @@ async function sample() {
   await load(await response.arrayBuffer(), 'example-geopackage.gpkg');
 }
 document.getElementById('sample').onclick = () => { void sample(); };
-document.getElementById('cancel').onclick = () => {
+cancelButton.onclick = () => {
   controller?.abort();
   if (pendingImport) {
-    pendingImport = null; state.needsCrs = false; crsRecovery.hidden = true;
-    status.dataset.state = 'ready'; status.textContent = '已取消；没有提交部分数据';
-    document.getElementById('cancel').disabled = true;
+    dismissQuestion();
+    status.dataset.state = 'ready';
+    status.textContent = '已取消，仍显示原图层';
+    cancelButton.disabled = true;
   }
 };
-sourceCrsInput.oninput = () => { continueButton.disabled = state.loading || !sourceCrsInput.value.trim(); };
+sourceCrsInput.oninput = () => {
+  sourceCrsInput.removeAttribute('aria-invalid');
+  continueButton.disabled = state.loading || !sourceCrsInput.value.trim();
+};
 continueButton.onclick = () => {
-  if (pendingImport && sourceCrsInput.value.trim()) void load(pendingImport.bytes, pendingImport.filename, sourceCrsInput.value.trim());
+  if (!pendingImport || !sourceCrsInput.value.trim()) return;
+  let crs;
+  try {
+    crs = emap.parseCRS(sourceCrsInput.value.trim());
+    if (crs.type === 'unknown') throw new Error('请选择有效的源坐标系');
+  } catch (error) {
+    sourceCrsInput.setAttribute('aria-invalid','true');
+    document.getElementById('crs-message').textContent = '坐标系无法识别，请更正或取消导入。';
+    return;
+  }
+  void load(undefined,pendingImport.filename,crs);
 };
 document.getElementById('file-input').onchange = async event => {
   const file = event.target.files?.[0];
+  event.target.value = '';
   if (file) await load(await file.arrayBuffer(), file.name);
 };
 window.addEventListener('pagehide', () => { controller?.abort(); void map.dispose(); }, { once: true });

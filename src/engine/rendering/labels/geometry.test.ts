@@ -1,14 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AffineTransform } from '../../../domain/geo/transform';
 import { PerspectiveTransform } from '../../../domain/geo/perspective-transform';
-import {
-  polygonAnchor,
-  linePose,
-  poseBounds,
-  LabelCollisionGrid,
-  featurePaths,
-  featureBounds,
-} from './geometry';
+import { LabelCollisionGrid, poseBounds } from '../../../domain/style/label-collision';
+import { polygonAnchor, linePose, featurePaths, featureBounds } from './geometry';
 
 describe('geometry-bound label placement', () => {
   it('places polygon anchors in real interiors, excluding central holes and concavities', async () => {

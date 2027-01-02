@@ -44,14 +44,14 @@
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
-import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
+import { unloadExampleSource, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, Bounds, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: emap.composePresets(emap.editorPreset, { emap: [emap.autoStylePlugin] }) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const $ = (id) => document.getElementById(id);
 const sources = new Map();
 let sequence = 0;
@@ -75,17 +75,17 @@ function refresh() {
         return;
     const layer = source.getLayers()[0];
     $('records').textContent = JSON.stringify({
-        name: layer.name, crs: map.getCRS(),
-        fields: layer.fields, count: layer.shapes.length,
-        records: layer.data.getRecords().slice(-10),
+        name: layer.name, crs: source.getCRS(),
+        fields: map.attributes.fields({sourceId:source.id,dataLayerId:layer.id}), count: layer.featureCount,
+        records: map.features.page({sourceId:source.id,dataLayerId:layer.id},{offset:Math.max(0,layer.featureCount-10),limit:10}).items.map(item=>item.properties),
     }, null, 2);
 }
 function startDrawing() {
     const id = $('active').value;
     const layer = sources.get(id).getLayers()[0];
-    map.drawFeature.disable();
-    map.drawFeature.setOptions({ source: id, sourceLayer: layer.name, type: layer.geometry_type });
-    map.drawFeature.enable();
+    map.tools.disable('draw');
+    map.editing.setTarget({sourceId:id,dataLayerId:layer.id});
+    map.tools.activate('draw');
     $('status').dataset.state = 'ready';
     $('status').textContent = `正在绘制：${layer.name}。新要素会填入字段默认值。`;
     refresh();
@@ -93,7 +93,7 @@ function startDrawing() {
 $('create-form').onsubmit = async (event) => {
     event.preventDefault();
     $('create').disabled = true;
-    map.drawFeature.disable();
+    map.tools.disable('draw');
     try {
         const fields = Array.from($('fields').children, (row) => {
             const [nameInput, typeInput, valueInput] = row.children;
@@ -108,13 +108,26 @@ $('create-form').onsubmit = async (event) => {
             return { name: nameInput.value.trim(), type, defaultValue: raw === '' ? null : type === 'number' ? Number(raw) : type === 'boolean' ? raw === 'true' : raw };
         });
         const id = `created-${++sequence}`;
-        const source = await map.createLayer(id, {
-            name: $('name').value.trim(), geometryType: $('geometry').value,
-            crs: $('crs').value, fields,
-        });
+        const crs = emap.parseCRS($('crs').value);
+        await map.addSource(id, {
+          type:'vector', data:{type:'FeatureCollection',features:[]},
+          name:$('name').value.trim(), crs,options:{geometryType:$('geometry').value}
+        }, {sourceCrs:crs});
+        const source=map.getSource(id);
+        const target={sourceId:id,dataLayerId:source.getLayers()[0].id};
+        try {
+            if (fields.length) await map.mutation.apply({
+              base:[map.mutation.snapshot(target)],
+              changes:fields.map(field=>({type:'field.add',target,field:{...field,type:field.type==='number'?'float64':field.type,nullable:true}}))
+            });
+        } catch(error) {
+            await unloadExampleSource(map,id);
+            throw error;
+        }
         if (sources.size === 0) {
             const size = $('crs').value === 'EPSG:3857' ? 1000000 : 10;
-            map.setExtent(new Bounds(-size, -size, size, size));
+            await map.setDisplayCRS(crs);
+            map.setExtent([-size,-size,size,size]);
         }
         sources.set(id, source);
         $('active').add(new Option(`${source.getLayers()[0].name} (${id})`, id));
@@ -134,11 +147,11 @@ $('create-form').onsubmit = async (event) => {
 $('active').onchange = startDrawing;
 $('draw').onclick = startDrawing;
 $('stop').onclick = () => {
-    map.drawFeature.disable();
+    map.tools.disable('draw');
     $('status').textContent = '绘制已停止，可平移和缩放地图。';
 };
-map.on('feature_created', refresh);
-map.on('historychange', refresh);
+map.on('commit', refresh);
+
 </script>
 </body>
 </html>

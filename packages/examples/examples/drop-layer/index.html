@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Emap 示例 - 删除图层</title>
-  
+
 </head>
 <body class="emap-example-with-floating-header">
   <div id="header">
@@ -15,7 +15,7 @@
   <details class="emap-example-workbench panel" open>
     <summary><h1>删除图层</h1></summary>
     <div class="emap-example-workbench-body">
-      
+
       <section class="emap-example-section">
         <div class="emap-example-field">
           <label for="file-input">文件</label>
@@ -25,22 +25,23 @@
           <label for="target">目标图层</label>
           <select id="target"></select>
         </div>
-        
+
         <button id="run" class="emap-example-primary-button" disabled>删除图层</button>
         <p id="status" class="emap-example-status">加载数据后选择目标图层。</p>
       </section>
     </div>
   </details>
   <script type="module">
+import { editorExamplePreset, exampleLayer, unloadExampleSource, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'drop-layer';
 const targetSel = document.getElementById('target');
 const status = document.getElementById('status');
@@ -53,26 +54,18 @@ function populate(source) {
   });
   runButton.disabled = source.getLayers().length === 0;
 }
-document.getElementById('file-input').addEventListener('change', (event) => {
+document.getElementById('file-input').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
   status.textContent = `正在加载 ${file.name}...`;
-  const reader = new FileReader();
-  reader.onload = async (loadEvent) => {
-    try {
-      const source = new TopologySource(SOURCE_ID);
-      if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-      await source.setData({ filename: file.name, content: new Uint8Array(loadEvent.target.result) });
-      await map.addSource(SOURCE_ID, source);
-      map.setExtent(source.getExtent());
-      populate(source);
-      status.textContent = `已加载 ${file.name}。`;
-    } catch (error) {
-      console.error(error);
-      status.textContent = `错误: ${error?.message ?? error}`;
-    }
-  };
-  reader.readAsArrayBuffer(file);
+try {
+  const source = await loadExampleVector(map, SOURCE_ID, file);
+  populate(source);
+  status.textContent = `已加载 ${file.name}。`;
+} catch (error) {
+  console.error(error);
+  status.textContent = `错误: ${error?.message ?? error}`;
+}
 });
 runButton.addEventListener('click', async () => {
   const target = targetSel.value;
@@ -80,17 +73,32 @@ runButton.addEventListener('click', async () => {
   runButton.disabled = true;
   status.textContent = '执行中...';
   try {
-    const result = await ((target) => map.ops.dropLayer({ source: SOURCE_ID, target }))(target);
-    status.textContent = result !== false && result.ok ? '完成。Ctrl+Z 撤销。' : '失败 (检查参数)。';
+    const ref = exampleLayer(SOURCE_ID, target);
+    if (map.getSource(SOURCE_ID).getLayers().length === 1) {
+      await unloadExampleSource(map, SOURCE_ID);
+      targetSel.replaceChildren();
+      status.textContent = '已移除最后一个数据图层及其数据源。';
+      return;
+    }
+    const displays = map.getLayers().filter(layer => layer.source === SOURCE_ID && layer['source-layer'] === target);
+    for (const layer of displays) map.removeLayer(layer.id);
+    try {
+      await map.mutation.apply({base:[map.mutation.snapshot(ref)],changes:[{type:'layer.delete',target:ref}]});
+    } catch (error) {
+      for (const layer of displays) if(!map.getLayer(layer.id)) map.addLayer(layer);
+      throw error;
+    }
+    status.textContent = '完成。Ctrl+Z 撤销。';
     const source = map.getSource(SOURCE_ID);
     if (source) populate(source);
   } catch (error) {
     status.textContent = `错误: ${error?.message ?? error}`;
     console.error(error);
   } finally {
-    runButton.disabled = false;
+    runButton.disabled = !map.hasSource(SOURCE_ID);
   }
 });
+map.on('commit', () => {const source = map.getSource(SOURCE_ID); if(source) populate(source);});
 await autoLoadExampleFixtures('drop-layer');
 
 </script>

@@ -1,134 +1,48 @@
-import type {
-  DataTable,
-  DataTableRow,
-  Emap,
-  ITopologySource,
-  MapshaperAdapter,
-  MapshaperDataset,
-  ReadonlyDataTable,
-  ReadonlyMapshaperDataset,
-  ReadonlyMapshaperLayer,
-  ReplaceableTopologySource,
-  TopologySource,
-} from '../../../src/index';
-
-declare const source: TopologySource;
-declare const map: Emap;
-
-const view: ReadonlyMapshaperLayer | null = map.layers.resolve('towns', { name: 'points' });
-void view;
-const resolved = map.layers.resolve('towns', 0);
-if (resolved) {
-  // @ts-expect-error the resolved native ID is read-only
-  resolved.id = 'mutated';
-  const part = resolved.shapes?.[0]?.[0];
-  if (part && typeof part !== 'number') {
-    const x: number = part[0];
-    void x;
-    // @ts-expect-error resolved layer coordinates are read-only
-    part[0] = 42;
-  }
-}
-const documentLayer = map.ctx.document.layers.resolve('towns', 0);
-if (documentLayer) {
-  // @ts-expect-error accessing the public Cordis document does not grant write access
-  documentLayer.id = 'mutated';
-  const part = documentLayer.shapes?.[0]?.[0];
-  if (part && typeof part !== 'number') {
-    // @ts-expect-error coordinates are read-only through the document as well
-    part[0] = 42;
-  }
-}
-
-const dataset = source.getDataset();
-if (dataset) {
-  const layerName: string | undefined = dataset.layers[0]?.name;
-  const firstX: number | undefined = dataset.arcs?.getVertexData?.().xx[0];
-  void layerName;
-  void firstX;
-
-  // @ts-expect-error dataset layer arrays are read-only
-  dataset.layers.push({ shapes: null });
-  // @ts-expect-error layer metadata is read-only
-  dataset.layers[0].name = 'mutated';
-  // @ts-expect-error nested shape arrays are read-only
-  dataset.layers[0].shapes?.push(null);
-  // @ts-expect-error attribute record arrays are read-only
-  dataset.layers[0].data?.getRecords?.().push({ changed: true });
-  // @ts-expect-error dataset metadata is read-only
-  dataset.info!.crs_string = 'EPSG:3857';
-  // @ts-expect-error mutating ArcCollection methods are not public
-  dataset.arcs?.setRetainedInterval?.(1);
-  // @ts-expect-error raw typed-array mutators are not exposed
-  dataset.arcs?.getVertexData?.().xx.fill(0);
-}
-
+import type { Workspace, Source, FeatureRef, SourceLayerRef, ArcRef } from '../../../src';
+declare const workspace: Workspace;
+declare const source: Source;
+declare const feature: FeatureRef;
+declare const ref: SourceLayerRef;
+declare const arc: ArcRef;
+const description = workspace.features.describe(ref);
 const layers = source.getLayers();
-// @ts-expect-error the source's live layer array is read-only
-layers.push({ shapes: null });
-
-const arcs = source.getArcs();
-// @ts-expect-error direct coordinate mutation is not exposed
-arcs?.transformPoints?.(() => [0, 0]);
-
-void source.export({ format: 'flatgeobuf' });
-
-function nullableRows(
-  concrete: TopologySource,
-  custom: ITopologySource,
-  legacy: DataTable,
-  legacyReadonly: ReadonlyDataTable,
-) {
-  const oldRecord: Record<string, unknown> = legacy.getRecordAt!(0);
-  const oldReadonly: Readonly<Record<string, unknown>> = legacyReadonly.getRecords!()[0];
-  const oldSourceRecord: Readonly<Record<string, unknown>> =
-    concrete.getDataset()!.layers[0].data!.getRecordAt!(0);
-  const oldContractRecord: Readonly<Record<string, unknown>> =
-    custom.getLayers()[0].data!.getRecordAt!(0);
-  void [oldRecord, oldReadonly, oldSourceRecord, oldContractRecord];
-
-  const records: DataTableRow[] = [null, undefined, { name: 'point' }];
-  const table: DataTable<DataTableRow> = {
-    getRecordAt: (id) => records[id],
-    getRecords: () => records,
-  };
-  const nullableDataset: MapshaperDataset<DataTableRow> = {
-    layers: [{ geometry_type: 'point', shapes: [null, null, [[1, 2]]], data: table }],
-  };
-  void concrete.replaceDataset(nullableDataset);
-  const replaceable: ReplaceableTopologySource<DataTableRow> = concrete;
-  void replaceable.replaceDataset(nullableDataset);
-
-  const view: ITopologySource<DataTableRow> = concrete;
-  const nullable: ReadonlyMapshaperDataset<DataTableRow> | undefined = view.getDataset();
-  const record = view.getDataset()!.layers[0].data!.getRecordAt!(0);
-  const customView: ITopologySource<DataTableRow> = custom;
-  const nullableTable: ReadonlyDataTable<DataTableRow> = customView.getLayers()[0].data!;
-  const bulkRecord = customView.getLayers()[0].data!.getRecords!()[0];
-  void [nullable, nullableTable];
-
-  // @ts-expect-error indexed reads require narrowing
-  void record.name;
-  // @ts-expect-error missing bulk rows remain part of the contract
-  const present: Readonly<Record<string, unknown>> = bulkRecord;
-  if (record) {
-    const name: unknown = record.name;
-    void name;
-    // @ts-expect-error present rows are still read-only
-    record.name = 'edited';
-  }
-  void present;
-}
-void nullableRows;
-
-function tableFactory(
-  adapter: MapshaperAdapter,
-  legacyFactory: (rows: Record<string, unknown>[]) => DataTable,
-) {
-  const oldAdapter: Pick<MapshaperAdapter, 'createDataTable'> = { createDataTable: legacyFactory };
-  const dense: DataTable = adapter.createDataTable([{ value: 1 }]);
-  const factoryResult: ReturnType<MapshaperAdapter['createDataTable']> = dense;
-  const denseResult: DataTable = factoryResult;
-  void [oldAdapter, denseResult];
-}
-void tableFactory;
+const value = workspace.features.get(feature);
+const neighbors = workspace.topology.owners(arc);
+const paths = workspace.topology.parts(feature);
+const vertex = workspace.topology.vertex(arc, 0);
+const inspected = workspace.topology.inspect(vertex);
+const fields = workspace.sources.getFields(ref);
+const attributes = workspace.sources.getProperties(feature);
+void [description, value, neighbors, paths, inspected, fields, attributes];
+// @ts-expect-error source identity belongs to the catalog
+source.id = 'other';
+// @ts-expect-error management owns write access
+source.readOnly = false;
+// @ts-expect-error runtime access cannot be reassigned
+source.capabilities.edit = true;
+// @ts-expect-error native layer summaries are immutable
+layers[0].featureCount = 42;
+// @ts-expect-error a lease cannot delete a native layer
+layers.pop();
+// @ts-expect-error a source configuration lacks raw live objects
+source.config.data;
+// @ts-expect-error an owner reference is immutable
+neighbors[0].sourceId = 'other';
+// @ts-expect-error owners are returned as a readonly collection
+neighbors.pop();
+// @ts-expect-error the direction and identity of an arc are bound together
+paths[0][0].arcId = 1;
+// @ts-expect-error parts cannot accept new paths
+paths[0].push(arc);
+// @ts-expect-error topology addresses are immutable
+vertex.offset = 4;
+// @ts-expect-error a sealed snapshot keeps its generation
+description.snapshot.generation = 'other';
+// @ts-expect-error detached observations expose immutable properties
+value.properties!.active = true;
+// @ts-expect-error an attribute edit requires a mutation
+attributes.visible = true;
+// @ts-expect-error a lookup result cannot replace a field definition
+fields[0] = { name: 'name', type: 'string' };
+// @ts-expect-error external callers cannot change a feature's owner
+feature.dataLayerId = 'other';

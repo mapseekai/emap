@@ -1,15 +1,12 @@
+import { loadExampleVector } from '../../packages/examples/src/example-runtime';
 import { getExampleRenderer } from '../../packages/examples/src/renderer-choice';
 // @vitest-environment jsdom
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { examples } from '../../docs-meta/examples';
-const TOPOJSON_URL = 'https://geojson.cn/api/china/1.6.3/china.topo.json';
-const GEOJSON_URL = 'https://geojson.cn/api/china/1.6.3/china.json';
-type SourceInput = {
-  filename: string;
-  content: Uint8Array;
-};
+const TOPOJSON_URL = 'https://geojson.cn/api/data/atlas/china/1.6.3/100000.topo.json';
+const GEOJSON_URL = 'https://geojson.cn/api/data/atlas/china/1.6.3/100000.json';
 async function executeChinaEditingExample() {
   const html = await readFile(
     resolve('packages/examples/examples/china-editing/index.html'),
@@ -28,31 +25,38 @@ async function executeChinaEditingExample() {
   document.body.innerHTML = parsed.body.innerHTML;
   const requests: string[] = [];
   const failedUrls = new Set<string>();
-  const sourceInputs: SourceInput[] = [];
-  const sources = new Map<string, FakeTopologySource>();
+  const sourceInputs: File[] = [];
+  const sources = new Map<string, File>();
   const removedSourceIds: string[] = [];
-  class FakeTopologySource {
-    readonly id: string;
-    constructor(id: string) {
-      this.id = id;
-    }
-    async setData(input: SourceInput): Promise<void> {
-      sourceInputs.push(input);
-    }
-    getExtent(): [number, number, number, number] {
-      return [73, 18, 135, 54];
-    }
-  }
   const map = {
+    workspace: { services: { get: vi.fn() } },
     addControl: vi.fn(),
-    addSource: vi.fn(async (id: string, source: FakeTopologySource) => {
-      sources.set(id, source);
+    addSource: vi.fn(async (id: string, { data }: { data: File }) => {
+      sourceInputs.push(data);
+      sources.set(id, data);
     }),
-    removeSource: vi.fn((id: string) => {
-      removedSourceIds.push(id);
-      sources.delete(id);
-    }),
-    setExtent: vi.fn(),
+    hasSource: (id: string) => sources.has(id),
+    getSource: (id: string) =>
+      sources.has(id)
+        ? {
+            id,
+            getCRS: () => undefined,
+            getBounds: () => [73, 18, 135, 54],
+            getLayers: () => [{ id: 'china', geometry_type: 'polygon' }],
+          }
+        : undefined,
+    sources: {
+      preflightSource: vi.fn(async () => ({ status: 'ready', plan: { planId: 'replacement' } })),
+      cancelPlan: vi.fn(),
+      preflightRemoveSource: async (id: string) => ({ sourceId: id }),
+      confirmRemoveSource: async ({ sourceId }: { sourceId: string }) => {
+        removedSourceIds.push(sourceId);
+        sources.delete(sourceId);
+      },
+    },
+    editing: { setTarget: vi.fn() },
+    fitBounds: vi.fn(),
+    setInitialExtent: vi.fn(),
     on: vi.fn(),
     resize: vi.fn(),
   };
@@ -65,7 +69,7 @@ async function executeChinaEditingExample() {
         return map;
       }
     },
-    TopologySource: FakeTopologySource,
+    composePresets: vi.fn(),
     EditToolbar: class {},
     NavigationControl: class {},
   };
@@ -85,6 +89,7 @@ async function executeChinaEditingExample() {
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     await new AsyncFunction(
+      'loadExampleVector',
       'getExampleRenderer',
       'installExampleMapUi',
       'autoLoadExampleFixtures',
@@ -93,6 +98,7 @@ async function executeChinaEditingExample() {
       'window',
       script,
     )(
+      loadExampleVector,
       getExampleRenderer,
       installExampleMapUi,
       autoLoadExampleFixtures,
@@ -128,7 +134,11 @@ describe('china editing online datasets', () => {
       expect(selector?.value).toBe('topojson');
       expect(result.requests).toEqual([TOPOJSON_URL]);
       expect(result.sourceInputs).toHaveLength(1);
-      expect(result.sourceInputs[0]?.filename).toBe('china.topo.json');
+      expect(result.map.editing.setTarget).toHaveBeenCalledWith({
+        sourceId: 'china-editing-source',
+        dataLayerId: 'china',
+      });
+      expect(result.sourceInputs[0]?.name).toBe('china.topo.json');
       expect(result.sources.has('china-editing-source')).toBe(true);
       expect(document.querySelector('#status')?.textContent).toContain('TopoJSON');
     } finally {
@@ -144,10 +154,11 @@ describe('china editing online datasets', () => {
       selector!.value = 'geojson';
       selector!.dispatchEvent(new Event('change', { bubbles: true }));
       await vi.waitFor(() =>
-        expect(result.sourceInputs[result.sourceInputs.length - 1]?.filename).toBe('china.json'),
+        expect(result.sourceInputs[result.sourceInputs.length - 1]?.name).toBe('china.json'),
       );
       expect(result.requests).toEqual([TOPOJSON_URL, GEOJSON_URL]);
       expect(result.sources.get('china-editing-source')).not.toBe(firstSource);
+      expect(result.map.sources.cancelPlan).toHaveBeenCalledWith('replacement');
       expect(result.removedSourceIds).toEqual(['china-editing-source']);
       expect(document.querySelector('#status')?.textContent).toContain('GeoJSON');
     } finally {

@@ -65,15 +65,13 @@ describe('example runtime build assets', () => {
     await bundle.close();
 
     const expectedOutputs = [
-      ['dist/mapshaper-vendor.js', 'vendor/mapshaper-vendor.js'],
-      ['dist/emap.js', 'vendor/emap.js'],
-      ['dist/emap.css', 'vendor/emap.css'],
+      ['dist/emap.js', 'emap.js'],
+      ['dist/emap.css', 'emap.css'],
+      ['dist/emap-geometry-worker.js', 'emap-geometry-worker.js'],
+      ['dist/emap-geotiff-worker.js', 'emap-geotiff-worker.js'],
       ['dist/emap-worker.js', 'emap-worker.js'],
       ['dist/emap-geopackage-worker.js', 'emap-geopackage-worker.js'],
       ['dist/sql-wasm.wasm', 'sql-wasm.wasm'],
-      // Worker sibling: emap-worker.js boots with a relative
-      // importScripts('mapshaper-vendor.js'), so the vendor file must also
-      // be emitted next to the worker bundle.
       ['dist/mapshaper-vendor.js', 'mapshaper-vendor.js'],
     ] as const;
 
@@ -99,7 +97,7 @@ describe('example runtime build assets', () => {
     try {
       const vendorResponse = await invokeMiddleware(
         runtimeMiddleware,
-        '/mapseekai/emap/examples/vendor/mapshaper-vendor.js',
+        '/mapseekai/emap/examples/mapshaper-vendor.js',
       );
       expect(vendorResponse?.statusCode).toBe(200);
       expect(vendorResponse?.headers.get('content-type')).toContain('application/javascript');
@@ -107,15 +105,16 @@ describe('example runtime build assets', () => {
       expect(vendorResponse?.body.byteLength).toBe(vendorBytes.byteLength);
       expect(vendorResponse?.body.equals(vendorBytes)).toBe(true);
 
-      const workerSiblingResponse = await invokeMiddleware(
-        runtimeMiddleware,
-        '/mapseekai/emap/examples/mapshaper-vendor.js',
-      );
-      expect(workerSiblingResponse?.statusCode).toBe(200);
-      expect(workerSiblingResponse?.body.equals(vendorBytes)).toBe(true);
+      const core = new URL('/mapseekai/emap/examples/emap.js', 'http://vite.local');
+      for (const file of ['emap.js', 'emap-geotiff-worker.js', 'emap-geometry-worker.js']) {
+        const response = await invokeMiddleware(runtimeMiddleware, new URL(file, core).pathname);
+        expect(response?.statusCode).toBe(200);
+        expect(response?.headers.get('content-type')).toContain('application/javascript');
+        expect(response?.body.byteLength).toBeGreaterThan(0);
+      }
 
       await expect(
-        invokeMiddleware(runtimeMiddleware, '/mapseekai/emap/examples/vendor/package.json'),
+        invokeMiddleware(runtimeMiddleware, '/mapseekai/emap/examples/package.json'),
       ).resolves.toBeUndefined();
     } finally {
       await server.close();

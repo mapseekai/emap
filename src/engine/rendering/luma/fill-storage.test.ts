@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compactFillStorage, fillStorageBounds } from './fill-storage';
 import { buildFillRanges } from './fill-ranges';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 
 describe('bounded viewport fill uploads', () => {
   it('uses stable expanded coverage and keeps a whole-source cache when possible', () => {

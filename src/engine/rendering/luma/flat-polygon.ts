@@ -1,10 +1,7 @@
 import earcut from 'earcut';
-import {
-  intersectingContours,
-  tessellateEvenOdd,
-} from '../../../integrations/luma/polygon-tessellation';
+import { intersectingContours, tessellateEvenOdd } from './polygon-tessellation';
 import Flatbush from 'flatbush';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 interface Ring {
   start: number;
   end: number;

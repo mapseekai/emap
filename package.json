@@ -1,6 +1,6 @@
 {
   "name": "@mapseekai/emap",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "packageManager": "pnpm@11.15.1",
   "engines": {
@@ -12,7 +12,7 @@
     "Firefox >= 115",
     "Safari >= 16.4"
   ],
-  "description": "A modern, decoupled rendering engine for mapshaper data",
+  "description": "Browser GIS with shared topology, independent map views and transactional editing",
   "main": "dist/emap.mjs",
   "module": "dist/emap.mjs",
   "browser": "dist/emap.js",
@@ -28,6 +28,54 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/emap.mjs"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/sdk/runtime.d.ts",
+      "import": "./dist/emap-runtime.mjs"
+    },
+    "./controls": {
+      "types": "./dist/ui/map-controls/index.d.ts",
+      "import": "./dist/emap-controls.mjs"
+    },
+    "./data": {
+      "types": "./dist/runtime/plugins/data/io.d.ts",
+      "import": "./dist/emap-data.mjs"
+    },
+    "./display": {
+      "types": "./dist/runtime/plugins/display/index.d.ts",
+      "import": "./dist/emap-display.mjs"
+    },
+    "./collaboration": {
+      "types": "./dist/runtime/plugins/collaboration/plugin.d.ts",
+      "import": "./dist/emap-collaboration.mjs"
+    },
+    "./compute": {
+      "types": "./dist/runtime/plugins/compute/index.d.ts",
+      "import": "./dist/emap-compute.mjs"
+    },
+    "./analysis": {
+      "types": "./dist/runtime/plugins/analysis/index.d.ts",
+      "import": "./dist/emap-analysis.mjs"
+    },
+    "./presets/editor": {
+      "types": "./dist/runtime/presets/editor.d.ts",
+      "import": "./dist/emap-editor.mjs"
+    },
+    "./persistence": {
+      "types": "./dist/runtime/plugins/persistence/index.d.ts",
+      "import": "./dist/emap-persistence.mjs"
+    },
+    "./presets/viewer": {
+      "types": "./dist/runtime/presets/viewer.d.ts",
+      "import": "./dist/emap-viewer.mjs"
+    },
+    "./contracts": {
+      "types": "./dist/runtime/contracts/index.d.ts",
+      "import": "./dist/emap-contracts.mjs"
+    },
+    "./presets/headless": {
+      "types": "./dist/runtime/presets/headless.d.ts",
+      "import": "./dist/emap-headless.mjs"
     },
     "./arrow": {
       "types": "./dist/integrations/arrow/index.d.ts",
@@ -49,32 +97,12 @@
     "./dist/emap-arrow.js": "./dist/emap-arrow.js",
     "./dist/emap-arrow.mjs": "./dist/emap-arrow.mjs",
     "./package.json": "./package.json",
-    "./context": {
-      "types": "./dist/runtime/context/index.d.ts",
-      "import": "./dist/emap-context.mjs"
-    },
-    "./services": {
-      "types": "./dist/runtime/services/index.d.ts",
-      "import": "./dist/emap-services.mjs"
-    },
-    "./providers": {
-      "types": "./dist/runtime/providers/index.d.ts",
-      "import": "./dist/emap-providers.mjs"
-    },
-    "./plugins": {
-      "types": "./dist/runtime/plugins/index.d.ts",
-      "import": "./dist/emap-plugins.mjs"
-    },
-    "./presets": {
-      "types": "./dist/runtime/presets/index.d.ts",
-      "import": "./dist/emap-presets.mjs"
-    },
     "./ai": {
       "types": "./dist/runtime/ai/index.d.ts",
       "import": "./dist/emap-ai.mjs"
     },
     "./maplibre": {
-      "types": "./dist/integrations/maplibre/index.d.ts",
+      "types": "./dist/runtime/plugins/basemap/plugin.d.ts",
       "import": "./dist/emap-maplibre.mjs"
     },
     "./geopackage": {
@@ -92,7 +120,6 @@
   },
   "sideEffects": [
     "*.css",
-    "./src/integrations/mapshaper/browser-shim.ts",
     "./src/runtime/context/promise-with-resolvers.ts",
     "./dist/mapshaper-vendor.js",
     "./dist/mapshaper-vendor.mjs",
@@ -112,6 +139,16 @@
     "dist/emap.css",
     "dist/**/*.d.ts",
     "README.md",
+    "README.zh-CN.md",
+    "docs/integration.md",
+    "docs/provider-integrations.md",
+    "docs/migration.md",
+    "docs/renderer-backends.md",
+    "docs/raster-gpu.md",
+    "docs/symbols-and-labels.md",
+    "docs/worker-runtime.md",
+    "docs/operation-tools.md",
+    "docs/release-checklist.md",
     "SECURITY.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -119,6 +156,9 @@
     "dist/sql-wasm.wasm",
     "dist/emap-geotiff-worker.js",
     "dist/emap-geometry-worker.js",
+    "dist/maplibre-gl-worker.mjs",
+    "dist/maplibre-gl-shared.mjs",
+    "dist/maplibre-gl-LICENSE.txt",
     "dist/bidi-LICENSE.txt",
     "dist/pbf-LICENSE.txt"
   ],
@@ -127,21 +167,23 @@
     "dev": "rollup -c --environment BUILD:development -w",
     "dev-build": "rollup -c --environment BUILD:development",
     "prebuild": "npm run runtime:check && npm run clean",
-    "build": "rollup -c --environment BUILD:production && tsc -p tsconfig.build.json",
+    "build": "rollup -c --environment BUILD:production && tsc -p tsconfig.build.json && node scripts/prune-declarations.mjs",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "oxlint .",
     "typecheck": "tsc --noEmit -p tsconfig.browser.json",
     "test": "vitest",
     "test:run": "vitest run",
+    "package:verify": "node scripts/check-packed-consumer.mjs",
     "test:bundle": "vitest run test/build/bundle-self-contained.test.ts test/build/package-exports.test.ts",
-    "bundle:smoke": "node scripts/check-bundle-smoke.mjs",
+    "bundle:smoke": "node scripts/check-bundle-smoke.mjs && node scripts/check-plugin-architecture.mjs --declarations",
+    "test:point-lod": "pnpm run build && node scripts/check-audit-rendering.mjs --points",
     "test:rendering": "pnpm run build && node scripts/check-audit-rendering.mjs",
     "browser:install": "playwright install --with-deps firefox webkit chrome",
     "test:browser": "pnpm run examples:build && playwright test",
     "test:browser:chrome": "pnpm run examples:build && playwright test --project=chrome",
     "browser:check": "playwright test && node scripts/check-audit-rendering.mjs --all-browsers",
-    "test:duckdb": "DUCKDB_WASM_INTEGRATION=1 vitest run src/integrations/duckdb test/integration/duckdb",
+    "test:duckdb": "DUCKDB_WASM_INTEGRATION=1 vitest run src/integrations/duckdb test/integration/duckdb test/integration/compute",
     "audit:prod": "node scripts/audit-production-dependencies.mjs",
     "security:audit": "pnpm run audit:prod",
     "api:check-surface": "node scripts/check-public-api-surface.mjs",
@@ -155,8 +197,8 @@
     "release:verify": "npm run release:verify:local && npm run browser:check",
     "release:verify:local": "npm run runtime:check && npm run format:check && npm run lint && npm run typecheck && npm run typecheck:tests && npm run typecheck:contracts && npm run typecheck:examples && npm run typecheck:tooling && npm run test-layout:check && npm run api:check-surface && npm run architecture:check && npm run capabilities:check && npm run build && npm run bundle:smoke && npm run test:run && npm run test:duckdb && npm run examples:build && npm run examples:check-artifacts && npm run api:build && npm run examples:check && pnpm pack --dry-run && npm run audit:prod",
     "prepublishOnly": "npm run release:verify:local",
-    "capabilities:generate": "node scripts/generate-capability-schemas.mjs",
-    "capabilities:check": "node scripts/generate-capability-schemas.mjs --check",
+    "capabilities:generate": "node scripts/generate-migration.mjs",
+    "capabilities:check": "node scripts/check-capabilities.mjs",
     "architecture:check": "node scripts/check-plugin-architecture.mjs",
     "typecheck:contracts": "tsc -p tsconfig.type-tests.json --noEmit",
     "test-layout:check": "node scripts/check-test-layout.mjs",
@@ -255,6 +297,9 @@
     "parquet-wasm": "^0.7.1"
   },
   "peerDependenciesMeta": {
+    "maplibre-gl": {
+      "optional": true
+    },
     "@duckdb/duckdb-wasm": {
       "optional": true
     },

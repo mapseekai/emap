@@ -1,4 +1,4 @@
-import { radixOrder } from './radix-order';
+import { radixOrder } from '../../../shared/radix-order';
 import Flatbush from 'flatbush';
 import { groundBounds } from '../../../domain/geo/perspective-transform';
 import type { AffineTransform } from '../../../domain/geo/transform';
@@ -6,7 +6,8 @@ import type {
   GeometryBuffer,
   FillRangeData,
   FillDrawRange,
-} from '../../../integrations/luma/types';
+  Rect,
+} from '../../../domain/geometry/mesh';
 
 function coordinate(g: GeometryBuffer, id: number, axis: number): number {
   const i = id * 4 + axis;
@@ -121,8 +122,10 @@ export class FillRangeIndex {
     this.bytes = data.bounds.byteLength + (this.index?.data.byteLength ?? 0);
   }
   select(view: AffineTransform, width: number, height: number): FillRangeSelection {
-    const box = groundBounds(view, width, height, 2),
-      key = box.join(':');
+    return this.selectBounds(groundBounds(view, width, height, 2));
+  }
+  selectBounds(box: Rect): FillRangeSelection {
+    const key = box.join(':');
     if (key === this.key && this.selected) return this.selected;
     this.key = key;
     if (

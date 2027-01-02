@@ -3,103 +3,135 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, firefox, webkit } from '@playwright/test';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
-await readFile(resolve(dist, 'emap.mjs'));
-const auditBundle = await build({
-  stdin: { contents: "export { CanvasPainter } from './dist/emap.mjs'", resolveDir: root },
-  bundle: true, format: 'esm', platform: 'browser', target: 'es2022', write: false,
-  external: ['maplibre-gl'],
+await readFile(resolve(dist, 'emap-viewer.mjs'));
+const fixture = resolve(root, 'test/browser/fixtures/canvas-audit.mjs');
+const cordis = await build({
+  stdin: { contents: "export * from 'cordis'", resolveDir: root },
+  write: false,
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
 });
-const auditCode = auditBundle.outputFiles[0].contents;
-const names = process.argv.includes('--all-browsers')
-  ? ['chrome', 'firefox', 'webkit']
-  : (process.env.EMAP_AUDIT_BROWSERS ?? 'chrome').split(',').map((s) => s.trim());
-const engines = { chrome: chromium, chromium, firefox, webkit };
-for (const name of names) if (!Object.hasOwn(engines, name)) throw new Error(`Unknown browser: ${name}`);
 const server = createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-    if (pathname === '/audit-painter.mjs') {
+    if (/^\/glyphs\/NotoCJK\/(?:0-255|19968-20223|27904-28159)\.pbf$/.test(pathname)) {
+      const bytes = await readFile(resolve(root, 'test/fixtures', pathname.slice(1)));
+      res.writeHead(200, {
+        'content-type': 'application/x-protobuf',
+        'access-control-allow-origin': '*',
+      });
+      res.end(bytes);
+      return;
+    }
+    if (pathname === '/cordis.mjs') {
       res.writeHead(200, { 'content-type': 'text/javascript' });
-      res.end(auditCode);
+      res.end(cordis.outputFiles[0].contents);
+      return;
+    }
+    if (pathname === '/audit.mjs') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      res.end(await readFile(fixture));
       return;
     }
     if (pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html' });
-      res.end('<!doctype html><html><body></body></html>');
+      res.end(
+        '<!doctype html><html><script type="importmap">{"imports":{"cordis":"/cordis.mjs"}}</script><body></body></html>',
+      );
       return;
     }
-    if (!pathname.startsWith('/dist/')) { res.writeHead(404); res.end(); return; }
+    if (!pathname.startsWith('/dist/')) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const file = resolve(dist, decodeURIComponent(pathname.slice('/dist/'.length)));
     const rel = relative(dist, file);
-    if (rel.startsWith('..') || isAbsolute(rel)) { res.writeHead(403); res.end(); return; }
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
     const content = await readFile(file);
-    res.writeHead(200, { 'content-type': file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.css') ? 'text/css' : 'text/javascript' });
+    res.writeHead(200, {
+      'content-type': file.endsWith('.wasm')
+        ? 'application/wasm'
+        : file.endsWith('.css')
+          ? 'text/css'
+          : 'text/javascript',
+    });
     res.end(content);
   } catch {
-    res.writeHead(404); res.end();
+    res.writeHead(404);
+    res.end();
   }
 });
-await new Promise((accept, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', accept); });
-const address = server.address();
-try {
-  for (const name of names) {
-    const browser = await engines[name].launch(name === 'chrome' ? { channel: 'chrome' } : {});
-    try {
-      const page = await browser.newPage({ deviceScaleFactor: 1 });
-      await page.goto(`http://127.0.0.1:${address.port}/`);
-      const checks = await page.evaluate(async () => {
-        const { CanvasPainter } = await import('/audit-painter.mjs');
-        const rings = [
-          [[10, 10], [70, 10], [70, 70], [10, 70], [10, 10]],
-          [[40, 40], [100, 40], [100, 100], [40, 100], [40, 40]],
-          [[25, 25], [35, 25], [35, 35], [25, 35], [25, 25]],
-        ];
-        function coordinates(part) {
-          return part.flatMap((id) => id < 0 ? [...rings[~id]].reverse() : rings[id]);
+const serving = process.argv.indexOf('--serve');
+const port = serving < 0 ? 0 : Number(process.argv[serving + 1] ?? 0);
+await new Promise((accept, reject) => {
+  server.once('error', reject);
+  server.listen(port, '127.0.0.1', accept);
+});
+const origin = 'http://127.0.0.1:' + server.address().port;
+if (serving >= 0) console.log(origin);
+else
+  try {
+    const { chromium, firefox, webkit } = await import('@playwright/test');
+    const engines = { chrome: chromium, chromium, firefox, webkit };
+    const names = process.argv.includes('--all-browsers')
+      ? ['chrome', 'firefox', 'webkit']
+      : (process.env.EMAP_AUDIT_BROWSERS ?? 'chrome').split(',').map((value) => value.trim());
+    for (const name of names) {
+      if (!Object.hasOwn(engines, name)) throw new Error('Unknown browser: ' + name);
+      const browser = await engines[name].launch(name === 'chrome' ? { channel: 'chrome' } : {});
+      try {
+        const cases = process.argv.includes('--points')
+          ? [
+              { width: 1920, height: 1080, dpr: 1, count: 1_000_000 },
+              { width: 3840, height: 2160, dpr: 1, count: 1_000_000 },
+              { width: 1920, height: 1080, dpr: 1, count: 100_000 },
+              { width: 1920, height: 1080, dpr: 2, count: 100_000 },
+            ]
+          : [{ width: 640, height: 480, dpr: 1, count: 0 }];
+        let reference;
+        for (const sample of cases) {
+          const { width, height, dpr, count } = sample;
+          const page = await browser.newPage({
+            viewport: { width, height },
+            deviceScaleFactor: dpr,
+          });
+          try {
+            await page.goto(origin);
+            const result = await page.evaluate(async (input) => {
+              const audit = await import('/audit.mjs');
+              return input.count ? audit.auditPoints(input) : { checks: await audit.auditFills() };
+            }, sample);
+            if (count === 100000 && dpr === 1) reference = result;
+            if (dpr === 2)
+              result.checks.push({
+                name: 'same CSS density at both pixel ratios',
+                passed: result.first === reference.first && result.adjacent === reference.adjacent,
+              });
+            console.log(
+              JSON.stringify(
+                { browser: name, version: browser.version(), ...sample, ...result },
+                null,
+                2,
+              ),
+            );
+            if (result.checks.some((check) => !check.passed)) process.exitCode = 1;
+          } finally {
+            await page.close();
+          }
         }
-        const arcs = {
-          size: () => rings.length,
-          getVertexData: () => ({ nn: new Uint32Array(rings.map((r) => r.length)) }),
-          getSimpleShapeBbox(part, out) {
-            const points = coordinates(part);
-            out[0] = Math.min(...points.map((p) => p[0])); out[1] = Math.min(...points.map((p) => p[1]));
-            out[2] = Math.max(...points.map((p) => p[0])); out[3] = Math.max(...points.map((p) => p[1]));
-          },
-          getShapeIter(part) {
-            const points = coordinates(part);
-            let i = -1;
-            return { hasNext: () => ++i < points.length, get x() { return points[i][0]; }, get y() { return points[i][1]; } };
-          },
-        };
-        function alpha(shapes, point, opacity = 1, options = {}) {
-          const canvas = document.createElement('canvas');
-          canvas.width = canvas.height = 128;
-          const painter = new CanvasPainter(canvas);
-          painter.setPixelRatio(1);
-          painter.drawPolygonFill(shapes, arcs, '#224488', undefined, opacity, options);
-          return canvas.getContext('2d').getImageData(...point, 1, 1).data[3];
-        }
-        const tests = [
-          ['overlap opaque', alpha([[[0]], [[1]]], [50, 50]), 255],
-          ['coincident opaque', alpha([[[0]], [[0]]], [50, 50]), 255],
-          ['overlap alpha', alpha([[[0]], [[1]]], [50, 50], 0.5), 192],
-          ['single alpha', alpha([[[0]], [[1]]], [20, 20], 0.5), 128],
-          ['hole', alpha([[[0], [2]], [[1]]], [30, 30]), 0],
-          ['reversed hole', alpha([[[0], [~2]], [[1]]], [30, 30]), 0],
-          ['hole feature overlaps another feature', alpha([[[0], [2]], [[1]]], [50, 50]), 255],
-          ['100 coincident features', alpha(Array.from({ length: 100 }, () => [[0]]), [50, 50]), 255],
-          ['101 coincident features', alpha(Array.from({ length: 101 }, () => [[0]]), [50, 50]), 255],
-          ['style bucket overlap', alpha([[[0]], [[1]]], [50, 50], 1, { styleBuckets: { buckets: [new Uint32Array([0, 1])], colors: ['#224488'] } }), 255],
-          ['viewport culling overlap', alpha([[[0], [2]], [[1]]], [50, 50], 1, { viewBBox: [45, 45, 55, 55] }), 255],
-        ];
-        return tests.map(([test, actual, expected]) => ({ test, actual, expected, passed: Math.abs(actual - expected) <= 1 }));
-      });
-      console.log(JSON.stringify({ browser: name, version: browser.version(), checks }, null, 2));
-      if (checks.some((c) => !c.passed)) process.exitCode = 1;
-    } finally { await browser.close(); }
+      } finally {
+        await browser.close();
+      }
+    }
+  } finally {
+    await new Promise((accept) => server.close(accept));
   }
-} finally { await new Promise((accept) => server.close(accept)); }

@@ -14,28 +14,19 @@ describe('TypeDoc configuration', () => {
     expect(build.include).toEqual(expect.arrayContaining(config.entryPoints));
   });
   it('builds every supported public entry point and excludes @internal declarations', () => {
-    expect(config.entryPoints).toEqual([
-      'src/index.ts',
-      'src/integrations/arrow/index.ts',
-      'src/integrations/duckdb/index.ts',
-      'src/runtime/context/index.ts',
-      'src/runtime/services/index.ts',
-      'src/runtime/providers/index.ts',
-      'src/runtime/plugins/index.ts',
-      'src/runtime/presets/index.ts',
-      'src/runtime/ai/index.ts',
-      'src/integrations/maplibre/index.ts',
-      'src/integrations/geopackage/index.ts',
-      'src/integrations/geotiff/index.ts',
-    ]);
+    const { exports } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    const entries = Object.values(exports as Record<string, { types?: string; import?: string }>)
+      .filter((entry) => entry.import)
+      .map((entry) => entry.types?.replace('./dist/', 'src/').replace(/\.d\.ts$/, '.ts'));
+    expect([...config.entryPoints].sort()).toEqual(entries.sort());
     expect(config.excludeInternal).toBe(true);
     expect(config.treatWarningsAsErrors).toBe(true);
-    expect(config.plugin).toEqual(['./scripts/typedoc-hide-internals.mjs']);
+    expect(config.plugin).toEqual(['./scripts/typedoc-examples.mjs']);
   });
 
-  it('preserves public summaries and runnable examples while hiding map host members', () => {
+  it('preserves public summaries and runnable examples while excluding explicitly internal members', () => {
     const fixture = mkdtempSync(join(tmpdir(), 'emap-typedoc-'));
-    const entryPoint = 'src/engine/map/map.ts';
+    const entryPoint = 'src/runtime/sdk/emap.ts';
     const map = join(fixture, entryPoint);
     try {
       mkdirSync(dirname(map), { recursive: true });
@@ -44,8 +35,10 @@ describe('TypeDoc configuration', () => {
         [
           '/** Selects features by their `_featureId` attribute. */',
           'export class Emap {',
-          '  _hostProperty = 0;',
-          '  _hostMethod(): void {}',
+          '  /** @internal */',
+          '  hostProperty = 0;',
+          '  /** @internal */',
+          '  hostMethod(): void {}',
           '}',
         ].join('\n'),
       );
@@ -54,6 +47,7 @@ describe('TypeDoc configuration', () => {
       const options: TypeDocOptions = {
         entryPoints: [entryPoint],
         basePath: '.',
+        excludeInternal: config.excludeInternal,
         plugin: [resolve(root, config.plugin[0])],
         outputs: [{ name: 'json', path: 'reflections.json' }],
       };

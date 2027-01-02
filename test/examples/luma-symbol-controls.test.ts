@@ -2,8 +2,42 @@
 import { describe, expect, it, vi } from 'vitest';
 import { installLabelControls } from '../../packages/examples/src/symbol-controls/label-controls';
 import { installIconControls } from '../../packages/examples/src/symbol-controls/icon-controls';
+import {
+  editText,
+  editImage,
+  previewSymbol,
+  editProperty,
+  symbolDraft,
+} from '../../packages/examples/src/symbol-controls/style';
+import type { VectorLayerSpecification } from '../../src/domain/style/specification';
 
 describe('symbol controls refresh by settings revision, not every map frame', () => {
+  it('edits channels independently while preserving rotation, pixel offsets, the source and declarative image IDs', () => {
+    const input: VectorLayerSpecification = {
+      id: 'stations',
+      source: 'data',
+      type: 'circle',
+      label: { field: 'name', offset: [7, 14], fontSize: 14 },
+      icon: { url: '/pin.svg', size: 24, rotation: 90, offset: [3, 8] },
+    };
+    const original = structuredClone(input),
+      draft = symbolDraft(input);
+    expect(draft.layout?.['text-offset']).toEqual([0.5, 1]);
+    const styled = previewSymbol(input, draft);
+    if (styled.type !== 'circle') throw Error('Expected a circle');
+    expect(styled.icon?.offset?.[0]).toBeCloseTo(3);
+    expect(styled.icon?.offset?.[1]).toBeCloseTo(8);
+    const text = editText(draft, { field: 'label', fontSize: 24, color: '#123456' });
+    const styledText = previewSymbol(input, text);
+    expect(styledText.label).toMatchObject({ field: 'label', fontSize: 24, color: '#123456' });
+    expect(styledText.symbol?.images).toEqual(draft.images);
+    const clean = previewSymbol(input, editImage(text, null));
+    expect(clean.label).toEqual(styledText.label);
+    expect(clean).toMatchObject({ id: 'stations', source: 'data', type: 'circle' });
+    expect(clean).not.toHaveProperty('icon');
+    expect(() => editProperty(styled, 'layout', 'icon-image', 'unknown')).toThrow('Unknown');
+    expect(input).toEqual(original);
+  });
   it('enables collision avoidance by default and maps disabling it to allowOverlap', () => {
     const layers: any[] = [{ id: 'p', type: 'circle', label: { field: 'name' } }];
     const renderer: any = {

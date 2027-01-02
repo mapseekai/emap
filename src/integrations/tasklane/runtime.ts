@@ -21,6 +21,8 @@ export const RESOURCE_BYTES = {
 };
 export type EmapWorkerPool = 'mapshaper' | 'geometry' | 'geotiff' | 'geopackage';
 export interface EmapWorkerRuntimeOptions {
+  /** Opt-in per-worker storage for immutable native revisions. */
+  residentVectorBytes?: number;
   /** Assets must come from the same emap build as the main bundle. */
   urls?: Partial<Record<EmapWorkerPool, string | URL>>;
   sizes?: Partial<Record<EmapWorkerPool, number>>;
@@ -56,7 +58,7 @@ export function createEmapWorkerRuntime(options: EmapWorkerRuntimeOptions = {}):
           name: `emap-${name}-${serial++}`,
         })(),
       size: sizes[name],
-      cacheBytes: name === 'mapshaper' ? 0 : RESOURCE_BYTES[name],
+      cacheBytes: name === 'mapshaper' ? (options.residentVectorBytes ?? 0) : RESOURCE_BYTES[name],
       cacheEntries: 8,
       allowHardCancel: true,
       idleTimeoutMs: 30_000,

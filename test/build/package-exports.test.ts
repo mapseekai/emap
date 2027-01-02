@@ -146,100 +146,57 @@ describe('published plugin architecture subpaths', () => {
     }
   });
 
-  it('checks the built root, context and MapLibre factory in a strict Bundler consumer', () => {
+  it('checks a clean plugin host and map consumer without heavy peers', () => {
     const { consumerFile, packageDirectory } = createConsumerPackage();
     installDeclarations(packageDirectory);
     expect(
       consumerDiagnostics(
         consumerFile,
         `
-      import type {
-        DataTableRow,
-        Emap,
-        EventDispatcher,
-        ITopologySource,
-        MapshaperDataset,
-        TopologySource,
-      } from '@mapseekai/emap';
-      import type { Context } from '@mapseekai/emap/context';
-      import type {
-        CacheContract,
-        EditableTopologySource,
-        SourceFactoryContract,
-      } from '@mapseekai/emap/services';
-      import {
-        createMapLibreServiceManager,
-        type MapLibreServiceHost,
-        type StandaloneMapLibreServiceManager,
-      } from '@mapseekai/emap/maplibre';
-      type IsAny<T> = 0 extends (1 & T) ? true : false;
-      const typed: IsAny<typeof createMapLibreServiceManager> = false;
-      declare const host: MapLibreServiceHost;
-      const manager: StandaloneMapLibreServiceManager = createMapLibreServiceManager(host);
-      manager.setBasemap(null);
-      manager.destroy();
-
-      declare const observe: (dispatcher: EventDispatcher) => void;
-      declare const topologySource: ITopologySource;
-      declare const map: Emap;
-      observe(topologySource);
-      const mapSource = map.getSource('built-in');
-      if (mapSource) observe(mapSource);
-
-      declare const builtin: SourceFactoryContract;
-      declare const detached: Omit<EditableTopologySource, 'on' | 'once' | 'off' | 'fire'>;
-      const editable: EditableTopologySource = {
-        ...detached,
-        on() { return this; },
-        once() { return this; },
-        off() { return this; },
-        fire() { return this; },
-      };
-      declare const incomplete: Omit<EditableTopologySource, 'setDatasetNormalizer'>;
-      const builtinProvider: Context['sourceFactory'] = builtin;
-      const source: TopologySource = builtin.fromDataset('built-in', { layers: [] });
-      void source.setData('/data.geojson');
-      const customProvider: Context['sourceFactory'] = {
-        ...builtin,
-        fromInput: async () => editable,
-        fromDataset: () => editable,
-      };
-      declare const context: Context;
-      declare const nullableDataset: MapshaperDataset<DataTableRow>;
-      const factorySource = context.sourceFactory.fromDataset('custom', { layers: [] });
-      await factorySource.replaceDataset(nullableDataset);
-      const incompleteProvider: Context['sourceFactory'] = {
-        ...builtin,
-        // @ts-expect-error the published contract must retain the workspace's editing hooks
-        fromDataset: () => incomplete,
-      };
-
-      const cache: CacheContract = {
-        _featureQuery: {
-          setFeatureMaskProvider() {},
-          setPointLodProvider() {},
-          prebuildForRendering() {},
-          getRenderCandidates: () => null,
-          query: () => [],
-          clear() {},
-        },
-        _getLayerArcIds: () => null,
-        prebuildSpatialIndex() {},
-        clearSpatialIndex() {},
-        _clearSpatialIndexesForSources() {},
-        _invalidateShapeCachesForSources() {},
-        _invalidateAllShapeCaches() {},
-        dispose() {},
-      };
-      const replacementCache: Context['cache'] = cache;
-      const narrowCache: Pick<CacheContract, 'prebuildSpatialIndex' | 'clearSpatialIndex' | 'dispose'> = cache;
-      // @ts-expect-error a replacement must also support the workspace's query and render services
-      const incompleteCache: Context['cache'] = narrowCache;
+      import { createWorkspace, createViewer, createEditor, type Emap } from '@mapseekai/emap';
+      import { createRuntime, defineComponent, publish, type Context } from '@mapseekai/emap/runtime';
+      import type {FeatureRef, OperationCalls, WorkspaceView} from '@mapseekai/emap/contracts';
+      import { editorPreset } from '@mapseekai/emap/presets/editor';
+      import { createWorkspace as open } from '@mapseekai/emap/presets/headless';
+      import { analysisPlugin } from '@mapseekai/emap/analysis';
+      import { computePlugin } from '@mapseekai/emap/compute';
+      declare module '@mapseekai/emap/contracts' {
+        interface RuntimeServices { transform: { apply(n:number):number } }
+        interface OperationMap { 'host.lookup': { input:{id:string},output:number } }
+      }
+      const plugin=defineComponent({name:'host.transform',apply(ctx){
+        publish(ctx,'transform',{apply(n:number){return n+1;}});
+      }});
+      const runtime=createRuntime({plugins:[plugin]});
+      await runtime.ready;
+      const transformed:number=runtime.services.require('transform').apply(5);
+      // @ts-expect-error a plugin cannot turn a string into an implicit number
+      runtime.services.require('transform').apply('1');
+      const workspace=await createWorkspace({runtime,preset:editorPreset,plugins:[computePlugin,analysisPlugin]});
+      const context:Context=workspace.ctx;
+      const editor:Emap=await createEditor({workspace,container:document.body});
+      const viewer=await createViewer({container:document.body,workspace});
+      const view:WorkspaceView=viewer.workspace;
+      // @ts-expect-error a borrowed view cannot close the workspace
+      view.dispose();
+      // @ts-expect-error read handles do not acquire the host context
+      view.ctx;
+      const ops:OperationCalls=editor.operations;
+      const answer:number=await ops.run('host.lookup',{id:'A'});
+      // @ts-expect-error runtime strings require runDynamic
+      ops.run('host.unknown',{});
+      // @ts-expect-error a distance includes explicit units
+      ops.run('geometry.buffer',{input:{type:'layer',ref:{sourceId:'x',dataLayerId:'y'}},options:{distance:2}});
+      // @ts-expect-error split by stable layer identity, not by array offset
+      const bad:FeatureRef={sourceId:'s',dataLayerId:0,featureId:2};
+      const headless=await open();
+      await Promise.all([headless.dispose(),editor.dispose(),viewer.dispose()]);
+      await workspace.dispose();
+      await runtime.dispose();
     `,
       ),
     ).toEqual([]);
   }, 30_000);
-
   it.each([
     false,
     true,
@@ -261,16 +218,38 @@ describe('published plugin architecture subpaths', () => {
     ).toEqual([]);
   }, 30_000);
 
+  it('checks the opt-in basemap with the host MapLibre installation', () => {
+    const { consumerFile, packageDirectory } = createConsumerPackage();
+    installDeclarations(packageDirectory, ['maplibre-gl']);
+    expect(
+      consumerDiagnostics(
+        consumerFile,
+        `
+      import { mapLibreBasemapPlugin,createMapLibreServiceManager } from '@mapseekai/emap/maplibre';
+      import { createViewer } from '@mapseekai/emap/presets/viewer';
+      const map = await createViewer({container:document.body,plugins:[mapLibreBasemapPlugin()]});
+      await map.dispose();
+    `,
+      ),
+    ).toEqual([]);
+  }, 30_000);
   it('publishes every explicit architecture entry point', () => {
     const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
       exports: Record<string, { types?: string; import?: string } | string>;
     };
     for (const name of [
-      'context',
-      'services',
-      'providers',
-      'plugins',
-      'presets',
+      'runtime',
+      'contracts',
+      'presets/headless',
+      'presets/viewer',
+      'presets/editor',
+      'analysis',
+      'compute',
+      'display',
+      'data',
+      'persistence',
+      'controls',
+      'collaboration',
       'ai',
       'maplibre',
       'geopackage',
@@ -315,7 +294,7 @@ describe('published CSS type declaration', () => {
     expect(manifest.files).toContain('dist/emap-duckdb.mjs');
   });
 
-  it('keeps optional data peers opt-in and installs the peer required by public MapLibre types', () => {
+  it('keeps data adapters and MapLibre opt-in for core consumers', () => {
     const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
@@ -328,6 +307,6 @@ describe('published CSS type declaration', () => {
       expect(manifest.peerDependenciesMeta?.[name]?.optional).toBe(true);
     }
     expect(manifest.peerDependencies?.['maplibre-gl']).toEqual(expect.any(String));
-    expect(manifest.peerDependenciesMeta?.['maplibre-gl']?.optional).not.toBe(true);
+    expect(manifest.peerDependenciesMeta?.['maplibre-gl']?.optional).toBe(true);
   });
 });

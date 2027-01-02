@@ -1,8 +1,7 @@
+import type { LabelFrame, SdfTextRaster } from '../../domain/style/label-frame';
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanvasSdfText } from './canvas-sdf';
-import type { LabelFrame } from './labels/manager';
-import type { SdfTextRaster } from './labels/text-types';
 
 function setup() {
   const pixelsByCanvas = new WeakMap<HTMLCanvasElement, ImageData>();

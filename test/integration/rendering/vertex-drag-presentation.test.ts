@@ -1,286 +1,291 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest';
-import type { EditCommand } from '../../../src/domain/edit/edit-command';
-import { EditHistory } from '../../../src/domain/edit/edit-history';
-import { Bounds } from '../../../src/domain/geo/bounds';
-import { Viewport } from '../../../src/domain/geo/viewport';
-import { asMutableTopologySource } from '../../../src/domain/source/source';
-import { VertexEditHandler } from '../../../src/engine/core/handlers/vertex-edit';
-import type { LayerSpecification } from '../../../src/engine/map/layer';
-import { renderLayers } from '../../../src/engine/map/layer-renderer';
-import { TopologySource } from '../../../src/engine/map/topology-source';
-import { buildGeometryPacket } from '../../../src/engine/rendering/luma/geometry-packet';
-import { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
-import { LumaPainter } from '../../../src/integrations/luma/painter';
-import type { GeometryBuffer } from '../../../src/integrations/luma/types';
-import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
-import { bumpEditVersion, type MapshaperDataset } from '../../../src/shared/types/mapshaper-types';
-import { createEditHandlerFixture } from '../../utils/edit-handler-host';
+import { afterEach, it, expect, vi } from 'vitest';
+import { createEditor } from '../../../src/runtime/presets/editor';
+import { frameProbe } from './frame-probe';
 
-vi.mock('../../../src/integrations/luma/colors', () => ({
-  GpuColors: class {
-    reset() {}
-    resolve() {
-      return [1, 0, 0, 1];
-    }
-    dispose() {}
-  },
-}));
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+async function editor() {
+  const output = frameProbe();
+  const map = await createEditor({
+    container: output.container,
+    renderer: 'canvas2d',
+    autoResize: false,
+    pixelRatio: 1.5,
+    crs: 'EPSG:4326',
+    extent: [-4, -3, 4, 3],
+  });
+  const errors = vi.fn();
+  map.on('error', errors);
+  await map.addSource('land', {
+    type: 'vector',
+    data: {
+      type: 'FeatureCollection',
+      features: [-2, 0].map((x, id) => ({
+        type: 'Feature',
+        id,
+        properties: { name: id ? 'east' : 'west' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [x, -1],
+              [x + 2, -1],
+              [x + 2, 1],
+              [x, 1],
+              [x, -1],
+            ],
+          ],
+        },
+      })),
+    },
+  });
+  map.addLayer({
+    source: 'land',
+    type: 'fill',
+    id: 'parcels',
+    paint: {
+      'fill-color': '#4488bb',
+      'fill-opacity': 0.55,
+      'line-color': '#101010',
+      'line-width': 2,
+    },
+  });
+  await map.addSource('upper', {
+    type: 'vector',
+    data: {
+      type: 'LineString',
+      coordinates: [
+        [-3, 2],
+        [3, 2],
+      ],
+    },
+  });
+  map.addLayer({
+    id: 'over',
+    source: 'upper',
+    type: 'line',
+    paint: { 'line-width': 12, 'line-opacity': 0.5, 'line-color': '#aa1188' },
+  });
+  const target = { sourceId: 'land', dataLayerId: map.getSource('land')!.getLayers()[0].id };
+  await map.history.clear();
+  map.editing.setTarget(target);
+  map.tools.activate('vertex');
+  const { canvas, send, held } = output.bind(map);
+  const { api, calls } = output.contexts.get(canvas)!;
+  const read = () =>
+    map.features
+      .page(target, { limit: 2, geometry: true })
+      .items.map(({ feature, geometry, properties }) => ({ feature, geometry, properties }));
+  output.flush();
+  expect(errors).not.toHaveBeenCalled();
+  expect(calls).toEqual(['#4488bb', '#101010', '#4488bb', '#101010', '#aa1188']);
+  expect(api.fill).toHaveBeenCalledTimes(2);
+  expect(api.stroke).toHaveBeenCalledTimes(3);
+  expect(api.setTransform).toHaveBeenLastCalledWith(1.5, 0, 0, 1.5, 0, 0);
+  calls.length = 0;
+  const overlay = () =>
+    [...output.contexts.entries()].find(
+      ([node, ctx]) => node !== canvas && ctx.api.arc.mock.calls.length > 0,
+    );
+  return { map, output, read, canvas, send, held, api, calls, errors, overlay, target };
+}
+it('clears the committed preview once and schedules no empty overlay frame after publication', async () => {
+  const { map, output, canvas, overlay } = await editor();
+  try {
+    const hit = map.editing.nearestVertex(map.project(0, 1))!;
+    await map.editing.beginVertex(hit);
+    map.editing.preview([0.5, 0.5]);
+    output.flush();
+    const [, brush] = overlay()!;
+    const layers = [...output.contexts].filter(([node]) => node !== canvas);
+    for (const [, { api }] of layers) api.clearRect.mockClear();
+    await expect(map.editing.finish()).resolves.toMatchObject({ changed: true });
+    expect(brush.api.clearRect).toHaveBeenCalledOnce();
+    output.step();
+    expect(output.pending.size).toBe(0);
+    for (const [, state] of layers)
+      expect(state.api.clearRect).toHaveBeenCalledTimes(state === brush ? 1 : 0);
+    output.resize(501, 333);
+    map.resize();
+    output.flush();
+    for (const [node] of layers) expect([node.width, node.height]).toEqual([752, 500]);
+    await map.editing.beginVertex(map.editing.nearestVertex(map.project(0.5, 0.5))!);
+    output.flush();
+    const paints = brush.api.arc.mock.calls.length;
+    map.rendering.requestRender();
+    output.flush();
+    expect(brush.api.arc.mock.calls.length).toBeGreaterThan(paints);
+  } finally {
+    await map.dispose();
+  }
+});
+
+it('replaces both transparent fills and masks the old shared edge only on the initiating surface', async () => {
+  const { map, output, read, canvas, calls, overlay, errors } = await editor();
+  try {
+    const before = read();
+    const hit = map.editing.nearestVertex(map.project(0, 1))!;
+    await map.editing.beginVertex(hit);
+    vi.stubGlobal(
+      'Path2D',
+      class {
+        lineTo = vi.fn();
+        moveTo = vi.fn();
+        closePath = vi.fn();
+        rect = vi.fn();
+      },
+    );
+    const clips = vi.fn();
+    for (const [node, brush] of output.contexts)
+      if (node !== canvas) Object.assign(brush.api, { clip: clips });
+    map.editing.preview([0.5, 0.5]);
+    output.flush();
+    const [, brush] = overlay()!;
+    expect(brush.calls.slice(0, 4)).toEqual(['#4488bb', '#101010', '#4488bb', '#101010']);
+    expect(clips).toHaveBeenCalledOnce();
+    expect(canvas.style.clipPath).toContain('evenodd');
+    const [, , width, height] = brush.api.rect.mock.calls[0];
+    expect(width * height).toBeLessThan(400 * 300);
+    expect(calls).toEqual([]);
+    expect(read()).toEqual(before);
+    map.editing.preview([0, 1]);
+    output.flush();
+    expect(canvas.style.clipPath).toBe('');
+    map.editing.preview([-0.5, 0.5]);
+    output.flush();
+    expect(canvas.style.clipPath).toContain('evenodd');
+    map.editing.cancel();
+    expect(canvas.style.clipPath).toBe('');
+    expect(read()).toEqual(before);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await map.dispose();
+  }
+});
 
 it.each([
-  'single',
-  'batch',
-  'batch return to origin',
-  'batch return to off-center press',
-  'batch stationary off-center',
-  'batch stationary off-center move packet',
-  'batch release without preview',
-] as const)('keeps the complete polygon frame through vertex release and replay (%s)', async (kind) => {
-  const stacked = kind === 'batch';
-  const retainedPreview = kind === 'single' || stacked;
-  const repeatedPress = kind === 'batch stationary off-center move packet';
-  const stationary = repeatedPress || kind === 'batch stationary off-center';
-  const returnToPress = kind === 'batch return to off-center press';
-  const reset = stationary || returnToPress || kind === 'batch return to origin';
-  const hasPreview = !stationary && kind !== 'batch release without preview';
-  const originalVertices = [
-    [2, 0],
-    [2, 2],
-  ];
-  const meshByteSize = GpuRenderer.prototype.meshByteSize.bind({ meshPagesEnabled: false });
-  const gpu = {
-    meshByteSize,
-    pathMode: 'auto',
-    pathRendering: { samples: 4 },
-    strokeBatchingEnabled: true,
-    resize: vi.fn(),
-    begin: vi.fn(() => true),
-    end: vi.fn(),
-    createMesh: vi.fn((geometry: GeometryBuffer) => ({
-      kind: geometry.kind,
-      count: geometry.count,
-      bytes: meshByteSize(geometry),
-    })),
-    destroyMesh: vi.fn(),
-    dispose: vi.fn(),
-    drawMesh: vi.fn<(...args: unknown[]) => void>(() => {
-      gpu.stats.drawCalls++;
-    }),
-    stats: { drawCalls: 0 },
-    probeCompletion: () => ({ poll: () => 'complete', dispose() {} }),
-  };
-  const create = vi.spyOn(GpuRenderer, 'create').mockResolvedValue(gpu as unknown as GpuRenderer);
-  const painter = await LumaPainter.create(document.createElement('canvas'), 'webgl2', {
-    invalidate: vi.fn(),
-    report: vi.fn(),
-  }).finally(() => {
-    create.mockRestore();
-  });
-  const view = new Viewport();
-  view.updateSize(800, 600);
-  view.setExtent(new Bounds(0, 0, 100, 100));
-  painter.resize(800, 600);
-  painter.setTransform(view.transform);
-  const adapter = getDefaultMapshaperAdapter();
-  const arcs = adapter.createArcCollection([
-    { xx: Float64Array.of(0, 2, 2, 0, 0), yy: Float64Array.of(0, 0, 2, 2, 0) },
-    { xx: Float64Array.of(10, 12, 12, 10, 10), yy: Float64Array.of(0, 0, 2, 2, 0) },
-  ]);
-  arcs.getPointCount = () => 100_000;
-  const nativeLayer = { geometry_type: 'polygon' as const, shapes: [[[0]], [[1]]] };
-  const dataset: MapshaperDataset = { arcs, layers: [nativeLayer], editVersion: 0 };
-  const sourceFixture = {
-    getArcs: () => arcs,
-    getDataset: () => dataset,
-    getLayers: () => dataset.layers,
-    getDisplayArcs: () => null,
-    refreshDisplayArcs: () => {},
-    getExtent: () => {
-      const { xmin, ymin, xmax, ymax } = adapter.getDatasetBounds(dataset);
-      return new Bounds(xmin, ymin, xmax, ymax);
-    },
-  };
-  const history = new EditHistory();
-  if (reset) {
-    history.push({ do() {}, undo() {} });
-    history.undo();
-  }
-  const movedVertices = () => [arcs.getVertex2?.(1), arcs.getVertex2?.(2)];
-  let publishedVertices: ReturnType<typeof movedVertices> | undefined;
-  const pushCommand = vi.fn((command: EditCommand) => {
-    publishedVertices = movedVertices();
-    history.push(command);
-  });
-  const host = createEditHandlerFixture({
-    getSource: () => sourceFixture,
-    layers: { resolve: () => nativeLayer },
-    queryFeatures: () => [{ id: 0, source: 's', layer: 'polygon', geometryType: 'polygon' }],
-    render: () => render(),
-    _previewVertexDrag: retainedPreview
-      ? () => {
-          render();
-          return true;
-        }
-      : undefined,
-    canRedo: () => history.canRedo(),
-    pushCommand,
-  });
-  const source = host.getSource('s');
-  if (!source) throw new Error('Expected the polygon source');
-  const sources = new Map([['s', source]]);
-  const layers: LayerSpecification[] = [
-    { id: 'polygon', source: 's', type: 'fill', paint: { 'fill-color': 'red', 'line-width': 1 } },
-  ];
-  const belowLayer = { geometry_type: 'polygon' as const, shapes: [[[0]]] };
-  if (stacked) {
-    const below = new TopologySource('below');
-    below.setDataset(
-      {
-        arcs: adapter.createArcCollection([
-          { xx: Float64Array.of(1, 3, 3, 1, 1), yy: Float64Array.of(0, 0, 2, 2, 0) },
-        ]),
-        layers: [belowLayer],
-      },
-      false,
-    );
-    sources.set('below', asMutableTopologySource(below));
-    layers.unshift({ id: 'below', source: 'below', type: 'fill', paint: { 'fill-color': 'blue' } });
-  }
-  const render = () => {
-    painter.clear();
-    renderLayers(
-      {
-        layers,
-        sources,
-        viewport: view,
-        painter,
-        resolveSourceLayer: (id) => (id === 'below' ? belowLayer : nativeLayer),
-        getLayerArcIds: () => null,
-      },
-      1,
-      1,
-    );
-    painter.setLayerContext(null);
-    painter.finishFrame();
-  };
-  const handler = new VertexEditHandler(host, { snapToVertex: false, snapToEdge: false });
-  const pointer = (kind: 'move' | 'down' | 'up', x: number, y = 0) =>
-    handler.handlePointer({
-      kind,
-      point: { x, y },
-      button: 0,
-      modifiers: { shift: false, ctrl: false, alt: false, meta: false },
-      originalEvent: new Event(`pointer${kind}`),
-    });
-  host.on('rendercacheclear', ({ sourceId }) => {
-    if (typeof sourceId === 'string') painter.clearGeometryCache({ sourceId });
-  });
-  const chunks = Reflect.get(painter, 'chunks');
-  const build = vi.fn(async (packet: Parameters<typeof buildGeometryPacket>[0]) =>
-    buildGeometryPacket(packet),
-  );
-  Reflect.set(chunks, 'worker', { build, dispose() {}, stats: {} });
-  const settled = async () => {
-    await vi.waitFor(() => {
-      render();
-      expect(painter.frameComplete).toBe(true);
-    });
-  };
-  const replay = (action: 'undo' | 'redo', positions: number[][]) => {
-    gpu.begin.mockClear();
-    gpu.drawMesh.mockClear();
-    expect(history[action]()).toBeDefined();
-    expect(movedVertices()).toEqual(positions);
-    render();
-    expect(painter.frameComplete).toBe(false);
-    expect(painter.frameRetained).toBe(true);
-    expect(gpu.begin).not.toHaveBeenCalled();
-  };
+  'preview',
+  'off-center',
+  'release only',
+  'return',
+  'repeated',
+  'stationary',
+  'cancel',
+] as const)('preserves a complete stacked frame across shared-vertex %s and replay', async (kind) => {
+  const { map, output, read, canvas, send, held, api, calls, errors, overlay } = await editor();
   try {
-    await settled();
-    const belowMesh = stacked ? gpu.drawMesh.mock.calls[0]?.[0] : undefined;
-    if (stacked) expect(belowMesh).toBeDefined();
-    handler.enable();
-    if (kind !== 'single') {
-      pointer('down', 1, -1);
-      pointer('up', 4, 3);
+    const before = read();
+    const hit = map.editing.nearestVertex(map.project(0, 1))!;
+    expect(map.topology.inspect(hit.vertex).owners).toHaveLength(2);
+    const pressed = kind === 'off-center' ? 0.04 : 0;
+    send('pointermove', pressed, 1);
+    send('pointerdown', pressed, 1);
+    expect(held.has(1)).toBe(true);
+    if (kind !== 'stationary' && kind !== 'release only') {
+      send('pointermove', 0.2, 0.8);
+      send('pointermove', 0.5, 0.5);
+      if (kind === 'return' || kind === 'repeated') send('pointermove', 0, 1);
+      if (kind === 'repeated') send('pointermove', 0.5, 0.5);
+      await vi.waitFor(() => {
+        output.flush();
+        expect(overlay()).toBeDefined();
+      });
+      const [preview, brush] = overlay()!;
+      expect(preview).not.toBe(canvas);
+      expect([preview.width, preview.height]).toEqual([600, 450]);
+      expect(brush.api.setTransform).toHaveBeenCalledWith(1.5, 0, 0, 1.5, 0, 0);
+      const target = kind === 'return' ? map.project(0, 1) : map.project(0.5, 0.5);
+      expect(brush.api.arc).toHaveBeenCalledWith(...target, 5, 0, Math.PI * 2);
+      expect(
+        [...brush.api.moveTo.mock.calls, ...brush.api.lineTo.mock.calls].filter(
+          ([x, y]) => x === target[0] && y === target[1],
+        ).length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(brush.api.stroke).toHaveBeenCalledTimes(3);
+      expect(brush.api.strokeStyle).toBe('black');
+      expect(brush.calls).toContain('#ea580c');
+      expect(read()).toEqual(before);
+      expect(map.canUndo()).toBe(false);
+      expect(map.editing.previewing).toBe(true);
+      expect(calls).toEqual([]);
     }
-    const pressX = hasPreview && !returnToPress ? 2 : 3;
-    pointer('move', pressX);
-    expect(pointer('down', pressX)).toBe('exclusive');
-    gpu.begin.mockClear();
-    gpu.destroyMesh.mockClear();
-    gpu.drawMesh.mockClear();
-    for (const x of hasPreview ? [4, 5] : []) {
-      pointer('move', x);
-      expect(painter.frameComplete).toBe(false);
-      expect(painter.frameRetained).toBe(true);
-    }
-    if (repeatedPress) {
-      pointer('move', pressX);
-      expect(movedVertices()).toEqual(originalVertices);
-      expect(painter.frameComplete).toBe(true);
-    }
-    pointer('up', reset ? pressX : 15);
+    if (kind === 'cancel') canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const reset = kind === 'stationary' || kind === 'return' || kind === 'cancel';
+    send('pointerup', reset ? 0 : 0.5, reset ? 1 : 0.5);
+    expect(held.size).toBe(0);
+    await vi.waitFor(() => expect(map.editing.previewing).toBe(false));
+    expect(canvas.style.clipPath).toBe('');
+    output.flush();
+    expect(errors).not.toHaveBeenCalled();
     if (reset) {
-      expect(movedVertices()).toEqual(originalVertices);
-      expect(dataset.editVersion).toBe(0);
-      expect(history.canUndo()).toBe(false);
-      expect(history.canRedo()).toBe(true);
-      expect(painter.frameRetained).toBe(!stationary);
-      expect(gpu.begin).not.toHaveBeenCalled();
-      await settled();
+      expect(read()).toEqual(before);
+      expect(map.canUndo()).toBe(false);
+      expect(calls).toEqual([]);
       return;
     }
-    const committedVertices = [
-      [15, 0],
-      [kind === 'single' ? 2 : 15, 2],
-    ];
-    expect(movedVertices()).toEqual(committedVertices);
-    expect(publishedVertices).toEqual(committedVertices);
-    expect(pushCommand).toHaveBeenCalledWith(
-      expect.objectContaining({ label: kind === 'single' ? 'Move vertex' : 'Move 2 vertices' }),
-    );
-    expect(dataset.editVersion).toBe(1);
-    expect(source.getExtent().xmax).toBe(15);
-    expect(painter.frameComplete).toBe(false);
-    expect(painter.frameRetained).toBe(true);
-    if (retainedPreview) expect(gpu.destroyMesh).not.toHaveBeenCalled();
-    else if (hasPreview) expect(gpu.destroyMesh).toHaveBeenCalled();
-    expect(gpu.begin).not.toHaveBeenCalled();
-    if (retainedPreview) {
-      replay('undo', originalVertices);
-      replay('redo', committedVertices);
+    expect(map.canUndo()).toBe(true);
+    const after = read();
+    expect(
+      map.topology.inspect(map.editing.nearestVertex(map.project(0.5, 0.5))!.vertex).owners,
+    ).toHaveLength(2);
+    for (let i = 0; i < 2; i++) {
+      expect(after[i].feature).toEqual(before[i].feature);
+      expect(after[i].properties).toEqual(before[i].properties);
+      expect(after[i].geometry).not.toEqual(before[i].geometry);
     }
-    await settled();
-    expect(painter.frameRetained).toBe(false);
-    expect(painter.framePresented).toBe(true);
-    expect(gpu.drawMesh).toHaveBeenCalled();
-    if (stacked) expect(gpu.drawMesh.mock.calls.some(([mesh]) => mesh === belowMesh)).toBe(true);
-    expect(build.mock.calls.some(([packet]) => packet.coordinates.includes(15))).toBe(true);
-    replay('undo', originalVertices);
-    expect(history.canUndo()).toBe(false);
-    await settled();
-    replay('redo', committedVertices);
-    await settled();
-
-    gpu.begin.mockClear();
-    painter.clearGeometryCache({ sourceId: 's' });
-    bumpEditVersion(dataset);
-    render();
-    expect(painter.frameComplete).toBe(false);
-    expect(painter.frameRetained).toBe(false);
-    expect(gpu.begin).toHaveBeenCalledOnce();
-
-    await settled();
-    gpu.begin.mockClear();
-    painter.clearGeometryCache();
-    render();
-    expect(painter.frameComplete).toBe(false);
-    expect(painter.frameRetained).toBe(false);
-    expect(gpu.begin).toHaveBeenCalledOnce();
+    const verify = (x: number, y: number) => {
+      output.flush();
+      expect(calls.splice(0)).toEqual(['#4488bb', '#101010', '#4488bb', '#101010', '#aa1188']);
+      const paths = [...api.moveTo.mock.calls.slice(-3), ...api.lineTo.mock.calls.slice(-9)];
+      const [u, v] = map.project(x, y);
+      expect(paths.filter(([px, py]) => px === u && py === v).length).toBeGreaterThanOrEqual(2);
+      expect(map.queryRenderedFeatures(map.project(-1, 0))[0]).toMatchObject({
+        layer: { layerId: 'parcels' },
+      });
+      expect(map.queryRenderedFeatures(map.project(0, 2))[0]).toMatchObject({
+        layer: { layerId: 'over' },
+      });
+    };
+    verify(0.5, 0.5);
+    expect(await map.undoAsync()).toBe(true);
+    expect(read()).toEqual(before);
+    verify(0, 1);
+    expect(map.canUndo()).toBe(false);
+    expect(await map.redoAsync()).toBe(true);
+    expect(read()).toEqual(after);
+    verify(0.5, 0.5);
   } finally {
-    handler.disable();
-    painter.dispose();
+    await map.dispose();
+  }
+  expect(output.pending.size).toBe(0);
+  expect(canvas.width).toBe(0);
+});
+it('follows a fractional-DPR resize during a live drag and tears down both backing stores with a pending overlay', async () => {
+  const { map, output, send, canvas, overlay } = await editor();
+  try {
+    send('pointerdown', 0, 1);
+    send('pointermove', 0.5, 0.5);
+    await vi.waitFor(() => {
+      output.flush();
+      expect(overlay()).toBeDefined();
+    });
+    const [layer, brush] = overlay()!;
+    output.resize(501, 333);
+    map.resize();
+    output.flush();
+    expect([layer.width, layer.height]).toEqual([752, 500]);
+    expect(brush.api.arc).toHaveBeenLastCalledWith(...map.project(0.5, 0.5), 5, 0, Math.PI * 2);
+    send('pointermove', 0.4, 0.5);
+    expect(output.pending.size).toBeGreaterThan(0);
+    await map.dispose();
+    expect([canvas.width, canvas.height, layer.width, layer.height]).toEqual([0, 0, 0, 0]);
+    expect(layer.isConnected).toBe(false);
+    expect(output.pending.size).toBe(0);
+  } finally {
+    await map.dispose();
   }
 });

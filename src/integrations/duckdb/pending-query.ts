@@ -1,5 +1,5 @@
 import { RecordBatchReader, Table } from 'apache-arrow';
-interface DuckDbPendingQueryBindings {
+export interface DuckDbPendingQueryBindings {
   startPendingQuery(
     id: number,
     sql: string,

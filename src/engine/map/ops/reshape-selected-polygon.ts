@@ -1,4 +1,4 @@
-import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { PathEditOperations } from '../../../domain/edit/path-operations';
 import type { MapshaperDataset, PathShape } from '../../../shared/types/mapshaper-types';
 import {
   normalizeConsecutiveCoordinates,
@@ -17,7 +17,7 @@ export interface PolygonExterior {
 export function collectPolygonExteriors(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): PolygonExterior[] {
   if (shape.length === 0) return [];
   const exteriorSign = Math.sign(shoelaceArea(pathCoordinates(shape[0]!, arcs)));
@@ -101,7 +101,7 @@ function validCandidate(
   holes: readonly number[][],
   otherExteriors: readonly number[][],
   arcs: NonNullable<MapshaperDataset['arcs']>,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): boolean {
   const candidateIndex = new SegmentConflictIndex([shapeSegments(candidate, arcs)]);
   if (candidateIndex.hasConflict()) return false;
@@ -123,7 +123,7 @@ export function reshapeSelectedPolygon(
   layerIndex: number,
   featureId: number,
   line: readonly Coordinate[],
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): PathShape | null {
   const arcs = dataset.arcs;
   const layer = dataset.layers[layerIndex];

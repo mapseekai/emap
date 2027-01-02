@@ -1,6 +1,5 @@
-import type { Emap } from '@mapseekai/emap';
+import type { MapInstance } from '@mapseekai/emap';
 import type { GpuRenderer } from '../../../src/integrations/luma/gpu-renderer';
-import type { LumaPainter } from '../../../src/integrations/luma/painter';
 import { registerPerformanceSource, type ExampleRenderMetrics } from './performance-monitor';
 
 export function gpuMetrics(gpu: GpuRenderer): ExampleRenderMetrics {
@@ -23,24 +22,29 @@ export function gpuMetrics(gpu: GpuRenderer): ExampleRenderMetrics {
   };
 }
 
-export function monitorExampleMap(map: Emap, root: Document): void {
+export function monitorExampleMap(map: MapInstance, root: Document): void {
   const unregister = registerPerformanceSource(() => {
-    const backend = map.getRenderer();
-    if (!backend) return null;
-    const render = map.ctx.get('render') as unknown as
-      | {
-          _painter?: LumaPainter;
-          _scheduler?: { lastFrameMs: number };
-          _labels?: { stats: { placed: number } };
-        }
-      | undefined;
-    const painter = render?._painter;
-    const result: ExampleRenderMetrics = painter?.gpu
-      ? { ...gpuMetrics(painter.gpu), pending: painter.stats.geometryChunks.pending }
-      : { backend: 'Canvas2D' };
-    result.cpuMs = render?._scheduler?.lastFrameMs;
-    result.labels = render?._labels?.stats.placed;
-    return result;
+    const rendering = map.services.get('rendering');
+    if (!rendering) return null;
+    const stats = rendering.stats();
+    return {
+      backend:
+        stats.renderer === 'webgl2'
+          ? 'WebGL2'
+          : stats.renderer === 'webgpu'
+            ? 'WebGPU'
+            : 'Canvas2D',
+      frames: stats.frames,
+      drawCalls: stats.drawCalls ?? stats.draws,
+      uploadedBytes:
+        stats.uploadedBytes === undefined
+          ? undefined
+          : stats.uploadedBytes + (stats.pixelTextureUploadedBytes ?? 0),
+      gpuBytes: stats.memory?.nominalKnownGpuBytes,
+      cpuMs: stats.cpuSubmitMs,
+      gpuMs: stats.gpuTimings?.at(-1),
+      pending: stats.pending,
+    };
   }, root);
-  map.ctx.effect?.(() => unregister, 'Example performance monitor');
+  map.once('dispose', unregister);
 }

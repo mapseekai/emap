@@ -31,6 +31,9 @@ beforeAll(() => {
   ]) {
     copyFileSync(join(root, file), join(fixture, file));
   }
+  // Keep the primary file referenced by tsconfig.test.json available in the isolated project.
+  mkdirSync(join(fixture, 'src/runtime/sdk'), { recursive: true });
+  writeFileSync(join(fixture, 'src/runtime/sdk/runtime.ts'), 'export {};');
   // Model the Node types that browser dependencies can expose to the compiler.
   const ambientTypes = join(fixture, 'src/shared/types/lint-probe.d.ts');
   mkdirSync(dirname(ambientTypes), { recursive: true });
@@ -255,6 +258,8 @@ describe('semantic TypeScript coverage', () => {
         'tsconfig.browser.json',
         'tsconfig.test.json',
         'tsconfig.type-tests.json',
+        'test/integration/scopes/tsconfig.json',
+        'test/fixtures/loom/tsconfig.json',
         'packages/examples/tsconfig.json',
         'tsconfig.tooling.json',
       ].flatMap((path) => {
@@ -275,6 +280,8 @@ describe('semantic TypeScript coverage', () => {
   }, 30_000);
 
   it.each([
+    ['test/integration/scopes/tsconfig.json', 'test/integration/scopes/consumer/index.mts'],
+    ['test/fixtures/loom/tsconfig.json', 'test/fixtures/loom/react-host.tsx'],
     ['tsconfig.tooling.json', 'vitest.config.ts'],
   ])('reports semantic errors in %s: %s', (project, path) => {
     const parsed = config(project);
@@ -282,9 +289,7 @@ describe('semantic TypeScript coverage', () => {
     expect(parsed.fileNames).toContain(filename);
     const host = ts.createCompilerHost(parsed.options);
     const readFile = host.readFile.bind(host);
-    const probe = path.endsWith('.tsx')
-      ? '\nexport const typecheckProbe = <MDXA href={123} />;\n'
-      : '\nexport const typecheckProbe: number = "invalid";\n';
+    const probe = '\nexport const typecheckProbe: number = "invalid";\n';
     host.readFile = (file) => (file === filename ? readFile(file) + probe : readFile(file));
     const program = ts.createProgram(parsed.fileNames, parsed.options, host);
     expect(

@@ -106,9 +106,11 @@ describe('geometry operations', () => {
     expect(result.info?.crs_string).toBe('EPSG:4326');
     expect(runtime.ensureSpatialCalls).toBe(1);
     expect(runtime.connection.queries[0]).toContain(`${fn}("geometry")`);
-    expect(runtime.connection.queries[1]).toMatch(
-      /^DROP TABLE IF EXISTS "emap_duckdb_geometry_input_\d+"$/,
-    );
+    expect(runtime.connection.inserted).toHaveLength(1);
+    const { name } = runtime.connection.inserted[0].opts;
+    expect(name).toMatch(/^emap_duckdb_geometry_input_[0-9a-f]{32}$/);
+    expect(runtime.connection.queries[0]).toContain('"' + name + '"');
+    expect(runtime.connection.queries[1]).toBe('DROP TABLE IF EXISTS "' + name + '"');
     expect(runtime.connection.closed).toBe(true);
   });
 

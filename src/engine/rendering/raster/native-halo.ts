@@ -1,8 +1,7 @@
 import { groundBounds } from '../../../domain/geo/perspective-transform';
 import { AffineTransform } from '../../../domain/geo/transform';
-import type { RasterMetadata, RasterWindow } from '../../../domain/raster/types';
+import type { NativeRasterTile, RasterMetadata, RasterWindow } from '../../../domain/raster/types';
 import { intersectCoverage } from './coverage';
-import type { NativeRasterTile } from './native-tiles';
 import { planNativeRasterBatch, type NativeRasterBatch } from './native-batches';
 
 export interface NativeHaloPlan {

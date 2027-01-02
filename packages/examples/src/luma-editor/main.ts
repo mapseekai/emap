@@ -1,3 +1,10 @@
+import type {
+  SymbolStyle,
+  SymbolLayout,
+  SymbolPaint,
+  IconOptions,
+  LabelOptions,
+} from '@mapseekai/emap/contracts';
 import {
   getExampleGpuBackend,
   getExamplePixelRatio,
@@ -7,16 +14,16 @@ import {
   installExampleRendererToolbar,
   navigateExampleRenderer,
 } from '../renderer-choice';
-import type { SymbolStyle, SymbolLayout, SymbolPaint } from '../../../../src/engine/map/symbol';
 import { installIconControls } from '../symbol-controls/icon-controls';
-import type { IconOptions } from '../../../../src/engine/map/icon';
 import { installLabelControls } from '../symbol-controls/label-controls';
-import type { LabelOptions } from '../../../../src/engine/map/label';
 import { loadExampleRuntime } from '../example-runtime';
 import { importBenchmarkFile } from '../luma-benchmark/import-file';
 import { BenchmarkRenderers } from '../luma-benchmark/renderers';
 import { vectorScene, type Scene } from '../luma-benchmark/scene';
 import { LumaEditSession } from '../../../../src/engine/rendering/luma/edit-session';
+import { getDefaultMapshaperAdapter } from '../../../../src/integrations/mapshaper/adapter';
+import { fromMapshaperDataset } from '../../../../src/integrations/mapshaper/formats/decode';
+
 import type { CoordinatePatch } from '../../../../src/engine/rendering/luma/edit-patch';
 import { AffineTransform } from '../../../../src/domain/geo/transform';
 import { Bounds } from '../../../../src/domain/geo/bounds';
@@ -207,7 +214,7 @@ function draw(): void {
   iconControls?.refresh();
   if (!scene || !session || disposed || phase === 'loading') return;
   try {
-    session.setView(view, width, height);
+    session.setView(view);
     overlay?.update(session, view, width, height, mode.value === 'vertex');
     const paintOverlay = () =>
       overlay?.draw(mode.value === 'vertex', session?.layer?.geometry_type === 'point');
@@ -255,7 +262,7 @@ function setView(bounds: Bounds): void {
   }
   b.fillOut(width / height);
   view = AffineTransform.fromBounds(b, new Bounds(30, 30, width - 30, height - 30), true);
-  session?.setView(view, width, height, view.mx);
+  session?.setView(view);
   renderers.requestView(view);
   requestDraw();
 }
@@ -270,7 +277,7 @@ function resize(): void {
   height = h;
   dpr = pr;
   renderers.resize(w, h, pr);
-  session?.setView(view, w, h);
+  session?.setView(view);
   renderers.requestView(view);
   requestDraw();
 }
@@ -312,12 +319,19 @@ async function loadFile(file: File): Promise<void> {
     next.dispose = () => worker.close();
     scene = next;
     worker.setBounds([next.bounds.xmin, next.bounds.ymin, next.bounds.xmax, next.bounds.ymax]);
-    session = new LumaEditSession(next.dataset);
-    session.on('selectionchange', updateSelection);
     state('建立原始几何选择索引…', 'loading');
     await new Promise<void>((r) => setTimeout(r, 0));
     controller.signal.throwIfAborted();
-    session.initialize();
+    // The chunk worker retains original rows. Picking needs only geometry and offsets.
+    const geometry = fromMapshaperDataset(
+      {
+        arcs: next.dataset.arcs,
+        layers: next.dataset.layers.map(({ geometry_type, shapes }) => ({ geometry_type, shapes })),
+      },
+      { sourceId: 'editor', layerId: 'vectors', name: next.name },
+    );
+    session = new LumaEditSession(next.dataset, geometry, getDefaultMapshaperAdapter());
+    session.on('selectionchange', updateSelection);
     setView(next.bounds);
     await renderers.prepare(next, controller.signal, view, (message) => {
       if (current === generation) state(message, 'loading');
@@ -361,7 +375,7 @@ async function synchronize(patch: CoordinatePatch | null): Promise<void> {
   try {
     lastChunks = await renderers.applyEdit(patch, view, controller.signal);
     if (disposed || current !== generation) return;
-    if (scene && session) scene.bounds = session.source.getExtent();
+    if (scene && session) scene.bounds = session.extent();
     state(`编辑完成：版本 ${patch.revision}，更新 ${lastChunks.length} 个分块。`, 'ready');
   } catch (error) {
     if (current === generation && !disposed)
@@ -393,7 +407,7 @@ stage.addEventListener('pointerdown', (e) => {
   // Focusing a partly off-screen stage must not scroll it between pointer hit-testing and drag.
   stage.focus({ preventScroll: true });
   const p = coordinate(e);
-  session.setView(view, width, height);
+  session.setView(view);
   const draft = mode.value === 'vertex' ? session.begin(p) : null;
   drag = { id: e.pointerId, kind: draft ? 'vertex' : 'pan', start: p, last: p, moved: false };
   stage.setPointerCapture(e.pointerId);

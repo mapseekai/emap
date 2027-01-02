@@ -18,7 +18,7 @@
     <summary><h1>整形、洞与部分编辑</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <p class="emap-example-hint">无需先选择：整形线直接替换其接触的要素边界；在面内画闭合环即挖洞；点击洞内区域删洞；点击洞内区域填洞（生成与洞边界一致的新面要素，洞保留）；点击部件即删除（仅剩一个部件时删除整个要素）。只有“加部分”需要先选中目标要素。</p>
+        <p class="emap-example-hint">整形前请先选择目标要素。整形线仅修改所选要素的边界；在面内画闭合环即挖洞；点击洞内区域删洞；点击洞内区域填洞（生成与洞边界一致的新面要素，洞保留）；点击部件即删除（仅剩一个部件时删除整个要素）。“加部分”也需要先选中目标要素。</p>
         <div class="emap-example-field">
           <label for="file-input">数据文件</label>
           <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" multiple />
@@ -39,127 +39,187 @@
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '/src/example-map-style.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-map.clickSelect.enable();
-const fileInput = document.getElementById('file-input');
-const reshape = document.getElementById('reshape');
-const autoComplete = document.getElementById('auto-complete');
-const addRing = document.getElementById('add-ring');
-const deleteRing = document.getElementById('delete-ring');
-const fillRing = document.getElementById('fill-ring');
-const addPart = document.getElementById('add-part');
-const deletePart = document.getElementById('delete-part');
-const status = document.getElementById('status');
-const ownedSourceIds = new Set();
-const tools = [
-    { button: reshape, handler: map.reshapeFeature, mode: 'reshape' },
-    { button: autoComplete, handler: map.autoCompletePolygon, mode: 'auto-complete' },
-    { button: addRing, handler: map.ringEdit, mode: 'ring', operation: 'add' },
-    { button: deleteRing, handler: map.ringEdit, mode: 'ring', operation: 'delete' },
-    { button: fillRing, handler: map.ringEdit, mode: 'ring', operation: 'fill' },
-    { button: addPart, handler: map.partEdit, mode: 'part', operation: 'add' },
-    { button: deletePart, handler: map.partEdit, mode: 'part', operation: 'delete' },
-];
-function showError(error) {
-    const message = error instanceof Error
-        ? error.message
-        : error && typeof error === 'object'
-            ? error.reason ?? error.message ?? error.kind ?? JSON.stringify(error)
-            : String(error);
-    status.textContent = `错误: ${message}`;
-    console.error(error);
-}
-function syncButtons(activeMode) {
-    for (const tool of tools) {
-        const active = activeMode === tool.mode && tool.handler.isEnabled() &&
-            (!tool.operation || tool.handler.getOptions().mode === tool.operation);
-        tool.button.classList.toggle('emap-example-primary-button', active);
-        tool.button.setAttribute('aria-pressed', String(active));
+    import { dataEditor, report, layerOptions, selectedLayer } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor();
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    import { autoLoadExampleFixtures, loadExampleVector } from '/src/example-runtime.ts';
+    const sourceId = 'reshape-source';
+    const files = byId('file-input');
+    const selector = document.createElement('select');
+    selector.setAttribute('aria-label', '编辑图层');
+    files.after(selector);
+    const commands = {
+      reshape: 'reshapeSelected',
+      'auto-complete': 'autoCompletePolygon',
+      'add-ring': 'addRing',
+      'delete-ring': 'deleteRing',
+      'fill-ring': 'fillRing',
+      'add-part': 'addPart',
+      'delete-part': 'deletePart',
+    };
+    const overlay = document.createElement('canvas');
+    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;width:100%;height:100%';
+    map.getContainer().append(overlay);
+    const pen = overlay.getContext('2d');
+    let path = [],
+      cursor,
+      active,
+      busy = false;
+    function draw() {
+      const scale = devicePixelRatio;
+      overlay.width = overlay.clientWidth * scale;
+      overlay.height = overlay.clientHeight * scale;
+      pen.scale(scale, scale);
+      pen.strokeStyle = '#087fed';
+      pen.lineWidth = 2;
+      pen.fillStyle = '#087fed';
+      pen.beginPath();
+      for (const coordinate of path) pen.lineTo(...map.project(...coordinate));
+      if (path.length && cursor) pen.lineTo(...map.project(...cursor));
+      pen.stroke();
+      for (const coordinate of path) {
+        pen.beginPath();
+        pen.arc(...map.project(...coordinate), 4, 0, Math.PI * 2);
+        pen.fill();
+      }
     }
-}
-function toggle(tool) {
-    try {
-        const active = tool.handler.isEnabled() &&
-            (!tool.operation || tool.handler.getOptions().mode === tool.operation);
-        if (active) {
-            tool.handler.disable();
-            return;
+    function reset() {
+      path = [];
+      cursor = undefined;
+      active = undefined;
+      draw();
+      map.tools.activate('select');
+      for (const id of Object.keys(commands)) {
+        byId(id).classList.remove('emap-example-primary-button');
+        byId(id).setAttribute('aria-pressed', 'false');
+      }
+    }
+    function append(event) {
+      const vertex = map.editing.nearestVertex(event.pixel, 7);
+      const coordinate = vertex?.coordinate ?? event.coordinate;
+      const last = path.at(-1);
+      if (!last || last[0] !== coordinate[0] || last[1] !== coordinate[1]) path.push(coordinate);
+      draw();
+    }
+    async function submit(point) {
+      if (busy || !active) return;
+      const type = active;
+      const line = path.slice();
+      const target = selectedLayer(map, sourceId, selector);
+      const edit = { type, target };
+      if (type === 'reshapeSelected') {
+        edit.featureIds = map.selection.getAll()
+          .filter((feature) => feature.sourceId === target.sourceId &&
+            feature.dataLayerId === target.dataLayerId)
+          .map((feature) => feature.featureId);
+        if (!edit.featureIds.length) throw new Error('请先在目标图层中选择要整形的要素。');
+      }
+      if (point) edit.point = point;
+      else if (type === 'addRing') edit.ring = line;
+      else if (type === 'addPart') {
+        const [owner] = map.selection.getAll();
+        if (!owner || owner.dataLayerId !== target.dataLayerId) throw new Error('先选择目标要素。');
+        edit.featureId = owner.featureId;
+        edit.coordinates = line;
+      } else edit.line = line;
+      const crs = map.getSource(sourceId).getCRS();
+      if (!crs || !emap.equalsCRS(crs, map.getDisplayCRS()))
+        throw new Error('请先将地图切换回图层坐标系。');
+      busy = true;
+      try {
+        const result = await map.editing.advanced(edit);
+        reset();
+        status.textContent = result.changed ? '编辑已提交。可使用历史控件撤销。' : '几何未改变。';
+      } finally {
+        busy = false;
+      }
+    }
+    map.tools.register({
+      id: 'sketch',
+      pointerDown() {
+        return true;
+      },
+      pointerMove(event) {
+        cursor = event.coordinate;
+        draw();
+      },
+      click(event) {
+        if (busy || !active) return;
+        if (['deleteRing', 'fillRing', 'deletePart'].includes(active))
+          void submit(event.coordinate).catch(report);
+        else {
+          append(event);
+          status.textContent = '已绘制 ' + path.length + ' 个顶点，右键或 Enter 完成。';
         }
-        if (tool.handler.isEnabled())
-            tool.handler.disable();
-        if (tool.operation)
-            tool.handler.setOptions({ mode: tool.operation });
-        tool.handler.enable();
-    }
-    catch (error) {
-        showError(error);
-    }
-}
-for (const tool of tools)
-    tool.button.addEventListener('click', () => toggle(tool));
-fileInput.addEventListener('change', async () => {
-    const files = Array.from(fileInput.files ?? []);
-    if (files.length === 0)
-        return;
-    status.textContent = `正在加载 ${files.length} 个数据文件…`;
-    try {
-        for (const sourceId of ownedSourceIds)
-            map.removeSource(sourceId);
-        ownedSourceIds.clear();
-        for (const [index, file] of files.entries()) {
-            const sourceId = `reshape-ring-part-source-${index}`;
-            const source = new TopologySource(sourceId);
-            const content = new Uint8Array(await file.arrayBuffer());
-            await source.setData({ filename: file.name, content });
-            await map.addSource(sourceId, source);
-            const hasPolygon = source
-                .getLayers()
-                .some((layer) => layer.geometry_type === 'polygon');
-            if (hasPolygon) {
-                map.addLayer({
-                    id: `${sourceId}:fill`,
-                    type: 'fill',
-                    source: sourceId,
-                    paint: { 'fill-color': EXAMPLE_FEATURE_COLOR, 'fill-opacity': EXAMPLE_FILL_OPACITY },
-                });
-            }
-            map.addLayer({
-                id: `${sourceId}-line`,
-                type: 'line',
-                source: sourceId,
-                paint: { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 1.2 },
-            });
-            ownedSourceIds.add(sourceId);
-            map.setExtent(source.getExtent());
-        }
-        status.textContent = '数据已加载，可直接绘制整形线或洞；仅“加部分”需要先选择要素。';
-    }
-    catch (error) {
-        showError(error);
-    }
-});
-map.on('selectionchange', (event) => {
-    if (event.selected.length === 0)
-        map.clearHighlightedFeatures();
-    else
-        map.setHighlightedFeatures(event.selected, { color: '#1e88e5', width: 3, fillOpacity: 0.3 });
-});
-map.on('editmodechange', (event) => syncButtons(event.mode));
-map.on('error', (event) => showError(event?.error ?? event));
-await autoLoadExampleFixtures('reshape-ring-part');
-</script>
+      },
+      doubleClick() {
+        void submit().catch(report);
+      },
+      key(key) {
+        if (key === 'Enter') void submit().catch(report);
+        else if (key === 'Backspace') {
+          path.pop();
+          draw();
+        } else return false;
+        return true;
+      },
+      cancel() {
+        path = [];
+        cursor = undefined;
+        draw();
+        status.textContent = '已取消本次绘制。';
+      },
+    });
+    map.getContainer().addEventListener('contextmenu', (event) => {
+      if (!active || !path.length) return;
+      event.preventDefault();
+      void submit().catch(report);
+    });
+    for (const [id, type] of Object.entries(commands))
+      byId(id).onclick = () => {
+        if (busy) return;
+        const previous = active;
+        reset();
+        if (previous === type) return;
+        active = type;
+        byId(id).classList.add('emap-example-primary-button');
+        byId(id).setAttribute('aria-pressed', 'true');
+        map.tools.activate('sketch');
+        status.textContent = ['deletePart', 'fillRing', 'deleteRing'].includes(type)
+          ? '单击要处理的位置。'
+          : '单击描绘，右键或 Enter 完成。Esc 取消，退格删除上一个顶点。';
+      };
+    map.on('move', draw);
+    map.on('resize', draw);
+    map.on('error', ({ error }) => report(error));
+    map.on('selection', (refs) => {
+      if (refs.length) selector.value = refs[0].dataLayerId;
+    });
+    selector.onchange = () => {
+      reset();
+      map.selection.clear();
+    };
+    files.onchange = async () => {
+      if (!files.files.length) return;
+      try {
+        reset();
+        map.selection.clear();
+        const source = await loadExampleVector(map, sourceId, [...files.files]);
+        layerOptions(source, selector);
+        const pathLayer = source
+          .getLayers()
+          .find((layer) => ['polygon', 'polyline'].includes(layer.geometry_type));
+        if (!pathLayer) throw new Error('请选择线或面数据。');
+        selector.value = pathLayer.id;
+        status.textContent = '已加载。整形或加部分前，先单击选择目标要素。';
+      } catch (error) {
+        report(error);
+      }
+    };
+    reset();
+    await autoLoadExampleFixtures('reshape-ring-part');
+  </script>
 </body>
 
 </html>

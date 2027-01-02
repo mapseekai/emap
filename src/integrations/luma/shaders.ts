@@ -85,8 +85,13 @@ void main() {
   if (emap.parameters.w < 0.5) distance = abs(distance) - emap.parameters.y * 0.5;
   float aa = max(fwidth(distance), 0.5 / emap.pixelRatio);
   float coverage = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, distance);
-  if (coverage <= 0.0) discard;
   fragColor = premultiply(coverage);
+  if (emap.parameters.w > 1.5) {
+    float edge = abs(distance) - emap.parameters.y * 0.5;
+    float alpha = emap.rect.a * (1.0 - smoothstep(-aa * 0.5, aa * 0.5, edge));
+    fragColor = vec4(emap.rect.rgb * alpha, alpha) + fragColor * (1.0 - alpha);
+  }
+  if (fragColor.a <= 0.0) discard;
 }
 `;
 export const lineVS = `#version 300 es
@@ -162,6 +167,10 @@ void main() {
     distance = max(distance, length(vec2(gap, localPosition.y)) - halfWidth);
   }
   float aa = max(fwidth(distance), 0.5 / emap.pixelRatio);
+  if (segmentLength < 0.0) {
+    fragColor = vec4(emap.rect.rgb * emap.rect.a, emap.rect.a);
+    return;
+  }
   float coverage = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, distance);
   if (coverage <= 0.0) discard;
   fragColor = premultiply(coverage);

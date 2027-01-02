@@ -115,9 +115,9 @@
           <button id="btn-reload">↺ 重置</button>
         </div>
         <p class="emap-example-hint">
-          通过 <code>map.reproject(crs)</code> 原子切换整张地图的坐标系；CRS 可为
+          通过 <code>map.setDisplayCRS(crs)</code> 切换地图显示坐标系；CRS 可为
           <code>EPSG:NNNN</code>、mapshaper 别名（<code>wgs84</code>/<code>webmercator</code>/<code>natearth</code>/<code>wintri</code>/<code>robinson</code>/<code>lcc</code>/<code>aea</code>），
-          或完整 Proj.4 字符串。投影后自动 <code>setExtent</code>，Ctrl+Z 撤销。
+          或完整 Proj.4 字符串。投影后自动 <code>setExtent</code>，原始数据保留在源坐标系。
           比例尺测量本地地面距离，在支持的 CRS 下于 EPSG:4326 和 EPSG:3857 之间切换后仍可使用。
         </p>
       </section>
@@ -125,18 +125,19 @@
   </details>
 
   <script type="module">
+import { editorExamplePreset, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
+const { Emap, NavigationControl, HistoryControl } = emap;
 const SOURCE_ID = 'crs-demo';
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
+
 const status = document.getElementById('status');
 const currentCrsEl = document.getElementById('current-crs');
 const overlay = document.getElementById('loading-overlay');
@@ -163,23 +164,9 @@ async function loadFresh(file) {
     setBusy(true);
     showOverlay(`加载 ${file.name}…`);
     try {
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        const source = new TopologySource(SOURCE_ID);
-        const content = new Uint8Array(await file.arrayBuffer());
-        await source.setData({ filename: file.name, content });
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
-        const resolved = source.getCRS?.() ?? 'unknown';
-        setActive('wgs84', `${resolved} (initial)`);
-        source.on('data', ({ reason }) => {
-            if (reason !== 'reproject' && reason !== 'replace')
-                return;
-            map.setExtent(source.getExtent());
-            const crs = source.getCRS?.() ?? 'unknown';
-            const match = buttons.find((b) => b.dataset.crs === crs);
-            setActive(match?.dataset.key ?? null, match?.dataset.label ?? crs);
-        });
+        const source = await loadExampleVector(map,SOURCE_ID,file);
+        const resolved=source.getCRS()?.coordinateSystem ?? 'unknown';
+        setActive('wgs84',String(resolved));
         status.textContent = '已加载。点击按钮切换坐标系。';
     }
     catch (err) {
@@ -208,10 +195,10 @@ async function switchCRS(btn) {
     showOverlay(`投影中: → ${label}`);
     const t0 = performance.now();
     try {
-        await map.reproject(crs);
+        await map.setDisplayCRS(crs);
         const ms = Math.round(performance.now() - t0);
         setActive(key, label);
-        status.textContent = `已切换到 ${label} (${ms} ms)。Ctrl+Z 撤销。`;
+        status.textContent = `已切换到 ${label} (${ms} ms)。原始数据保留在源坐标系。`;
     }
     catch (err) {
         console.error(err);

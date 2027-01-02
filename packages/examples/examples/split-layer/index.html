@@ -18,111 +18,108 @@
     <summary><h1>图层拆分 (Split)</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="target">目标图层</label><select id="target"></select></div>
+        <div class="emap-example-field"><label for="field">属性字段</label><select id="field"></select>
         </div>
-        <div class="emap-example-field">
-          <label for="target">目标图层</label>
-          <select id="target"></select>
-        </div>
-        <div class="emap-example-field">
-          <label for="expression">分组字段 / 表达式</label>
-          <input id="expression" type="text" placeholder="例如 STATE 或 this.pop > 1e6 ? 'big' : 'small'" />
-        </div>
-        <div class="emap-example-field">
-          <label class="emap-example-check"><input id="no-replace" type="checkbox" /> 保留原图层</label>
-        </div>
-        <button id="btn" class="emap-example-primary-button" disabled>拆分</button>
-        <p id="status" class="emap-example-status">加载一个含目标图层的数据文件</p>
-        <p class="emap-example-hint">
-          mapshaper <code>-split</code>。可用裸字段名(按值分组),也可用 JS 表达式(按返回值分组)。
-          新图层名取决于分组值。Ctrl+Z 可撤销。
-        </p>
+        <button id="run" class="emap-example-primary-button" disabled>拆分图层</button>
+        <p id="values" class="emap-example-hint"></p>
+        <p class="emap-example-hint">将相同字段值的要素写入同一图层。所有分组在一次提交中发布到新的数据源。</p>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'split-source';
-const targetSel = document.getElementById('target');
-const exprInput = document.getElementById('expression');
-const noReplaceInput = document.getElementById('no-replace');
-const btn = document.getElementById('btn');
-const status = document.getElementById('status');
-function populate(source) {
-    targetSel.innerHTML = '';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || `layer-${i}`;
-        targetSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      analysisExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: analysisExamplePreset(emap),
     });
-    btn.disabled = source.getLayers().length === 0;
-}
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
     };
-    reader.readAsArrayBuffer(file);
-});
-btn.addEventListener('click', async () => {
-    const target = targetSel.value;
-    const expression = exprInput.value.trim();
-    if (!target || !expression)
-        return;
-    const opts = { source: SOURCE_ID, target, expression };
-    if (noReplaceInput.checked)
-        opts.noReplace = true;
-    const targetLabel = targetSel.selectedOptions[0].text;
-    status.textContent = `正在按 "${expression}" 拆分 "${targetLabel}"...`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.splitLayer(opts);
-        status.textContent = result.ok ? `已按 "${expression}" 拆分 "${targetLabel}",Ctrl+Z 撤销。` : '拆分失败。';
-        const src = map.getSource(SOURCE_ID);
-        if (src)
-            populate(src);
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const target = el('target'),
+      field = el('field'),
+      run = el('run');
+    const layer = () => exampleLayer(sourceId, target.value);
+    function listFields() {
+      const columns = target.value ? map.attributes.fields(layer()) : [];
+      field.replaceChildren(...columns.map(({ name }) => new Option(name, name)));
+      field.value = columns.some((item) => item.name === 'group') ? 'group' : (columns[0]?.name ?? '');
+      run.disabled = !field.value;
+      el('values').textContent = field.value ? sample() : '';
+      status.textContent = field.value
+        ? '已读取 ' + map.features.describe(layer()).count + ' 条记录。'
+        : '当前图层没有可用字段。';
     }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
+    function setup(source) {
+      target.replaceChildren(...source.getLayers().map((item) => new Option(item.name, item.id)));
+      listFields();
     }
-    finally {
-        btn.disabled = false;
+    target.addEventListener('change', listFields);
+    function sample() {
+      const page = map.features.page(layer(), { fields: [field.value], limit: 8 });
+      return page.items.map((row) => String(row.properties?.[field.value] ?? '空')).join('、');
     }
-});
-await autoLoadExampleFixtures('split-layer');
-</script>
-</body>
+    map.on('commit', () => {
+      if (target.value && map.getSource(sourceId)) el('values').textContent = sample();
+    });
+    field.addEventListener('change', () => {
+      el('values').textContent = sample();
+    });
+    run.addEventListener('click', async () => {
+      const ref = layer();
 
+      run.disabled = true;
+      try {
+        const result = await map.operations.run('layers.split', { layer: ref, field: field.value });
+        status.textContent = `拆分为 ${result.layers.length} 个新图层。`;
+        el('values').textContent = map
+          .getSource(result.sourceId)
+          .getLayers()
+          .map((layer) => layer.name + ' (' + layer.featureCount + ')')
+          .join('、');
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = !field.value;
+      }
+    });
+
+    await autoLoadExampleFixtures('split-layer');
+  </script>
+</body>
 </html>

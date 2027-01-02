@@ -4,6 +4,13 @@ import { type DuckDbRuntime } from '../runtime';
 import { runNamedRelationOperation, type RelationOptions } from '../core/relation/operations';
 import type { RelationOperationId } from '../core/relation/types';
 
+export const distanceWithinRule = {
+  parameter: 'predicate',
+  value: 'distanceWithin',
+  requires: 'distance',
+  crs: 'projected',
+} as const;
+
 /**
  * @example
  * const options: SpatialRelationOptions = { predicate: 'distanceWithin', distance: 100, mode: 'filter' };
@@ -79,6 +86,10 @@ export const spatialRelationTool = defineDuckDbTool({
     },
   ],
   crs: 'known',
+  rules: [
+    distanceWithinRule,
+    { parameter: 'predicate', value: 'distance', equals: { mode: 'attribute' }, crs: 'projected' },
+  ],
   units: 'dataset',
   output: {
     geometry: 'preserve',

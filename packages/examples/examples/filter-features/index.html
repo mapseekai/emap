@@ -45,18 +45,19 @@
   </details>
 
   <script type="module">
+import { exampleFeatures, exampleMatches, editorExamplePreset, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', expressionPolicy: 'trusted' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'filter-source';
 const targetSel = document.getElementById('target');
 const exprInput = document.getElementById('expr');
@@ -72,30 +73,20 @@ function populate(source) {
     });
     btn.disabled = source.getLayers().length === 0;
 }
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        populate(source);
+        status.textContent = `已加载 ${file.name}。`;
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = "处理文件出错";
+    }
 });
 btn.addEventListener('click', async () => {
     const target = targetSel.value;
@@ -111,8 +102,18 @@ btn.addEventListener('click', async () => {
     status.textContent = `正在过滤 ${targetLabel}...`;
     btn.disabled = true;
     try {
-        const result = await map.ops.filterFeatures(opts);
-        status.textContent = result.ok ? `已过滤 ${targetLabel},Ctrl+Z 撤销。` : '过滤失败 (需要表达式或勾选 "同时移除空几何")。';
+        if(!expr && !opts.removeEmpty)throw new Error('请填写条件或勾选移除空几何。');
+        const layer={sourceId:SOURCE_ID,dataLayerId:target};
+        const base=map.mutation.snapshot(layer);
+        const changes=[];
+        for(const row of exampleFeatures(map,layer,{geometry:opts.removeEmpty})){
+            const matches=exampleMatches(expr,row.properties??{});
+            if ((expr && matches===Boolean(opts.invert)) || (opts.removeEmpty&&!row.geometry)) changes.push({type:'feature.delete',target:row.feature});
+        }
+        if(changes.length)await map.mutation.apply({base:[base],changes});
+        status.textContent='已移除 '+changes.length+' 条要素，Ctrl+Z 撤销。';
+    } catch(error) {
+        status.textContent=error.message;
     }
     finally {
         btn.disabled = false;

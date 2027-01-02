@@ -1,4 +1,4 @@
-import type { GeometryBuffer, Rect } from '../../../integrations/luma/types';
+import type { GeometryBuffer, Rect } from '../../../domain/geometry/mesh';
 import { buildFillRanges } from './fill-ranges';
 
 export function fillStorageBounds(view: Rect, source: Rect): Rect | undefined {

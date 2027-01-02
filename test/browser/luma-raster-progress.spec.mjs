@@ -40,7 +40,7 @@ for(const dpr of [1,2])test.describe(`progress DPR ${dpr}`,()=>{
   const progress=await page.evaluate(async()=>{
     const app=window.lumaRaster,gate=window.rasterGate;
     gate.partial=await app.capture();
-    const v=app.map.ctx.view.getTransform(),d=app.stats().dimensions;
+    const v=app.viewTransform(),d=app.stats().dimensions;
     gate.regions=app.native.entries.filter(e=>e.tile.level.id===app.stats().level).map(e=>{
       const b=e.tile.bounds,a=v.project(b[0],b[3]),z=v.project(b[2],b[1]);
       return [Math.max(0,Math.ceil(a[0]*gate.partial.width/d.width)+2),Math.max(0,Math.ceil(a[1]*gate.partial.height/d.height)+2),

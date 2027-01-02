@@ -1,11 +1,11 @@
-import type { MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { ArcCutPoint, PathEditOperations } from '../../../domain/edit/path-operations';
 import type {
   MapshaperDataset,
   MapshaperLayer,
   PathLayer,
   PathShape,
 } from '../../../shared/types/mapshaper-types';
-import type { SplitCutter } from '../types';
+import type { SplitCutter } from '../../../domain/edit/advanced';
 import {
   arcEndpoints,
   coordinateKey,
@@ -18,7 +18,6 @@ export interface SplitPieces {
   featureId: number;
   pieces: PathShape[];
 }
-type ArcCutPoint = { x: number; y: number; i: number };
 const INTERSECTION_EPSILON = Number.EPSILON * 64;
 function partEndpoints(
   part: readonly number[],
@@ -34,7 +33,7 @@ function partitionShape(
   shape: PathShape,
   cutCoordinates: ReadonlySet<string>,
   arcs: NonNullable<MapshaperDataset['arcs']>,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): PathShape[] {
   const pieces: PathShape[] = [];
   for (const part of shape) {
@@ -66,7 +65,7 @@ function collectPointCutPoints(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
   point: Coordinate,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): { cutPoints: ArcCutPoint[]; matched: boolean } {
   const cutPoints: ArcCutPoint[] = [];
   const seen = new Set<string>();
@@ -240,7 +239,7 @@ function properLineCutCoordinates(
   shape: PathShape,
   arcs: NonNullable<MapshaperDataset['arcs']>,
   coordinates: readonly Coordinate[],
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): Set<string> {
   const proper = new Set<string>();
   adapter.forEachSegmentInShape(shape, arcs, (i, j, xx, yy) => {
@@ -328,7 +327,7 @@ export function splitSelectedPolylines(
   layerIndex: number,
   selectedIds: ReadonlySet<number>,
   cutter: SplitCutter,
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): SplitPieces[] {
   const arcs = dataset.arcs,
     layer = dataset.layers[layerIndex];

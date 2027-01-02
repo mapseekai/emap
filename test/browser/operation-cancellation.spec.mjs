@@ -1,3 +1,4 @@
+import {nativeWorker} from './fixtures/native-worker.mjs';
 import { test, expect } from '@playwright/test';
 import { buildSync } from 'esbuild';
 import { basename, resolve } from 'node:path';
@@ -55,28 +56,24 @@ test('real Mapshaper Worker can be terminated per task while another job and a r
   await page.route(/\/(?:emap|emap-worker|mapshaper-vendor)\.js$/, (route) => route.fulfill({ path: resolve('dist', basename(new URL(route.request().url()).pathname)), contentType: 'text/javascript' }));
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
+  await nativeWorker(page);
   const result = await page.evaluate(async () => {
-    const source = new emap.TopologySource('cancel');
-    source.setDataset({ layers: [{ name: 'points', geometry_type: 'point', shapes: [[[0, 0]]], data: new mapshaper.internal.DataTable([{ value: 1 }]) }] });
-    const packed = await mapshaper.internal.exportDatasetsToPack([source.getDataset()], { compact: false });
-    const runtime = emap.createEmapWorkerRuntime({ urls: { mapshaper: new URL('../emap-worker.js', location.href).href }, sizes: { mapshaper: 2 } });
-    const pool = new emap.MapshaperWorkerPool({ workerRuntime: runtime, workerUrl: 'unused', poolSize: 2, jobTimeoutMs: 10000 });
-    try {
-      await pool.run('-each "value = value + 1"', packed);
-      const controller = new AbortController();
-      const job = pool.runWithId('-each "value = (function(){ while(true){} })()"', packed, undefined, controller.signal);
-      const failure = job.promise.then(() => 'completed', (error) => error.name);
-      const other = pool.run('-each "value = value + 2"', packed);
-      while (runtime.diagnostics().pools[0].running === 0) await new Promise((resolve) => setTimeout(resolve, 10));
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const start = performance.now();
+    const {run,runtime,fixture}=startSpatialJobs(2);
+    const source=fixture(1,()=>({value:1}));
+    const slow=fixture(150000,i=>({value:i}));
+    try{
+      await run(source);
+      const controller=new AbortController();
+      const pending=run(slow,controller.signal).then(()=> 'completed',e=>e.name);
+      while(!runtime.diagnostics().pools.find(p=>p.name==='mapshaper').running)await new Promise(requestAnimationFrame);
+      const start=performance.now();
+      const other=run(fixture(1,()=>({value:3})));
       controller.abort();
-      await pool.cancel(job.id);
-      const cancelled = await failure;
-      const otherData = await mapshaper.internal.restoreSessionData(await other);
-      const retryData = await mapshaper.internal.restoreSessionData(await pool.run('-each "value = value + 3"', packed, undefined, new AbortController().signal));
-      return { cancelled, cancelMs: performance.now() - start, other: otherData.datasets[0].layers[0].data.getRecords()[0].value, retry: retryData.datasets[0].layers[0].data.getRecords()[0].value, leases: runtime.stats.leases, terminations: runtime.stats.workerTerminations, sourceValue: source.getDataset().layers[0].data.getRecords()[0].value };
-    } finally { pool.destroy(); await pool.closed; await runtime.dispose(); }
+      const cancelled=await pending;
+      const cancelMs=performance.now()-start;
+      const sibling=await other,retry=await run(fixture(1,()=>({value:4})));
+      return {cancelled,cancelMs,other:sibling.features[0].properties.value,retry:retry.features[0].properties.value,leases:runtime.stats.leases,terminations:runtime.stats.workerTerminations,sourceValue:source.layers[0].data.getRecordAt(0).value};
+    }finally{await runtime.dispose();}
   });
   expect(result).toMatchObject({ cancelled: 'AbortError', other: 3, retry: 4, sourceValue: 1, leases: 0, terminations: 1 });
   expect(result.cancelMs).toBeLessThan(5000);

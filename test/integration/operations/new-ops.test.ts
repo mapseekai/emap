@@ -1,240 +1,150 @@
-import { describe, expect, it } from 'vitest';
-import { clipLayer, eraseLayer } from '../../../src/engine/map/ops/clip-erase';
-import { filterIslands } from '../../../src/engine/map/ops/filter-islands';
-import { filterSlivers } from '../../../src/engine/map/ops/filter-slivers';
-import { filterGeom } from '../../../src/engine/map/ops/filter-geom';
-import { affineLayer } from '../../../src/engine/map/ops/affine';
-import { dataFill } from '../../../src/engine/map/ops/data-fill';
-import { makeStubCtx } from '../../utils/map-ops';
+import { it, expect, onTestFinished, vi } from 'vitest';
+import { createWorkspace, CRSDefinitions } from '../../../src';
+import { analysisPreset } from '../../../src/runtime/plugins/analysis';
 
-describe('clipLayer / eraseLayer — bbox extension', () => {
-  it('clips against a bbox without a mask layer', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await clipLayer(ctx, {
-      source: 's1',
-      target: 'parks',
-      bbox: [0, 0, 10, 10],
-    });
-    expect(r.ok).toBe(true);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].cmds[1].name).toBe('clip');
-    expect(calls[0].cmds[1].options).toEqual({ bbox: [0, 0, 10, 10] });
-  });
+async function fixture() {
+  const w = await createWorkspace({ preset: analysisPreset, crs: CRSDefinitions.WebMercator });
+  onTestFinished(() => w.dispose());
+  const polygon = {
+    type: 'Feature',
+    properties: { district: 'west' },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [0, 10],
+          [10, 10],
+          [10, 0],
+          [0, 0],
+        ],
+      ],
+    },
+  };
+  await w.addSource('area', { type: 'vector', crs: CRSDefinitions.WebMercator, data: polygon });
+  const layer = { sourceId: 'area', dataLayerId: w.getSource('area')!.getLayers()[0].id };
+  const input = { type: 'layer' as const, ref: layer };
+  const commit = vi.fn();
+  w.on('commit', commit);
+  return { w, layer, input, commit };
+}
 
-  it('forwards cleanup + removeSlivers to the mapshaper option keys', async () => {
-    const { ctx, calls } = makeStubCtx();
-    await clipLayer(ctx, {
-      source: 's1',
-      target: 'parks',
-      mask: 'parks',
-      cleanup: true,
-      removeSlivers: true,
-    });
-    expect(calls[0].cmds[1].options).toEqual({
-      source: 'parks',
-      cleanup: true,
-      remove_slivers: true,
-    });
-  });
-
-  it('rejects when neither mask nor bbox is supplied', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await clipLayer(ctx, { source: 's1', target: 'parks' } as any);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.kind).toBe('validation');
-  });
-
-  it('rejects when both mask AND bbox are supplied', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await clipLayer(ctx, {
-      source: 's1',
-      target: 'parks',
-      mask: 'parks',
-      bbox: [0, 0, 1, 1],
-    });
-    expect(r.ok).toBe(false);
-  });
-
-  it('rejects bbox with xmin >= xmax', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await clipLayer(ctx, {
-      source: 's1',
-      target: 'parks',
-      bbox: [10, 0, 10, 10],
-    });
-    expect(r.ok).toBe(false);
-  });
-
-  it('eraseLayer also accepts bbox', async () => {
-    const { ctx, calls } = makeStubCtx();
-    await eraseLayer(ctx, { source: 's1', target: 'parks', bbox: [0, 0, 1, 1] });
-    expect(calls[0].cmds[1].name).toBe('erase');
-    expect(calls[0].cmds[1].options).toEqual({ bbox: [0, 0, 1, 1] });
-  });
+it.each([
+  'geometry.clip',
+  'geometry.erase',
+] as const)('publishes the actual %s bounding box result without mutating the input', async (id) => {
+  const { w, input, layer, commit } = await fixture();
+  const source = w.features.describe(layer);
+  const result = await w.operations.run(id, { input, options: { bbox: [-1, -1, 4, 11] } });
+  expect(w.getSource(result.layer.sourceId)?.getBounds()).toEqual(
+    id === 'geometry.clip' ? [0, 0, 4, 10] : [4, 0, 10, 10],
+  );
+  expect(w.features.page(result.layer).items[0].properties).toEqual({ district: 'west' });
+  expect(w.features.describe(layer)).toEqual(source);
+  expect(w.getSource('area')?.getBounds()).toEqual([0, 0, 10, 10]);
+  expect(commit).toHaveBeenCalledOnce();
 });
 
-describe('filterIslands', () => {
-  it('forwards minArea + minVertices + removeEmpty', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await filterIslands(ctx, {
-      source: 's1',
-      target: 'parks',
-      minArea: 100,
-      minVertices: 5,
-      removeEmpty: true,
-    });
-    expect(r.ok).toBe(true);
-    expect(calls[0].cmds[1]).toEqual({
-      name: 'filter-islands',
-      options: { min_area: '100', min_vertices: 5, remove_empty: true },
-    });
-  });
-
-  it('rejects when neither minArea nor minVertices is supplied', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await filterIslands(ctx, { source: 's1', target: 'parks' });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.kind).toBe('validation');
-  });
-
-  it('accepts minVertices alone', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await filterIslands(ctx, { source: 's1', target: 'parks', minVertices: 3 });
-    expect(r.ok).toBe(true);
-    expect(calls[0].cmds[1].options).toEqual({ min_vertices: 3 });
-  });
+it.each([
+  'geometry.clip',
+  'geometry.erase',
+] as const)('rejects ambiguous and inverted masks before %s publication', async (id) => {
+  const { w, input, layer, commit } = await fixture();
+  for (const options of [
+    {},
+    { bbox: [0, 0, 10, 10], mask: layer },
+    { bbox: [4, 0, 4, 1] },
+    { bbox: [0, 1, 4, 0] },
+    { bbox: [1, 2, 3] },
+    { bbox: [1, 2, Infinity, 4] },
+    { bbox: '1,2,3,4' },
+    { bbox: [1, 2, 3, 4], cleanup: true },
+  ]) {
+    await expect(w.operations.runDynamic(id, { input, options })).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+    expect(w.getSource('area')?.getBounds()).toEqual([0, 0, 10, 10]);
+  }
 });
 
-describe('filterSlivers', () => {
-  it('happy path with minArea', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await filterSlivers(ctx, { source: 's1', target: 'parks', minArea: 0.5 });
-    expect(r.ok).toBe(true);
-    expect(calls[0].cmds[1]).toEqual({
-      name: 'filter-slivers',
-      options: { min_area: '0.5' },
-    });
+it('preserves stable IDs for a same-layer affine and rejects stale selections and restricted publication', async () => {
+  const { w, layer, input, commit } = await fixture();
+  const item = w.features.page(layer, { limit: 1 }).items[0]!.feature;
+  const frozen = { type: 'features' as const, refs: [item], snapshot: w.features.snapshot(layer) };
+  const options = { shift: [3, 2] as const };
+  const request = {
+    id: 'geometry.affine',
+    input: { input, options },
+    output: { mode: 'replace' as const, target: layer },
+  };
+  const denied = vi.fn(() => false);
+  await expect(w.operations.execute(request, { approve: denied })).rejects.toMatchObject({
+    code: 'ACCESS_DENIED',
   });
-
-  it('forwards weighted flag', async () => {
-    const { ctx, calls } = makeStubCtx();
-    await filterSlivers(ctx, { source: 's1', target: 'parks', minArea: 1, weighted: true });
-    expect(calls[0].cmds[1].options).toEqual({ min_area: '1', weighted: true });
-  });
-
-  it('rejects non-positive minArea', async () => {
-    const { ctx } = makeStubCtx();
-    const r1 = await filterSlivers(ctx, { source: 's1', target: 'parks', minArea: 0 });
-    expect(r1.ok).toBe(false);
-    const r2 = await filterSlivers(ctx, { source: 's1', target: 'parks', minArea: -1 });
-    expect(r2.ok).toBe(false);
-  });
+  expect(denied).toHaveBeenCalledWith(
+    expect.objectContaining({
+      effects: expect.arrayContaining(['edit']),
+      writeSourceIds: ['area'],
+    }),
+    expect.any(AbortSignal),
+  );
+  const cancelled = w.operations.submit(request);
+  cancelled.cancel();
+  await expect(cancelled.result).rejects.toThrow();
+  expect(commit).not.toHaveBeenCalled();
+  await w.operations.execute(request);
+  expect(w.getSource('area')?.getBounds()).toEqual([3, 2, 13, 12]);
+  expect(w.features.page(layer, { limit: 1 }).items[0]!.feature).toEqual(item);
+  expect(w.getProperties(item)).toEqual({ district: 'west' });
+  await expect(w.operations.run('geometry.affine', { input: frozen, options })).rejects.toThrow();
+  expect(commit).toHaveBeenCalledOnce();
 });
 
-describe('filterGeom', () => {
-  it('happy path', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await filterGeom(ctx, { source: 's1', target: 'parks', bbox: [0, 0, 10, 10] });
-    expect(r.ok).toBe(true);
-    expect(calls[0].cmds[1]).toEqual({
-      name: 'filter-geom',
-      options: { bbox: [0, 0, 10, 10] },
-    });
-  });
-
-  it('rejects malformed bbox', async () => {
-    const { ctx } = makeStubCtx();
-    const r1 = await filterGeom(ctx, {
-      source: 's1',
-      target: 'parks',
-      bbox: [0, 0, 0, 10],
-    });
-    expect(r1.ok).toBe(false);
-    const r2 = await filterGeom(ctx, {
-      source: 's1',
-      target: 'parks',
-      bbox: [0, 0, NaN, 10],
-    });
-    expect(r2.ok).toBe(false);
-  });
+it('supports temporary geometry and source-scoped division without adding a temporary source', async () => {
+  const { w, layer, commit } = await fixture();
+  const input = {
+    type: 'geometry' as const,
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [-4, 2],
+        [12, 2],
+      ],
+    },
+    crs: 'EPSG:3857',
+  };
+  const args = { input, options: { mask: layer, fields: ['district'] } };
+  const plan = await w.operations.plan({ id: 'geometry.divide', input: args });
+  expect(plan.sourceIds).toEqual(['area']);
+  await expect(
+    w.operations.run('geometry.divide', { ...args, options: { mask: layer, fields: ['absent'] } }),
+  ).rejects.toThrow();
+  await expect(
+    w.operations.run('geometry.divide', { ...args, input: { ...input, crs: 'EPSG:4326' } }),
+  ).rejects.toMatchObject({ code: 'CRS_CONFLICT' });
+  expect(commit).not.toHaveBeenCalled();
+  const publication = await w.operations.run('geometry.divide', args);
+  expect(
+    w.features.page(publication.layer, { limit: 10 }).items.map((row) => row.properties?.district),
+  ).toContain('west');
+  expect(w.getSources()).toHaveLength(2);
+  expect(commit).toHaveBeenCalledOnce();
 });
 
-describe('affineLayer', () => {
-  it('forwards shift / rotate / scale / anchor', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await affineLayer(ctx, {
-      source: 's1',
-      target: 'parks',
-      shift: [10, 5],
-      rotate: 45,
-      scale: 2,
-      anchor: [0, 0],
-    });
-    expect(r.ok).toBe(true);
-    const c = calls[0].cmds[1];
-    expect(c.name).toBe('affine');
-    expect(c.options).toEqual({
-      shift: ['10', '5'],
-      rotate: 45,
-      scale: 2,
-      anchor: [0, 0],
-    });
+it('publishes a typed empty extent result from a frozen selection, retaining the source schema and coordinates', async () => {
+  const { w, layer, commit } = await fixture();
+  const [item] = w.features.page(layer, { limit: 1 }).items;
+  const frozen = {
+    type: 'features' as const,
+    refs: [item!.feature],
+    snapshot: w.features.snapshot(layer),
+  };
+  const result = await w.operations.run('geometry.filter-bounds', {
+    input: frozen,
+    options: { bbox: [100, 100, 101, 101] },
   });
-
-  it('accepts non-uniform scale', async () => {
-    const { ctx, calls } = makeStubCtx();
-    await affineLayer(ctx, { source: 's1', target: 'parks', scale: [2, 3] });
-    expect(calls[0].cmds[1].options).toEqual({ scale: [2, 3] });
-  });
-
-  it('omits target command when no target supplied (whole dataset)', async () => {
-    const { ctx, calls } = makeStubCtx();
-    await affineLayer(ctx, { source: 's1', shift: [1, 1] });
-    expect(calls[0].cmds).toHaveLength(1);
-    expect(calls[0].cmds[0].name).toBe('affine');
-  });
-
-  it('rejects when no transform component is supplied', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await affineLayer(ctx, { source: 's1', target: 'parks' });
-    expect(r.ok).toBe(false);
-  });
-
-  it('rejects identity scale/rotate as no-op', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await affineLayer(ctx, { source: 's1', target: 'parks', scale: 1, rotate: 0 });
-    expect(r.ok).toBe(false);
-  });
-});
-
-describe('dataFill', () => {
-  it('forwards field + weightField + contiguous', async () => {
-    const { ctx, calls } = makeStubCtx();
-    const r = await dataFill(ctx, {
-      source: 's1',
-      target: 'parks',
-      field: 'region',
-      weightField: 'area',
-      contiguous: true,
-    });
-    expect(r.ok).toBe(true);
-    expect(calls[0].cmds[1]).toEqual({
-      name: 'data-fill',
-      options: { field: 'region', weight_field: 'area', contiguous: true },
-    });
-  });
-
-  it('rejects empty field', async () => {
-    const { ctx } = makeStubCtx();
-    const r = await dataFill(ctx, { source: 's1', target: 'parks', field: '' });
-    expect(r.ok).toBe(false);
-  });
-
-  it('rejects field with comma or =', async () => {
-    const { ctx } = makeStubCtx();
-    const r1 = await dataFill(ctx, { source: 's1', target: 'parks', field: 'a,b' });
-    expect(r1.ok).toBe(false);
-    const r2 = await dataFill(ctx, { source: 's1', target: 'parks', field: 'a=b' });
-    expect(r2.ok).toBe(false);
-  });
+  expect(w.features.describe(result.layer)).toMatchObject({ geometryType: 'polygon', count: 0 });
+  expect(w.features.page(result.layer, { limit: 1 }).items).toEqual([]);
+  expect(w.getSource(result.layer.sourceId)?.getCRS()).toEqual(CRSDefinitions.WebMercator);
+  expect(w.features.describe(layer).count).toBe(1);
+  expect(commit).toHaveBeenCalledOnce();
 });

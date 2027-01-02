@@ -1,3 +1,4 @@
+import type { LabelFrame } from '../../domain/style/label-frame';
 import {
   MeshCommandCache,
   type CompiledMeshDraw,
@@ -11,9 +12,8 @@ import {
   pagePayloadBytes,
   PAGE_SLACK_RESERVE,
 } from './buffer-pages';
-import type { PointIcon } from '../../engine/rendering/icons/images';
+import type { PointIcon } from '../../shared/types/point-icon';
 import { EMPTY_TEXT_STATS, GpuTextRenderer } from './text-renderer';
-import type { LabelFrame } from '../../engine/rendering/labels/manager';
 import {
   cameraUniforms,
   perspectiveActive,
@@ -39,7 +39,13 @@ import { WebGLDevice } from '@luma.gl/core/webgl';
 import { AffineTransform } from '../../domain/geo/transform';
 import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
 import { shaderSource, shaderLayouts, type PipelineKind } from './portable-shaders';
-import type { GeometryBuffer, MeshPaint, Rect, PathDrawRange, FillDrawRange } from './types';
+import type {
+  GeometryBuffer,
+  MeshPaint,
+  Rect,
+  PathDrawRange,
+  FillDrawRange,
+} from '../../domain/geometry/mesh';
 import { cleanupGpu, destroyDevice } from './gpu-cleanup';
 import { EMPTY_MESH_DRAW_COUNTS, type GpuMesh, type MeshDrawCounts } from './gpu-mesh';
 import { waitForWebglFence } from './webgl-fence';
@@ -65,6 +71,7 @@ interface ImageEntry {
   immutable: boolean;
   smoothing: boolean;
 }
+type PipelineKey = PipelineKind | 'fill-opaque';
 const parameters: RenderPipelineParameters = {
   cullMode: 'none',
   blend: true,
@@ -77,7 +84,7 @@ const parameters: RenderPipelineParameters = {
 };
 export class GpuRenderer {
   private device!: Device;
-  private pipelines = new Map<PipelineKind, { pipeline: RenderPipeline; shaders: Shader[] }>();
+  private pipelines = new Map<PipelineKey, { pipeline: RenderPipeline; shaders: Shader[] }>();
   private styles = new Map<string, GpuStyle>();
   private textRenderer: GpuTextRenderer | null = null;
   get textStats() {
@@ -197,6 +204,9 @@ export class GpuRenderer {
         imageTextureBytes,
     };
   }
+  get available(): boolean {
+    return !this.disposed && !this.lost && !this.device.isLost;
+  }
   get timestampSupported(): boolean {
     return this.device.features.has('timestamp-query');
   }
@@ -205,14 +215,17 @@ export class GpuRenderer {
     invalidate: () => void,
     report: (error: Error) => void,
     backend: 'webgl' | 'webgpu' = 'webgl',
+    profile: 'full' | 'dataset' = 'full',
   ): Promise<GpuRenderer> {
     const device =
       backend === 'webgpu' ? await this.requestWebgpuDevice(canvas, report) : undefined;
     canvas.dataset.gpuStage = 'creating-pipelines';
-    const renderer = new GpuRenderer(canvas, invalidate, report, device);
-    canvas.dataset.gpuStage = 'compiling-shaders';
+    const renderer = new GpuRenderer(canvas, invalidate, report, device, profile);
     try {
-      await renderer.checkShaders();
+      if (profile === 'full') {
+        canvas.dataset.gpuStage = 'compiling-shaders';
+        await renderer.checkShaders();
+      }
       if (renderer.device.isLost) throw new Error('GPU device lost during initialization.');
       renderer.watchDeviceLoss();
       canvas.dataset.gpuStage = 'ready';
@@ -289,7 +302,7 @@ export class GpuRenderer {
         return;
       }
       this.initialize(device);
-      await this.checkShaders();
+      if (this.profile === 'full') await this.checkShaders();
       if (this.disposed) return;
       if (device.isLost) throw new Error('Replacement WebGPU device was lost during recovery.');
       this.resize(this.width, this.height, this.pixelRatio);
@@ -357,6 +370,7 @@ export class GpuRenderer {
     private invalidate: () => void,
     private report: (error: Error) => void,
     device?: Device,
+    private readonly profile: 'full' | 'dataset' = 'full',
   ) {
     try {
       this.initialize(device);
@@ -455,6 +469,7 @@ export class GpuRenderer {
       usage: Buffer.INDEX,
       indexType: 'uint16',
     });
+    if (this.profile === 'dataset') return;
     for (const kind of [
       'fill',
       'point',
@@ -475,9 +490,10 @@ export class GpuRenderer {
       this.pipelineEntry(kind);
     }
   }
-  private pipelineEntry(kind: PipelineKind): { pipeline: RenderPipeline; shaders: Shader[] } {
-    const existing = this.pipelines.get(kind);
+  private pipelineEntry(key: PipelineKey): { pipeline: RenderPipeline; shaders: Shader[] } {
+    const existing = this.pipelines.get(key);
     if (existing) return existing;
+    const kind = key === 'fill-opaque' ? 'fill' : key;
     const layout = shaderLayouts(kind, this.backend === 'webgpu');
     const source = shaderSource(kind);
     const located = (code: string) =>
@@ -504,7 +520,7 @@ export class GpuRenderer {
           source: source.fs,
         });
       const pipeline = this.device.createRenderPipeline({
-        id: `emap-${kind}`,
+        id: `emap-${key}`,
         vs,
         fs,
         ...layout,
@@ -514,6 +530,7 @@ export class GpuRenderer {
         depthStencilAttachmentFormat: this.backend === 'webgpu' ? 'depth24plus' : undefined,
         parameters: {
           ...parameters,
+          ...(key === 'fill-opaque' ? { blend: false } : {}),
           depthCompare: 'always',
           depthWriteEnabled: false,
           ...(kind.startsWith('path-msaa') && !kind.endsWith('-reference')
@@ -535,16 +552,17 @@ export class GpuRenderer {
         },
       });
       const entry = { pipeline, shaders: fs === vs ? [vs] : [vs, fs] };
-      this.pipelines.set(kind, entry);
-      if (kind.endsWith('-reference')) {
+      this.pipelines.set(key, entry);
+      if (this.profile === 'dataset' || kind.endsWith('-reference')) {
+        const owner = this.device;
         void Promise.all(entry.shaders.map((shader) => shader.getCompilationInfo()))
           .then((logs) => {
             const errors = logs.flat().filter((message) => message.type === 'error');
-            if (!this.disposed && errors.length)
+            if (!this.disposed && owner === this.device && errors.length)
               this.report(new Error(errors.map((e) => e.message).join('\n')));
           })
           .catch((error) => {
-            if (!this.disposed)
+            if (!this.disposed && owner === this.device)
               this.report(error instanceof Error ? error : new Error(String(error)));
           });
       }
@@ -665,6 +683,7 @@ export class GpuRenderer {
       indices,
       indexBytes,
       count: geometry.count,
+      polygon: geometry.polygon,
       bytes,
     };
     this.meshes.add(mesh);
@@ -672,6 +691,60 @@ export class GpuRenderer {
     this.stats.uploadedBytes += bytes;
     this.stats.liveBufferBytes += bytes;
     return mesh;
+  }
+  updateMesh(
+    mesh: GpuMesh,
+    previous: GeometryBuffer,
+    next: GeometryBuffer,
+    vertexOffset?: number,
+    indexOffset = 0,
+  ): number | undefined {
+    if (
+      !this.meshes.has(mesh) ||
+      mesh.pageSlice ||
+      this.lost ||
+      this.disposed ||
+      mesh.kind !== next.kind ||
+      (vertexOffset === undefined && mesh.count !== next.count) ||
+      previous.vertices.length !== next.vertices.length ||
+      previous.indices?.length !== next.indices?.length ||
+      previous.indices?.constructor !== next.indices?.constructor ||
+      previous.compactStroke !== next.compactStroke ||
+      previous.compactStrokeXY !== next.compactStrokeXY ||
+      previous.solidPath !== next.solidPath
+    )
+      return undefined;
+    const upload = (
+      buffer: Buffer,
+      old: Float32Array | Uint32Array | Uint16Array,
+      data: Float32Array | Uint32Array | Uint16Array,
+      offset: number,
+    ) => {
+      let start = 0;
+      let stop = data.length;
+      while (start < stop && old[start] === data[start]) start++;
+      while (stop > start && old[stop - 1] === data[stop - 1]) stop--;
+      if (start === stop) return 0;
+      if (data instanceof Uint16Array) {
+        start -= start % 2;
+        stop += stop % 2;
+      }
+      let payload = data.subarray(start, stop);
+      if (stop > data.length) {
+        const padded = new Uint16Array(stop - start);
+        padded.set(payload);
+        payload = padded;
+      }
+      buffer.write(payload, (offset + start) * data.BYTES_PER_ELEMENT);
+      this.stats.uploads++;
+      this.stats.uploadedBytes += payload.byteLength;
+      return payload.byteLength;
+    };
+    let bytes = upload(mesh.buffer, previous.vertices, next.vertices, vertexOffset ?? 0);
+    if (previous.indices && next.indices && mesh.indices)
+      bytes += upload(mesh.indices, previous.indices, next.indices, indexOffset);
+    if (vertexOffset === undefined) mesh.polygon = next.polygon;
+    return bytes;
   }
   destroyMesh(mesh: GpuMesh): void {
     if (!this.meshes.delete(mesh)) return;
@@ -742,7 +815,7 @@ export class GpuRenderer {
     }
   }
   begin(transform: AffineTransform): boolean {
-    if (this.disposed || this.lost || this.device.isLost) return false;
+    if (!this.available) return false;
     this.end();
     this.commandCache?.begin();
     this.pointGroup = null;
@@ -780,7 +853,9 @@ export class GpuRenderer {
     this.timedFrame = this.timing && !this.timingRead && Boolean(this.query);
     this.pass = this.device.beginRenderPass({
       framebuffer: this.msaaFramebuffer ?? canvasFramebuffer,
-      ...(this.msaaFramebuffer ? { resolveTargets: [canvasFramebuffer.colorAttachments[0]] } : {}),
+      ...(this.msaaFramebuffer
+        ? { resolveTargets: [canvasFramebuffer.colorAttachments[0]], discard: true }
+        : {}),
       clearColor: [0, 0, 0, 0],
       clearDepth: 1,
       clearStencil: false,
@@ -848,16 +923,16 @@ export class GpuRenderer {
             paint.radius ?? 4,
             paint.width ?? 1,
             (paint.marker?.length ?? 0) / 2,
-            paint.filled === false ? 0 : 1,
+            paint.markerStroke ? 2 : paint.filled === false ? 0 : 1,
           ],
           12,
         );
+        if (paint.markerStroke) v.set(paint.markerStroke, 16);
         if (paint.marker) v.set(paint.marker.slice(0, 24), 20);
       } else if (kind.startsWith('path-msaa')) {
         v[12] = paint.width ?? 1;
       } else if (kind === 'line' || kind === 'path') {
-        if (kind === 'path' && paint.arrow)
-          throw new Error('Arrow paint requires the segment pipeline.');
+        if (paint.polygonFill) v.set(paint.polygonFill, 16);
         const dash = this.dashTexture(paint.dash ?? []);
         entry.bindings.dashTexture = dash.texture;
         v.set([paint.width ?? 1, dash.period, dash.count, paint.arrow ? 1 : 0], 12);
@@ -921,7 +996,7 @@ export class GpuRenderer {
       style.images.set(entry.texture, bindings);
     }
     mesh.iconVertexArray ??= this.vertexArray('icon', mesh.buffer);
-    this.pass.setPipeline(this.pipelines.get('icon')!.pipeline);
+    this.pass.setPipeline(this.pipelineEntry('icon').pipeline);
     this.pass.setBindings(bindings, { _bindGroupCacheKeys: { 0: bindings } });
     this.pass.setVertexArray(mesh.iconVertexArray);
     if (this.pass.draw({ vertexCount: 6, instanceCount: mesh.count, isInstanced: true })) {
@@ -1031,8 +1106,11 @@ export class GpuRenderer {
       throw new Error('Triangle ranges require a fill mesh.');
     const resident = this.meshes.has(mesh);
     const count = span?.count ?? mesh.count;
-    if (mesh.kind === 'path' && resident)
-      counts.pathFrameCandidates = (counts.pathFrameCandidates ?? 0) + count;
+    const polygon = mesh.polygon;
+    if (mesh.kind === 'path' && resident) {
+      counts.pathFrameCandidates = (counts.pathFrameCandidates ?? 0) + (polygon?.segments ?? count);
+      if (polygon) counts.fillFrameCandidates += polygon.triangles;
+    }
     const sink = recorder ?? pass;
     if (ranges?.length === 0 || !sink || !resident || paint.color[3] <= 0) return;
     const circle = mesh.kind === 'point' && isFilledCircle(paint);
@@ -1083,7 +1161,8 @@ export class GpuRenderer {
       const logicalCount = span?.logicalCount ?? mesh.logicalCount;
       counts.fillFrameCandidates += (logicalCount ?? count) / 3;
       if (indexRanges?.length === 0) return;
-      sink.setPipeline(this.pipelines.get('fill')!.pipeline);
+      const pipeline = this.backend === 'webgl' && paint.color[3] === 1 ? 'fill-opaque' : 'fill';
+      sink.setPipeline(this.pipelineEntry(pipeline).pipeline);
       sink.setBindings(style.bindings, { _bindGroupCacheKeys: { 0: style.bindings } });
       sink.setVertexArray(vao);
       for (const range of indexRanges ?? [{ firstIndex: 0, indexCount: count }]) {
@@ -1181,8 +1260,11 @@ export class GpuRenderer {
           : options;
         if (sink.draw(rangeOptions)) {
           counts.drawCalls++;
-          if (mesh.kind === 'path')
-            counts.pathFrameSubmitted = (counts.pathFrameSubmitted ?? 0) + range.count;
+          if (mesh.kind === 'path') {
+            counts.pathFrameSubmitted =
+              (counts.pathFrameSubmitted ?? 0) + (polygon?.segments ?? range.count);
+            if (polygon) counts.fillFrameSubmitted += polygon.triangles;
+          }
           if (fastPath) counts.pathMsaaDraws++;
         }
       }
@@ -1217,7 +1299,7 @@ export class GpuRenderer {
   private resetPointDepth(): void {
     const pass = this.pass!;
     this.pointDepthVertexArray ??= this.vertexArray('point-depth-reset', this.quad);
-    pass.setPipeline(this.pipelines.get('point-depth-reset')!.pipeline);
+    pass.setPipeline(this.pipelineEntry('point-depth-reset').pipeline);
     const style = this.style('point-depth-reset', { color: [0, 0, 0, 0] });
     pass.setBindings(style.bindings);
     pass.setVertexArray(this.pointDepthVertexArray);
@@ -1249,15 +1331,16 @@ export class GpuRenderer {
       clearTimeout(timeout);
     }
   }
-  probeCompletion(): { poll(): 'pending' | 'complete' | 'unavailable'; dispose(): void } {
+  probeCompletion() {
     const device = this.device;
-    let active = !this.disposed && !this.lost;
+    let active = this.available;
+    let submitted: Promise<void> | undefined;
     let state: 'pending' | 'complete' | 'unavailable' = 'pending';
     let gl: WebGL2RenderingContext | undefined;
     let fence: WebGLSync | null = null;
     try {
       if (active && this.backend === 'webgpu') {
-        void (device as import('@luma.gl/core/webgpu').WebGPUDevice).handle.queue
+        submitted = (device as import('@luma.gl/core/webgpu').WebGPUDevice).handle.queue
           .onSubmittedWorkDone()
           .then(
             () => {
@@ -1277,8 +1360,9 @@ export class GpuRenderer {
       state = 'unavailable';
     }
     return {
-      poll: () => {
-        if (!active || this.disposed || this.lost || device !== this.device) return 'unavailable';
+      submitted,
+      poll: (): typeof state => {
+        if (!active || device !== this.device || !this.available) return 'unavailable';
         if (gl && fence && state === 'pending') {
           const status = gl.clientWaitSync(fence, 0, 0);
           if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED)
@@ -1425,7 +1509,7 @@ export class GpuRenderer {
       style.images.set(entry.texture, bindings);
     }
     this.imageVertexArray ??= this.vertexArray('image', this.quad);
-    this.pass.setPipeline(this.pipelines.get('image')!.pipeline);
+    this.pass.setPipeline(this.pipelineEntry('image').pipeline);
     this.pass.setBindings(bindings, { _bindGroupCacheKeys: { 0: bindings } });
     this.pass.setVertexArray(this.imageVertexArray);
     if (this.pass.draw({ vertexCount: 6 })) this.stats.drawCalls++;
@@ -1477,7 +1561,7 @@ export class GpuRenderer {
       this.stats.liveTextureBytes += width * height * 4;
       this.stats.liveTextures++;
     }
-    if (entry.frame < 0 || (!immutable && entry.frame !== this.frame)) {
+    if (entry.frame < 0 || ((!immutable || !entry.immutable) && entry.frame !== this.frame)) {
       if (pixels) {
         // Native queue.writeTexture / texSubImage2D accepts tightly packed CPU
         // rows. Do not impose the 256-byte alignment of GPU buffer-copy APIs.

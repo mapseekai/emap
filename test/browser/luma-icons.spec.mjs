@@ -91,19 +91,19 @@ test('public Emap icon API preserves filters, visibility, parent order and ordin
  await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');const url=await atlas(page);
  await page.evaluate(async({url,points})=>{
   lumaBenchmark.dispose();const host=document.createElement('div');host.id='formal-icon-test';Object.assign(host.style,{position:'fixed',inset:'0',width:'800px',height:'600px',background:'white',zIndex:'9999'});document.body.append(host);
-  const map=await emap.Emap.create({container:host,preset:'viewer',renderer:'canvas2d'}),source=new emap.TopologySource('poi');
-  await source.setData({filename:'poi.geojson',content:new TextEncoder().encode(JSON.stringify(points))});await map.addSource('poi',source);
+  const map=await emap.createViewer({container:host,renderer:'canvas2d'});const sourceId='poi';
+  await map.addSource(sourceId,{type:'vector',data:points});
   map.addLayer({id:'poi',source:'poi',type:'circle',icon:{url,rect:[0,0,64,64],size:40,anchor:[.5,1]}});
-  map.setExtent(new emap.Bounds(-4,-4,4,4));window.formalIconMap=map;
+  map.setExtent([-4,-4,4,4]);window.formalIconMap=map;
   window.countIconPixels=()=>{const c=host.querySelector('canvas'),data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<data.length;i+=4)if(data[i]>180&&data[i+1]<65&&data[i+2]>80&&data[i+3]>100)n++;return n;};
  },{url,points});
  await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBeGreaterThan(1000);const before=await page.evaluate(()=>countIconPixels());
  expect(await page.evaluate(()=>formalIconMap.getLayers().map(l=>[l.id,l.type]))).toEqual([['poi','circle']]);
  await page.evaluate(()=>formalIconMap.setFilter('poi',['==',['get','rank'],1]));
  await expect.poll(()=>page.evaluate(before=>{const n=countIconPixels();return n>100&&n<before/2;},before)).toBe(true);
- await page.evaluate(()=>formalIconMap.setLayerVisibility('poi','none'));await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBe(0);
- await page.evaluate(()=>formalIconMap.setLayerVisibility('poi','visible'));await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBeGreaterThan(100);
- await page.evaluate(()=>formalIconMap.setLayerIcon('poi',null));await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBe(0);
+ await page.evaluate(()=>formalIconMap.setLayerVisibility('poi',false));await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBe(0);
+ await page.evaluate(()=>formalIconMap.setLayerVisibility('poi',true));await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBeGreaterThan(100);
+ await page.evaluate(()=>formalIconMap.applyStyle('poi',{...formalIconMap.getLayer('poi'),icon:undefined}));await expect.poll(()=>page.evaluate(()=>countIconPixels())).toBe(0);
  expect(await page.evaluate(()=>formalIconMap.getLayers().length)).toBe(1);
- await page.evaluate(async()=>{formalIconMap.removeSource('poi');await formalIconMap.dispose();});expect(errors).toEqual([]);
+ await page.evaluate(async()=>{formalIconMap.removeLayer('poi');await formalIconMap.removeSource('poi');await formalIconMap.dispose();});expect(errors).toEqual([]);
 });

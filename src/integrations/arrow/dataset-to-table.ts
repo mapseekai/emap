@@ -145,6 +145,11 @@ function convertToArrowTable(
   const children: Data[] = [];
   for (const name of fieldNames) {
     const { field, data } = buildAttributeColumn(name, records, shapes.length);
+    const annotations = layer.fieldMetadata?.get(name);
+    if (annotations)
+      for (const [key, value] of Object.entries(annotations)) {
+        if (!key.startsWith('ARROW:extension:')) field.metadata.set(key, value);
+      }
     fields.push(field);
     children.push(data);
   }

@@ -1,6 +1,5 @@
-import type { PointIcon } from './icons/images';
-import type { LabelFrame } from './labels/manager';
-import type { SdfTextRaster } from './labels/text-types';
+import type { LabelFrame, SdfTextRaster } from '../../domain/style/label-frame';
+import type { PointIcon } from '../../shared/types/point-icon';
 import type { MeasurementMode, MeasurementPoint } from '../../domain/geo/measurement';
 
 import type { AffineTransform } from '../../domain/geo/transform';

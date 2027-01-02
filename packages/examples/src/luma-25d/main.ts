@@ -1,3 +1,10 @@
+import type {
+  SymbolStyle,
+  SymbolLayout,
+  SymbolPaint,
+  IconOptions,
+  LabelOptions,
+} from '@mapseekai/emap/contracts';
 import {
   getExampleGpuBackend,
   getExamplePixelRatio,
@@ -6,11 +13,8 @@ import {
   installExampleRendererToolbar,
   navigateExampleRenderer,
 } from '../renderer-choice';
-import type { SymbolStyle, SymbolLayout, SymbolPaint } from '../../../../src/engine/map/symbol';
 import { installIconControls } from '../symbol-controls/icon-controls';
-import type { IconOptions } from '../../../../src/engine/map/icon';
 import { installLabelControls } from '../symbol-controls/label-controls';
-import type { LabelOptions } from '../../../../src/engine/map/label';
 import { loadExampleRuntime } from '../example-runtime';
 import { AffineTransform } from '../../../../src/domain/geo/transform';
 import { Bounds } from '../../../../src/domain/geo/bounds';

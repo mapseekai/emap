@@ -1,4 +1,5 @@
-import { Field, RecordBatch, Schema, Table, tableFromIPC, tableToIPC } from 'apache-arrow';
+import { Field, RecordBatch, Schema, Table, tableFromIPC } from 'apache-arrow';
+import { encodeArrowIPC } from './ipc';
 import type { MapshaperDataset } from '../../shared/types/mapshaper-types';
 import { resolveDatasetCRSMetadata } from '../mapshaper/adapter';
 import { fromArrowTable, type FromArrowTableOptions } from './table-to-dataset';
@@ -111,7 +112,7 @@ export async function exportGeoParquet(
       'geoparquet',
     ) ?? toCachedArrowTable(dataset, tableOptions),
   );
-  const wasmTable = wasm.Table.fromIPCStream(tableToIPC(table, 'stream'));
+  const wasmTable = wasm.Table.fromIPCStream(encodeArrowIPC(table, 'stream'));
 
   const compressionName = (opts.compression ?? 'snappy').toUpperCase();
   const compression =

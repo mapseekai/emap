@@ -1,0 +1,41 @@
+{
+  "extends": "../../../tsconfig.browser.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": [],
+    "allowImportingTsExtensions": true,
+    "rootDirs": [
+      ".",
+      "../../../.audit/emap-v114/loom-host/apps/loom/src"
+    ],
+    "paths": {
+      "react": [
+        "../../../.audit/emap-v114/loom-host/apps/loom/node_modules/@types/react/index.d.ts"
+      ],
+      "react/*": [
+        "../../../.audit/emap-v114/loom-host/apps/loom/node_modules/@types/react/*"
+      ],
+      "react-dom/client": [
+        "../../../.audit/emap-v114/loom-host/apps/loom/node_modules/@types/react-dom/client.d.ts"
+      ],
+      "@/*": [
+        "../../../.audit/emap-v114/loom-host/apps/loom/src/*"
+      ],
+      "@workspace/ui/*": [
+        "../../../.audit/emap-v114/loom-host/packages/ui/src/*"
+      ]
+    },
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "noImplicitOverride": false
+  },
+  "include": [
+    "react-host.tsx",
+    "../../../.audit/emap-v114/loom-host/apps/loom/node_modules/vite/client.d.ts",
+    "../../../.audit/emap-v114/loom-host/apps/loom/src/types/*.d.ts"
+  ],
+  "exclude": []
+}

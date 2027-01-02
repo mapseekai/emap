@@ -1,7 +1,7 @@
-import { type DecodedGlyphRange, type Glyph, glyphRangeStart } from './glyph-pbf';
+import type { Glyph, GlyphProvider } from '../../domain/style/glyph';
+import { type DecodedGlyphRange, glyphRangeStart } from './glyph-pbf';
 import { type GlyphSource, requestGlyphRange, validateGlyphTemplate } from './glyph-range';
 
-export type { Glyph } from './glyph-pbf';
 export type { GlyphSource } from './glyph-range';
 export { validateGlyphTemplate } from './glyph-range';
 
@@ -35,7 +35,7 @@ function rangeKey(fontStack: readonly string[], start: number): string {
 }
 
 /** A map-owned range cache shared by its native text consumers. */
-export class GlyphStore {
+export class GlyphStore implements GlyphProvider {
   private source: GlyphSource | undefined;
   private disposed = false;
   private reportedMissingSource = false;

@@ -2,10 +2,22 @@ import { getExampleRenderer } from './renderer-choice';
 import { monitorExampleMap } from './performance-render-source';
 import { Context, type Component } from 'cordis';
 import cordisPackage from 'cordis/package.json';
-import { inspectContext, inspectServices, settleContext } from '@mapseekai/emap/context';
-import { invokeAgentTool } from '@mapseekai/emap/ai';
-import { editorPreset } from '@mapseekai/emap/presets';
-import { loadExampleRuntime, fixtureUrl } from './example-runtime';
+import type { DuckDbVectorOptions } from '@mapseekai/emap/duckdb';
+import type { VectorDataset } from '@mapseekai/emap/data';
+import {
+  analysisExamplePreset,
+  loadExampleArrow,
+  loadExampleVector,
+  loadExampleRuntime,
+  fixtureUrl,
+} from './example-runtime';
+
+declare module 'cordis' {
+  interface Context {
+    demoFormats: { geoarrow: typeof import('@mapseekai/emap/arrow').exportGeoArrow };
+    demoDuckDbTools: ReadonlyMap<string, (options: DuckDbVectorOptions) => Promise<VectorDataset>>;
+  }
+}
 
 export async function mountCordisRuntimeDemo(
   focus: 'install' | 'capability' = 'install',
@@ -18,27 +30,30 @@ export async function mountCordisRuntimeDemo(
     return node;
   };
   const emap = await loadExampleRuntime();
-  const map = await emap.Emap.create({
+  const { inspectContext, inspectServices, settleContext, invokeAgentTool } = emap;
+  const workspace = await emap.createWorkspace({ preset: analysisExamplePreset(emap) });
+  const map = await emap.createEditor({
+    workspace,
     renderer: getExampleRenderer(),
     container: 'map',
-    preset: 'editor',
+    preset: analysisExamplePreset(emap),
   });
   monitorExampleMap(map, document);
   await map.addControl(new emap.NavigationControl(), 'top-left');
-  const definitions = new Map<string, Component>(
-    editorPreset.filter((plugin) => plugin.name).map((plugin) => [plugin.name!, plugin]),
-  );
-  const fibers = () => [...map.ctx.registry.values()].flatMap((runtime) => [...runtime.fibers]);
+  const definitions = new Map<string, Component>([['map.navigation', emap.navigationPlugin]]);
+  const scopes = [map.ctx, workspace.ctx];
+  const inspect = () => scopes.flatMap((context) => inspectContext(context));
+  const fibers = () =>
+    scopes.flatMap((ctx) => [...ctx.registry.values()].flatMap((runtime) => [...runtime.fibers]));
   const action = element('action-state');
   const pluginSearch = optional<HTMLInputElement>('plugin-search');
   const capabilitySearch = optional<HTMLInputElement>('capability-search');
-  let selectedName = 'feature.interaction.drag-pan';
+  let selectedName = 'map.navigation';
   let busy = false;
   let closed = false;
   let loadVersion = 0;
-  const safe = (name: string) =>
-    name.startsWith('feature.interaction.') ||
-    ['provider.maplibre', 'feature.format.arrow', 'provider.duckdb'].includes(name);
+  let pointLayerId: string | undefined;
+  const safe = (name: string) => definitions.has(name);
 
   function report(message: string, error = false): void {
     action.dataset.state = error ? 'error' : 'ready';
@@ -49,7 +64,7 @@ export async function mountCordisRuntimeDemo(
     const target = optional('capability-list');
     const search = optional<HTMLInputElement>('capability-search');
     if (!target || !search) return;
-    const results = map.capabilities.search(search.value);
+    const results = map.operations.search(search.value);
     target.replaceChildren();
     for (const item of results.slice(0, 50)) {
       const row = document.createElement('div');
@@ -57,7 +72,7 @@ export async function mountCordisRuntimeDemo(
       const name = document.createElement('code');
       name.textContent = item.id;
       const effects = document.createElement('span');
-      effects.textContent = item.effects.join(', ');
+      effects.textContent = (item.effects ?? ['read']).join(', ');
       row.append(name, effects);
       target.append(row);
     }
@@ -66,8 +81,8 @@ export async function mountCordisRuntimeDemo(
 
   function refresh(): void {
     if (closed) return;
-    const records = inspectContext(map.ctx);
-    const services = inspectServices(map.ctx);
+    const records = inspect();
+    const services = scopes.flatMap((context) => inspectServices(context));
     const pluginsMetric = optional('metric-plugins');
     if (pluginsMetric) pluginsMetric.textContent = String(records.length);
     const activeMetric = optional('metric-active');
@@ -75,14 +90,20 @@ export async function mountCordisRuntimeDemo(
       activeMetric.textContent = String(records.filter((item) => item.state === 'ACTIVE').length);
     }
     const capabilityMetric = optional('metric-capabilities');
-    if (capabilityMetric) capabilityMetric.textContent = String(map.capabilities.list().length);
+    if (capabilityMetric)
+      capabilityMetric.textContent = String(
+        map.operations.list().length + (workspace.ctx.get('demoDuckDbTools')?.size ?? 0),
+      );
     const formatMetric = optional('metric-formats');
-    if (formatMetric) formatMetric.textContent = String(map.formats.list().length);
+    const formats = map.ctx.get('demoFormats');
+    if (formatMetric) formatMetric.textContent = String(Object.keys(formats ?? {}).length);
+    const preview = optional<HTMLButtonElement>('preview-arrow');
+    if (preview) preview.disabled = busy || !formats;
     const serviceState = optional('service-state');
     if (serviceState) {
-      const database = map.ctx.get('duckDb');
+      const database = workspace.ctx.get('duckDb');
       serviceState.textContent = [
-        `MapLibre：${map.ctx.get('mapLibre') ? '已安装' : '未安装'}`,
+        `MapLibre：${map.services.get('basemap') ? '已安装' : '未安装'}`,
         `DuckDB：${database ? (database.peek() ? '已初始化' : '已安装，尚未初始化') : '未安装'}`,
         `服务：${services.filter((item) => item.state === 'ACTIVE').length}`,
       ].join(' · ');
@@ -142,15 +163,15 @@ export async function mountCordisRuntimeDemo(
       }
     }
     for (const [button, name] of [
-      ['install-maplibre', 'provider.maplibre'],
-      ['install-arrow', 'feature.format.arrow'],
+      ['install-maplibre', 'emap.basemap.maplibre'],
+      ['install-arrow', 'example.arrow'],
       ['install-duckdb', 'provider.duckdb'],
     ]) {
       const node = optional<HTMLButtonElement>(button);
       if (node) node.disabled = busy || records.some((item) => item.name === name);
     }
     const invoke = optional<HTMLButtonElement>('invoke-read');
-    if (invoke) invoke.disabled = busy;
+    if (invoke) invoke.disabled = busy || !pointLayerId;
     capabilities();
   }
 
@@ -160,13 +181,16 @@ export async function mountCordisRuntimeDemo(
     button.addEventListener('click', () => {
       void (async () => {
         if (busy || closed) return;
+        const version = loadVersion;
         busy = true;
         refresh();
         try {
           await task();
-          await settleContext(map.ctx);
+          await Promise.all(scopes.map((context) => settleContext(context)));
         } catch (error) {
-          report(error instanceof Error ? error.message : String(error), true);
+          if (!closed && version === loadVersion) {
+            report(error instanceof Error ? error.message : String(error), true);
+          }
         } finally {
           busy = false;
           refresh();
@@ -176,7 +200,7 @@ export async function mountCordisRuntimeDemo(
   }
 
   run('dispose-plugin', async () => {
-    const fiber = fibers().find((fiber) => fiber.name === selectedName);
+    const fiber = fibers().find((item) => (item.runtime?.name ?? item.name) === selectedName);
     if (!fiber || !safe(selectedName)) return;
     await fiber.dispose();
     report(`${selectedName} 已通过原生 Fiber.dispose() 卸载。数据源不会因此删除。`);
@@ -184,49 +208,90 @@ export async function mountCordisRuntimeDemo(
   run('reinstall-plugin', async () => {
     const definition = definitions.get(selectedName);
     if (!definition || !safe(selectedName)) return;
-    await map.ctx.use(definition);
-    report(`${selectedName} 已通过 ctx.use() 创建新的 Fiber。`);
+    await (selectedName === 'provider.duckdb' ? workspace : map).use(definition).ready;
+    report(`${selectedName} 已创建新的 Cordis Fiber。`);
   });
   run('restart-plugin', async () => {
-    const fiber = fibers().find((fiber) => fiber.name === selectedName);
+    const fiber = fibers().find((item) => (item.runtime?.name ?? item.name) === selectedName);
     if (!fiber || !safe(selectedName)) return;
     fiber.restart();
     await fiber;
     report(`${selectedName} 已执行原生 Fiber.restart()。`);
   });
   run('install-maplibre', async () => {
-    const { mapLibrePlugin } = await import('@mapseekai/emap/maplibre');
-    definitions.set(mapLibrePlugin.name!, mapLibrePlugin);
-    await map.ctx.use(mapLibrePlugin);
-    selectedName = mapLibrePlugin.name!;
-    report('MapLibre 服务已安装。未配置底图，因此没有初始化 MapLibre 地图或请求在线瓦片。');
+    const plugin = emap.mapLibreBasemapPlugin();
+    definitions.set(plugin.name!, plugin);
+    await map.use(plugin).ready;
+    selectedName = plugin.name!;
+    report('MapLibre 底图服务已安装。');
   });
   run('install-arrow', async () => {
-    const { arrowFormatsPlugin } = await import('@mapseekai/emap/arrow');
-    definitions.set(arrowFormatsPlugin.name!, arrowFormatsPlugin);
-    await map.ctx.use(arrowFormatsPlugin);
-    selectedName = arrowFormatsPlugin.name!;
-    report('Arrow / GeoParquet 扩展格式已注册，卸载此 Fiber 会撤销该格式组。');
+    const arrow = await loadExampleArrow();
+    const plugin = emap.defineComponent({
+      name: 'example.arrow',
+      apply(ctx) {
+        ctx.provide('demoFormats', { geoarrow: arrow.exportGeoArrow });
+      },
+    });
+    definitions.set(plugin.name!, plugin);
+    await map.use(plugin).ready;
+    selectedName = plugin.name!;
+    report('Arrow 已安装。点击预览，使用示例数据生成 GeoArrow 文件。');
+  });
+  run('preview-arrow', async () => {
+    const formats = map.ctx.get('demoFormats');
+    if (!formats) return;
+    const response = await fetch(fixtureUrl('fixtures/getting-started-points.geojson'));
+    if (!response.ok) throw new Error(`Fixture HTTP ${response.status}`);
+    const data = await emap.readVector(await response.json(), { id: 'runtime-demo' });
+    const bytes = await formats.geoarrow(data);
+    report(`GeoArrow · ${bytes.byteLength} 字节`);
   });
   run('install-duckdb', async () => {
-    const { duckDbPlugin, duckDbCapabilityPlugins } = await import('@mapseekai/emap/duckdb');
+    const { duckDbPlugin, duckDbToolIds } = await import('@mapseekai/emap/duckdb');
     const provider = duckDbPlugin();
-    definitions.set(provider.name!, provider);
-    map.ctx.use(provider);
-    // Native waiting capability fibers survive provider removal and reactivate automatically.
-    for (const plugin of duckDbCapabilityPlugins) {
-      if (!fibers().some((fiber) => fiber.name === plugin.name)) map.ctx.use(plugin);
+    if (!definitions.has(provider.name!)) {
+      await workspace.ctx.use(
+        emap.defineComponent({
+          name: 'capability.duckdb.tools',
+          inject: ['duckDbProcessing'],
+          apply(ctx) {
+            const tools = new Map(
+              duckDbToolIds.map(
+                (id) =>
+                  [
+                    id,
+                    (options: DuckDbVectorOptions) => ctx.duckDbProcessing.execute(id, options),
+                  ] as const,
+              ),
+            );
+            ctx.provide('demoDuckDbTools', tools);
+          },
+        }),
+      );
     }
-    await settleContext(map.ctx);
+    definitions.set(provider.name!, provider);
+    await workspace.use(provider).ready;
     selectedName = provider.name!;
-    report(
-      'DuckDB 与所有工具已安装。数据库仍未初始化；卸载 Provider 后工具进入原生 PENDING 状态。',
-    );
+    report('已向工作区注册 DuckDB 计算后端，首次执行时加载。');
   });
   run('invoke-read', async () => {
-    const result = await invokeAgentTool(map.capabilities, 'view.getCRS', {});
-    element('capability-result').textContent = JSON.stringify(result.content, null, 2);
-    report('Agent 通过真实 CapabilityRegistry 读取了当前 CRS；没有发送网络请求。');
+    const version = loadVersion;
+    const source = map.getSource('runtime-demo');
+    const bounds = source?.getBounds();
+    if (!source || !pointLayerId || !bounds) throw new Error('请先加载包含点图层的 GeoJSON 文件。');
+    const result = await invokeAgentTool(map.operations, {
+      id: 'features.range',
+      version: 1,
+      input: { layer: { sourceId: source.id, dataLayerId: pointLayerId }, bounds },
+    });
+    if (closed || version !== loadVersion) return;
+    element('capability-result').textContent = JSON.stringify(
+      { ...result.content, value: map.getDisplayCRS().coordinateSystem },
+      null,
+      2,
+    );
+    report('Agent 已查询当前数据范围内的点要素。');
   });
   optional('refresh')?.addEventListener('click', refresh);
   pluginSearch?.addEventListener('input', refresh);
@@ -234,45 +299,54 @@ export async function mountCordisRuntimeDemo(
 
   async function load(file: File): Promise<void> {
     const version = ++loadVersion;
-    const source = new emap.TopologySource('runtime-demo', { formats: map.formats });
-    await source.setData({
-      filename: file.name,
-      content: new Uint8Array(await file.arrayBuffer()),
-    });
-    if (closed || version !== loadVersion) return;
-    if (map.getSource('runtime-demo')) map.removeSource('runtime-demo');
-    await map.addSource('runtime-demo', source);
-    if (closed || version !== loadVersion) return;
-    map.setExtent(source.getExtent());
-    element('fixture-state').textContent = `${file.name} · ${source.getLayers().length} 个数据图层`;
+    const fixture = element('fixture-state');
+    const result = element('capability-result');
+    pointLayerId = undefined;
+    fixture.textContent = '';
+    report(`正在加载 ${file.name}…`);
+    result.textContent = '';
+    refresh();
+    try {
+      const source = await loadExampleVector(map, 'runtime-demo', file);
+      if (closed || version !== loadVersion) return;
+      const layers = source.getLayers();
+      const layer = layers.find((item) => item.geometry_type === 'point' && item.featureCount > 0);
+      fixture.textContent = `${file.name} · ${layers.length} 个数据图层`;
+      if (!layer || !source.getBounds()) {
+        result.textContent = 'features.range 需要非空点图层，请选择包含点要素的 GeoJSON 文件。';
+        report(result.textContent);
+        return;
+      }
+      pointLayerId = layer.id;
+      result.textContent = 'features.range';
+      report(`已选择点图层 ${layer.name}，可以查询要素数量。`);
+      refresh();
+    } catch (error) {
+      if (closed || version !== loadVersion) return;
+      fixture.textContent = `${file.name} · 加载失败`;
+      report(String(error), true);
+    }
   }
   const fileInput = optional<HTMLInputElement>('file-input');
-  fileInput?.addEventListener('change', (event) => {
-    void (async () => {
-      const file = (event.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      try {
-        await load(file);
-      } catch (error) {
-        report(String(error), true);
-      }
-    })().catch((error: unknown) => console.error(error));
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    if (file) void load(file);
   });
 
   if (fileInput) {
-    const response = await fetch(fixtureUrl('fixtures/task-6-polygons.geojson'));
+    const response = await fetch(fixtureUrl('fixtures/getting-started-points.geojson'));
     if (!response.ok) throw new Error(`Fixture HTTP ${response.status}`);
     await load(
-      new File([await response.arrayBuffer()], 'task-6-polygons.geojson', {
+      new File([await response.arrayBuffer()], 'getting-started-points.geojson', {
         type: 'application/geo+json',
       }),
     );
   }
   const summary = optional('preset-summary');
   if (summary) {
-    const counts = (preset: string, instance: typeof map) => {
+    const counts = (preset: string, instance: { ctx: Context }) => {
       const item = document.createElement('div');
-      item.textContent = `${preset}: ${inspectContext(instance.ctx).length} Fibers · Canvas ${instance.ctx.get('render') ? '有' : '无'}`;
+      item.textContent = `${preset}: ${inspectContext(instance.ctx).length} Fibers · Canvas ${instance.ctx.get('rendering') ? '有' : '无'}`;
       summary.append(item);
     };
     counts('editor', map);
@@ -281,11 +355,10 @@ export async function mountCordisRuntimeDemo(
     document.body.append(hidden);
     try {
       for (const preset of ['viewer', 'headless', 'empty'] as const) {
-        const instance = await emap.Emap.create({
-          renderer: getExampleRenderer(),
-          preset,
-          ...(preset === 'viewer' ? { container: hidden } : {}),
-        });
+        const instance =
+          preset === 'viewer'
+            ? await emap.createViewer({ renderer: getExampleRenderer(), container: hidden })
+            : await emap.createWorkspace({ preset: preset === 'empty' ? {} : emap.headlessPreset });
         try {
           counts(preset, instance);
         } finally {
@@ -300,7 +373,7 @@ export async function mountCordisRuntimeDemo(
   const proof = element('runtime-proof');
   proof.textContent = `cordis@${cordisPackage.version} · Context.is(map.ctx) = ${Context.is(map.ctx)} · 原生 Context / Fiber`;
   proof.dataset.state = Context.is(map.ctx) ? 'ready' : 'error';
-  Object.assign(window, { emapHarness: { map, inspect: () => inspectContext(map.ctx) } });
+  Object.assign(window, { emapHarness: { map, inspect: () => inspect() } });
   window.addEventListener('resize', () => {
     if (!closed) map.resize();
   });
@@ -308,14 +381,18 @@ export async function mountCordisRuntimeDemo(
     'pagehide',
     () => {
       closed = true;
-      void map.dispose();
+      void (async () => {
+        try {
+          await map.dispose();
+        } finally {
+          await workspace.dispose();
+        }
+      })().catch((error: unknown) => console.error(error));
     },
     { once: true },
   );
-  report(
-    focus === 'capability'
-      ? 'Capability 已就绪。搜索能力，或让 Agent 读取当前 CRS。'
-      : 'Cordis 已就绪。先选中 drag-pan，依次测试 Dispose、重新安装、Restart。',
-  );
+  if (focus === 'install') {
+    report('Cordis 已就绪。先选中 map.navigation，依次测试 Dispose、重新安装、Restart。');
+  }
   refresh();
 }

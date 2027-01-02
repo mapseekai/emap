@@ -32,121 +32,210 @@
     </div>
   </details>
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { EXAMPLE_FEATURE_COLOR } from '/src/example-map-style.ts';
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import { EXAMPLE_FEATURE_COLOR } from '/src/example-map-style.ts';
 
-
-import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-map.clickSelect.enable();
-map.boxSelect.setOptions({
-    dragActivator: 'shift',
-    style: { stroke: '#2563eb', strokeWidth: 1.5, fill: 'rgba(37, 99, 235, 0.10)' },
-});
-map.boxSelect.enable();
-const status = document.getElementById('status');
-const generate = document.getElementById('generate');
-const lod = document.getElementById('lod');
-const cell = document.getElementById('cell');
-const filter = document.getElementById('filter');
-let source;
-let total = 0;
-let selected = [];
-function updateStatus() {
-    const ids = selected.slice(0, 8).map((feature) => feature.id).join(', ');
-    const more = selected.length > 8 ? ` … +${(selected.length - 8).toLocaleString()}` : '';
-    status.textContent = `${total.toLocaleString()} 个原始点 / original points · LOD ${lod.checked ? 'ON' : 'OFF'} · 已选择 / selected: ${selected.length.toLocaleString()}${ids ? ` · IDs: ${ids}${more}` : ''}`;
-    status.dataset.state = 'ready';
-}
-function style() {
-    if (!source)
-        return;
-    if (!cell.reportValidity())
-        return;
-    if (map.getLayer('dots'))
-        map.removeLayer('dots');
-    map.addLayer({ id: 'dots', type: 'circle', source: 'points',
+    import {
+      installExampleMapUi,
+      loadExampleRuntime,
+      unloadExampleSource,
+      fitExampleSource,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.createEditor({ renderer: getExampleRenderer(), container: 'map' });
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    const box = document.createElement('div');
+    box.style.cssText =
+      'position:absolute;pointer-events:none;border:1px solid #2563eb;background:rgba(37,99,235,.1)';
+    box.hidden = true;
+    map.getContainer().append(box);
+    let origin;
+    const same = (a, b) =>
+      a.sourceId === b.sourceId && a.dataLayerId === b.dataLayerId && a.featureId === b.featureId;
+    map.tools.register({
+      id: 'select-raw',
+      pointerDown(event) {
+        origin = event.shiftKey ? event.pixel : undefined;
+        return !!origin;
+      },
+      pointerMove(event) {
+        if (!origin) return;
+        const [x, y] = event.pixel;
+        box.hidden = false;
+        box.style.left = Math.min(x, origin[0]) + 'px';
+        box.style.top = Math.min(y, origin[1]) + 'px';
+        box.style.width = Math.abs(x - origin[0]) + 'px';
+        box.style.height = Math.abs(y - origin[1]) + 'px';
+      },
+      pointerUp(event) {
+        const start = origin;
+        origin = undefined;
+        box.hidden = true;
+        if (!start || !source || Math.hypot(event.pixel[0] - start[0], event.pixel[1] - start[1]) < 3)
+          return;
+        const [x1, y1] = map.unproject(start[0], start[1]),
+          [x2, y2] = event.coordinate;
+        const refs = [];
+        const ref = { sourceId: 'points', dataLayerId: source.getLayers()[0].id };
+        const snapshot = map.features.snapshot(ref);
+        let offset = 0;
+        do {
+          const page = map.features.page(ref, {
+            geometry: true,
+            snapshot,
+            offset,
+            limit: 4096,
+            fields: filter.checked ? ['group'] : [],
+          });
+          for (const { feature, geometry, properties } of page.items) {
+            if (
+              !geometry ||
+              (geometry.type !== 'Point' && geometry.type !== 'MultiPoint') ||
+              (filter.checked && properties?.group !== 0)
+            )
+              continue;
+            const positions = geometry.type === 'Point' ? [geometry.coordinates] : geometry.coordinates;
+            if (
+              positions.some(
+                ([x, y]) =>
+                  x >= Math.min(x1, x2) &&
+                  x <= Math.max(x1, x2) &&
+                  y >= Math.min(y1, y2) &&
+                  y <= Math.max(y1, y2),
+              )
+            )
+              refs.push(feature);
+          }
+          offset = page.nextOffset;
+        } while (offset !== undefined);
+        map.selection.set(refs);
+      },
+      click(event) {
+        const hit = event.hits.find((hit) => hit.kind === 'vector');
+        if (!hit) {
+          if (!event.shiftKey) map.selection.clear();
+          return;
+        }
+        const ref = hit.feature;
+        if (!event.shiftKey) map.selection.set([ref]);
+        else if (event.altKey && map.selection.has(ref))
+          map.selection.set(map.selection.getAll().filter((item) => !same(item, ref)));
+        else if (!map.selection.has(ref)) map.selection.set([...map.selection.getAll(), ref]);
+      },
+      cancel() {
+        origin = undefined;
+        box.hidden = true;
+      },
+    });
+    map.tools.activate('select-raw');
+    const status = document.getElementById('status');
+    const generate = document.getElementById('generate');
+    const lod = document.getElementById('lod');
+    const cell = document.getElementById('cell');
+    const filter = document.getElementById('filter');
+    let source;
+    let total = 0;
+    let selected = [];
+    function updateStatus() {
+      const ids = selected
+        .slice(0, 8)
+        .map((feature) => feature.featureId)
+        .join(', ');
+      const more = selected.length > 8 ? ` … +${(selected.length - 8).toLocaleString()}` : '';
+      status.textContent = `${total.toLocaleString()} 个原始点 / original points · LOD ${lod.checked ? 'ON' : 'OFF'} · 已选择 / selected: ${selected.length.toLocaleString()}${ids ? ` · IDs: ${ids}${more}` : ''}`;
+      status.dataset.state = 'ready';
+    }
+    function style() {
+      if (!source) return;
+      if (!cell.reportValidity()) return;
+      if (map.getLayer('dots')) map.removeLayer('dots');
+      map.addLayer({
+        id: 'dots',
+        type: 'circle',
+        source: 'points',
+        'source-layer': source.getLayers()[0].id,
         pointLod: lod.checked ? { cellSize: Number(cell.value) } : false,
         ...(filter.checked ? { filter: ['==', ['get', 'group'], 0] } : {}),
-        paint: { 'circle-radius': 3, 'circle-color': EXAMPLE_FEATURE_COLOR },
-    });
-    updateStatus();
-}
-async function load() {
-    generate.disabled = true;
-    status.textContent = '正在生成和导入 / Generating and importing…';
-    status.dataset.state = 'loading';
-    try {
+        paint: {
+          'circle-radius': 3,
+          'circle-color': ['case', ['==', ['get', 'group'], 0], '#2563eb', EXAMPLE_FEATURE_COLOR],
+        },
+      });
+      updateStatus();
+    }
+    async function load() {
+      generate.disabled = true;
+      status.textContent = '正在生成和导入 / Generating and importing…';
+      status.dataset.state = 'loading';
+      try {
         await new Promise(requestAnimationFrame);
         total = Number(document.getElementById('count').value);
         const clustered = document.getElementById('distribution').value === 'clustered';
         let seed = 12345;
-        const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+        const random = () => {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
         const features = Array.from({ length: total }, (_, id) => {
-            const group = id % 2;
-            const x = clustered ? (id % 4) * 2.4 + (random() - 0.5) * 0.5 : random() * 10;
-            const y = clustered ? Math.floor(id % 16 / 4) * 2.4 + (random() - 0.5) * 0.5 : random() * 10;
-            return { type: 'Feature', properties: { id, group }, geometry: { type: 'Point', coordinates: [110 + x, 25 + y] } };
+          const group = id % 2;
+          const x = clustered ? (id % 4) * 2.4 + (random() - 0.5) * 0.5 : random() * 10;
+          const y = clustered
+            ? Math.floor((id % 16) / 4) * 2.4 + (random() - 0.5) * 0.5
+            : random() * 10;
+          return {
+            type: 'Feature',
+            id,
+            properties: { id, group },
+            geometry: { type: 'Point', coordinates: [110 + x, 25 + y] },
+          };
         });
-        const bytes = new TextEncoder().encode(JSON.stringify({ type: 'FeatureCollection', features }));
-        const next = await TopologySource.fromBytes('points', bytes.buffer, { filename: 'points.geojson' });
-        if (source)
-            map.removeSource('points');
-        await map.addSource('points', next);
-        source = next;
-        style();
-        map.setExtent(source.getExtent());
-    }
-    catch (error) {
+        await install({ type: 'FeatureCollection', features });
+      } catch (error) {
         status.textContent = String(error);
         status.dataset.state = 'error';
-    }
-    finally {
+      } finally {
         generate.disabled = false;
+      }
     }
-}
-document.getElementById('file-input').addEventListener('change', async (event) => {
-    const file = event.target.files?.[0];
-    if (!file)
-        return;
-    try {
-        const next = await TopologySource.fromBytes('points', await file.arrayBuffer(), { filename: file.name });
-        if (next.getLayers()[0]?.geometry_type !== 'point')
-            throw new Error('请选择点数据 / Choose point data');
-        if (source)
-            map.removeSource('points');
-        await map.addSource('points', next);
-        source = next;
-        total = source.getLayers()[0].shapes?.length ?? 0;
+    async function install(data) {
+      const candidate = await emap.readVector(data, {
+        id: 'point-set',
+        sourceId: 'points',
+        layerId: 'dots-input',
+        name: 'Points',
+      });
+      if (candidate.layers.length !== 1 || candidate.layers[0].geometry_type !== 'point')
+        throw new Error('请选择单个点图层。');
+      map.selection.clear();
+      await unloadExampleSource(map, 'points');
+      await map.addSource('points', { type: 'vector', format: 'native', data: candidate });
+      source = map.getSource('points');
+      total = source.getLayers()[0].featureCount;
+      style();
+      await fitExampleSource(map, 'points');
+    }
+    document.getElementById('file-input').onchange = async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
         filter.checked = false;
-        style();
-        map.setExtent(source.getExtent());
-    }
-    catch (error) {
-        status.textContent = String(error);
+        await install(file);
+      } catch (error) {
+        status.textContent = error.message;
         status.dataset.state = 'error';
-    }
-});
-generate.addEventListener('click', load);
-for (const input of [lod, cell, filter])
-    input.addEventListener('change', style);
-document.getElementById('fit').addEventListener('click', () => source && map.setExtent(source.getExtent()));
-document.getElementById('clear-selection').addEventListener('click', () => map.select([], { mode: 'replace' }));
-map.on('selectionchange', (event) => {
-    selected = event.selected;
-    if (selected.length) {
-        map.setHighlightedFeatures(selected, { color: '#ef4444', radius: 7, fill: true });
-    }
-    else {
-        map.clearHighlightedFeatures();
-    }
-    updateStatus();
-});
-await load();
-</script>
+      }
+    };
+    generate.addEventListener('click', load);
+    for (const input of [lod, cell, filter]) input.addEventListener('change', style);
+    document.getElementById('fit').onclick = () => void fitExampleSource(map, 'points');
+    document.getElementById('clear-selection').onclick = () => map.selection.clear();
+    map.on('selection', (refs) => {
+      selected = [...refs];
+      updateStatus();
+    });
+    window.addEventListener('pagehide', () => void map.dispose(), { once: true });
+    await load();
+  </script>
 </body>
 </html>

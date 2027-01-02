@@ -15,6 +15,21 @@ export function isStyleExpression(value: unknown): value is StyleExpression {
 export function compileStyleExpression(
   expr: StyleExpression | string | number | boolean | null,
 ): CompiledExpression {
+  let remaining = 8192;
+  function check(value: unknown, depth: number) {
+    if (--remaining < 0 || depth > 48) fail('$', 'Expression exceeds its complexity limit');
+    if (Array.isArray(value)) {
+      for (const item of value) check(item, depth + 1);
+    } else if (
+      value !== null &&
+      typeof value !== 'boolean' &&
+      typeof value !== 'string' &&
+      (typeof value !== 'number' || !Number.isFinite(value))
+    ) {
+      fail('$', 'Expected a finite scalar or expression');
+    }
+  }
+  check(expr, 0);
   return compileNode(expr, '$');
 }
 
@@ -55,7 +70,7 @@ function compileNode(node: unknown, path: string): Node {
       if (args.length !== 1 || typeof args[0] !== 'string')
         fail(path, 'get expects 1 string field');
       const field = args[0];
-      return (rec) => rec?.[field] ?? null;
+      return (rec) => (rec && Object.hasOwn(rec, field) ? (rec[field] ?? null) : null);
     }
     case '==':
     case '!=': {
@@ -88,6 +103,18 @@ function compileNode(node: unknown, path: string): Node {
       if (args.length === 0) fail(path, `${op} expects >=1 args`);
       const fs = args.map((a, i) => compileNode(a, at(i)));
       return op === 'all' ? (r) => fs.every((f) => !!f(r)) : (r) => fs.some((f) => !!f(r));
+    }
+    case 'case': {
+      if (args.length < 3 || args.length % 2 !== 1)
+        fail(path, 'case expects condition and output pairs followed by a fallback');
+      const nodes = args.map((value, index) => compileNode(value, at(index)));
+      const fallback = nodes[nodes.length - 1];
+      return (record) => {
+        for (let i = 0; i < nodes.length - 1; i += 2) {
+          if (nodes[i](record)) return nodes[i + 1](record);
+        }
+        return fallback(record);
+      };
     }
     case 'match': {
       if (args.length < 3) fail(path, 'match expects input, pairs…, fallback');

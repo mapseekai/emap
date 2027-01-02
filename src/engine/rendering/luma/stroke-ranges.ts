@@ -1,4 +1,4 @@
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 export function spatialStrokeGeometry(g: GeometryBuffer, rawScreen = false): GeometryBuffer {
   if (g.kind !== 'path') return g;
   if (!g.compactStroke) return rawScreen ? rawStrokeRanges(g) : g;

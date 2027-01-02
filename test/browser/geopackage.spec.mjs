@@ -15,7 +15,7 @@ test('undefined CRS prompts for a source CRS and keeps the current data until co
   await expect(page.locator('#status')).toContainText('undefined-crs.gpkg · Web Worker · 完成');
   await expect(page.locator('#crs-recovery')).not.toBeVisible();
   await expect(page.locator('#features')).toHaveText('6');
-  expect(await page.evaluate(() => window.geopackageDemo.source.getCRS())).toBe('EPSG:4326');
+  expect(await page.evaluate(() => window.geopackageDemo.source.getCRS()?.coordinateSystem)).toBe('EPSG:4326');
 });
 
 test('invalid CRS can be corrected or cancelled without replacing the current dataset', async ({ page }) => {
@@ -26,6 +26,8 @@ test('invalid CRS can be corrected or cancelled without replacing the current da
   await page.locator('#source-crs').fill('invalid-crs');
   await page.locator('#crs-continue').click();
   await expect(page.locator('#source-crs')).toHaveAttribute('aria-invalid', 'true');
+  expect(await page.evaluate(()=>geopackageDemo.source.getLayers().length)).toBe(4);
+  await expect(page.locator('#cancel')).toBeEnabled();
   await expect(page.locator('#layers')).toHaveText('4');
   await page.locator('#cancel').click();
   await expect(page.locator('#crs-recovery')).not.toBeVisible();
@@ -47,17 +49,20 @@ test('GeoPackage worker imports all vector tables into one rendered source witho
   await expect(page.locator('#status')).toContainText('Web Worker');
   const result = await page.evaluate(() => {
     const state = window.geopackageDemo;
-    const dataset = state.source.getDataset();
+    const dataset = state.dataset;
     const points = dataset.layers.find(layer => layer.name === 'places');
     return {
       names: dataset.layers.map(layer => layer.name),
-      hasTypedArcs: state.source.getArcs().getVertexData().xx instanceof Float64Array,
-      crs: state.source.getCRS(),
+      hasTypedArcs: dataset.arcs.xx instanceof Float64Array,
+      crs: state.source.getCRS()?.coordinateSystem,
       id: points.data.getRecords().at(-1).fid,
-      point: points.shapes.at(-1)[0],
-      metadata: dataset.info.geopackage.tables.length,
+      point: [points.shapes.xx.at(-1),points.shapes.yy.at(-1)],
+      metadata: dataset.info.metadata.geopackage.tables.length,
       canvasCount: document.querySelectorAll('#map canvas').length,
-      sourceSame: state.map.getSource('gpkg') === state.source,
+      sourceSame: state.map.getSource(state.source.id).getLayers().every((layer,i)=>
+        layer.name===dataset.layers[i].name &&
+        layer.geometry_type===dataset.layers[i].geometry_type &&
+        state.map.getLayers().some(display=>display.source===state.source.id&&display['source-layer']===layer.id)),
       error: state.error,
     };
   });
@@ -78,11 +83,11 @@ test('GeoPackage worker imports all vector tables into one rendered source witho
 test('main-thread import matches worker output and repeated imports do not accumulate layers', async ({ page }) => {
   await page.goto(route);
   await expect(page.locator('#layers')).toHaveText('4');
-  const before = await page.evaluate(() => window.geopackageDemo.source.getLayers().map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data.getRecords() })));
+  const before = await page.evaluate(() => window.geopackageDemo.dataset.layers.map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data?.getRecords() })));
   await page.locator('#worker').uncheck();
   await page.locator('#sample').click();
   await expect(page.locator('#status')).toContainText('主线程 · 完成');
-  const after = await page.evaluate(() => window.geopackageDemo.source.getLayers().map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data.getRecords() })));
+  const after = await page.evaluate(() => window.geopackageDemo.dataset.layers.map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data?.getRecords() })));
   expect(after).toEqual(before);
   await expect(page.locator('#datasets')).toHaveText('1');
   await expect(page.locator('#layers')).toHaveText('4');
@@ -105,7 +110,7 @@ test('cancelling a worker import does not overwrite the previous dataset', async
     catch {   }
     finally { routeFinished(); }
   });
-  const previous = await page.evaluate(() => window.geopackageDemo.source.getLayers().map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data.getRecords() })));
+  const previous = await page.evaluate(() => window.geopackageDemo.dataset.layers.map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data?.getRecords() })));
   try {
     await page.locator('#sample').click();
     await paused;
@@ -117,7 +122,7 @@ test('cancelling a worker import does not overwrite the previous dataset', async
     await expect(page.locator('#layers')).toHaveText('4');
     await expect(page.locator('#datasets')).toHaveText('1');
     await expect(page.locator('#status')).toContainText('已取消');
-    const current = await page.evaluate(() => window.geopackageDemo.source.getLayers().map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data.getRecords() })));
+    const current = await page.evaluate(() => window.geopackageDemo.dataset.layers.map(layer => ({ name: layer.name, shapes: layer.shapes, records: layer.data?.getRecords() })));
     expect(current).toEqual(previous);
   } finally { releaseResponse(); }
 });

@@ -7,6 +7,8 @@ import { examples } from '../../docs-meta/examples';
 import { setParquetWasm } from '../../src/integrations/arrow/parquet-wasm-loader';
 import { injectParquetWasmForTests } from '../utils/arrow';
 import {
+  exampleCalculation,
+  exampleMatches,
   autoLoadExampleFixtures,
   fixtureManifest,
   fixtureUrl,
@@ -14,7 +16,7 @@ import {
   loadExampleRuntime,
   resolveRuntimeAssets,
 } from '../../packages/examples/src/example-runtime';
-import type { Control, ControlPosition, Emap } from '../../src';
+import type { MapControl, ControlPosition, MapInstance } from '../../src';
 const integrity = {
   vendor: 'sha384-dmVuZG9y',
   core: 'sha384-Y29yZQ==',
@@ -42,51 +44,53 @@ async function settleDomEvents(): Promise<void> {
 }
 class ExampleMapStub {
   private hasMapLibre = false;
-  readonly ctx = {
-    get: () => (this.hasMapLibre ? {} : undefined),
-    plugin: vi.fn(async () => {
-      this.hasMapLibre = true;
-    }),
+  readonly once = vi.fn();
+  readonly services = {
+    get: vi.fn(),
+    has: (name: string) => name === 'basemap' && this.hasMapLibre,
   };
+  readonly use = vi.fn(async () => {
+    this.hasMapLibre = true;
+  });
   crs = 'EPSG:4326';
   readonly controls: Array<{
-    control: Control;
+    control: MapControl;
     position: ControlPosition;
   }> = [];
-  readonly reprojectCalls: string[] = [];
+  readonly displayCrsCalls: string[] = [];
   readonly crsListeners = new Set<() => void>();
-  addControl(control: Control, position: ControlPosition): void {
+  addControl(control: MapControl, position: ControlPosition): void {
     this.controls.push({ control, position });
   }
-  removeControl(control: Control): void {
+  removeControl(control: MapControl): void {
     const index = this.controls.findIndex((entry) => entry.control === control);
     if (index !== -1) this.controls.splice(index, 1);
   }
-  getCRS(): string {
-    return this.crs;
+  getDisplayCRS() {
+    return { coordinateSystem: this.crs };
   }
   on(type: string, listener: () => void): void {
-    if (type === 'crschange') this.crsListeners.add(listener);
+    if (type === 'crs') this.crsListeners.add(listener);
   }
-  async reproject(crs: string): Promise<void> {
-    this.reprojectCalls.push(crs);
+  async setDisplayCRS(crs: string): Promise<void> {
+    this.displayCrsCalls.push(crs);
     this.crs = crs;
     for (const listener of this.crsListeners) listener();
   }
 }
-class StatusControlStub implements Control {
+class StatusControlStub implements MapControl {
   onAdd(): HTMLElement {
     return document.createElement('div');
   }
   onRemove(): void {}
 }
-class BasemapControlStub implements Control {
+class BasemapControlStub implements MapControl {
   onAdd(): HTMLElement {
     return document.createElement('div');
   }
   onRemove(): void {}
 }
-class ScaleControlStub implements Control {
+class ScaleControlStub implements MapControl {
   onAdd(): HTMLElement {
     return document.createElement('div');
   }
@@ -140,9 +144,9 @@ afterEach(() => {
 describe('example runtime assets', () => {
   it('resolves local runtime and worker assets from the Vite base URL', () => {
     expect(resolveRuntimeAssets({ mode: 'local', baseUrl: '/mapseekai/emap/examples/' })).toEqual({
-      vendor: '/mapseekai/emap/examples/vendor/mapshaper-vendor.js',
-      core: '/mapseekai/emap/examples/vendor/emap.js',
-      css: '/mapseekai/emap/examples/vendor/emap.css',
+      vendor: '/mapseekai/emap/examples/mapshaper-vendor.js',
+      core: '/mapseekai/emap/examples/emap.js',
+      css: '/mapseekai/emap/examples/emap.css',
       worker: '/mapseekai/emap/examples/emap-worker.js',
       integrity: {},
     });
@@ -153,9 +157,9 @@ describe('example runtime assets', () => {
       core: 'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/emap.js',
       css: 'https://cdn.jsdelivr.net/npm/@mapseekai/emap@0.5.0/dist/emap.css',
       worker: '/mapseekai/emap/examples/emap-worker.js',
-      fallbackVendor: '/mapseekai/emap/examples/vendor/mapshaper-vendor.js',
-      fallbackCore: '/mapseekai/emap/examples/vendor/emap.js',
-      fallbackCss: '/mapseekai/emap/examples/vendor/emap.css',
+      fallbackVendor: '/mapseekai/emap/examples/mapshaper-vendor.js',
+      fallbackCore: '/mapseekai/emap/examples/emap.js',
+      fallbackCss: '/mapseekai/emap/examples/emap.css',
       integrity,
     });
   });
@@ -188,9 +192,7 @@ describe('example runtime assets', () => {
     scriptAt(0).dispatchEvent(new Event('error'));
     await settleDomEvents();
     expect(document.head.querySelectorAll('script')).toHaveLength(2);
-    expect(scriptAt(1).getAttribute('src')).toBe(
-      '/mapseekai/emap/examples/vendor/mapshaper-vendor.js',
-    );
+    expect(scriptAt(1).getAttribute('src')).toBe('/mapseekai/emap/examples/mapshaper-vendor.js');
     expect(scriptAt(1).hasAttribute('integrity')).toBe(false);
     scriptAt(1).dispatchEvent(new Event('load'));
     await settleDomEvents();
@@ -201,12 +203,12 @@ describe('example runtime assets', () => {
     stylesheetAt(0).dispatchEvent(new Event('error'));
     await settleDomEvents();
     expect(document.head.querySelectorAll('link[rel="stylesheet"]')).toHaveLength(2);
-    expect(stylesheetAt(1).getAttribute('href')).toBe('/mapseekai/emap/examples/vendor/emap.css');
+    expect(stylesheetAt(1).getAttribute('href')).toBe('/mapseekai/emap/examples/emap.css');
     stylesheetAt(1).dispatchEvent(new Event('load'));
     scriptAt(2).dispatchEvent(new Event('error'));
     await settleDomEvents();
     expect(document.head.querySelectorAll('script')).toHaveLength(4);
-    expect(scriptAt(3).getAttribute('src')).toBe('/mapseekai/emap/examples/vendor/emap.js');
+    expect(scriptAt(3).getAttribute('src')).toBe('/mapseekai/emap/examples/emap.js');
     const emap = { version: 'test' };
     (
       globalThis as {
@@ -223,24 +225,24 @@ describe('shared example map UI', () => {
   it('keeps ordinary examples free of the MapLibre plugin when switching CRS', async () => {
     document.body.innerHTML = '<div id="header"><strong>Example</strong></div>';
     const map = new ExampleMapStub();
-    await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
-    expect(map.ctx.plugin).not.toHaveBeenCalled();
+    await installExampleMapUi(map as unknown as MapInstance, exampleRuntimeStub);
+    expect(map.use).not.toHaveBeenCalled();
     expect(map.controls).toHaveLength(2);
     expect(document.querySelector('.emap-example-basemap-state')?.textContent).toBe('');
     const selector = document.querySelector<HTMLSelectElement>('.emap-example-crs-select')!;
     selector.value = 'EPSG:3857';
     selector.dispatchEvent(new Event('change'));
     await settleDomEvents();
-    expect(map.reprojectCalls).toEqual(['EPSG:3857']);
-    expect(map.ctx.plugin).not.toHaveBeenCalled();
+    expect(map.displayCrsCalls).toEqual(['EPSG:3857']);
+    expect(map.use).not.toHaveBeenCalled();
     expect(map.controls).toHaveLength(2);
     expect(document.querySelector('.emap-example-basemap-state')?.textContent).toBe('');
   });
   it('keeps the basemap unavailable in 4326 and enables it after switching to 3857', async () => {
     document.body.innerHTML = '<div id="header"><strong>Example</strong></div>';
     const map = new ExampleMapStub();
-    await map.ctx.plugin();
-    await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
+    await map.use();
+    await installExampleMapUi(map as unknown as MapInstance, exampleRuntimeStub);
     expect(map.controls).toHaveLength(2);
     expect(map.controls[0]?.control).toBeInstanceOf(StatusControlStub);
     expect(map.controls[0]?.position).toBe('bottom-right');
@@ -251,7 +253,7 @@ describe('shared example map UI', () => {
     selector.value = 'EPSG:3857';
     selector.dispatchEvent(new Event('change'));
     await settleDomEvents();
-    expect(map.reprojectCalls).toEqual(['EPSG:3857']);
+    expect(map.displayCrsCalls).toEqual(['EPSG:3857']);
     expect(map.controls).toHaveLength(3);
     expect(map.controls[2]?.control).toBeInstanceOf(BasemapControlStub);
     expect(map.controls[2]?.position).toBe('top-left');
@@ -259,7 +261,7 @@ describe('shared example map UI', () => {
     selector.value = 'EPSG:4326';
     selector.dispatchEvent(new Event('change'));
     await settleDomEvents();
-    expect(map.reprojectCalls).toEqual(['EPSG:3857', 'EPSG:4326']);
+    expect(map.displayCrsCalls).toEqual(['EPSG:3857', 'EPSG:4326']);
     expect(map.controls).toHaveLength(2);
     expect(map.controls[0]?.control).toBeInstanceOf(StatusControlStub);
   });
@@ -274,7 +276,7 @@ describe('shared example map UI', () => {
     const fetchSource = vi.fn();
     vi.stubGlobal('fetch', fetchSource);
     const map = new ExampleMapStub();
-    await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
+    await installExampleMapUi(map as unknown as MapInstance, exampleRuntimeStub);
     const sourceButton = document.querySelector<HTMLButtonElement>('.emap-example-source-button');
     expect(sourceButton?.textContent).toBe('查看源码');
     expect(sourceButton?.type).toBe('button');
@@ -292,8 +294,8 @@ describe('shared example map UI', () => {
     document.body.innerHTML = '<div id="header"><strong>Example</strong></div>';
     const map = new ExampleMapStub();
     map.crs = 'EPSG:4490';
-    await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
-    await installExampleMapUi(map as unknown as Emap, exampleRuntimeStub);
+    await installExampleMapUi(map as unknown as MapInstance, exampleRuntimeStub);
+    await installExampleMapUi(map as unknown as MapInstance, exampleRuntimeStub);
     expect(document.querySelector<HTMLSelectElement>('.emap-example-crs-select')?.value).toBe(
       'EPSG:4490',
     );
@@ -501,4 +503,16 @@ describe('example starter fixtures', () => {
     expect(dataset.layers[0]?.geometry_type).toBe('polygon');
     expect(dataset.layers[0]?.shapes?.length).toBeGreaterThan(0);
   }, 30000);
+});
+
+describe('attribute examples', () => {
+  it('evaluates expressions without giving input access to the JS runtime', () => {
+    const record = { pop: 120, area: 40, name: 'abc' };
+    expect(exampleCalculation('pop / area', record)).toBe(3);
+    expect(exampleCalculation('name.toUpperCase()', record)).toBe('ABC');
+    expect(exampleCalculation('name.substr(0, 2)', record)).toBe('ab');
+    expect(exampleMatches('this.pop > 100', record)).toBe(true);
+    expect(exampleMatches('d.pop != 120', record)).toBe(false);
+    expect(() => exampleCalculation('globalThis.fetch()', record)).toThrow();
+  });
 });

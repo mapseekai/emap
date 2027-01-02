@@ -15,7 +15,7 @@
   <details class="emap-example-workbench panel" open>
     <summary><h1>裁剪</h1></summary>
     <div class="emap-example-workbench-body">
-      
+
       <section class="emap-example-section">
         <div class="emap-example-field">
           <label for="file-input">文件</label>
@@ -35,15 +35,16 @@
     </div>
   </details>
   <script type="module">
+import { analysisExamplePreset, loadExampleVector, exampleLayer } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: analysisExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'clip-source';
 const fileInput = document.getElementById('file-input');
 const targetSel = document.getElementById('target');
@@ -51,14 +52,6 @@ const maskSel = document.getElementById('mask');
 const runButton = document.getElementById('run');
 const status = document.getElementById('status');
 const uploaded = new Map();
-function readFile(file) {
-  return new Promise((resolveFile, reject) => {
-    const reader = new FileReader();
-    reader.onload = (event) => resolveFile(new Uint8Array(event.target.result));
-    reader.onerror = reject;
-    reader.readAsArrayBuffer(file);
-  });
-}
 function populate(source) {
   const layers = source.getLayers();
   targetSel.innerHTML = '';
@@ -68,20 +61,20 @@ function populate(source) {
     targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, layer.id));
     if (layer?.geometry_type === 'polygon') maskSel.appendChild(new Option(name, layer.id));
   });
+  if(targetSel.value===maskSel.value){
+    if(maskSel.options.length>1)maskSel.selectedIndex=1;
+    else if(targetSel.options.length>1)targetSel.selectedIndex=1;
+  }
   runButton.disabled = !(layers.length >= 2 && maskSel.options.length >= 1);
 }
 async function reimportAll() {
-  const entries = Array.from(uploaded, ([filename, content]) => ({ filename, content }));
-  const source = new TopologySource(SOURCE_ID);
-  if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-  await source.setData(entries);
-  await map.addSource(SOURCE_ID, source);
-  map.setExtent(source.getExtent());
+
+  const source = await loadExampleVector(map, SOURCE_ID, [...uploaded.values()]);
   populate(source);
-  status.textContent = `已加载 ${entries.map((entry) => entry.filename).join(', ')}。`;
+  status.textContent = `已加载 ${[...uploaded.keys()].join(', ')}。`;
 }
 fileInput.addEventListener('change', async (event) => {
-  for (const file of Array.from(event.target.files || [])) uploaded.set(file.name, await readFile(file));
+  for (const file of Array.from(event.target.files || [])) uploaded.set(file.name, file);
   fileInput.value = '';
   try {
     await reimportAll();
@@ -98,8 +91,9 @@ runButton.addEventListener('click', async () => {
   }
   runButton.disabled = true;
   try {
-    const result = await map.ops.clipLayer({ source: SOURCE_ID, target, mask });
-    status.textContent = result.ok ? '裁剪完成，Ctrl+Z 撤销。' : '裁剪失败。';
+    const ref = exampleLayer(SOURCE_ID,target);
+    await map.operations.execute({id:'geometry.clip',input:{input:{type:'layer',ref},options:{ mask: exampleLayer(SOURCE_ID, mask) }},output:{mode:'replace',target:ref}});
+    status.textContent = '裁剪完成，Ctrl+Z 撤销。';
     const source = map.getSource(SOURCE_ID);
     if (source) populate(source);
   } catch (error) {

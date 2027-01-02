@@ -18,7 +18,7 @@ for(const backend of ['webgl','webgpu'])for(const [key,name] of files)test(`${ba
  await page.locator('#file-input').setInputFiles(path);await page.locator('#load').click();
  await page.waitForFunction(()=>['ready','error'].includes(window.lumaRaster.state));
  await page.evaluate(()=>window.lumaRaster.settle());
- const full=await page.evaluate(()=>({...window.lumaRaster.stats(),view:window.lumaRaster.map.ctx.view.getTransform()}));expect(full.sourceOpen).toBe(true);expect(full.level).toBeGreaterThan(0);expect(full.memory.sourceBlockCacheBudgetBytes).toBeLessThanOrEqual(32*1024**2);expect(full.memory.sourceBlockCacheBytes).toBeGreaterThan(0);
+ const full=await page.evaluate(()=>({...window.lumaRaster.stats(),view:window.lumaRaster.viewTransform()}));expect(full.sourceOpen).toBe(true);expect(full.level).toBeGreaterThan(0);expect(full.memory.sourceBlockCacheBudgetBytes).toBeLessThanOrEqual(32*1024**2);expect(full.memory.sourceBlockCacheBytes).toBeGreaterThan(0);
  const checks=[];
  for(const zoom of [1,16,128]){
   await page.evaluate(z=>window.lumaRaster.setView(z),zoom);await page.evaluate(()=>window.lumaRaster.settle());
@@ -41,7 +41,7 @@ for(const backend of ['webgl','webgpu'])for(const [key,name] of files)test(`${ba
  await page.mouse.wheel(0,-240);await page.mouse.wheel(0,420);await page.mouse.down();await page.mouse.move(rect.x+rect.width*.5+100,rect.y+rect.height*.5-40,{steps:5});await page.mouse.up();
  await page.evaluate(()=>window.lumaRaster.settle());
  await page.evaluate(async()=>{for(const z of [4,128,1]){window.lumaRaster.setView(z);await new Promise(r=>requestAnimationFrame(r));}});await page.evaluate(()=>window.lumaRaster.settle());
- const returned=await page.evaluate(()=>({...window.lumaRaster.stats(),view:window.lumaRaster.map.ctx.view.getTransform()}));expect(returned.level,JSON.stringify({full:{level:full.level,view:full.view,dimensions:full.dimensions},returned:{level:returned.level,view:returned.view,dimensions:returned.dimensions}})).toBe(full.level);
+ const returned=await page.evaluate(()=>({...window.lumaRaster.stats(),view:window.lumaRaster.viewTransform()}));expect(returned.level,JSON.stringify({full:{level:full.level,view:full.view,dimensions:full.dimensions},returned:{level:returned.level,view:returned.view,dimensions:returned.dimensions}})).toBe(full.level);
  let strip=null;if(key==='fus'&&backend==='webgl'){strip=await page.evaluate(()=>window.checkStripWindows());for(const r of strip){expect(r.mismatch).toBe(0);expect(r.directBytes).toBe(32*16*3*2);}}
  await page.screenshot({path:info.outputPath('dynamic-raster.png')});
  await page.evaluate(()=>window.lumaRaster.dispose());await expect.poll(()=>page.workers().length).toBe(0);

@@ -2,11 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { mountGeometryLodExample } from '../../packages/examples/src/geometry-lod';
-import { importGeoPackageInWorker } from '@mapseekai/emap/geopackage';
+import { fitExampleSource, unloadExampleSource } from '../../packages/examples/src/example-runtime';
 
-vi.mock('@mapseekai/emap/geopackage', () => ({ importGeoPackageInWorker: vi.fn() }));
 vi.mock('../../packages/examples/src/example-runtime', () => ({
   autoLoadExampleFixtures: vi.fn(),
+  fitExampleSource: vi.fn(),
+  unloadExampleSource: vi.fn(),
 }));
 
 afterEach(() => {
@@ -18,65 +19,44 @@ describe('geometry LOD local GeoPackage import', () => {
   const lineLayerId = '0c1466ed-ab8a-4e56-a82c-d94c7ca4f280';
   const polygonLayerId = '0c1466ed-ab8a-4e56-a82c-d94c7ca4f281';
 
-  async function setup(
-    options: {
-      enabled?: boolean;
-      thresholds?: boolean;
-      prepare?: () => Promise<{ ok: boolean }>;
-    } = {},
-  ) {
+  async function setup(options: { enabled?: boolean } = {}) {
     document.body.innerHTML = readFileSync(
       'packages/examples/examples/geometry-lod/index.html',
       'utf8',
     );
     document.querySelector<HTMLInputElement>('#gpkg-layers')!.value = ' roads, landuse , ';
+    const metrics = { original: 9, displayed: 9, threshold: 0, generation: 0 };
     const map = {
-      addSource: vi.fn(),
       addLayer: vi.fn(),
-      removeSource: vi.fn(),
-      reset: vi.fn(),
-      setGeometryLod: vi.fn(),
+      addSource: vi.fn(async (_id: string, _data: unknown) => {}),
+      getSource: vi.fn(() => ({
+        getLayers: () => [
+          { id: lineLayerId, name: 'roads', geometry_type: 'polyline' },
+          { id: polygonLayerId, name: 'roads', geometry_type: 'polygon' },
+        ],
+      })),
+      dispose: vi.fn(),
+      geometryStats: vi.fn((_id: string) => metrics),
+      setGeometryLod: vi.fn((setting: false | { pixelTolerance: number }) => {
+        const threshold = setting ? setting.pixelTolerance : 0;
+        if (threshold !== metrics.threshold) metrics.generation++;
+        metrics.threshold = threshold;
+        metrics.displayed = threshold ? 5 : 9;
+      }),
       setScreenPathFiltering: vi.fn(),
       on: vi.fn(),
       off: vi.fn(),
-      remove: vi.fn(),
-      getTransform: () => ({ mx: 1 }),
-      ops: {
-        renameLayer: vi.fn(() => Promise.resolve({ ok: false })),
-        simplifyLayer: vi.fn(async ({ source: id }: { source: string }) => {
-          const result = await (options.prepare?.() ?? Promise.resolve({ ok: true }));
-          if (result.ok)
-            for (const source of sources) if (source.id === id) source.thresholds = true;
-          return result;
-        }),
-      },
     };
-    const sources: Source[] = [];
-    class Source {
-      thresholds = options.thresholds ?? true;
-      constructor(public id: string) {
-        sources.push(this);
-      }
-      setDataset = vi.fn();
-      getLayers = () => [
-        { id: lineLayerId, name: 'roads', geometry_type: 'polyline' },
-        { id: polygonLayerId, name: 'roads', geometry_type: 'polygon' },
-      ];
-      getArcs = () => ({
-        getVertexData: () => ({
-          xx: new Float64Array([0, 1, 2]),
-          zz: this.thresholds ? [Infinity, 1, Infinity] : undefined,
-        }),
-        getPointCount: () => 3,
-      });
-      getDisplayArcs = () => null;
-      getSimplifyFloor = () => 0;
-      on = vi.fn();
-      off = vi.fn();
-    }
+    const dataset = {
+      layers: [
+        { id: 'file-line', name: 'roads', geometry_type: 'polyline' },
+        { id: 'file-polygon', name: 'roads', geometry_type: 'polygon' },
+      ],
+    };
+    const readVector = vi.fn(async (_file: File, _options: { signal: AbortSignal }) => dataset);
     const enabled = document.querySelector<HTMLInputElement>('#geometry-lod')!;
     enabled.checked = options.enabled ?? enabled.checked;
-    await mountGeometryLodExample(map as never, { TopologySource: Source } as never);
+    await mountGeometryLodExample(map as never, { readVector } as never);
     const input = document.querySelector<HTMLInputElement>('#file-input')!;
     const select = () => {
       Object.defineProperty(input, 'files', {
@@ -85,7 +65,7 @@ describe('geometry LOD local GeoPackage import', () => {
       });
       input.dispatchEvent(new Event('change'));
     };
-    return { map, select, enabled, sources };
+    return { map, select, enabled, readVector, dataset, metrics };
   }
 
   it('starts with geometry simplification and screen filtering disabled in the actual example', async () => {
@@ -95,7 +75,7 @@ describe('geometry LOD local GeoPackage import', () => {
     expect(document.querySelector<HTMLInputElement>('#pixel-tolerance')!.disabled).toBe(true);
     expect(map.setGeometryLod).toHaveBeenLastCalledWith(false);
     expect(map.setScreenPathFiltering).toHaveBeenLastCalledWith(false);
-    expect(map.ops.simplifyLayer).not.toHaveBeenCalled();
+    expect(map.geometryStats).not.toHaveBeenCalled();
   });
 
   it('restores disabled defaults after both controls are enabled', async () => {
@@ -114,20 +94,27 @@ describe('geometry LOD local GeoPackage import', () => {
   });
 
   it('passes selected tables to the native worker and binds same-name layers by ID', async () => {
-    vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
-    const { map, select } = await setup();
+    const { map, select, readVector, dataset } = await setup();
     select();
     await vi.waitFor(() => expect(map.addSource).toHaveBeenCalledOnce());
-    expect(importGeoPackageInWorker).toHaveBeenCalledWith(
-      expect.any(ArrayBuffer),
+    expect(readVector).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'berlin.gpkg' }),
       expect.objectContaining({
-        layers: ['roads', 'landuse'],
-        transferInput: true,
-        workerUrl: '/mapseekai/emap/examples/emap-geopackage-worker.js',
-        wasmUrl: '/mapseekai/emap/examples/sql-wasm.wasm',
+        geoPackage: {
+          layers: ['roads', 'landuse'],
+          workerUrl: expect.stringMatching(/\/emap-geopackage-worker\.js$/),
+          onProgress: expect.any(Function),
+        },
+        geoPackageWasmUrl: expect.stringMatching(/\/sql-wasm\.wasm$/),
         signal: expect.any(AbortSignal),
       }),
     );
+    expect(map.addSource).toHaveBeenCalledWith('geometry-1', {
+      type: 'vector',
+      format: 'native',
+      data: dataset,
+    });
+    expect(fitExampleSource).toHaveBeenCalledWith(map, 'geometry-1');
     await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
     expect(map.addLayer).toHaveBeenCalledTimes(2);
     expect(map.addLayer).toHaveBeenCalledWith(
@@ -143,199 +130,119 @@ describe('geometry LOD local GeoPackage import', () => {
   });
 
   it('aborts a superseded worker import and ignores its late result', async () => {
-    let complete!: (value: never) => void;
-    vi.mocked(importGeoPackageInWorker)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            complete = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({} as never);
-    const { map, select } = await setup();
+    const { map, select, readVector, dataset } = await setup();
+    const late = Promise.withResolvers<typeof dataset>();
+    readVector.mockReturnValueOnce(late.promise);
     select();
-    await vi.waitFor(() => expect(importGeoPackageInWorker).toHaveBeenCalledOnce());
-    const signal = vi.mocked(importGeoPackageInWorker).mock.calls[0][1].signal!;
+    await vi.waitFor(() => expect(readVector).toHaveBeenCalledOnce());
+    const signal = readVector.mock.calls[0][1].signal;
     select();
     await vi.waitFor(() => expect(map.addSource).toHaveBeenCalledOnce());
     expect(signal.aborted).toBe(true);
-    complete({} as never);
-    await Promise.resolve();
+    late.resolve(dataset);
+    await late.promise;
     expect(map.addSource).toHaveBeenCalledOnce();
     expect(map.addSource.mock.calls[0][0]).toBe('geometry-2');
   });
 
-  it('loads full-detail geometry without preparing unused thresholds, then prepares once on enable', async () => {
-    vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
-    const { map, select, enabled } = await setup({ enabled: false, thresholds: false });
+  function toggle(enabled: HTMLInputElement, checked: boolean) {
+    enabled.checked = checked;
+    enabled.dispatchEvent(new Event('change'));
+  }
+  const status = () => document.getElementById('status')!;
+  const stats = () => document.getElementById('geometry-stats')!;
+  it('keeps full detail until display simplification is enabled and reuses thresholds for identical tolerance', async () => {
+    const { map, select, enabled, metrics } = await setup();
     select();
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
-    expect(map.ops.simplifyLayer).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
     expect(map.setGeometryLod).toHaveBeenLastCalledWith(false);
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() =>
-      expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 }),
-    );
-    expect(map.ops.simplifyLayer).toHaveBeenCalledOnce();
-    enabled.checked = false;
-    enabled.dispatchEvent(new Event('change'));
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() =>
-      expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 }),
-    );
-    expect(map.ops.simplifyLayer).toHaveBeenCalledOnce();
+    expect(metrics.generation).toBe(0);
+    await vi.waitFor(() => expect(stats().dataset.displayed).toBe('9'));
+    toggle(enabled, true);
+    expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 });
+    toggle(enabled, true);
+    expect(metrics.generation).toBe(1);
+    await vi.waitFor(() => expect(stats().dataset.displayed).toBe('5'));
+    expect(stats().dataset.original).toBe('9');
+    expect(map.addSource).toHaveBeenCalledOnce();
   });
-
-  it('shares pending threshold work and keeps disabled geometry at full detail when it completes', async () => {
-    vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
-    let complete!: (value: { ok: boolean }) => void;
-    const { map, select, enabled } = await setup({
-      enabled: false,
-      thresholds: false,
-      prepare: () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    });
+  it('coalesces pending statistics and keeps disabled geometry at full detail', async () => {
+    const { map, select, enabled } = await setup();
     select();
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(map.ops.simplifyLayer).toHaveBeenCalledOnce());
-    enabled.checked = false;
-    enabled.dispatchEvent(new Event('change'));
-    complete({ ok: true });
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
+    await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
+    toggle(enabled, true);
+    toggle(enabled, true);
+    toggle(enabled, false);
+    await vi.waitFor(() => expect(stats().dataset.displayed).toBe('9'));
+    expect(map.geometryStats).toHaveBeenCalledOnce();
     expect(map.setGeometryLod).toHaveBeenLastCalledWith(false);
-    expect(map.ops.simplifyLayer).toHaveBeenCalledOnce();
   });
-
-  it('reports a shared preparation failure once and permits a later retry without losing the layer', async () => {
-    vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
-    let complete!: (value: { ok: boolean }) => void;
-    let attempt = 0;
-    const { map, select, enabled, sources } = await setup({
-      enabled: false,
-      thresholds: false,
-      prepare: () =>
-        ++attempt === 1
-          ? new Promise((resolve) => {
-              complete = resolve;
-            })
-          : Promise.resolve({ ok: true }),
-    });
+  it('reports a threshold failure and permits a retry while retaining the layer', async () => {
+    const { map, select, enabled } = await setup();
     select();
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(map.ops.simplifyLayer).toHaveBeenCalledOnce());
-    complete({ ok: false });
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('error'));
+    await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
+    map.setGeometryLod.mockImplementationOnce(() => {
+      throw new Error('generation failed');
+    });
+    toggle(enabled, true);
+    expect(status().dataset.state).toBe('error');
+    expect(status().textContent).toBe('generation failed');
     expect(enabled.checked).toBe(false);
     expect(map.setGeometryLod).toHaveBeenLastCalledWith(false);
-    expect(map.removeSource).not.toHaveBeenCalled();
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
+    expect(unloadExampleSource).not.toHaveBeenCalled();
+    toggle(enabled, true);
+    expect(status().dataset.state).toBe('ready');
     expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 });
-    expect(sources[0].getArcs().getPointCount()).toBe(3);
-    expect(map.ops.simplifyLayer).toHaveBeenCalledTimes(2);
+    expect(map.addSource).toHaveBeenCalledOnce();
+    expect(map.setGeometryLod.mock.calls.filter(([setting]) => !!setting)).toHaveLength(2);
   });
-
-  it('ignores threshold completion for a replaced source while the new source is preparing', async () => {
-    vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
-    const complete: ((value: { ok: boolean }) => void)[] = [];
-    const { map, select, enabled, sources } = await setup({
-      enabled: false,
-      thresholds: false,
-      prepare: () =>
-        new Promise((resolve) => {
-          complete.push(resolve);
-        }),
-    });
+  it('samples only the replacement source when a frame was queued before replacement', async () => {
+    const { map, select, enabled } = await setup();
     select();
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(complete).toHaveLength(1));
+    await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
+    toggle(enabled, true);
     select();
-    await vi.waitFor(() => expect(complete).toHaveLength(2));
-    complete[0]({ ok: true });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(document.getElementById('status')!.dataset.state).toBe('loading');
-    expect(sources[1].thresholds).toBe(false);
-    complete[1]({ ok: true });
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
+    await vi.waitFor(() => expect(map.addSource).toHaveBeenCalledTimes(2));
+    expect(unloadExampleSource).toHaveBeenCalledWith(map, 'geometry-1');
+    expect(status().dataset.state).toBe('ready');
     expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 });
-    expect(sources[1].thresholds).toBe(true);
+    await vi.waitFor(() => expect(map.geometryStats).toHaveBeenCalledWith('geometry-2'));
+    expect(map.geometryStats).not.toHaveBeenCalledWith('geometry-1');
   });
-
-  it('does not update a removed map when initial threshold preparation completes', async () => {
-    vi.mocked(importGeoPackageInWorker).mockResolvedValue({} as never);
-    let complete!: (value: { ok: boolean }) => void;
-    const { map, select } = await setup({
-      enabled: true,
-      thresholds: false,
-      prepare: () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    });
+  it('aborts pending input and detaches all render callbacks before disposal', async () => {
+    const { map, select, readVector, dataset } = await setup({ enabled: true });
+    const late = Promise.withResolvers<typeof dataset>();
+    readVector.mockReturnValueOnce(late.promise);
     select();
-    await vi.waitFor(() => expect(map.ops.simplifyLayer).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(readVector).toHaveBeenCalledOnce());
     window.dispatchEvent(new Event('pagehide'));
     map.setScreenPathFiltering.mockClear();
-    complete({ ok: true });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(map.remove).toHaveBeenCalledOnce();
+    late.resolve(dataset);
+    await late.promise;
+    expect(map.dispose).toHaveBeenCalledOnce();
+    expect(readVector.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(map.off.mock.calls).toEqual(map.on.mock.calls);
+    expect(map.addSource).not.toHaveBeenCalled();
     expect(map.setScreenPathFiltering).not.toHaveBeenCalled();
   });
-
   it.each([
     false,
     true,
-  ])('applies retained-source intent after a failed import (prepared before failure: %s)', async (preparedBeforeFailure) => {
-    let failImport!: (reason: Error) => void;
-    vi.mocked(importGeoPackageInWorker)
-      .mockResolvedValueOnce({} as never)
-      .mockImplementationOnce(
-        () =>
-          new Promise((_resolve, reject) => {
-            failImport = reject;
-          }),
-      );
-    let complete!: (value: { ok: boolean }) => void;
-    const { map, select, enabled } = await setup({
-      enabled: false,
-      thresholds: false,
-      prepare: () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    });
+  ])('retains prior source and simplification intent on import failure (enabled before load %s)', async (before) => {
+    const { map, select, readVector, dataset, enabled } = await setup();
     select();
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('ready'));
-    enabled.checked = true;
-    enabled.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(map.ops.simplifyLayer).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(status().dataset.state).toBe('ready'));
+    if (before) toggle(enabled, true);
+    const failed = Promise.withResolvers<typeof dataset>();
+    readVector.mockReturnValueOnce(failed.promise);
     select();
-    await vi.waitFor(() => expect(importGeoPackageInWorker).toHaveBeenCalledTimes(2));
-    if (preparedBeforeFailure) {
-      complete({ ok: true });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    failImport(new Error('B import failed'));
-    await vi.waitFor(() => expect(document.getElementById('status')!.dataset.state).toBe('error'));
-    if (!preparedBeforeFailure) complete({ ok: true });
-    await vi.waitFor(() =>
-      expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 }),
-    );
-    expect(document.getElementById('status')!.textContent).toBe('B import failed');
-    expect(map.removeSource).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(readVector).toHaveBeenCalledTimes(2));
+    if (!before) toggle(enabled, true);
+    failed.reject(new Error('B import failed'));
+    await vi.waitFor(() => expect(status().dataset.state).toBe('error'));
+    expect(map.setGeometryLod).toHaveBeenLastCalledWith({ pixelTolerance: 0.5 });
+    expect(status().textContent).toBe('B import failed');
+    expect(unloadExampleSource).not.toHaveBeenCalled();
+    expect(map.addSource).toHaveBeenCalledOnce();
   });
 });

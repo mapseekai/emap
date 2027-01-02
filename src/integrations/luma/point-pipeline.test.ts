@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { isFilledCircle, opaqueCircleGroup } from './point-pipeline';
-import type { MeshPaint } from './types';
+import type { MeshPaint } from '../../domain/geometry/mesh';
 const paint: MeshPaint = { color: [0.2, 0.4, 0.8, 1], radius: 3 };
 describe('circle pipeline policy', () => {
   it('specializes filled circles without requiring a shape conversion', () => {
     expect(isFilledCircle(paint)).toBe(true);
     expect(isFilledCircle({ ...paint, marker: [] })).toBe(true);
     expect(isFilledCircle({ ...paint, filled: false })).toBe(false);
+    expect(isFilledCircle({ ...paint, markerStroke: [1, 0, 0, 1] })).toBe(false);
     expect(isFilledCircle({ ...paint, marker: [-1, -1, 1, -1, 0, 1] })).toBe(false);
   });
   it('keeps original source-over for fractional opacity, including almost opaque colors', () => {

@@ -25,7 +25,7 @@
         </div>
         <div class="emap-example-field">
           <label for="source-url">在线数据地址</label>
-          <input id="source-url" type="url" value="https://geojson.cn/api/china/1.6.3/china.topo.json" />
+          <input id="source-url" type="url" value="https://geojson.cn/api/data/atlas/china/1.6.3/100000.topo.json" />
         </div>
         <button id="load-data" type="button" class="emap-example-primary-button">加载数据</button>
         <p id="status" class="emap-example-status" role="status">正在加载在线数据…</p>
@@ -34,60 +34,109 @@
     </div>
   </details>
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      installExampleMapUi,
+      loadExampleRuntime,
+      fitExampleSource,
+      unloadExampleSource,
+    } from '/src/example-runtime.ts';
 
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource } = emap;
-const map = await Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer() });
-await map.addControl(new emap.NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
+    const emap = await loadExampleRuntime();
 
-const datasets = {
-  topojson: 'https://geojson.cn/api/china/1.6.3/china.topo.json',
-  geojson: 'https://geojson.cn/api/china/1.6.3/china.json',
-  shapefile: 'https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip',
-};
-const selector = document.getElementById('online-source');
-const urlInput = document.getElementById('source-url');
-const loadButton = document.getElementById('load-data');
-const status = document.getElementById('status');
-let currentSourceId = null;
-
-async function loadOnlineData() {
-  selector.disabled = urlInput.disabled = loadButton.disabled = true;
-  status.textContent = '正在加载在线数据…';
-  try {
-    let url;
-    try { url = new URL(urlInput.value.trim()); }
-    catch { throw new Error('请输入有效的 HTTP 或 HTTPS 数据地址。'); }
-    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('请输入 HTTP 或 HTTPS 数据地址。');
-    const nextId = currentSourceId === 'online-data-0' ? 'online-data-1' : 'online-data-0';
-    const source = await TopologySource.fromUrl(nextId, url.href, {
-      resourceLimits: { maxInputBytes: 64 * 1024 * 1024 },
-      zipLimits: { maxCompressedBytes: 64 * 1024 * 1024, maxBytes: 256 * 1024 * 1024, maxEntries: 1000 },
+    const map = await emap.createViewer({
+      container: 'map',
+      plugins: [emap.autoStylePlugin],
+      renderer: getExampleRenderer(),
     });
-    await map.addSource(nextId, source);
-    if (currentSourceId) map.removeSource(currentSourceId);
-    currentSourceId = nextId;
-    map.setExtent(source.getExtent());
-    status.textContent = '在线数据已加载。';
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    status.textContent = `加载失败：${message}${currentSourceId ? '；保留上一份数据。' : ''}`;
-  } finally {
-    selector.disabled = urlInput.disabled = loadButton.disabled = false;
-  }
-}
+    await map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
 
-selector.addEventListener('change', () => {
-  urlInput.value = datasets[selector.value];
-  void loadOnlineData();
-});
-loadButton.addEventListener('click', () => void loadOnlineData());
-window.addEventListener('resize', () => map.resize());
-window.addEventListener('pagehide', () => { void map.dispose().catch(console.error); }, { once: true });
-await loadOnlineData();
+    const datasets = {
+      topojson: 'https://geojson.cn/api/data/atlas/china/1.6.3/100000.topo.json',
+      geojson: 'https://geojson.cn/api/data/atlas/china/1.6.3/100000.json',
+      shapefile: 'https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip',
+    };
+    const selector = document.getElementById('online-source');
+    const urlInput = document.getElementById('source-url');
+    const loadButton = document.getElementById('load-data');
+    const status = document.getElementById('status');
+    let currentSourceId = null;
+    const controller = new AbortController();
+
+    async function loadOnlineData() {
+      selector.disabled = urlInput.disabled = loadButton.disabled = true;
+      status.textContent = '正在加载在线数据…';
+      try {
+        let url;
+        try {
+          url = new URL(urlInput.value.trim());
+        } catch {
+          throw new Error('请输入有效的 HTTP 或 HTTPS 数据地址。');
+        }
+        if (!['http:', 'https:'].includes(url.protocol))
+          throw new Error('请输入 HTTP 或 HTTPS 数据地址。');
+        const nextId = currentSourceId === 'online-data-0' ? 'online-data-1' : 'online-data-0';
+        const limit = 64 * 1024 ** 2;
+        const response = await fetch(url, { credentials: 'omit', signal: controller.signal });
+        if (!response.ok || !response.body) throw new Error('HTTP ' + response.status);
+        const reader = response.body.getReader();
+        const chunks = [];
+        let length = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            length += value.byteLength;
+            if (length > limit) throw new Error('在线数据不能超过 64 MiB。');
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel();
+        }
+        const file = new File(chunks, url.pathname.split('/').pop() || 'online.geojson');
+        const data = await emap.readVector(file, {
+          id: nextId,
+          name: file.name,
+          layerId: nextId + '-data',
+          sourceId: nextId,
+          resourceLimits: { maxInputBytes: limit },
+          zipLimits: { maxCompressedBytes: limit, maxBytes: 256 * 1024 ** 2, maxEntries: 1000 },
+          signal: controller.signal,
+        });
+        await map.addSource(nextId, { type: 'vector', format: 'native', data });
+        try {
+          await fitExampleSource(map, nextId);
+          if (currentSourceId) await unloadExampleSource(map, currentSourceId);
+        } catch (error) {
+          await unloadExampleSource(map, nextId);
+          throw error;
+        }
+        currentSourceId = nextId;
+        status.textContent = '在线数据已加载。';
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        status.textContent = `加载失败：${message}${currentSourceId ? '；保留上一份数据。' : ''}`;
+      } finally {
+        selector.disabled = urlInput.disabled = loadButton.disabled = false;
+      }
+    }
+
+    selector.addEventListener('change', () => {
+      urlInput.value = datasets[selector.value];
+      void loadOnlineData();
+    });
+    loadButton.addEventListener('click', () => void loadOnlineData());
+    window.addEventListener('resize', () => map.resize());
+    window.addEventListener(
+      'pagehide',
+      () => {
+        controller.abort();
+        void map.dispose();
+      },
+      { once: true },
+    );
+    await loadOnlineData();
   </script>
 </body>
 </html>

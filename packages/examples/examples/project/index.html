@@ -38,7 +38,7 @@
             <option value="robinson">robinson</option>
             <option value="natearth">natearth (Natural Earth)</option>
             <option value="wintri">wintri (Winkel Tripel)</option>
-            <option value="albersusa">albersusa</option>
+            <option value="albersusa">美国本土 Albers 等积</option>
           </select>
         </div>
         <div class="emap-example-field">
@@ -59,123 +59,123 @@
         <button id="btn" class="emap-example-primary-button" disabled>投影并下载</button>
         <p id="status" class="emap-example-status">加载一个数据文件；选择图层和目标 CRS 后导出</p>
         <p class="emap-example-hint">
-          <code>projectLayer</code> 在隔离副本上运行 mapshaper <code>-proj</code> 并下载 GeoJSON；
-          当前地图、数据源、CRS 和视图不会改变。整图坐标系切换请使用 <code>map.reproject()</code>。
+          <code>geometry.reproject</code> 在独立副本上投影，下载的 GeoJSON 使用所选目标坐标轴。
+          地图与原数据保留当前坐标。加密按每段最长 0.5° 插入顶点。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'project-source';
-const scopeSel = document.getElementById('scope');
-const crsPreset = document.getElementById('crs-preset');
-const crsText = document.getElementById('crs-text');
-const initInput = document.getElementById('init');
-const densifyInput = document.getElementById('densify');
-const filenameInput = document.getElementById('filename');
-const btn = document.getElementById('btn');
-const status = document.getElementById('status');
-function populate(source) {
-    scopeSel.innerHTML = '';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || `layer-${i}`;
-        scopeSel.appendChild(new Option(`${name} (${lyr?.geometry_type ?? '?'})`, lyr.id));
+    import {
+      dataEditor,
+      bindFileInput,
+      report,
+      layerOptions,
+      selectedLayer,
+    } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor('analysis');
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    import { exampleFeatures } from '/src/example-runtime.ts';
+    const sourceId = 'project-source';
+    const select = byId('scope');
+    const button = byId('btn');
+    const preset = byId('crs-preset');
+    const crsText = byId('crs-text');
+    const names = {
+      webmercator: 'EPSG:3857',
+      wgs84: 'EPSG:4326',
+      robinson: '+proj=robin +datum=WGS84 +units=m',
+      natearth: '+proj=natearth +datum=WGS84 +units=m',
+      wintri: '+proj=wintri +datum=WGS84 +units=m',
+      albersusa: '+proj=aea +lat_1=29.5 +lat_2=45.5 +lat_0=23 +lon_0=-96 +datum=NAD83 +units=m',
+    };
+    preset.onchange = () => {
+      crsText.value = names[preset.value] ?? preset.value;
+    };
+    function densify(geometry) {
+      if (!geometry) return;
+      function path(line) {
+        const out = [];
+        for (let i = 1; i < line.length; i++) {
+          const a = line[i - 1],
+            b = line[i];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5));
+          for (let n = 0; n < steps; n++)
+            out.push([a[0] + ((b[0] - a[0]) * n) / steps, a[1] + ((b[1] - a[1]) * n) / steps]);
+        }
+        if (line.length) out.push(line.at(-1));
+        return out;
+      }
+      if (geometry.type === 'LineString') geometry.coordinates = path(geometry.coordinates);
+      if (['Polygon', 'MultiLineString'].includes(geometry.type))
+        geometry.coordinates = geometry.coordinates.map(path);
+      if (geometry.type === 'MultiPolygon')
+        geometry.coordinates = geometry.coordinates.map((rings) => rings.map(path));
+    }
+    button.onclick = async () => {
+      const crs = crsText.value.trim() || names[preset.value] || preset.value;
+      button.disabled = true;
+      try {
+        if (!crs) throw new Error('请输入目标 CRS。');
+        const ref = selectedLayer(map, sourceId, select);
+        const init = byId('init').value.trim();
+        const denser = byId('densify').checked;
+        let input = { type: 'layer', ref };
+        if (init || denser) {
+          const sourceCRS = emap.parseCRS(init || map.getSource(sourceId).getCRS());
+          if (denser && sourceCRS.coordinateSystem !== 'EPSG:4326')
+            throw new Error('折线加密要求源 CRS 为 EPSG:4326。');
+          const features = [];
+          for (const row of exampleFeatures(map, ref, { geometry: true })) {
+            if (denser) densify(row.geometry);
+            features.push({
+              type: 'Feature',
+              id: row.feature.featureId,
+              geometry: row.geometry,
+              properties: row.properties,
+            });
+          }
+          const coordinateSystem = sourceCRS.coordinateSystem;
+          if (!coordinateSystem) throw new Error('请提供源数据的坐标系。');
+          input = {
+            type: 'geometry',
+            geometry: { type: 'FeatureCollection', features },
+            crs:
+              typeof coordinateSystem === 'string'
+                ? coordinateSystem
+                : JSON.stringify(coordinateSystem),
+          };
+        }
+        const result = await map.operations.execute({
+          id: 'geometry.reproject',
+          input: { input, crs },
+          output: { mode: 'return' },
+        });
+        if (result?.kind !== 'vector') throw new Error('投影没有返回可导出的矢量数据。');
+        const [file] = await emap.writeVector(result, { format: 'geojson' });
+        const url = URL.createObjectURL(
+          new Blob([file.content.slice()], { type: 'application/geo+json' }),
+        );
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = byId('filename').value.trim() || file.name;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+        status.textContent = '已导出 ' + link.download + '。投影结果坐标系为 ' + crs + '。';
+      } catch (error) {
+        report(error);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    await bindFileInput(map, 'project', sourceId, (source) => {
+      button.disabled = !layerOptions(source, select);
     });
-    btn.disabled = source.getLayers().length === 0;
-}
-crsPreset.addEventListener('change', () => {
-    if (crsPreset.value)
-        crsText.value = crsPreset.value;
-});
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
-    };
-    reader.readAsArrayBuffer(file);
-});
-btn.addEventListener('click', async () => {
-    const crs = (crsText.value || crsPreset.value).trim();
-    if (!crs) {
-        status.textContent = '请选择或输入目标 CRS。';
-        return;
-    }
-    const opts = {
-        source: SOURCE_ID,
-        target: scopeSel.value,
-        crs,
-        output: { format: 'geojson' },
-    };
-    const init = initInput.value.trim();
-    if (init)
-        opts.init = init;
-    if (densifyInput.checked)
-        opts.densify = true;
-    const filename = filenameInput.value.trim();
-    if (filename)
-        opts.output.filename = filename;
-    const label = scopeSel.selectedOptions[0]?.text ?? '';
-    status.textContent = `正在投影并导出 ${label} → ${crs}...`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.projectLayer(opts);
-        if (result.ok) {
-            const url = URL.createObjectURL(result.value.blob);
-            const download = document.createElement('a');
-            download.href = url;
-            download.download = result.value.filename;
-            download.hidden = true;
-            document.body.append(download);
-            download.click();
-            download.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 0);
-            status.textContent = `已导出 ${result.value.filename}；当前地图未改变。`;
-        }
-        else {
-            status.textContent = `投影失败: ${result.error?.reason ?? result.error?.message ?? '未知错误'}`;
-        }
-    }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
-    }
-    finally {
-        btn.disabled = false;
-    }
-});
-await autoLoadExampleFixtures('project');
-</script>
+  </script>
 </body>
 
 </html>

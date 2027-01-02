@@ -6,18 +6,16 @@ import type { AffineTransform } from '../../../domain/geo/transform';
 import type { MapshaperDataset, MapshaperLayer } from '../../../shared/types/mapshaper-types';
 import { compileStyleExpression } from '../../map/style-expression';
 import { labelText, type LabelOptions } from '../../map/label';
-import type { LabelAtlasProvider, LabelTextRequest, SdfTextRaster } from './text-types';
-import {
-  featureBounds,
-  featurePaths,
-  polygonAnchor,
-  linePose,
-  LabelCollisionGrid,
-  poseBounds,
-  type LabelPose,
-  type Box,
-  type XY,
-} from './geometry';
+import type { LabelAtlasProvider, LabelTextRequest } from './text-types';
+import type {
+  Box,
+  LabelFrame,
+  LabelPose,
+  PlacedLabel,
+  XY,
+} from '../../../domain/style/label-frame';
+import { LabelCollisionGrid, poseBounds } from '../../../domain/style/label-collision';
+import { featureBounds, featurePaths, polygonAnchor, linePose } from './geometry';
 
 export interface LabelBinding {
   id: string;
@@ -26,25 +24,6 @@ export interface LabelBinding {
   options: LabelOptions;
   mask?: Uint8Array | null;
   pointRadius?: number;
-}
-export interface PlacedLabel extends LabelPose {
-  ownerId: string;
-  featureId: number;
-  text: string;
-  raster: SdfTextRaster;
-  bounds: Box;
-  scale?: number;
-  minSizeScale?: number;
-  pointRadius?: number;
-  anchor?: XY;
-  screenOffset?: XY;
-  priority?: number;
-  allowOverlap?: boolean;
-  padding?: number;
-}
-export interface LabelFrame {
-  key: string;
-  labels: readonly PlacedLabel[];
 }
 interface IndexedLayer {
   dataset: MapshaperDataset;

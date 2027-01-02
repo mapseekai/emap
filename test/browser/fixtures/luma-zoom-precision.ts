@@ -8,7 +8,7 @@ import {
 } from '../../../src/engine/rendering/luma/geometry';
 import { pathGeometry } from '../../../src/engine/rendering/luma/path-geometry';
 import { AffineTransform } from '../../../src/domain/geo/transform';
-import type { MeshPaint } from '../../../src/integrations/luma/types';
+import type { MeshPaint } from '../../../src/domain/geometry/mesh';
 
 (window as any).verifyZoomPrecision = async (backend: 'webgl' | 'webgpu') => {
   const dataset = (window as any).lumaBenchmark.scene.dataset;

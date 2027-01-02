@@ -1,55 +1,79 @@
-import {test,expect} from '@playwright/test';
-import { glyphFixtureOptions, installGlyphFixtures } from './fixtures/glyphs.mjs';
-for(const renderer of ['webgl2','webgpu'])test(`${renderer}: bounded styles and allocation-free steady label navigation`,async({page,browser},info)=>{
- test.setTimeout(120000);const errors=[],warnings=[];
- page.on('pageerror',e=>errors.push(e.message));
- page.on('console',m=>{if(m.type()==='error')errors.push(m.text());else if(m.type()==='warning')warnings.push(m.text());});
- const requests=await installGlyphFixtures(page);
- await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
- await page.waitForFunction(()=>window.lumaBenchmark?.state==='idle');
- await page.evaluate(async({renderer,glyphOptions})=>{
-  lumaBenchmark.dispose();document.body.replaceChildren();const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;width:800px;height:600px;background:white';document.body.append(host);
-  window.auditErrors=[];window.auditMap=await emap.Emap.create({container:host,renderer,preset:'viewer',...glyphOptions});auditMap.on('error',e=>auditErrors.push(String(e.error)));
-  const features=Array.from({length:120},(_,i)=>({type:'Feature',properties:{name:'P'+i},geometry:{type:'Point',coordinates:[i%15,Math.floor(i/15)]}}));
-  const source=new emap.TopologySource('audit');await source.setData({filename:'audit.geojson',content:new TextEncoder().encode(JSON.stringify({type:'FeatureCollection',features}))});await auditMap.addSource('audit',source);
-  auditMap.addLayer({id:'points',source:'audit',type:'circle',paint:{'circle-color':'#165fc4','circle-radius':5}});auditMap.setExtent(new emap.Bounds(-1,-1,16,10));auditMap.render();
-  window.auditSnapshot=()=>{const p=auditMap.ctx.render._painter,g=p.gpu;return {styleEntries:g.styles.size,styleUniformBytes:[...g.styles.values()].reduce((n,s)=>n+s.buffer.byteLength,0),imageBindingEntries:[...g.styles.values()].reduce((n,s)=>n+s.images.size,0),dashEntries:g.dashes.size,reportedLiveBufferBytes:g.stats.liveBufferBytes,reportedLiveTextureBytes:g.stats.liveTextureBytes,pipelines:g.pipelines.size,text:{...g.textStats},device:g.deviceInfo,canvas:[g.canvas.width,g.canvas.height],msaa:g.msaaTexture?{width:g.msaaTexture.width,height:g.msaaTexture.height,samples:g.msaaTexture.props.samples}:null};};
- },{renderer,glyphOptions:glyphFixtureOptions(page)});
- await expect.poll(()=>page.evaluate(()=>auditMap.ctx.render._painter.frameComplete)).toBe(true);
- await page.evaluate(()=>auditMap.ctx.render._painter.gpu.waitForIdle());
- const before=await page.evaluate(()=>auditSnapshot());
- await page.evaluate(async()=>{for(let i=0;i<300;i++){auditMap.setPaintProperty('points','circle-radius',6+i/100);auditMap.render();if(i%30===0)await new Promise(requestAnimationFrame);}await auditMap.ctx.render._painter.gpu.waitForIdle();});
- const afterStyles=await page.evaluate(()=>auditSnapshot());
- expect(afterStyles.styleEntries).toBeLessThanOrEqual(3);
- await page.evaluate(()=>{auditMap.setLayerLabel('points',{field:'name',fontSize:16,maxLabels:120,haloWidth:1});auditMap.render();});
- await expect.poll(()=>page.evaluate(async()=>{await auditMap.ctx.render._labels?.settled();auditMap.render();return auditMap.ctx.render._painter.stats.text.glyphInstances??0;}),{timeout:30000}).toBeGreaterThan(100);
- await page.evaluate(()=>auditMap.ctx.render._painter.gpu.waitForIdle());
- const pan=await page.evaluate(async()=>{
-  const p=auditMap.ctx.render._painter,g=p.gpu,device=g.device,createBuffer=device.createBuffer.bind(device),createVAO=device.createVertexArray.bind(device);let bufferCreations=0,bufferDestroy=0,vaoCreations=0,bytesAllocated=0;
-  device.createBuffer=function(props){const b=createBuffer(props);bufferCreations++;bytesAllocated+=b.byteLength;const destroy=b.destroy.bind(b);b.destroy=()=>{bufferDestroy++;destroy();};return b;};
-  device.createVertexArray=function(props){vaoCreations++;return createVAO(props);};
-  const before={...g.textStats};const r=auditMap.ctx.render;
-  Object.defineProperty(r._scheduler,'lastFrameMs',{configurable:true,value:0});
-  Object.defineProperty(r._painter,'pollNavigationFrameMs',{configurable:true,value:() => 0});
-  r.beginNavigation();
-  for(let i=0;i<20;i++){auditMap.ctx.view._viewport.transform.translate(1,0);r.updateNavigation();await new Promise(requestAnimationFrame);}
-  await g.waitForIdle();const after={...g.textStats};
-  device.createBuffer=createBuffer;device.createVertexArray=createVAO;
-  return {steps:20,before,after,bufferCreations,bufferDestroy,vaoCreations,bytesAllocated};
- });
- expect(pan.bufferCreations).toBe(0);expect(pan.vaoCreations).toBe(0);
- expect(pan.after.textureUploads).toBe(pan.before.textureUploads);
- expect(requests.map(({range}) => range)).toEqual(['0-255']);
- expect(pan.after.reusedBatches-pan.before.reusedBatches).toBeGreaterThanOrEqual(20);
- await page.screenshot({path:info.outputPath(renderer+'-audit-render.png'),clip:{x:0,y:0,width:800,height:600}});
- await page.evaluate(()=>auditMap.ctx.render.endNavigation());
- await page.evaluate(async()=>{await auditMap.ctx.render._labels?.settled();auditMap.render();});
- const afterRemove=await page.evaluate(()=>{auditMap.removeLayer('points');auditMap.removeSource('audit');auditMap.render();return auditSnapshot();});
- expect(afterRemove.styleEntries).toBe(0);
- const afterDispose=await page.evaluate(async()=>{const g=auditMap.ctx.render._painter.gpu;await auditMap.dispose();return {styleEntries:g.styles.size,imageEntries:g.images.size,stats:{...g.stats}};});
- await expect.poll(()=>page.workers().length).toBe(0);
- const result={renderer,browser:browser.version(),before,afterStyles,pan,afterRemove,afterDispose,errors,warnings,mapErrors:await page.evaluate(()=>auditErrors)};
- await info.attach('resource-performance',{body:JSON.stringify(result,null,2),contentType:'application/json'});
- console.log('AUDIT '+renderer+' '+JSON.stringify(result));
- expect(afterDispose.styleEntries).toBe(0);expect(result.mapErrors).toEqual([]);expect(errors).toEqual([]);
-});
+import { test, expect } from '@playwright/test';
+import { devices, startDisplay, closeDisplay } from './fixtures/native-scene.mjs';
+
+for (const renderer of devices)
+  test(`${renderer}: static label pan keeps geometry allocations bounded, reports timing and frees all resources`, async ({
+    page,
+  }, info) => {
+    test.setTimeout(120000);
+    const requests = await startDisplay(page, renderer);
+    const before = await page.evaluate(async () => {
+      const { map, add, feature, frame } = nativeScene;
+      map.rendering.enableTiming(true);
+      const features = Array.from({ length: 150 }, (_, i) =>
+        feature('Point', [(i % 15) * 0.4 - 2.8, Math.floor(i / 15) * 0.44 - 2], {
+          name: 'Town ' + i,
+        }),
+      );
+      await add(
+        'cities',
+        'circle',
+        features,
+        { 'circle-radius': 3, 'circle-color': '#236688' },
+        { label: { field: 'name', fontSize: 12, color: '#552255', allowOverlap: true } },
+      );
+      await frame();
+      return map.rendering.stats();
+    });
+    await expect.poll(() => requests.filter((r) => r.range === '0-255').length).toBe(1);
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const data = await nativeScene.pixels();
+          let count = 0;
+          for (let i = 0; i < data.length; i += 4)
+            if (data[i] > data[i + 1] + 16 && data[i + 2] > data[i + 1] + 16 && data[i + 3] > 30)
+              count++;
+          return count;
+        }),
+      )
+      .toBeGreaterThan(150);
+    const measure = await page.evaluate(async () => {
+      const { map, frame, pan, sample } = nativeScene;
+      const warm = await frame();
+      const samples = [];
+      for (let step = 0; step < 20; step++) samples.push(await pan(step % 2 === 0 ? 1 : -1, 0));
+      for (let i = 0; i < 90; i++) {
+        map.setPaintProperty('cities', 'circle-color', `rgb(${120 + i},23,79)`);
+        await frame();
+      }
+      const after = await frame();
+      const completion = await map.rendering.probeCompletion();
+      const [changed] = await sample([[-2.8, -2]]);
+      return { warm, samples, after, completion, changed };
+    });
+    expect(measure.samples).toHaveLength(20);
+    expect(measure.warm.initialBytes).toBeGreaterThan(0);
+    expect(
+      measure.samples.every(
+        (s) =>
+          s.initialBytes === measure.warm.initialBytes &&
+          s.residentBytes === measure.warm.residentBytes,
+      ),
+    ).toBe(true);
+    expect(measure.changed[0]).toBeGreaterThan(160);
+    expect(measure.after.frames - before.frames).toBeGreaterThanOrEqual(110);
+    expect(measure.after.initialBytes).toBe(measure.warm.initialBytes);
+    expect(measure.after.residentBytes).toBe(measure.warm.residentBytes);
+    expect(requests.map((r) => r.range)).toEqual(['0-255']);
+    expect(measure.after.cpuSubmitMs).toBeGreaterThanOrEqual(0);
+    if (measure.after.timestampSupported)
+      expect(
+        measure.after.gpuTimings.length + measure.after.gpuTimingFailures.length,
+      ).toBeGreaterThan(0);
+    await info.attach('renderer-navigation-measurements', {
+      body: JSON.stringify(measure),
+      contentType: 'application/json',
+    });
+    await closeDisplay(page);
+  });

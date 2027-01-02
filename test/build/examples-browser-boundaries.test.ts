@@ -52,6 +52,20 @@ describe('examples browser build boundaries', () => {
         'import {} from "./maplibre-gl-shared.mjs"',
       );
       writeFileSync(resolve(assets, 'maplibre-gl-shared.mjs'), 'export {};');
+      writeFileSync(resolve(dist, 'emap.js'), 'new URL("./maplibre-gl-worker.mjs")');
+      expect(check()).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining('maplibre-gl-worker.mjs'),
+      });
+      writeFileSync(
+        resolve(dist, 'maplibre-gl-worker.mjs'),
+        'import {} from "./maplibre-gl-shared.mjs"',
+      );
+      expect(check()).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining('maplibre-gl-shared.mjs'),
+      });
+      writeFileSync(resolve(dist, 'maplibre-gl-shared.mjs'), 'export {};');
       expect(check()).toMatchObject({
         status: 1,
         stderr: expect.stringContaining('emap-worker.js'),

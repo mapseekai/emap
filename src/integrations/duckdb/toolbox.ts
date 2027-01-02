@@ -87,12 +87,6 @@ const TOOLS = [
   centroidYTool,
 ] as const satisfies readonly DuckDbToolDefinition[];
 
-/**
- * @example
- * const id: DuckDbToolId = 'buffer';
- */
-export type DuckDbToolId = (typeof TOOLS)[number]['id'];
-
 const TOOL_BY_ID = new Map<string, DuckDbToolDefinition>();
 for (const tool of TOOLS as readonly DuckDbToolDefinition[]) {
   TOOL_BY_ID.set(tool.id, tool);
@@ -166,5 +160,9 @@ export const duckDbToolbox = {
   get: getTool,
   require: requireTool,
   search: searchTools,
+  validate(idOrAlias: string, context: DuckDbToolExecutionContext) {
+    context.signal?.throwIfAborted();
+    return requireTool(idOrAlias).validate(context);
+  },
   execute: executeTool,
 } as const;

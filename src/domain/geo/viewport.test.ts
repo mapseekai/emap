@@ -25,6 +25,21 @@ describe('Viewport camera-state primitives', () => {
     expect(projected[1]).toBeCloseTo(300);
   });
 
+  it.each([
+    [1150, 637, 116, 37.44, 118.56, 40],
+    [643, 481, -122.52, 37.77, -122.41, 37.8],
+    [1201, 800, 12930291.34, 4792132.37, 12931645.24, 4794955.7],
+  ])('restores the same sampling grid after fitting and zooming a %d by %d view', (width, height, left, bottom, right, top) => {
+    const view = new Viewport();
+    view.updateSize(width, height);
+    view.setExtent(new Bounds(left, bottom, right, top));
+    const initial = view.getViewBounds();
+    const { center, scale } = view.getCameraState();
+    for (const factor of [2, 16, 1]) view.applyCameraState(center, scale * factor);
+    expect(view.getViewBounds()).toEqual(initial);
+    expect(view.transform.my).toBe(-view.transform.mx);
+  });
+
   it('getCameraState returns center (data coords) + positive scale', () => {
     const v = vp();
     const s = v.getCameraState();

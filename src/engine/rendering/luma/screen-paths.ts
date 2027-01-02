@@ -5,7 +5,7 @@ import {
 } from '../../../domain/geo/perspective-transform';
 import { AffineTransform } from '../../../domain/geo/transform';
 import type { ArcVertexData } from '../../../shared/types/mapshaper-types';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 import { pathGeometry } from './path-geometry';
 import type { Point } from './geometry';
 

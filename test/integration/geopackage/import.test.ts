@@ -1,14 +1,18 @@
+import { readVector } from '../../../src/runtime/plugins/data/io';
+import { connectionPlugin, createWorkspace } from '../../../src/runtime/presets/headless';
+import {
+  openGeoPackageSqlite,
+  readFeatureTables,
+} from '../../../src/integrations/geopackage/sqlite';
 import { describe, expect, it, vi } from 'vitest';
-import { toArrowTable, decodeWkb, WkbWriter } from '../../../src/integrations/arrow';
+import { decodeWkb, WkbWriter } from '../../../src/integrations/arrow';
+import { toArrowTable } from '../../../src/integrations/arrow/dataset-to-table';
 import { importGeoPackage } from '../../../src/integrations/geopackage/import';
-import { geoPackagePlugin } from '../../../src/integrations/geopackage/plugin';
 import {
   restoreGeoPackageDataset,
   transferGeoPackageDataset,
 } from '../../../src/integrations/geopackage/transfer';
 import { getDefaultMapshaperAdapter } from '../../../src/integrations/mapshaper/adapter';
-import { Emap } from '../../../src/engine/map/map';
-import { TopologySource } from '../../../src/engine/map/topology-source';
 import {
   collection,
   fixtureGeoPackage,
@@ -90,6 +94,76 @@ async function multiple() {
 const options = async () => ({ wasmUrl: await testGeoPackageWasmUrl() });
 
 describe('direct SQLite/WKB to one mapshaper dataset', () => {
+  it('lists a real 100-table file without decoding and reads only selected resources through one host connection', async () => {
+    const bytes = await fixtureGeoPackage(
+      Array.from({ length: 100 }, (_, index) => ({
+        name: 'sites_' + index,
+        type: 'POINT',
+        rows: [row(gpkg(wkb(1, [index, 3])), 'table-' + index)],
+      })),
+    );
+    const wasmUrl = await testGeoPackageWasmUrl();
+    const accessed = new Set<string>();
+    const decode = vi.fn(async (resourceId: string) => ({
+      value: await readVector(bytes, {
+        id: resourceId,
+        geoPackageWasmUrl: wasmUrl,
+        geoPackage: {
+          layers: [resourceId],
+          onProgress(event) {
+            if (event.table) accessed.add(event.table);
+          },
+        },
+      }),
+      complete: true,
+    }));
+    const close = vi.fn();
+    const open = vi.fn(async () => {
+      const db = await openGeoPackageSqlite(bytes, { wasmUrl });
+      return {
+        list: async () =>
+          readFeatureTables(db, { wasmUrl }, 100).map(({ name }) => ({
+            id: name,
+            name,
+            type: 'vector' as const,
+          })),
+        read: decode,
+        close: async () => {
+          close();
+          db.close();
+        },
+      };
+    });
+    const workspace = await createWorkspace({ plugins: [connectionPlugin] });
+    try {
+      const link = workspace.connections.register(
+        { type: 'file', id: 'store', name: 'store', assetId: 'many.gpkg' },
+        open,
+      );
+      const directory = await link.list();
+      expect(directory).toHaveLength(100);
+      expect(decode).not.toHaveBeenCalled();
+      expect(workspace.getSources()).toEqual([]);
+      const selected = ['sites_13', 'sites_88'];
+      for (const id of selected) {
+        await workspace.addSource(id, {
+          type: 'vector',
+          format: 'native',
+          resources: [{ connectionId: 'store', resourceId: id, mode: 'cached' }],
+        });
+        expect(workspace.getSource(id)!.getLayers()).toHaveLength(1);
+      }
+      expect(open).toHaveBeenCalledOnce();
+      expect(decode.mock.calls.map(([id]) => id)).toEqual(selected);
+      expect([...accessed]).toEqual(selected);
+      await workspace.removeSource(selected[0]);
+      expect(close).not.toHaveBeenCalled();
+      await workspace.removeSource(selected[1]);
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      await workspace.dispose();
+    }
+  });
   it('imports Arrow WKB multipolygons and exports their shell and hole roles', async () => {
     const rings = [shell, hole, shell.map(([x, y]) => [x + 10, y])].flat();
     const writer = new WkbWriter();
@@ -279,13 +353,17 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
     expect(data.layers.map((layer) => layer.data?.getRecords?.()[0].fid)).toEqual([1, 1, 1, 2]);
     expect(data.layers[0].data?.getRecords?.()[0]).not.toBe(data.layers[1].data?.getRecords?.()[0]);
   });
-  it('keeps XY for Z/M input and records the dimension reduction', async () => {
+  it.each([
+    1001, 2001, 3001,
+  ])('rejects lossy GeoPackage geometry %i before publication', async (type) => {
     const bytes = await fixtureGeoPackage([
-      { name: 'z', type: 'POINT', rows: [row(gpkg(wkb(3001, [1, 2, 3, 4])))] },
+      {
+        name: 'z',
+        type: 'POINT',
+        rows: [row(gpkg(wkb(type, type === 3001 ? [1, 2, 3, 4] : [1, 2, 3])))],
+      },
     ]);
-    const data = await importGeoPackage(bytes, await options());
-    expect(data.layers[0].shapes).toEqual([[[1, 2]]]);
-    expect(data.info.geopackage.tables[0]).toMatchObject({ hasZ: true, hasM: true });
+    await expect(importGeoPackage(bytes, await options())).rejects.toThrow('Z/M');
   });
   it('handles quoted identifiers, reserved fields and rehydrates transferable native structures', async () => {
     const bytes = await fixtureGeoPackage([
@@ -362,65 +440,47 @@ describe('direct SQLite/WKB to one mapshaper dataset', () => {
       'no selected vector',
     );
   });
-  it('registers and revokes the format with a native Cordis Fiber and loads all source layers', async () => {
-    const map = await Emap.create({ preset: 'headless' });
+
+  it('loads all four tables as one source with a workspace-scoped WASM location', async () => {
+    const w = await createWorkspace({ geoPackageWasmUrl: await testGeoPackageWasmUrl() });
     try {
-      const fiber = map.ctx.plugin(geoPackagePlugin(await options()));
-      await fiber.await();
-      const source = new TopologySource('gpkg', { formats: map.formats });
-      await source.setData({ filename: 'multi.gpkg', content: await multiple() });
-      await map.addSource('gpkg', source);
+      await w.addSource('gpkg', {
+        type: 'vector',
+        data: new File([new Uint8Array(await multiple())], 'multi.gpkg'),
+      });
+      const source = w.getSource('gpkg')!;
       expect(source.getLayers()).toHaveLength(4);
-      expect(source.getDataset()?.info?.input_files).toEqual(['multi.gpkg']);
-      await fiber.dispose();
-      expect(map.formats.getFormatForExtension('gpkg')).toBeUndefined();
+      expect(new Set(source.getLayers().map((layer) => layer.id)).size).toBe(4);
+      expect(source.getCRS()?.coordinateSystem).toBe('EPSG:4326');
+      await w.removeSource('gpkg');
+      expect(w.getSource('gpkg')).toBeUndefined();
     } finally {
-      await map.dispose();
+      await w.dispose();
     }
   });
-  it('cancels an in-flight source import when the native format Fiber is disposed', async () => {
+  it.each([
+    'scan',
+    'decode',
+  ])('aborts a public %s import with the caller reason and permits retry', async (phase) => {
     const bytes = await multiple();
-    const map = await Emap.create({ preset: 'headless' });
-    const fiber = map.ctx.plugin(
-      geoPackagePlugin({
-        ...(await options()),
-        onProgress() {
-          void fiber.dispose();
-        },
-      }),
-    );
-    try {
-      await fiber.await();
-      const source = new TopologySource('cancelled', { formats: map.formats });
-      await expect(
-        source.setData({ filename: 'multi.gpkg', content: bytes }),
-      ).rejects.toMatchObject({ name: 'AbortError' });
-      expect(source.getDataset()).toBeUndefined();
-      await fiber.dispose();
-      expect(map.formats.getFormatForExtension('gpkg')).toBeUndefined();
-    } finally {
-      await map.dispose();
-    }
-  });
-  it('cancels an in-flight source import with the caller signal reason', async () => {
-    const bytes = await multiple();
-    const map = await Emap.create({ preset: 'headless' });
     const controller = new AbortController();
     const reason = new Error('Caller cancelled the import');
-    try {
-      const fiber = map.ctx.plugin(
-        geoPackagePlugin({
-          ...(await options()),
-          signal: controller.signal,
-          onProgress: () => controller.abort(reason),
-        }),
-      );
-      await fiber.await();
-      const source = new TopologySource('cancelled', { formats: map.formats });
-      await expect(source.setData({ filename: 'multi.gpkg', content: bytes })).rejects.toBe(reason);
-      expect(source.getDataset()).toBeUndefined();
-    } finally {
-      await map.dispose();
-    }
+    const config = { id: 'src', geoPackageWasmUrl: await testGeoPackageWasmUrl() };
+    const phases: string[] = [];
+    await expect(
+      readVector(bytes, {
+        ...config,
+        signal: controller.signal,
+        geoPackage: {
+          onProgress(event) {
+            phases.push(event.phase);
+            if (event.phase === phase) controller.abort(reason);
+          },
+        },
+      }),
+    ).rejects.toBe(reason);
+    expect(phases[0]).toBe('scan');
+    expect(phases.at(-1)).toBe(phase);
+    expect((await readVector(bytes, config)).layers).toHaveLength(4);
   });
 });

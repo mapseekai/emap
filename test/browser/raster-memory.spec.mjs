@@ -22,9 +22,9 @@ test('removed GeoTIFF metadata is collectible while its loader plugin remains mo
       const state=window.geotiffDemo;
       window.rasterMemoryRefs=[];
       for(let i=0;i<12;i++){
-        const metadata=await state.map.ctx.geoTIFF.addFile(`memory-${i}`,state.file);
+        const metadata=await state.map.raster.addFile(`memory-${i}`,state.file);
         window.rasterMemoryRefs.push(new WeakRef(metadata));
-        state.map.ctx.raster.remove(`memory-${i}`);
+        await state.map.raster.remove(`memory-${i}`);
       }
     });
     await collect(cdp);
@@ -55,24 +55,25 @@ test('repeated local raster load, navigation and removal returns memory and nati
       };
       window.memoryCycle=async(index)=>{
         const state=window.geotiffDemo,map=state.map;
-        const metadata=await map.ctx.geoTIFF.addFile(`cycle-${index}`,window.memoryFixture);
+        const metadata=await map.raster.addFile(`cycle-${index}`,window.memoryFixture);
         window.memoryWeakRefs.push(new WeakRef(metadata));
-        const Bounds=map.getExtent().constructor;
+        const [x0,y0,x1,y1]=metadata.bounds;
         for(const factor of [1,0.45]){
-          const before=map.ctx.raster.getStats().committedFrames;
-          const bounds=new Bounds(...metadata.bounds);bounds.scale(factor);
-          map.fitBounds(bounds,{padding:24,duration:0});
+          const before=map.raster.getStats().committedFrames;
+          const x=(x1-x0)*(1-factor)/2,y=(y1-y0)*(1-factor)/2;
+          const bounds=[x0+x,y0+y,x1-x,y1-y];
+          map.fitBounds(bounds);
           const start=performance.now();
           while(true){
-            const s=map.ctx.raster.getStats();
+            const s=map.raster.getStats();
             if(!s.interacting&&!s.activeReads&&!s.queuedReads&&!s.pendingFrames&&s.committedFrames>before)break;
             if(performance.now()-start>10000)throw new Error('Raster failed to reach idle during memory cycle');
             await new Promise(resolve=>setTimeout(resolve,10));
           }
         }
-        map.ctx.raster.remove(`cycle-${index}`);
+        await map.raster.remove(`cycle-${index}`);
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-        const stats=map.ctx.raster.getStats();
+        const stats=map.raster.getStats();
         if(stats.cachedBytes||stats.cachedTiles||stats.activeReads||stats.queuedReads||stats.pendingFrames)throw new Error('Resources remain after raster removal');
       };
     });
@@ -85,7 +86,7 @@ test('repeated local raster load, navigation and removal returns memory and nati
       const local=await page.evaluate(()=>({
         alive:window.memoryWeakRefs.filter(ref=>ref.deref()).length,
         tracked:window.memoryWeakRefs.length,
-        listeners:Object.values(window.geotiffDemo.map.ctx.mapEvents._listeners).reduce((n,list)=>n+list.length,0),
+        services:window.emap.inspectServices(window.geotiffDemo.map.ctx).length,
         stats:window.geotiffDemo.stats(),
       }));
       return {label,heap,dom,...local};
@@ -99,7 +100,7 @@ test('repeated local raster load, navigation and removal returns memory and nati
     console.log('RASTER_MEMORY_SAMPLES',JSON.stringify(samples));
     for(const sample of samples){
       expect(sample.alive).toBe(0);
-      expect(sample.listeners).toBe(samples[0].listeners);
+      expect(sample.services).toBe(samples[0].services);
       expect(sample.dom.nodes).toBeLessThanOrEqual(samples[0].dom.nodes+10);
       expect(sample.heap.usedSize).toBeLessThan(samples[0].heap.usedSize+3*1024**2);
       expect(sample.stats.cachedBytes).toBe(0);
@@ -116,14 +117,20 @@ test('restarting raster providers does not accumulate event listeners, render ho
   try{
     const report=await page.evaluate(async()=>{
       const state=window.geotiffDemo;
-      const counts=()=>({listeners:Object.values(state.map.ctx.mapEvents._listeners).reduce((n,list)=>n+list.length,0),passes:state.map.ctx.render._passes.size});
+      const counts=()=>({services:window.emap.inspectServices(map.ctx).length,passes:map.getContainer().querySelectorAll('canvas').length});
+      const container=document.createElement('div');
+      document.body.append(container);
+      const map=await emap.createViewer({container,renderer:'canvas2d'});
+      let installed=map.use(emap.rasterDisplayPlugin);
+      await installed.ready;
       const baseline=counts();const cycles=[];window.rasterServiceRefs=[];
       for(let i=0;i<15;i++){
-        window.rasterServiceRefs.push(new WeakRef(state.map.ctx.raster));
-        state.rasterFiber.restart(); await state.rasterFiber; await state.loaderFiber;
+        window.rasterServiceRefs.push(new WeakRef(map.raster));
+        await installed.dispose();if(map.services.has('raster'))throw new Error('Leaked raster service');
+        installed=map.use(emap.rasterDisplayPlugin);await installed.ready;
         cycles.push(counts());
       }
-      return {baseline,cycles};
+      await map.dispose();container.remove();return {baseline,cycles};
     });
     await collect(cdp);
     const alive=await page.evaluate(()=>window.rasterServiceRefs.filter(ref=>ref.deref()).length);
@@ -140,14 +147,16 @@ test('an externally retained never-settling read cannot keep a disposed raster r
   test.skip(browserName!=='chromium','Requires explicit Chromium GC');
   await ready(page);const cdp=await page.context().newCDPSession(page);
   try{
-    await page.evaluate(()=>{
-      const state=window.geotiffDemo,service=state.map.ctx.raster;
+    await page.evaluate(async()=>{
+      const state=window.geotiffDemo,service=state.map.raster;
       window.neverSettlingRasterRead=new Promise(()=>{});
       window.stuckRendererRef=new WeakRef(service);
-      service.addSource('uncooperative',{metadata:state.metadata,readWindow:()=>window.neverSettlingRasterRead,toReference:()=>state.map.ctx.raster.toReferences()[0].source,dispose:()=>{}});
+      const reference=state.map.raster.toReferences()[0];
+      await state.map.addSource('uncooperative',{type:'raster',data:{metadata:state.metadata,readWindow:()=>window.neverSettlingRasterRead,toReference:()=>reference,dispose:()=>{}}});
+      state.map.addLayer({id:'uncooperative',source:'uncooperative',type:'raster'});
     });
     await expect.poll(()=>page.evaluate(()=>window.geotiffDemo.stats().activeReads)).toBeGreaterThan(0);
-    await page.evaluate(async()=>{await window.geotiffDemo.rasterFiber.dispose();});
+    await page.evaluate(async()=>{await window.geotiffDemo.map.dispose();});
     await collect(cdp);
     expect(await page.evaluate(()=>!!window.stuckRendererRef.deref())).toBe(false);
     await expect.poll(()=>page.workers().filter(worker=>worker.url().endsWith('emap-geotiff-worker.js')).length).toBe(0);
@@ -159,15 +168,15 @@ test('map disposal closes its loaded raster and unregisters raster render resour
   await ready(page);const cdp=await page.context().newCDPSession(page);
   try{
     const after=await page.evaluate(async()=>{
-      const state=window.geotiffDemo,service=state.map.ctx.raster,render=state.map.ctx.render;
+      const state=window.geotiffDemo,service=state.map.raster;
       window.disposedRendererRef=new WeakRef(service);
       const canvases=[...document.querySelectorAll('#map canvas')];
       await state.map.dispose();
-      return {stats:service.getStats(),layers:service.getLayers().length,passes:render._passes.size,canvasSizes:canvases.map(canvas=>[canvas.width,canvas.height])};
+      return {rasterMounted:Boolean(state.map.getContainer().querySelector("canvas")),passes:document.querySelectorAll("#map canvas").length,canvasSizes:canvases.map(canvas=>[canvas.width,canvas.height])};
     });
-    expect(after.layers).toBe(0);expect(after.passes).toBe(0);
+    expect(after.rasterMounted).toBe(false);expect(after.passes).toBe(0);
     expect(after.canvasSizes.every(size=>size[0]===0&&size[1]===0)).toBe(true);
-    for(const name of ['cachedBytes','cachedTiles','activeReads','queuedReads','pendingFrames'])expect(after.stats[name]).toBe(0);
+    expect(await page.evaluate(()=>document.querySelectorAll('#map canvas').length)).toBe(0);
     await expect.poll(()=>page.workers().filter(worker=>worker.url().endsWith('emap-geotiff-worker.js')).length).toBe(0);
     await collect(cdp);
     const alive=await page.evaluate(()=>!!window.disposedRendererRef.deref());

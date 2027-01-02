@@ -1,3 +1,4 @@
+import sources from './tsconfig.json';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -699,70 +700,17 @@ export default defineConfig({
         find: 'mapshaper',
         replacement: fileURLToPath(new URL('./src/mapshaper-global.ts', import.meta.url)),
       },
-      {
-        find: '@mapseekai/emap/arrow',
-        replacement: fileURLToPath(
-          new URL('../../src/integrations/arrow/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: '@mapseekai/emap/duckdb',
-        replacement: fileURLToPath(
-          new URL('../../src/integrations/duckdb/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: '@mapseekai/emap/style.css',
-        replacement: fileURLToPath(new URL('../../src/ui/controls.css', import.meta.url)),
-      },
-      {
-        find: '@mapseekai/emap/context',
-        replacement: fileURLToPath(new URL('../../src/runtime/context/index.ts', import.meta.url)),
-      },
-      {
-        find: '@mapseekai/emap/services',
-        replacement: fileURLToPath(new URL('../../src/runtime/services/index.ts', import.meta.url)),
-      },
-      {
-        find: '@mapseekai/emap/providers',
-        replacement: fileURLToPath(
-          new URL('../../src/runtime/providers/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: '@mapseekai/emap/plugins',
-        replacement: fileURLToPath(new URL('../../src/runtime/plugins/index.ts', import.meta.url)),
-      },
-      {
-        find: '@mapseekai/emap/presets',
-        replacement: fileURLToPath(new URL('../../src/runtime/presets/index.ts', import.meta.url)),
-      },
-      {
-        find: '@mapseekai/emap/ai',
-        replacement: fileURLToPath(new URL('../../src/runtime/ai/index.ts', import.meta.url)),
-      },
-      {
-        find: '@mapseekai/emap/maplibre',
-        replacement: fileURLToPath(
-          new URL('../../src/integrations/maplibre/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: '@mapseekai/emap/geopackage',
-        replacement: fileURLToPath(
-          new URL('../../src/integrations/geopackage/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: '@mapseekai/emap/geotiff',
-        replacement: fileURLToPath(
-          new URL('../../src/integrations/geotiff/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: '@mapseekai/emap',
-        replacement: fileURLToPath(new URL('../../src/index.ts', import.meta.url)),
-      },
+      ...Object.entries(sources.compilerOptions.paths)
+        .sort(([left], [right]) => right.length - left.length)
+        .map(([find, [source]]) => ({
+          find,
+          replacement: fileURLToPath(
+            new URL(
+              find.endsWith('/style.css') ? '../../src/ui/map-controls/styles.css' : source,
+              import.meta.url,
+            ),
+          ),
+        })),
     ],
   },
   define: {
@@ -772,6 +720,18 @@ export default defineConfig({
   },
   plugins: [
     exampleSourcePlugin(fileURLToPath(new URL('.', import.meta.url)), examples),
+    {
+      name: 'examples-mapshaper-vendor',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (
+          source === '../vendor-esm' &&
+          importer?.replaceAll('\\', '/').includes('/src/integrations/mapshaper/')
+        ) {
+          return htmlInput('./src/mapshaper-global.ts');
+        }
+      },
+    },
     upstreamBrowserBuiltinsPlugin(),
     examplesBrandPlugin(),
     examplesRouteRewritePlugin(),

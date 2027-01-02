@@ -6,9 +6,9 @@ import type {
   MapLibreOverlayService,
   MapLibreOverlayStyleService,
   MapLibreServiceManager,
-  MapOptions,
-} from '../../../src/index';
-import type { Emap } from '../../../src/engine/map/map';
+  MapLibreBasemapOptions,
+} from '../../../src/runtime/plugins/basemap/plugin';
+import type { Emap, EmapOptions } from '../../../src';
 
 declare const style: maplibregl.StyleSpecification;
 declare const source: maplibregl.SourceSpecification;
@@ -57,9 +57,25 @@ const integration = {
   services: [basemap, overlay],
   mapOptions: { transformRequest: (url: string) => ({ url }) },
 } satisfies MapLibreIntegrationOptions;
-const options = { container: document.body, mapLibre: integration } satisfies MapOptions;
-const legacyOptions = { container: document.body, interactive: false } satisfies MapOptions;
-const manager: MapLibreServiceManager = map.mapLibreServices;
+const options = { container: document.body, readOnly: true } satisfies EmapOptions;
+const overlayOptions = {
+  style,
+  onError: (error) => {
+    void error.message;
+  },
+} satisfies MapLibreBasemapOptions;
+const visibility = map.services.require('basemap');
+visibility.setVisible(true);
+const visible: boolean = visibility.isVisible();
+// @ts-expect-error only booleans control basemap visibility
+visibility.setVisible('visible');
+declare const manager: MapLibreServiceManager;
+void manager.addService(styleOverlay);
+void manager.addService(resourceOverlay);
+void manager.setBasemap(null);
+void manager.setOverlayVisibility('roads', true);
+// @ts-expect-error resource identity is required on removal
+void manager.removeService(7);
 const raw: maplibregl.Map | null = manager.getMapLibreMap();
 
 manager.on('change', (event) => {
@@ -103,7 +119,9 @@ const forbiddenInteractive = {
 } satisfies NonNullable<MapLibreIntegrationOptions['mapOptions']>;
 
 void options;
-void legacyOptions;
+void overlayOptions;
+void integration;
+void visible;
 void raw;
 void forbiddenContainer;
 void forbiddenStyle;

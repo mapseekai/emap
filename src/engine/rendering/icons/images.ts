@@ -1,17 +1,7 @@
 import { sampleCanvasColor } from '../../../shared/canvas-color';
 import { iconMetrics, type IconOptions } from '../../map/icon';
-export interface IconAsset {
-  image: CanvasImageSource;
-  width: number;
-  height: number;
-  bytes: number;
-  close(): void;
-}
-export interface PointIcon extends ReturnType<typeof iconMetrics> {
-  asset: IconAsset;
-  color: [number, number, number, number];
-  tint?: string;
-}
+import type { IconAsset, PointIcon } from '../../../shared/types/point-icon';
+
 const MAX_BYTES = 32 * 1024 ** 2,
   MAX_IMAGES = 32,
   MAX_FILE_BYTES = 8 * 1024 ** 2;

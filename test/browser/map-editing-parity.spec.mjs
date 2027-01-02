@@ -1,208 +1,234 @@
-import { test, expect } from '@playwright/test';
-import { installCanvasReadback } from './fixtures/canvas-readback.mjs';
+import { expect, test } from '@playwright/test';
+import { allRenderers, startDisplay, closeDisplay } from './fixtures/native-scene.mjs';
 
-async function setup(page, renderer) {
-  await installCanvasReadback(page);
-  await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
-  await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
-  await page.evaluate(async renderer => {
-    lumaBenchmark.dispose();
-    document.body.replaceChildren();
-    const host = document.createElement('div');
-    host.id = 'editing-map';
-    Object.assign(host.style, {position: 'fixed', left: '0', top: '0', width: '800px', height: '600px'});
-    document.body.append(host);
-    const map = window.editingMap = await emap.Emap.create({container: host, renderer});
-    window.editingErrors = [];
-    map.on('error', event => editingErrors.push(String(event.error)));
-    for (const [id, geometry, type, paint] of [
-      ['area', {type: 'Polygon', coordinates: [[[-3,-2],[-1,-2],[-1,0],[-3,0],[-3,-2]]]}, 'fill', {'fill-color': '#2266cc', 'line-width': 0}],
-      ['road', {type: 'LineString', coordinates: [[-3,2],[3,2]]}, 'line', {'line-color': '#22aa44', 'line-width': 6}],
-    ]) {
-      const source = new emap.TopologySource(id);
-      await source.setData({filename: id+'.geojson', content: new TextEncoder().encode(JSON.stringify({type: 'Feature', properties: {name: id}, geometry}))});
-      await map.addSource(id, source);
-      map.addLayer({id, source: id, type, paint});
-    }
-    map.setExtent(new emap.Bounds(-4,-4,4,4));
-    window.editingState = () => ({
-      selection: map.getSelection(),
-      sources: ['area', 'road'].map(id => {
-        const dataset = map.getSource(id).getDataset();
-        return dataset.layers.map(layer => ({
-          records: layer.data?.getRecords(),
-          paths: layer.shapes.map(shape => shape.map(part => {
-            const points = [], iterator = dataset.arcs.getShapeIter(part);
-            while (iterator.hasNext()) points.push([iterator.x, iterator.y]);
-            return points;
-          })),
-        }));
-      }),
+for (const renderer of allRenderers) {
+  test(`${renderer}: drawing, cancel, selection and history preserve native positions and row identities`, async ({
+    page,
+  }) => {
+    await startDisplay(page, renderer, { editor: true });
+    const before = await page.evaluate(async () => {
+      const { add, map, feature, frame } = nativeScene;
+      const ref = await add(
+        'roads',
+        'line',
+        [
+          feature(
+            'LineString',
+            [
+              [-3, 0],
+              [0, 1],
+              [3, 0],
+            ],
+            { name: 'existing' },
+          ),
+        ],
+        { 'line-color': '#458ad1', 'line-width': 5 },
+      );
+      map.editing.setTarget(ref);
+      map.tools.activate('draw');
+      nativeScene.rows = () =>
+        map.features
+          .page(ref, { geometry: true })
+          .items.map((item) => ({
+            id: item.feature.featureId,
+            geometry: item.geometry,
+            attributes: item.properties,
+          }));
+      await frame();
+      return nativeScene.rows();
     });
-    window.editingPixel = async (x, y) => {
-      map.render();
-      const canvas = host.querySelector('canvas');
-      const pixels = await readCanvasPixels(canvas);
-      const point = map.getTransform().project(x, y), dpr = window.devicePixelRatio || 1;
-      const index = (Math.round(point[1]*dpr)*canvas.width + Math.round(point[0]*dpr))*4;
-      return [...pixels.slice(index, index+4)];
-    };
-    map.render();
-  }, renderer);
-  expect(await page.evaluate(() => editingMap.getRenderer())).toBe(renderer);
-}
-
-async function click(page, coordinate, offset = [0,0], options = {}) {
-  const pixel = await page.evaluate(point => editingMap.getTransform().project(...point), coordinate);
-  await page.mouse.move(pixel[0]+offset[0], pixel[1]+offset[1]);
-  await page.mouse.click(pixel[0]+offset[0], pixel[1]+offset[1], options);
-}
-
-async function finish(page) {
-  await page.mouse.click(750, 550, {button: 'right'});
-}
-
-async function dispose(page, errors) {
-  expect(await page.evaluate(() => editingErrors)).toEqual([]);
-  await page.evaluate(() => editingMap.dispose());
-  await expect.poll(() => page.workers().length).toBe(0);
-  expect(await page.locator('#editing-map canvas').count()).toBe(0);
-  expect(errors).toEqual([]);
-}
-
-for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) {
-  test(`${renderer}: formal drawing snaps to vertices and edges, cancels, and survives undo/redo`, async ({page}) => {
-    const errors = []; page.on('pageerror', error => errors.push(error.message));
-    await setup(page, renderer);
-    const before = await page.evaluate(() => editingState());
-    await page.evaluate(() => {
-      editingMap.drawFeature.setOptions({source: 'road', type: 'polyline', snapThreshold: 10});
-      editingMap.drawFeature.enable();
-    });
-    await click(page, [-2,3]);
+    await page.mouse.click(100, 300);
+    await page.mouse.click(200, 400);
     await page.keyboard.press('Escape');
-    expect(await page.evaluate(() => editingState())).toEqual(before);
-    expect(await page.evaluate(() => editingMap.undo())).toBe(false);
-    await click(page, [-3,2], [-3,-3]);
-    await click(page, [0,2], [0,-4]);
-    await click(page, [0,3], [0,0], {clickCount: 2});
-    await expect.poll(() => page.evaluate(() => editingState().sources[1][0].paths.length)).toBe(2);
-    await page.evaluate(() => editingMap.drawFeature.disable());
-    const after = await page.evaluate(() => editingState());
-    const path = after.sources[1][0].paths[1][0];
-    expect(path[0]).toEqual([-3,2]);
-    expect(path[1][0]).toBeCloseTo(0, 8);
-    expect(path[1][1]).toBeCloseTo(2, 8);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,2.5))[1])).toBeGreaterThan(140);
-    expect(await page.evaluate(() => editingMap.undo())).toBe(true);
-    expect(await page.evaluate(() => editingState())).toEqual(before);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,2.5))[3])).toBe(0);
-    expect(await page.evaluate(() => editingMap.redo())).toBe(true);
-    expect(await page.evaluate(() => editingState())).toEqual(after);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,2.5))[1])).toBeGreaterThan(140);
-    await dispose(page, errors);
-  });
-
-  test(`${renderer}: formal polygon cutting and line reshaping preserve geometry, attributes and selection through history`, async ({page}) => {
-    const errors = []; page.on('pageerror', error => errors.push(error.message));
-    await setup(page, renderer);
-    await page.evaluate(() => {
-      editingMap.select(editingMap.queryFeatures(editingMap.getTransform().project(-2,-1)));
-      editingMap.splitFeature.setOptions({cutterType: 'polyline'});
-      editingMap.splitFeature.enable();
+    expect(await page.evaluate(() => nativeScene.rows())).toEqual(before);
+    await page.mouse.click(100, 300);
+    await page.mouse.click(200, 400);
+    await page.mouse.click(400, 500);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(() => nativeScene.rows().length)).toBe(2);
+    const committed = await page.evaluate(async () => {
+      const { map, frame, rows } = nativeScene;
+      await frame();
+      const hit = map.queryFeatures(map.project(-2, -1), 2)[0];
+      map.selection.set([hit.feature]);
+      return { items: rows(), selected: map.selection.getAll() };
     });
-    const before = await page.evaluate(() => editingState());
-    expect(before.selection).toHaveLength(1);
-    await click(page, [-2,-3]);
-    await page.keyboard.press('Escape');
-    await finish(page);
-    expect(await page.evaluate(() => editingState())).toEqual(before);
-    await click(page, [-2,-3]);
-    await click(page, [-2,1]);
-    await finish(page);
-    await expect.poll(() => page.evaluate(() => editingState().sources[0][0].paths.length)).toBe(2);
-    await page.evaluate(() => editingMap.splitFeature.disable());
-    const split = await page.evaluate(() => editingState());
-    expect(split.selection.map(ref => ref.id).sort()).toEqual([0,1]);
-    expect(split.sources[0][0].records).toEqual([{name: 'area'}, {name: 'area'}]);
-    const picked = await page.evaluate(() => [-2.5,-1.5].map(x => editingMap.queryFeatures(editingMap.getTransform().project(x,-1))[0]?.id));
-    expect([...picked].sort()).toEqual([0,1]);
-    expect(await page.evaluate(() => editingMap.undo())).toBe(true);
-    expect(await page.evaluate(() => editingState())).toEqual(before);
-    expect(await page.evaluate(() => editingMap.redo())).toBe(true);
-    expect(await page.evaluate(() => editingState())).toEqual(split);
-
-    await page.evaluate(() => editingMap.reshapeFeature.enable());
-    await click(page, [-2,2]);
-    await click(page, [0,3]);
-    await click(page, [2,2]);
-    await finish(page);
-    await expect.poll(() => page.evaluate(() => editingState().sources[1])).not.toEqual(split.sources[1]);
-    await page.evaluate(() => editingMap.reshapeFeature.disable());
-    const reshaped = await page.evaluate(() => editingState());
-    expect(reshaped.selection).toEqual(split.selection);
-    expect(reshaped.sources[0]).toEqual(split.sources[0]);
-    expect(reshaped.sources[1][0].records).toEqual([{name: 'road'}]);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,3))[1])).toBeGreaterThan(140);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,2))[3])).toBe(0);
-    expect(await page.evaluate(() => editingMap.undo())).toBe(true);
-    expect(await page.evaluate(() => editingState())).toEqual(split);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,2))[1])).toBeGreaterThan(140);
-    expect(await page.evaluate(() => editingMap.redo())).toBe(true);
-    expect(await page.evaluate(() => editingState())).toEqual(reshaped);
-    await expect.poll(() => page.evaluate(async () => (await editingPixel(0,3))[1])).toBeGreaterThan(140);
-    await dispose(page, errors);
+    expect(committed.items[1].geometry.coordinates).toEqual([
+      [-3, 0],
+      [-2, -1],
+      [0, -2],
+    ]);
+    expect(committed.selected[0].featureId).toBe(committed.items[1].id);
+    expect(await page.evaluate(() => nativeScene.map.undoAsync())).toBe(true);
+    expect(await page.evaluate(() => nativeScene.rows())).toEqual(before);
+    expect(await page.evaluate(() => nativeScene.map.redoAsync())).toBe(true);
+    expect(await page.evaluate(() => nativeScene.rows())).toEqual(committed.items);
+    await closeDisplay(page);
   });
-}
-
-for (const renderer of ['canvas2d', 'webgl2']) {
-  for (const reverse of [false, true]) {
-    test(`${renderer}: polygon winding #35 (${reverse ? 'CW dblclick' : 'CCW close click'}) supports history and hole tools`, async ({page}) => {
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      await setup(page, renderer);
-      const before = await page.evaluate(() => editingState());
-      await page.evaluate(() => {
-        editingMap.drawFeature.setOptions({source: 'area', type: 'polygon', snapToVertex: false, snapToEdge: false});
-        editingMap.drawFeature.enable();
-      });
-      const points = [[0,-2],[3,-2],[3,1],[0,1]];
-      if (reverse) points.reverse();
-      for (const point of points) await click(page, point);
-      if (reverse) await click(page, points.at(-1), [0,0], {clickCount: 2});
-      else await click(page, points[0]);
-      await expect.poll(() => page.evaluate(() => editingState().sources[0][0].paths.length)).toBe(2);
-      await page.evaluate(() => editingMap.drawFeature.disable());
-      const after = await page.evaluate(() => editingState());
-      const area = await page.evaluate(() => {
-        const dataset = editingMap.getSource('area').getDataset();
-        return emap.getDefaultMapshaperAdapter().exportPathData(dataset.layers[0].shapes[1], dataset.arcs, 'polygon').pathData[0].area;
-      });
-      expect(area).toBeCloseTo(9, 8);
-      for (let cycle = 0; cycle < 2; cycle++) {
-        expect(await page.evaluate(() => editingMap.undo())).toBe(true);
-        expect(await page.evaluate(() => editingState())).toEqual(before);
-        expect(await page.evaluate(() => editingMap.redo())).toBe(true);
-        expect(await page.evaluate(() => editingState())).toEqual(after);
-      }
-      await page.evaluate(() => {
-        editingMap.select(editingMap.queryFeatures(editingMap.getTransform().project(2,0)));
-        editingMap.ringEdit.setOptions({mode: 'add'});
-        editingMap.ringEdit.enable();
-      });
-      for (const point of [[0.5,-1.5],[1.5,-1.5],[1.5,-0.5],[0.5,-0.5]]) await click(page, point);
-      await finish(page);
-      await expect.poll(() => page.evaluate(() => editingState().sources[0][0].paths[1].length)).toBe(2);
-      await page.evaluate(() => editingMap.ringEdit.setOptions({mode: 'fill'}));
-      await click(page, [1,-1]);
-      await expect.poll(() => page.evaluate(() => editingState().sources[0][0].paths.length)).toBe(3);
-      await page.evaluate(() => editingMap.undo());
-      await page.evaluate(() => editingMap.ringEdit.setOptions({mode: 'delete'}));
-      await click(page, [1,-1]);
-      await expect.poll(() => page.evaluate(() => editingState().sources[0][0].paths[1].length)).toBe(1);
-      await page.evaluate(() => editingMap.ringEdit.disable());
-      expect((await page.evaluate(() => editingState())).sources).toEqual(after.sources);
-      await dispose(page, errors);
+  for (const clockwise of [false, true])
+    test(`${renderer}: ${clockwise ? 'CW' : 'CCW'} shell, hole and island support full-detail edits independently of display LOD`, async ({
+      page,
+    }) => {
+      await startDisplay(page, renderer, { editor: true });
+      const result = await page.evaluate(async (clockwise) => {
+        const { map, add, feature, sample, frame } = nativeScene;
+        const polygon = [
+          [-3, -2],
+          [3, -2],
+          [3, 2],
+          [-3, 2],
+          [-3, -2],
+        ];
+        const ref = await add(
+          'zones',
+          'fill',
+          [
+            feature('Polygon', [clockwise ? polygon.reverse() : polygon], {
+              owner: 'municipality',
+            }),
+          ],
+          { 'fill-color': '#3366dd', 'line-width': 0 },
+        );
+        map.editing.setTarget(ref);
+        const id = map.features.ids(ref).items[0];
+        const refId = { ...ref, featureId: id };
+        const get = () => map.features.get(refId, { geometry: true });
+        const original = get();
+        const ring = [
+          [-1, -1],
+          [-1, 1],
+          [1, 1],
+          [1, -1],
+          [-1, -1],
+        ];
+        await map.editing.advanced({ target: ref, type: 'addRing', ring });
+        const hole = await sample([
+          [0, 0],
+          [2, 0],
+        ]);
+        const after = get();
+        const inside = map.queryFeatures(map.project(0, 0), 0);
+        await map.editing.advanced({ target: ref, type: 'fillRing', point: [0, 0] });
+        const filled = await sample([[0, 0]]);
+        await map.undoAsync();
+        await frame();
+        const undo = await sample([[0, 0]]);
+        await map.editing.advanced({ target: ref, type: 'deleteRing', point: [0, 0] });
+        const removed = await sample([[0, 0]]);
+        await map.undoAsync();
+        await map.undoAsync();
+        await frame();
+        const restored = get();
+        return { original, after, inside, restored, removed, hole, undo, filled };
+      }, clockwise);
+      expect(result.hole[0][3]).toBe(0);
+      expect(result.hole[1][2]).toBeGreaterThan(180);
+      expect(result.inside).toEqual([]);
+      expect(result.after.geometry.coordinates).toHaveLength(2);
+      expect(result.filled[0][3]).toBeGreaterThan(220);
+      expect(result.undo[0][3]).toBe(0);
+      expect(result.removed[0][2]).toBeGreaterThan(180);
+      expect(result.restored.geometry).toEqual(result.original.geometry);
+      expect(result.restored.properties).toEqual(result.original.properties);
+      await closeDisplay(page);
     });
-  }
+  test(`${renderer}: actual split and reshape mutations restore feature identities through undo and redo`, async ({
+    page,
+  }) => {
+    await startDisplay(page, renderer, { editor: true });
+    const result = await page.evaluate(async () => {
+      const { map, feature, add, sample, frame } = nativeScene;
+      const area = await add(
+        'area',
+        'fill',
+        [
+          feature(
+            'Polygon',
+            [
+              [
+                [-3, -2],
+                [3, -2],
+                [3, 0],
+                [-3, 0],
+                [-3, -2],
+              ],
+            ],
+            { kind: 'area' },
+          ),
+        ],
+        { 'fill-color': '#2244cc', 'line-width': 0 },
+      );
+      const line = await add(
+        'road',
+        'line',
+        [
+          feature(
+            'LineString',
+            [
+              [-3, 1],
+              [0, 1],
+              [3, 1],
+            ],
+            { kind: 'road' },
+          ),
+        ],
+        { 'line-color': '#cc3344', 'line-width': 5 },
+      );
+      const read = (target) =>
+        map.features
+          .page(target, { geometry: true })
+          .items.map((i) => [i.feature.featureId, i.properties, i.geometry]);
+      const initial = [read(area), read(line)];
+      const ids = map.features.ids(area).items;
+      await map.editing.advanced({
+        type: 'splitSelected',
+        target: area,
+        featureIds: ids,
+        cutter: {
+          type: 'polyline',
+          coordinates: [
+            [0, -2.5],
+            [0, 0.5],
+          ],
+        },
+      });
+      await frame();
+      const pick = [-1, 1].map((x) => map.queryFeatures(map.project(x, -1))[0].feature);
+      map.selection.set(pick);
+      const split = read(area);
+      await map.editing.advanced({
+        type: 'reshapeSelected',
+        target: line,
+        featureIds: map.features.ids(line).items,
+        line: [
+          [-2, 0.7],
+          [-1, 2],
+          [1, 2],
+          [2, 0.7],
+        ],
+      });
+      const changed = await sample([
+        [0, 1],
+        [0, 2],
+      ]);
+      const moved = read(line);
+      await map.undoAsync();
+      await map.undoAsync();
+      const undone = [read(area), read(line)];
+      await map.redoAsync();
+      await map.redoAsync();
+      const redone = [read(area), read(line)];
+      return { initial, split, moved, changed, undone, redone, pick };
+    });
+    expect(result.pick[0]).not.toEqual(result.pick[1]);
+    expect(result.split).toHaveLength(2);
+    expect(result.split.every((r) => r[1].kind === 'area')).toBe(true);
+    expect(result.moved[0][2]).not.toEqual(result.initial[1][0][2]);
+    expect(result.moved[0][0]).toEqual(result.initial[1][0][0]);
+    expect(result.changed[0][3]).toBe(0);
+    expect(result.changed[1][0]).toBeGreaterThan(150);
+    expect(result.undone).toEqual(result.initial);
+    expect(result.redone).toEqual([result.split, result.moved]);
+    await closeDisplay(page);
+  });
 }

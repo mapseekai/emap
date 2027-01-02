@@ -77,10 +77,10 @@ test('off-thread RGB, grayscale and bilinear keep original samples and bounded r
   for(const filename of ['example-geotiff.tif','example-geotiff-uint16.tif','example-geotiff-float32.tif']){
     await page.selectOption('#sample-type',filename);await page.locator('#sample').click();
     await expect(page.locator('#metadata')).toContainText(filename);await idle(page);
-    const before=await page.evaluate(async()=>{const s=window.geotiffDemo;return s.map.ctx.raster.queryPixel(s.currentId,116.005,39.995);});
+    const before=await page.evaluate(async()=>{const s=window.geotiffDemo;return s.map.readPixel(s.currentId,s.map.project(116.005,39.995)).then(hit=>hit?.samples);});
     await page.selectOption('#resampling','bilinear');await idle(page);
     await page.selectOption('#render-mode','gray');await idle(page);
-    const result=await page.evaluate(async()=>{const s=window.geotiffDemo;return {error:s.error,pixel:await s.map.ctx.raster.queryPixel(s.currentId,116.005,39.995),processing:s.processing()};});
+    const result=await page.evaluate(async()=>{const s=window.geotiffDemo;return {error:s.error,pixel:await s.map.readPixel(s.currentId,s.map.project(116.005,39.995)).then(hit=>hit?.samples),processing:s.processing()};});
     expect(result.error).toBeNull();expect(result.pixel).toEqual(before);
     expect(result.processing.workers).toBeLessThanOrEqual(2);expect(result.processing.reservedBytes).toBeLessThanOrEqual(64*1024**2);
   }
@@ -89,7 +89,7 @@ test('off-thread RGB, grayscale and bilinear keep original samples and bounded r
 test('rapid navigation and repeated removal release every pool worker',async({page})=>{
   await installProbe(page);await page.goto(route);await expect(page.locator('#levels')).toHaveText('4');await idle(page);
   for(let cycle=0;cycle<5;cycle++){
-    for(let i=0;i<5;i++)await page.evaluate(()=>{const s=window.geotiffDemo;s.map.panBy([35,-10],{duration:0});});
+    for(let i=0;i<5;i++)await page.evaluate(()=>{const s=window.geotiffDemo;s.map.jumpTo({ ...s.map.getCamera(), center: s.map.unproject(...s.map.project(...s.map.getCenter()).map((v,i)=>v-[35,-10][i])) });});
     await page.locator('#remove').click();
     await expect.poll(()=>page.workers().filter(w=>w.url().endsWith('emap-geotiff-worker.js')).length).toBe(0);
     expect(await page.evaluate(()=>window.geotiffDemo.stats().cachedBytes)).toBe(0);

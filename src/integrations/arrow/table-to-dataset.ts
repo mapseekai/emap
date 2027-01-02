@@ -97,7 +97,14 @@ export function fromArrowTable(table: Table, opts: FromArrowTableOptions = {}): 
     adapter.buildTopology(dataset);
   }
 
+  const annotations = new Map<string, Record<string, string>>();
+  for (const [index, field] of table.schema.fields.entries()) {
+    if (index === geom?.fieldIndex || coveringFields.has(index) || !field.metadata.size) continue;
+    const entries = [...field.metadata].filter(([key]) => !key.startsWith('ARROW:extension:'));
+    if (entries.length) annotations.set(field.name, Object.fromEntries(entries));
+  }
   for (const lyr of dataset.layers) {
+    if (annotations.size) lyr.fieldMetadata = annotations;
     if (!lyr.name) lyr.name = opts.layerName || 'layer';
   }
   dataset.info ??= {};

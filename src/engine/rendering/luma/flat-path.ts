@@ -1,4 +1,4 @@
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 import { PATH_STRIDE } from './path-geometry';
 import { flatCompactStrokeParts } from './compact-stroke';
 import { AffineTransform } from '../../../domain/geo/transform';
@@ -8,11 +8,38 @@ import {
   type ScreenPathRequest,
   type ScreenPathStats,
 } from './screen-paths';
+function segmentLength(dx: number, dy: number) {
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  // Scale before squaring so the accumulated dash phase survives large and tiny segments.
+  const scale = Math.max(x, y);
+  if (scale === 0 || scale === Infinity) return scale;
+  const ratio = Math.min(x, y) / scale;
+  return scale * Math.sqrt(1 + ratio * ratio);
+}
+type Encoding = 'measured' | 'solid' | 'compact';
+export interface TrackedPath extends GeometryBuffer {
+  kind: 'path';
+  segmentCount: number;
+  memberRanges: Uint32Array;
+}
+export function flatPathGeometry(
+  xy: Float64Array,
+  offsets: Uint32Array,
+  trackMembers: true,
+  encoding?: Encoding,
+): TrackedPath;
+export function flatPathGeometry(
+  xy: Float64Array,
+  offsets: Uint32Array,
+  trackMembers?: boolean,
+  encoding?: Encoding,
+): GeometryBuffer;
 export function flatPathGeometry(
   xy: Float64Array,
   offsets: Uint32Array,
   trackMembers = false,
-  solid = false,
+  encoding: Encoding = 'measured',
 ): GeometryBuffer {
   const members: number[] = [];
   let capacity = 0;
@@ -20,8 +47,10 @@ export function flatPathGeometry(
     const n = offsets[r + 1] - offsets[r];
     if (n >= 2) capacity += n + 2;
   }
-  const exact = solid && xy.every((v) => Math.fround(v) === v),
-    stride = solid ? (exact ? 3 : 5) : PATH_STRIDE;
+  const compact = encoding === 'compact',
+    measured = encoding === 'measured';
+  const exact = compact && xy.every((v) => Math.fround(v) === v),
+    stride = compact ? (exact ? 3 : 5) : PATH_STRIDE;
   const count = Math.max(0, capacity - 3),
     data = new Float32Array(capacity * stride),
     blockSize = 1024;
@@ -43,11 +72,11 @@ export function flatPathGeometry(
       data[cursor++] = x - hx;
       data[cursor++] = y - hy;
     }
-    if (!solid) {
+    if (measured) {
       const hd = Math.fround(d);
       data[cursor++] = hd;
       data[cursor++] = d - hd;
-    }
+    } else if (!compact) cursor += 2;
     data[cursor++] = flags;
   };
   for (let r = 0; r + 1 < offsets.length; r++) {
@@ -59,53 +88,61 @@ export function flatPathGeometry(
     const closed = n > 2 && xy[a * 2] === xy[(b - 1) * 2] && xy[a * 2 + 1] === xy[(b - 1) * 2 + 1];
     put(closed ? b - 2 : a, 0, 4);
     let distance = 0;
-    for (let j = a; j < b; j++) {
-      const length =
-        j + 1 < b
-          ? Math.hypot(xy[(j + 1) * 2] - xy[j * 2], xy[(j + 1) * 2 + 1] - xy[j * 2 + 1])
-          : 0;
-      let flags = j === b - 1 || length === 0 ? 4 : 0;
-      if (flags !== 4) {
-        total++;
-        if (!closed && j === a) flags += 1;
-        if (!closed && j === b - 2) flags += 2;
-        const block = Math.floor((first + j - a) / blockSize),
-          k = block * 4;
-        segments[block]++;
-        const prev = j > a ? j - 1 : closed ? b - 2 : j,
-          next = j + 2 < b ? j + 2 : closed ? a + 1 : j + 1;
-        bounds[k] = Math.min(bounds[k], xy[prev * 2], xy[j * 2], xy[(j + 1) * 2], xy[next * 2]);
-        bounds[k + 1] = Math.min(
-          bounds[k + 1],
-          xy[prev * 2 + 1],
-          xy[j * 2 + 1],
-          xy[(j + 1) * 2 + 1],
-          xy[next * 2 + 1],
-        );
-        bounds[k + 2] = Math.max(
-          bounds[k + 2],
-          xy[prev * 2],
-          xy[j * 2],
-          xy[(j + 1) * 2],
-          xy[next * 2],
-        );
-        bounds[k + 3] = Math.max(
-          bounds[k + 3],
-          xy[prev * 2 + 1],
-          xy[j * 2 + 1],
-          xy[(j + 1) * 2 + 1],
-          xy[next * 2 + 1],
-        );
+    for (let start = a; start < b - 1; ) {
+      const block = Math.floor((first + start - a) / blockSize);
+      const end = Math.min(b - 1, a + (block + 1) * blockSize - first);
+      const k = block * 4;
+      let xmin = bounds[k],
+        ymin = bounds[k + 1];
+      let xmax = bounds[k + 2],
+        ymax = bounds[k + 3];
+      let active = 0;
+      let tail = -1;
+      for (let j = start; j < end; j++) {
+        const x = xy[j * 2],
+          y = xy[j * 2 + 1];
+        const dx = xy[j * 2 + 2] - x,
+          dy = xy[j * 2 + 3] - y;
+        if (dx === 0 && dy === 0) {
+          put(j, distance, 4);
+          continue;
+        }
+        const flags = closed ? 0 : (j === a ? 1 : 0) + (j === b - 2 ? 2 : 0);
+        put(j, distance, flags);
+        if (measured) distance += segmentLength(dx, dy);
+        // Interior neighbors are already in this range. Include one extra join at each end.
+        if (active === 0) {
+          const prev = j > a ? j - 1 : closed ? b - 2 : j;
+          xmin = Math.min(xmin, xy[prev * 2]);
+          xmax = Math.max(xmax, xy[prev * 2]);
+          ymin = Math.min(ymin, xy[prev * 2 + 1]);
+          ymax = Math.max(ymax, xy[prev * 2 + 1]);
+        }
+        xmin = Math.min(xmin, x);
+        xmax = Math.max(xmax, x);
+        ymin = Math.min(ymin, y);
+        ymax = Math.max(ymax, y);
+        active++;
+        tail = j + 1;
       }
-      put(j, distance, flags);
-      if (!solid) distance += length;
+      if (active) {
+        const next = tail + 1 < b ? tail + 1 : closed ? a + 1 : tail;
+        bounds[k] = Math.min(xmin, xy[tail * 2], xy[next * 2]);
+        bounds[k + 1] = Math.min(ymin, xy[tail * 2 + 1], xy[next * 2 + 1]);
+        bounds[k + 2] = Math.max(xmax, xy[tail * 2], xy[next * 2]);
+        bounds[k + 3] = Math.max(ymax, xy[tail * 2 + 1], xy[next * 2 + 1]);
+        segments[block] += active;
+        total += active;
+      }
+      start = end;
     }
+    put(b - 1, distance, 4);
     put(closed ? a + 1 : b - 1, distance, 4);
     first += n + 2;
   }
   return {
     kind: 'path',
-    ...(solid ? { solidPath: exact ? ('xy' as const) : ('high-low' as const) } : {}),
+    ...(compact ? { solidPath: exact ? ('xy' as const) : ('high-low' as const) } : {}),
     vertices: data,
     count,
     segmentCount: total,
@@ -249,7 +286,7 @@ export function flatScreenPathParts(
     ? flatCompactStrokeParts(filtered.positions, filtered.offsets, true)
     : undefined;
   const parts = compact?.parts ?? [
-    flatPathGeometry(filtered.positions, filtered.offsets, true, true),
+    flatPathGeometry(filtered.positions, filtered.offsets, true, 'compact'),
   ];
   for (const geometry of parts) restoreScreenMembers(geometry, filtered.members);
   if (filtered.screenSpace)

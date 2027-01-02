@@ -10,11 +10,8 @@ import {
   taskValue,
   IMPORT_BYTES,
 } from '../../../../src/integrations/tasklane/runtime';
-import {
-  decodeWorkerData,
-  isWorkerRecord,
-  ownWorkerField,
-} from '../../../../src/integrations/mapshaper/binary';
+import { decodeWorkerData } from '../../../../src/integrations/mapshaper/binary';
+import { isWorkerRecord, ownWorkerField } from '../../../../src/integrations/mapshaper/worker-data';
 import { groundBounds } from '../../../../src/domain/geo/perspective-transform';
 import type {
   ScreenPathRequest,
@@ -37,7 +34,7 @@ import {
   type ChunkGeometryAccess,
 } from '../../../../src/engine/rendering/luma/spatial-chunks';
 import type { AffineTransform } from '../../../../src/domain/geo/transform';
-import type { Rect } from '../../../../src/integrations/luma/types';
+import type { Rect } from '../../../../src/domain/geometry/mesh';
 import type {
   ArcVertexData,
   MapshaperDataset,
@@ -87,8 +84,7 @@ export class BenchmarkFileWorker implements ChunkGeometryAccess {
   async open(): Promise<MapshaperDataset> {
     const data = (await this.request('import', {
       file: this.file,
-      vendorUrl: new URL(`${import.meta.env.BASE_URL}vendor/mapshaper-vendor.js`, location.href)
-        .href,
+      vendorUrl: new URL(`${import.meta.env.BASE_URL}mapshaper-vendor.js`, location.href).href,
     })) as Response;
     const layers: MapshaperLayer[] = (data.layers ?? []).map(({ records, ...layer }) => ({
       ...layer,

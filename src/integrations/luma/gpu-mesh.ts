@@ -1,6 +1,6 @@
 import type { Buffer, VertexArray } from '@luma.gl/core';
 import type { GeometrySlice } from './buffer-pages';
-import type { GeometryBuffer } from './types';
+import type { GeometryBuffer } from '../../domain/geometry/mesh';
 
 export interface GpuMesh {
   kind: GeometryBuffer['kind'];
@@ -14,6 +14,7 @@ export interface GpuMesh {
   firstInstance?: number;
   firstIndex?: number;
   logicalCount?: number;
+  polygon?: GeometryBuffer['polygon'];
   count: number;
   bytes: number;
   vertexArray?: VertexArray;

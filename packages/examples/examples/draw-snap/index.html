@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Emap 示例 - 绘制与吸附</title>
-  
+
 </head>
 <body class="emap-example-with-floating-header">
   <div id="header">
@@ -15,7 +15,7 @@
   <details class="emap-example-workbench panel" open>
     <summary><h1>绘制与吸附</h1></summary>
     <div class="emap-example-workbench-body">
-      
+
       <section class="emap-example-section">
         <div class="emap-example-field">
           <label for="file-input">文件</label>
@@ -36,72 +36,112 @@
     </div>
   </details>
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-import { EXAMPLE_FEATURE_COLOR } from '/src/example-map-style.ts';
-import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'draw-snap-source';
-let sourceLayer = '';
-function readThreshold() {
-  return Math.max(1, Number(document.getElementById('snap-threshold').value) || 12);
-}
-function applyDrawOptions() {
-  map.drawFeature.setOptions({
-    source: SOURCE_ID,
-    sourceLayer,
-    type: 'polyline',
-    snapThreshold: readThreshold(),
-    snapToVertex: document.getElementById('snap-vertex').checked,
-    snapToEdge: document.getElementById('snap-edge').checked,
-    drawColor: '#d81b60',
-  });
-}
-async function loadExampleData(file) {
-  const source = new TopologySource(SOURCE_ID);
-  const content = new Uint8Array(await file.arrayBuffer());
-  if (map.getLayer('reference-line')) map.removeLayer('reference-line');
-  if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-  await source.setData({ filename: file.name, content });
-  await map.addSource(SOURCE_ID, source);
-  map.setExtent(source.getExtent());
-  const layer = source.getLayers()[0];
-  sourceLayer = layer?.name || '';
-  map.addLayer({
-    id: 'reference-line',
-    type: 'line',
-    source: SOURCE_ID,
-    'source-layer': sourceLayer,
-    paint: { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 3 },
-  });
-  document.getElementById('status').textContent = `已加载 ${file.name}。绘制时靠近参考线观察顶点和边吸附。`;
-}
-document.getElementById('apply-snap').addEventListener('click', () => {
-  applyDrawOptions();
-  map.drawFeature.enable();
-  document.getElementById('status').textContent = `绘制已开启，吸附阈值 ${readThreshold()}px。离开阈值后标记会消失。`;
-});
-document.getElementById('cancel').addEventListener('click', () => {
-  map.drawFeature.disable();
-  document.getElementById('status').textContent = '绘制已取消。';
-});
-document.getElementById('file-input').addEventListener('change', async (event) => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  try {
-    await loadExampleData(file);
-  } catch (error) {
-    console.error(error);
-    document.getElementById('status').textContent = '示例数据加载失败';
-  }
-});
-await autoLoadExampleFixtures('draw-snap');
+    import { unloadExampleSource, loadExampleVector } from '/src/example-runtime.ts';
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import { EXAMPLE_FEATURE_COLOR } from '/src/example-map-style.ts';
+    import {
+      autoLoadExampleFixtures,
+      installExampleMapUi,
+      loadExampleRuntime,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const { Emap, NavigationControl, HistoryControl } = emap;
+    const map = await Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: emap.editorPreset,
+    });
+    await map.addControl(new NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    await map.addControl(new HistoryControl(), 'top-left');
 
-</script>
+    const SOURCE_ID = 'draw-snap-source';
+    let sourceLayer = '';
+    let drawingLayer = '';
+    const DRAWING_ID = 'snap-drafts';
+    function readThreshold() {
+      return Math.max(1, Number(document.getElementById('snap-threshold').value) || 12);
+    }
+    map.on('error', ({ error }) => {
+      document.getElementById('status').textContent = error.message;
+    });
+    async function loadExampleData(file) {
+      map.tools.disable('draw');
+      map.editing.setSnapping(undefined);
+      map.editing.setTarget(undefined);
+      drawingLayer = sourceLayer = '';
+      await unloadExampleSource(map, DRAWING_ID);
+      if (map.getLayer('reference-line')) map.removeLayer('reference-line');
+      const source = await loadExampleVector(map, SOURCE_ID, file);
+      const layer = source.getLayers()[0];
+      if (!['polyline', 'polygon'].includes(layer?.geometry_type))
+        throw new Error('请加载折线或多边形数据');
+      sourceLayer = layer.id;
+      const crs = source.getCRS();
+      await map.addSource(
+        DRAWING_ID,
+        {
+          type: 'vector',
+          data: { type: 'FeatureCollection', features: [] },
+          crs,
+          options: { geometryType: 'polyline' },
+        },
+        { sourceCrs: crs },
+      );
+      drawingLayer = map.getSource(DRAWING_ID).getLayers()[0].id;
+      map.addLayer({
+        id: 'drawings',
+        source: DRAWING_ID,
+        type: 'line',
+        'source-layer': drawingLayer,
+        paint: { 'line-color': '#d81b60', 'line-width': 3 },
+      });
+
+      map.editing.setTarget({ sourceId: DRAWING_ID, dataLayerId: drawingLayer });
+      map.addLayer({
+        id: 'reference-line',
+        type: 'line',
+        source: SOURCE_ID,
+        'source-layer': sourceLayer,
+        paint: { 'line-color': EXAMPLE_FEATURE_COLOR, 'line-width': 3 },
+      });
+      document.getElementById('status').textContent =
+        `已加载 ${file.name}。绘制时靠近参考线观察顶点和边吸附。`;
+    }
+    document.getElementById('apply-snap').addEventListener('click', () => {
+      if (!sourceLayer || !drawingLayer) {
+        document.getElementById('status').textContent = '请先加载参考线。';
+        return;
+      }
+      map.editing.setSnapping({
+        pixels: readThreshold(),
+        vertices: document.getElementById('snap-vertex').checked,
+        segments: document.getElementById('snap-edge').checked,
+        layer: { sourceId: SOURCE_ID, dataLayerId: sourceLayer },
+      });
+      map.tools.activate('draw');
+      document.getElementById('status').textContent =
+        `绘制已开启，吸附阈值 ${readThreshold()}px。按 Enter 或双击完成，Backspace 可退回一步。`;
+    });
+    document.getElementById('cancel').addEventListener('click', () => {
+      map.tools.disable('draw');
+      map.editing.setSnapping(undefined);
+      document.getElementById('status').textContent = '绘制已取消。';
+    });
+    document.getElementById('file-input').addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      event.target.disabled = true;
+      try {
+        await loadExampleData(file);
+      } catch (error) {
+        console.error(error);
+        document.getElementById('status').textContent = '示例数据加载失败：' + error.message;
+      } finally {
+        event.target.disabled = false;
+      }
+    });
+    await autoLoadExampleFixtures('draw-snap');
+  </script>
 </body>
 </html>

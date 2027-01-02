@@ -2,13 +2,13 @@ import { Bounds } from '../../../../src/domain/geo/bounds';
 import { getDefaultMapshaperAdapter } from '../../../../src/integrations/mapshaper/adapter';
 import { normalizePointShape } from '../../../../src/domain/source/layer-utils';
 import { openGeoTIFF } from '../../../../src/integrations/geotiff/source';
-import { planRasterTile } from '../../../../src/engine/rendering/raster/tile';
+import { planRasterTile } from '../../../../src/domain/raster/tile';
 import type {
   MapshaperDataset,
   MapshaperLayer,
 } from '../../../../src/shared/types/mapshaper-types';
 import type { RasterProcessingStats } from '../../../../src/domain/raster/types';
-import type { Rect } from '../../../../src/integrations/luma/types';
+import type { Rect } from '../../../../src/domain/geometry/mesh';
 
 export type Scenario = 'point' | 'polyline' | 'polygon' | 'raster';
 export interface RasterTile {

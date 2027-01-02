@@ -1,9 +1,10 @@
-export function createAbortScope(signals: readonly (AbortSignal | undefined)[]): {
+import type { CancellationSignal } from './cancellation-signal';
+export function createAbortScope(signals: readonly (CancellationSignal | undefined)[]): {
   signal: AbortSignal;
   dispose: () => void;
 } {
   const controller = new AbortController();
-  const listeners = new Map<AbortSignal, () => void>();
+  const listeners = new Map<CancellationSignal, () => void>();
   const dispose = () => {
     for (const [signal, listener] of listeners) signal.removeEventListener('abort', listener);
     listeners.clear();

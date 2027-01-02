@@ -1,12 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { basename, resolve } from 'node:path';
+import { serveGeoTIFF } from './fixtures/geotiff-entry.mjs';
 import { writeFile } from 'node:fs/promises';
 import { installCanvasReadback } from './fixtures/canvas-readback.mjs';
 
 test('adaptive reader admission grows, reclaims optional replicas and reopens them without changing samples', async ({ page }) => {
-  await page.route(/\/(?:emap[^/]*|mapshaper-vendor)\.mjs$/, route => route.fulfill({
-    path: resolve('dist', basename(new URL(route.request().url()).pathname)), contentType: 'text/javascript',
-  }));
+  await serveGeoTIFF(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
   const result = await page.evaluate(async () => {
@@ -45,9 +43,7 @@ test('adaptive reader admission grows, reclaims optional replicas and reopens th
 
 test('trimmed reader caches recover on demand within runtime targets across borrowed sources', async ({ page }) => {
   test.setTimeout(120_000);
-  await page.route(/\/(?:emap[^/]*|mapshaper-vendor)\.mjs$/, route => route.fulfill({
-    path: resolve('dist', basename(new URL(route.request().url()).pathname)), contentType: 'text/javascript',
-  }));
+  await serveGeoTIFF(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
   const realFile = process.env.EMAP_SCHEDULING_FILE;
@@ -108,9 +104,7 @@ test('compare spatial and cache-aware scheduling on the same raster windows', as
   test.setTimeout(240_000);
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  await page.route(/\/(?:emap[^/]*|mapshaper-vendor)\.mjs$/, route => route.fulfill({
-    path: resolve('dist', basename(new URL(route.request().url()).pathname)), contentType: 'text/javascript',
-  }));
+  await serveGeoTIFF(page);
   await page.goto('/mapseekai/emap/examples/luma-benchmark/?parameters=open');
   await page.waitForFunction(() => window.lumaBenchmark?.state === 'idle');
   const file = process.env.EMAP_SCHEDULING_FILE;
@@ -171,6 +165,7 @@ test('compare spatial and cache-aware scheduling on the same raster windows', as
     expect(row.hashes).toEqual(results[0].hashes);
     expect(row.keys.every(count => count <= 128)).toBe(true);
     expect(row.keys.some(count => count > 0)).toBe(true);
+    expect(row.stats.workerScheduling).toBe(row.scheduling);
     expect(row.stats.reservedBytes).toBe(0);
     expect(row.stats.busyWorkers).toBe(0);
   }
@@ -191,9 +186,11 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
   if (file) await page.locator('#file-input').setInputFiles(file);
   const committedBeforeInitial = await page.evaluate(async () => {
     const demo = geotiffDemo;
-    const loader = demo.map.ctx.geoTIFF, add = loader.addFile;
-    loader.addFile = (id, file, options) => add(id, file, { ...options, workerScheduling: 'cache-aware' });
-    await demo.load(document.querySelector('#file-input').files[0] ?? demo.file);
+    await demo.load(document.querySelector('#file-input').files[0] ?? demo.file, undefined, {
+      workerScheduling: 'cache-aware',
+    });
+    if (demo.error) throw Error(demo.error);
+    if (demo.processing()?.workerScheduling !== 'cache-aware') throw Error('Expected cache-aware routing');
     // The final fit in load() schedules a viewport batch for the replacement raster.
     return demo.stats().committedFrames;
   });
@@ -216,13 +213,10 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
       }
     };
     const capture = async (forceDraw = false) => {
-      const painter = demo.map.ctx.render._painter;
-      const previousPresentation = forceDraw ? painter.stats.presentation.presented : null;
-      if (forceDraw) painter.lastPresentation = null;
-      demo.map.render();
-      if (previousPresentation !== null && painter.stats.presentation.presented <= previousPresentation) {
-        throw new Error('WebGL2 did not present a fresh raster frame');
-      }
+      const previous=demo.map.rendering.stats().frames;
+      demo.map.rendering.requestRender();
+      await new Promise(resolve=>demo.map.once('render',resolve));
+      if(forceDraw&&demo.map.rendering.stats().frames<=previous)throw new Error('No fresh complete raster frame');
       const pixels = await Promise.all([...document.querySelectorAll('#map canvas')].map(readCanvasPixels));
       let painted = 0;
       for (const data of pixels) for (let i = 3; i < data.length; i += 4) if (data[i]) painted++;
@@ -245,7 +239,7 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
     const cold = await capture();
     const webgl = demo.map.getRenderer() === 'webgl2';
     const initial = webgl ? await captureStableWebgl('initial') : cold;
-    const view = demo.map.ctx.view, center = view.getCenter(), scale = Math.abs(view.getTransform().mx);
+    const view = demo.map, center = view.getCenter(), scale = Math.abs(view.getCamera().scale);
     const samples = [];
     for (const zoom of [2, 4, 8, 16, 8, 4, 2, 1]) {
       const committedBeforeZoom = demo.stats().committedFrames;
@@ -256,10 +250,12 @@ for (const renderer of ['canvas2d', 'webgl2', 'webgpu']) test(`${renderer}: cach
     }
     const final = webgl ? await captureStableWebgl('final') : await capture();
     const selectedRenderer = demo.map.getRenderer();
+    const workerScheduling = demo.processing()?.workerScheduling;
     await demo.map.dispose();
-    return { coldPainted: cold.painted, initial, final, samples, renderer: selectedRenderer, error: demo.error };
+    return { coldPainted: cold.painted, initial, final, samples, workerScheduling, renderer: selectedRenderer, error: demo.error };
   }, committedBeforeInitial);
   expect(result.renderer).toBe(renderer);
+  expect(result.workerScheduling).toBe('cache-aware');
   expect(result.coldPainted).toBeGreaterThan(1000);
   expect(result.initial.painted).toBeGreaterThan(1000);
   expect(result.final.hashes).toEqual(result.initial.hashes);

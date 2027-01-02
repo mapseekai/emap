@@ -26,7 +26,7 @@ describe('binary path layout', () => {
     ] as const) {
       const xy = Float64Array.from([x, 2, x + 1, 3, x + 2, 2]);
       const original = flatPathGeometry(xy, Uint32Array.from([0, 3]), true);
-      const solid = flatPathGeometry(xy, Uint32Array.from([0, 3]), true, true);
+      const solid = flatPathGeometry(xy, Uint32Array.from([0, 3]), true, 'compact');
       expect(solid.solidPath).toBe(format);
       expect(solid.count).toBe(2);
       expect(solid.segmentCount).toBe(2);
@@ -105,6 +105,39 @@ describe('binary path layout', () => {
       const { xy, offsets } = packet(paths);
       expect(flatPathGeometry(xy, offsets)).toEqual(pathGeometry(paths));
       expect(flatPointGeometry(xy)).toEqual(pointGeometry(paths.flat()));
+    }
+  });
+  it('keeps the join neighbors of each range across duplicate runs, closure and padding', () => {
+    const line = Array.from({ length: 4099 }, (_, i): Point => [i / 53, Math.sin(i / 20)]);
+    line[1023] = [-501, 1300];
+    line[1025] = [602, -1500];
+    line.fill(line[2045], 2046, 2051);
+    line.fill(line[3072], 3073, 4097);
+    line[4098] = line[0];
+    const paths: Point[][] = [
+      line,
+      [
+        [2, 2],
+        [2, 2],
+        [9, 7],
+        [9, 7],
+        [2, 2],
+      ],
+      [
+        [0, 0],
+        [1e-30, 2e-30],
+        [1e25, 2e25],
+        [3, 3],
+      ],
+      Array.from({ length: 1032 }, (): Point => [8, 8]),
+    ];
+    const { xy, offsets } = packet(paths);
+    const reference = pathGeometry(paths);
+    expect(flatPathGeometry(xy, offsets)).toEqual(reference);
+    for (const encoding of ['solid', 'compact'] as const) {
+      const geometry = flatPathGeometry(xy, offsets, true, encoding);
+      expect(geometry.pathRanges).toEqual(reference.pathRanges);
+      expect(geometry.segmentCount).toBe(reference.segmentCount);
     }
   });
   it('matches screen snapping for DPR, signs, closed/collapsed paths, and overflow', () => {

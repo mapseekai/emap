@@ -1,7 +1,7 @@
 /**
  * Lazy loader / injection seam for `parquet-wasm`.
  *
- * The wasm payload (~1.2 MB) must not load unless GeoParquet is actually
+ * The wasm payload must not load unless GeoParquet is actually
  * used, so the module is `import()`ed on first need. Environments where
  * the dynamic specifier can't resolve (IIFE/script-tag consumers without
  * an import map, Node tests using the `parquet-wasm/esm` build) inject a
@@ -33,7 +33,7 @@ export interface ParquetWasmModule {
   Compression: Record<string, number>;
 }
 
-type WasmInput = string | URL | Request | Uint8Array | ArrayBuffer | WebAssembly.Module;
+export type WasmInput = string | URL | Request | Uint8Array | ArrayBuffer | WebAssembly.Module;
 
 interface ParquetWasmEsmModule extends ParquetWasmModule {
   default?: (options?: { module_or_path: WasmInput }) => Promise<unknown>;

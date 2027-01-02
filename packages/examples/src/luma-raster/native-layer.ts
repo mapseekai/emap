@@ -4,6 +4,7 @@ import {
   planPackedRasterBatch,
 } from '../../../../src/engine/rendering/raster/native-halo';
 import type {
+  NativeRasterTile,
   RasterSource,
   RasterStyle,
   RasterReadResult,
@@ -11,10 +12,7 @@ import type {
   RasterTextureResult,
 } from '../../../../src/domain/raster/types';
 import type { AffineTransform } from '../../../../src/domain/geo/transform';
-import {
-  planNativeRasterTiles,
-  type NativeRasterTile,
-} from '../../../../src/engine/rendering/raster/native-tiles';
+import { planNativeRasterTiles } from '../../../../src/engine/rendering/raster/native-tiles';
 import {
   planNativeRasterBatch,
   type NativeRasterBatch,

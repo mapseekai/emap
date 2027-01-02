@@ -1,16 +1,8 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { isAbsolute, posix, relative, resolve } from 'node:path';
 import type { Plugin } from 'vite';
-
-interface RuntimeAssetEntry {
-  requestPath: string;
-  buildPath: string;
-  developmentSource: string;
-  productionSource: string;
-  contentType: string;
-}
 
 const workingDirectory = resolve(process.cwd());
 const repoRoot = existsSync(resolve(workingDirectory, 'packages/examples/package.json'))
@@ -20,74 +12,22 @@ const examplesRoot = resolve(repoRoot, 'packages/examples');
 const sourceRoot = resolve(repoRoot, 'dist');
 const examplesBuildRoot = resolve(examplesRoot, 'dist');
 
-const runtimeAssetEntries: readonly RuntimeAssetEntry[] = [
-  ...['emap-geometry-worker.js', 'vendor/emap-geometry-worker.js'].map((path) => ({
-    requestPath: path,
-    buildPath: path,
-    developmentSource: 'emap-geometry-worker.js',
-    productionSource: 'emap-geometry-worker.js',
-    contentType: 'application/javascript; charset=utf-8',
-  })),
-  {
-    requestPath: 'emap-geotiff-worker.js',
-    buildPath: 'emap-geotiff-worker.js',
-    developmentSource: 'emap-geotiff-worker.js',
-    productionSource: 'emap-geotiff-worker.js',
-    contentType: 'application/javascript; charset=utf-8',
-  },
-  {
-    requestPath: 'vendor/mapshaper-vendor.js',
-    buildPath: 'vendor/mapshaper-vendor.js',
-    developmentSource: 'mapshaper-vendor.js',
-    productionSource: 'mapshaper-vendor.js',
-    contentType: 'application/javascript; charset=utf-8',
-  },
-  {
-    requestPath: 'vendor/emap.js',
-    buildPath: 'vendor/emap.js',
-    developmentSource: 'emap-dev.js',
-    productionSource: 'emap.js',
-    contentType: 'application/javascript; charset=utf-8',
-  },
-  {
-    requestPath: 'vendor/emap.css',
-    buildPath: 'vendor/emap.css',
-    developmentSource: 'emap.css',
-    productionSource: 'emap.css',
-    contentType: 'text/css; charset=utf-8',
-  },
-  {
-    // Worker sibling: dist/emap-worker.js boots with a relative
-    // importScripts('mapshaper-vendor.js'), so the vendor file must also
-    // resolve next to the worker URL, not only under vendor/.
-    requestPath: 'mapshaper-vendor.js',
-    buildPath: 'mapshaper-vendor.js',
-    developmentSource: 'mapshaper-vendor.js',
-    productionSource: 'mapshaper-vendor.js',
-    contentType: 'application/javascript; charset=utf-8',
-  },
-  {
-    requestPath: 'emap-worker.js',
-    buildPath: 'emap-worker.js',
-    developmentSource: 'emap-worker.js',
-    productionSource: 'emap-worker.js',
-    contentType: 'application/javascript; charset=utf-8',
-  },
-  {
-    requestPath: 'emap-geopackage-worker.js',
-    buildPath: 'emap-geopackage-worker.js',
-    developmentSource: 'emap-geopackage-worker.js',
-    productionSource: 'emap-geopackage-worker.js',
-    contentType: 'application/javascript; charset=utf-8',
-  },
-  {
-    requestPath: 'sql-wasm.wasm',
-    buildPath: 'sql-wasm.wasm',
-    developmentSource: 'sql-wasm.wasm',
-    productionSource: 'sql-wasm.wasm',
-    contentType: 'application/wasm',
-  },
-] as const;
+const mapLibreModules = ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs'];
+
+const runtimeAssetEntries = [
+  ...[
+    'emap.js',
+    'mapshaper-vendor.js',
+    'emap-worker.js',
+    'emap-geometry-worker.js',
+    'emap-geotiff-worker.js',
+    'emap-geopackage-worker.js',
+    ...mapLibreModules,
+  ].map((fileName) => ({ fileName, contentType: 'application/javascript; charset=utf-8' })),
+  { fileName: 'maplibre-gl-LICENSE.txt', contentType: 'text/plain; charset=utf-8' },
+  { fileName: 'emap.css', contentType: 'text/css; charset=utf-8' },
+  { fileName: 'sql-wasm.wasm', contentType: 'application/wasm' },
+];
 
 function assertInside(root: string, candidate: string, label: string): string {
   const pathFromRoot = relative(root, candidate);
@@ -99,6 +39,14 @@ function assertInside(root: string, candidate: string, label: string): string {
 
 function sourcePath(fileName: string): string {
   return assertInside(sourceRoot, resolve(sourceRoot, fileName), 'Runtime asset source');
+}
+
+function localSource(fileName: string) {
+  const built = sourcePath(fileName);
+  if (fileName !== 'emap.js') return built;
+  const watched = sourcePath('emap-dev.js');
+  const modified = (path: string) => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return modified(watched) > modified(built) ? watched : built;
 }
 
 function publicRequestPath(base: string, requestPath: string): string {
@@ -122,7 +70,7 @@ export function runtimeAssetsPlugin(): Plugin {
       for (const asset of runtimeAssetEntries) {
         assertInside(
           examplesBuildRoot,
-          resolve(outputRoot, asset.buildPath),
+          resolve(outputRoot, asset.fileName),
           'Runtime asset build target',
         );
       }
@@ -130,7 +78,7 @@ export function runtimeAssetsPlugin(): Plugin {
     configureServer(server) {
       const requestToAsset = new Map(
         runtimeAssetEntries.map((asset) => [
-          publicRequestPath(server.config.base, asset.requestPath),
+          publicRequestPath(server.config.base, asset.fileName),
           asset,
         ]),
       );
@@ -148,8 +96,7 @@ export function runtimeAssetsPlugin(): Plugin {
           return;
         }
 
-        const filePath = sourcePath(asset.developmentSource);
-        void readFile(filePath)
+        void readFile(localSource(asset.fileName))
           .then((source) => {
             response.statusCode = 200;
             response.setHeader('Content-Type', asset.contentType);
@@ -161,11 +108,11 @@ export function runtimeAssetsPlugin(): Plugin {
     },
     async generateBundle() {
       const require = createRequire(import.meta.url);
-      const assets = runtimeAssetEntries.map(({ buildPath, productionSource }) => ({
-        fileName: buildPath,
-        source: sourcePath(productionSource),
+      const assets = runtimeAssetEntries.map(({ fileName }) => ({
+        fileName,
+        source: sourcePath(fileName),
       }));
-      for (const name of ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs']) {
+      for (const name of mapLibreModules) {
         assets.push({
           fileName: posix.join(assetsDir, name),
           source: require.resolve('maplibre-gl/dist/' + name),

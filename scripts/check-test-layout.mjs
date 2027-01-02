@@ -9,7 +9,8 @@ function files(directory) {
 }
 
 const violations = [];
-const unitTests = files('src').filter((file) => /\.test\.(?:ts|tsx)$/.test(file));
+const checks = files('src');
+const unitTests = checks.filter((file) => /\.test\.(?:ts|tsx)$/.test(file));
 const owners = new Map();
 for (const test of unitTests) {
   const source = test.replace(/\.test\.(ts|tsx)$/, '.$1');
@@ -19,7 +20,7 @@ for (const test of unitTests) {
   owners.set(source, test);
 }
 
-for (const file of files('src')) {
+for (const file of checks) {
   if (/\.(?:spec|integration|audit)\.(?:ts|tsx)$/.test(file) || file.endsWith('.test-d.ts')) {
     violations.push(`${file}: integration/type-contract tests belong under test/`);
   }

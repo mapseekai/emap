@@ -63,11 +63,11 @@ test('measure raster source-cold and warm navigation throughput', async ({ page 
         throw new Error('Benchmark did not settle: ' + name);
       }
       await measure('load-source-cold', () => s.load(document.getElementById('file-input').files[0], document.getElementById('overview-input').files[0]));
-      const view = s.map.ctx.view, baseScale = Math.abs(view.getTransform().mx), center = view.getCenter();
+      const view = s.map, baseScale = Math.abs(view.getCamera().scale), center = view.getCenter();
       await measure('zoom-2x', () => view.jumpTo({ center, scale:baseScale*2 }));
-      await measure('pan', () => s.map.panBy([150,-75], {duration:0}));
-      await measure('zoom-4x', () => view.jumpTo({ scale:baseScale*4 }));
-      await measure('style-minmax', () => s.map.ctx.raster.setStyle(s.currentId,{stretch:'minmax'}));
+      await measure('pan', () => s.map.jumpTo({ ...s.map.getCamera(), center: s.map.unproject(...s.map.project(...s.map.getCenter()).map((v,i)=>v-[150,-75][i])) }));
+      await measure('zoom-4x', () => view.jumpTo({ ...view.getCamera(),scale:baseScale*4 }));
+      await measure('style-minmax', () => s.map.raster.setStyle(s.currentId,{stretch:'minmax'}));
       await measure('return-full-warm', () => view.jumpTo({center,scale:baseScale}));
       await measure('zoom-2x-warm', () => view.jumpTo({center,scale:baseScale*2}));
       return records;

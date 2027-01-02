@@ -159,8 +159,10 @@ async function scanGeometryTables(
         if (declared && summary.families & ~declared)
           throw new Error(`Geometry family differs from declared type in ${table.name}`);
         table.families |= summary.families;
-        table.hasZ ||= summary.hasZ;
-        table.hasM ||= summary.hasM;
+        if (summary.hasZ || summary.hasM)
+          throw new RangeError(
+            'GeoPackage Z/M ordinates require a lossless coordinate layout. Only XY is supported.',
+          );
         vertices += summary.vertices;
         paths += summary.paths;
         points += summary.points;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { useMsaaPath, opaquePathGroup } from './path-pipeline';
-import type { MeshPaint } from './types';
+import type { MeshPaint } from '../../domain/geometry/mesh';
 const paint: MeshPaint = { color: [0.1, 0.3, 0.7, 1], width: 0.6 };
 describe('full geometry MSAA path policy', () => {
   it('optimizes opaque solid strokes without a minimum pixel length or width', () => {
@@ -12,6 +12,7 @@ describe('full geometry MSAA path policy', () => {
     for (const other of [
       { ...paint, color: [0, 0, 1, 0.5] as [number, number, number, number] },
       { ...paint, dash: [3, 2] },
+      { ...paint, polygonFill: [0, 1, 0, 1] as [number, number, number, number] },
       { ...paint, arrow: { size: 6, spacing: 32 } },
     ])
       expect(useMsaaPath(other, 'auto', 4)).toBe(false);

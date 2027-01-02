@@ -1,97 +1,15 @@
+import { resolveDatasetCRSMetadata } from '../../mapshaper/adapter';
+import { assertProjectedCrs } from './dataset-crs';
 import type { MapshaperDataset } from '../../../shared/types/mapshaper-types';
 import type { DuckDbRuntime } from '../runtime';
 import { DuckDbOperationError } from '../errors';
 
-/**
- * @example
- * const category: DuckDbToolCategory = 'overlay';
- */
-export type DuckDbToolCategory =
-  | 'overlay'
-  | 'proximity'
-  | 'aggregate'
-  | 'join'
-  | 'geometry'
-  | 'transform'
-  | 'selection'
-  | 'dataManagement'
-  | 'attributes';
-
-export type DuckDbGeometryKind = 'point' | 'polyline' | 'polygon' | 'any';
-export type DuckDbCrsRequirement = 'any' | 'known' | 'projected';
-export type DuckDbToolCost = 'low' | 'medium' | 'high';
-export type DuckDbParameterType =
-  | 'string'
-  | 'number'
-  | 'boolean'
-  | 'enum'
-  | 'string[]'
-  | 'object[]';
-
-/**
- * @example
- * const property: DuckDbToolObjectProperty = { name: 'field', description: 'Field name', type: 'string' };
- */
-export interface DuckDbToolObjectProperty {
-  name: string;
-  description: string;
-  type: Exclude<DuckDbParameterType, 'string[]' | 'object[]'>;
-  required?: boolean;
-  enumValues?: readonly string[];
-}
-
-/**
- * @example
- * const input: DuckDbToolInput = { name: 'input', description: 'Input dataset', required: true, geometry: ['any'] };
- */
-export interface DuckDbToolInput {
-  name: string;
-  description: string;
-  required: boolean;
-  geometry: readonly DuckDbGeometryKind[];
-  minCount?: number;
-  maxCount?: number;
-}
-
-/**
- * @example
- * const parameter: DuckDbToolParameter = { name: 'distance', description: 'Distance', type: 'number', required: true };
- */
-export interface DuckDbToolParameter {
-  name: string;
-  description: string;
-  type: DuckDbParameterType;
-  required?: boolean;
-  default?: unknown;
-  enumValues?: readonly string[];
-  minimum?: number;
-  exclusiveMinimum?: number;
-  minItems?: number;
-  itemProperties?: readonly DuckDbToolObjectProperty[];
-}
-
-/**
- * @example
- * const output: DuckDbToolOutput = { geometry: 'derived', cardinality: 'preserve', attributes: 'preserve', mutatesInput: false };
- */
-export interface DuckDbToolOutput {
-  geometry: 'preserve' | 'derived' | 'none';
-  cardinality: 'preserve' | 'filter' | 'expand' | 'aggregate' | 'variable';
-  attributes: 'preserve' | 'append' | 'replace' | 'merge';
-  mutatesInput: false;
-}
-
-/**
- * @example
- * const agent: DuckDbAgentMetadata = { summary: 'Create buffers', whenToUse: ['Distance analysis'], keywords: ['buffer'] };
- */
-export interface DuckDbAgentMetadata {
-  summary: string;
-  whenToUse: readonly string[];
-  avoidWhen?: readonly string[];
-  keywords: readonly string[];
-  examples?: readonly string[];
-}
+import type {
+  DuckDbToolMetadata as ToolMetadata,
+  DuckDbToolObjectProperty,
+  DuckDbToolParameter,
+} from './metadata';
+export type * from './metadata';
 
 /**
  * @example
@@ -108,23 +26,11 @@ export interface DuckDbToolExecutionContext {
  * @example
  * const tool: DuckDbToolDefinition = duckDbToolbox.require('buffer');
  */
-export interface DuckDbToolDefinition<TResult = MapshaperDataset> {
-  id: string;
-  category: DuckDbToolCategory;
-  title: string;
-  description: string;
-  aliases?: readonly string[];
-  inputs: readonly DuckDbToolInput[];
-  parameters: readonly DuckDbToolParameter[];
-  crs: DuckDbCrsRequirement;
-  units?: 'dataset' | 'meters-or-dataset' | 'none';
-  output: DuckDbToolOutput;
-  cost: DuckDbToolCost;
-  agent: DuckDbAgentMetadata;
+export interface DuckDbToolDefinition<TResult = MapshaperDataset> extends ToolMetadata {
+  validate(context: DuckDbToolExecutionContext): Readonly<Record<string, unknown>>;
   execute(context: DuckDbToolExecutionContext): Promise<TResult>;
 }
 
-type ToolMetadata = Omit<DuckDbToolDefinition, 'execute'>;
 type DeclaredParameter = DuckDbToolParameter | DuckDbToolObjectProperty;
 
 interface ScalarParameterValues {
@@ -170,8 +76,9 @@ type ValidatedToolContext<Parameters extends readonly DuckDbToolParameter[]> = O
 export function defineDuckDbTool<const Tool extends ToolMetadata>(tool: Tool) {
   return (
     execute: (context: ValidatedToolContext<Tool['parameters']>) => Promise<MapshaperDataset>,
-  ): Tool & { readonly execute: DuckDbToolDefinition['execute'] } => ({
+  ): Tool & Pick<DuckDbToolDefinition, 'execute' | 'validate'> => ({
     ...tool,
+    validate: (context) => normalizeToolOptions(tool, context),
     async execute(context) {
       context.signal?.throwIfAborted();
       const params = normalizeToolOptions(tool, context);
@@ -309,6 +216,37 @@ function normalizeToolOptions<Tool extends ToolMetadata>(
       params[parameter.name] = parameter.default;
     }
     validateParameter(tool.id, params[parameter.name], parameter);
+  }
+  let crs = tool.crs;
+  for (const rule of tool.rules ?? []) {
+    if (params[rule.parameter] !== rule.value) continue;
+    if (rule.requires && params[rule.requires] === undefined)
+      throw validationError(
+        tool.id,
+        rule.requires,
+        `${rule.requires} is required for ${rule.value}`,
+      );
+    for (const [name, value] of Object.entries(rule.equals ?? {}))
+      if (params[name] !== value)
+        throw validationError(tool.id, name, `${rule.value} requires ${name} = ${value}`);
+    if (rule.crs) crs = rule.crs;
+  }
+  for (const input of tool.inputs) {
+    const dataset = context.inputs[input.name];
+    if (!dataset) continue;
+    const geometry = dataset.layers[0]?.geometry_type;
+    if (!input.geometry.includes('any') && (!geometry || !input.geometry.includes(geometry))) {
+      throw validationError(
+        tool.id,
+        input.name,
+        `input '${input.name}' requires ${input.geometry.join(' or ')} geometry`,
+      );
+    }
+    if (crs === 'projected') {
+      assertProjectedCrs([dataset], `DuckDB ${tool.id} requires a projected CRS`);
+    } else if (crs === 'known' && !resolveDatasetCRSMetadata(dataset)) {
+      throw validationError(tool.id, 'crs', `input '${input.name}' requires an explicit CRS`);
+    }
   }
   if (context.signal) params.signal = context.signal;
   return params as ToolOptions<Tool['parameters']>;

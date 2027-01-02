@@ -1,6 +1,12 @@
 import { expectTypeOf } from 'vitest';
-import type { CapabilityRegistryContract } from '../../../src/runtime/services/capabilities';
+import type { OperationCalls } from '../../../src/runtime/contracts';
+import { describeAgentTools, invokeAgentTool, parseAgentRequest } from '../../../src/runtime/ai';
+import type { AgentRequest } from '../../../src/runtime/ai';
 
-declare const registry: CapabilityRegistryContract;
-
-expectTypeOf(registry.execute('selection.getSelection')).toEqualTypeOf<Promise<unknown>>();
+declare const operations: OperationCalls;
+expectTypeOf(describeAgentTools(operations)[0]!.version).toEqualTypeOf<number>();
+expectTypeOf(parseAgentRequest({})).toEqualTypeOf<AgentRequest>();
+expectTypeOf(invokeAgentTool(operations, {})).resolves.toMatchTypeOf<{
+  runId: string;
+  value: unknown;
+}>();

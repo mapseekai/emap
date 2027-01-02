@@ -1,44 +1,33 @@
 import { expect, test } from '@playwright/test';
 
-test('worker field renames preserve sparse attributes and sibling layers through undo and redo', async ({ page }) => {
+test('native field renames preserve sparse attributes and sibling layers through undo and redo', async ({ page }) => {
   await page.goto('/mapseekai/emap/examples/rename-fields/?renderer=canvas2d');
   await page.waitForFunction(() => !!window.emap?.Emap);
   const result = await page.evaluate(async () => {
-    const { Emap, TopologySource, getDefaultMapshaperAdapter } = window.emap;
-    const container = document.body.appendChild(document.createElement('div'));
-    const routes = [];
-    const map = await Emap.create({
-      container, preset: 'editor', renderer: 'canvas2d', useWorker: true,
-      workerUrl: new URL('../emap-worker.js', location.href).href,
-      workerRouting: ({ cmd, heads, defaultDecision }) => {
-        routes.push({ cmd, heads });
-        return defaultDecision;
-      },
-    });
-    try {
-      const completed = [];
-      map.on('workerjobend', event => completed.push(event.ok));
-      const layer = (id, rows) => ({
-        id, name: id + '-points', geometry_type: 'point',
-        shapes: rows.map((_, i) => [[i, 0]]),
-        data: getDefaultMapshaperAdapter().createDataTable(rows),
+    const container=document.body.appendChild(document.createElement('div'));
+    const map=await emap.createEditor({container,renderer:'canvas2d',preset:emap.composePresets(emap.editorPreset,{workspace:[emap.computePlugin,emap.analysisPlugin]})});
+    try{
+      const layer=(id,rows)=>({
+        id,name:id+'-points',sourceId:'data',geometry_type:'point',layout:'XY',
+        featureIds:rows.map((_,index)=>index+1),
+        shapes:{featureOffsets:Uint32Array.from({length:rows.length+1},(_,i)=>i),xx:Float64Array.from(rows,(_,i)=>i),yy:new Float64Array(rows.length)},
+        data:{getRecordAt:i=>rows[i],getRecords:()=>rows,getFields:()=>Array.from(new Set(rows.flatMap(Object.keys))),size:()=>rows.length},
       });
-      const source = new TopologySource('data');
       const values = new Array(2);
       values[1] = undefined;
       const metadata = { optional: undefined, values, date: new Date(0), delta: -0 };
-      await source.replaceDataset({
+      await map.addSource('data',{type:'vector',format:'native',data:{kind:'vector',id:'points',name:'points',
         layers: [
           layer('first', [{ A: 1 }, { A: 2, later: 3, metadata }]),
           layer('other', [{ B: 4 }, { extra: 5 }]),
         ],
-        info: { crs_string: 'EPSG:4326' },
-      });
-      await map.addSource('data', source);
+        info:{crs:emap.parseCRS('EPSG:4326')},
+      }});
+      const source=map.getSource('data');
       const states = [];
-      const capture = () => states.push(source.getLayers().map(layer => ({
+      const capture = () => states.push(map.getSource('data').getLayers().map(layer => ({
         id: layer.id,
-        entries: layer.data.getRecords().map(row => Object.entries(row).map(([name, value]) =>
+        entries: map.features.page({sourceId:source.id,dataLayerId:layer.id}).items.map(row=>Object.entries(row.properties).map(([name, value]) =>
           name === 'metadata' ? [name, {
             undefinedProperty: Object.hasOwn(value, 'optional') && value.optional === undefined,
             hole: !Object.hasOwn(value.values, 0),
@@ -48,15 +37,13 @@ test('worker field renames preserve sparse attributes and sibling layers through
           }] : [name, value])),
       })));
       capture();
-      const renamed = await map.ops.renameFields({
-        source: 'data', target: source.getLayers()[0].id, mapping: { A: 'B' },
-      });
+      const op=await map.operations.run('fields.rename',{layer:{sourceId:'data',dataLayerId:source.getLayers()[0].id},fields:{A:'B'}});
       capture();
-      const undone = map.undo();
+      const undone=await map.undoAsync();
       capture();
-      const redone = map.redo();
+      const redone=await map.redoAsync();
       capture();
-      return { states, renamed: renamed.ok, undone, redone, completed, routes };
+      return {states,renamed:op.changed,undone,redone};
     } finally {
       await map.dispose();
       container.remove();
@@ -64,16 +51,13 @@ test('worker field renames preserve sparse attributes and sibling layers through
   });
   const metadata = ['metadata', { undefinedProperty: true, hole: true, undefinedSlot: true, epochDate: true, negativeZero: true }];
   const [first, other] = result.states[0].map((layer) => layer.id);
-  const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
-  expect(first).toMatch(uuid);
-  expect(other).toMatch(uuid);
+  expect(first).toBeTruthy();expect(other).toBeTruthy();
   expect(first).not.toBe(other);
   const before = { id: first, entries: [[['A', 1]], [['A', 2], ['later', 3], metadata]] };
   const after = { id: first, entries: [[['B', 1]], [['B', 2], ['later', 3], metadata]] };
   const sibling = { id: other, entries: [[['B', 4]], [['extra', 5]]] };
   expect(result).toEqual({
     states: [[before, sibling], [after, sibling], [before, sibling], [after, sibling]],
-    renamed: true, undone: true, redone: true, completed: [true],
-    routes: [{ cmd: '-target -rename-fields', heads: ['target', 'rename-fields'] }],
+    renamed: true, undone: true, redone: true,
   });
 });

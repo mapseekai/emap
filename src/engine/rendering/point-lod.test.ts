@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AffineTransform } from '../../domain/geo/transform';
-import type { CircleLayerSpecification } from '../map/layer';
+import type { CircleLayerSpecification } from '../../domain/style/specification';
 import type { MapshaperDataset, MapshaperLayer } from '../../shared/types/mapshaper-types';
 import { PointLod } from './point-lod';
 

@@ -5,7 +5,8 @@ import type {
 } from './coordinate-transformer';
 import { geodesicDistanceMeters, type GeodesicInstance } from './geodesic';
 
-export type ScaleCalculationMethod = 'top' | 'center' | 'bottom' | 'average' | 'equator';
+import type { ScaleCalculationMethod } from '../style/camera';
+export type { ScaleCalculationMethod } from '../style/camera';
 
 export interface ScaleMetrics {
   metersPerPixel: number;

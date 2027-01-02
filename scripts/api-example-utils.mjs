@@ -50,9 +50,14 @@ export async function checkMapLibreWorkerArtifacts(dist) {
   const entry = files.find(name => /^maplibre-gl-.+\.js$/.test(name));
   if (!entry) throw new Error('Missing lazy MapLibre chunk in built examples');
 
-  const load = (name) => readFile(resolve(assets, name), 'utf8');
+  await checkMapLibreModules(assets, entry);
+  await checkMapLibreModules(dist, 'emap.js');
+}
+
+async function checkMapLibreModules(directory, entry) {
+  const load = (name) => readFile(resolve(directory, name), 'utf8');
   if (!(await load(entry)).includes('maplibre-gl-worker.mjs')) {
-    throw new Error('The built MapLibre chunk does not load its sibling worker');
+    throw new Error(`${entry} does not load its sibling MapLibre worker`);
   }
   const worker = await load('maplibre-gl-worker.mjs');
   if (!/\bfrom\s*['"]\.\/maplibre-gl-shared\.mjs['"]/.test(worker)) {

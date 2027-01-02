@@ -1,15 +1,8 @@
 import { groundBounds, perspectiveActive } from '../../../domain/geo/perspective-transform';
 import { AffineTransform } from '../../../domain/geo/transform';
-import type { RasterMetadata, RasterLevel, RasterWindow } from '../../../domain/raster/types';
-import { selectRasterLevel } from './tile';
+import type { NativeRasterTile, RasterMetadata, RasterWindow } from '../../../domain/raster/types';
+import { selectRasterLevel } from '../../../domain/raster/tile';
 
-export interface NativeRasterTile {
-  readonly key: string;
-  readonly level: RasterLevel;
-  readonly core: RasterWindow;
-  readonly window: RasterWindow;
-  readonly bounds: RasterWindow;
-}
 export function planNativeRasterTiles(
   metadata: RasterMetadata,
   view: AffineTransform,

@@ -18,68 +18,135 @@
     <summary><h1>SimplifyControl 工具条按钮</h1></summary>
     <div class="emap-example-workbench-body">
       <section class="emap-example-section">
-        <div class="emap-example-field">
-          <label for="file-input">文件</label>
-          <input id="file-input" type="file" accept=".geojson,.json,.topojson,.zip" />
-        </div>
-        <p id="status" class="emap-example-status">加载一个含面或线的数据文件 (推荐 tiny.geojson 或 china 边界数据)</p>
-        <p class="emap-example-hint">
-          载入后地图左上会出现 <strong>≈</strong> 按钮，点开调出滑块和方法选择，点 "Apply" 应用一次简化。
-          Ctrl+Z 撤销。多次 Apply 等同于覆盖之前的阈值。
-        </p>
+        <div class="emap-example-field"><label for="file-input">矢量文件</label><input type="file" id="file-input" accept=".geojson,.json,.topojson,.zip"/></div>
+        <div class="emap-example-field"><label for="scope">目标图层</label><select id="scope"></select></div>
+        <div class="emap-example-field"><label for="retained">保留 <output id="percent">10%</output></label><input type="range" id="retained" value="10" min="1" max="100"/></div>
+        <div class="emap-example-field"><label for="method">算法</label><select id="method"><option value="weighted">加权 Visvalingam</option><option value="dp">Douglas-Peucker</option><option value="visvalingam">Visvalingam</option></select></div>
+        <label class="emap-example-check"><input id="keep-shapes" type="checkbox" checked /> 保留小面</label><button id="btn" class="emap-example-primary-button" disabled>应用简化</button>
+        <p id="status" class="emap-example-status" role="status">请选择数据文件。</p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl, SimplifyControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'simplify-source';
-const status = document.getElementById('status');
-let simplifyCtrl = null;
-document.getElementById('file-input').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file)
-        return;
-    status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            if (simplifyCtrl)
-                await map.removeControl(simplifyCtrl);
-            simplifyCtrl = new SimplifyControl({
-                source: SOURCE_ID,
-                initialPercentage: 10,
-            });
-            await map.addControl(simplifyCtrl, 'top-left');
-            status.textContent = `已加载 ${file.name}。点击地图上的 ≈ 按钮开始简化。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
+    import { getExampleRenderer } from '/src/renderer-choice.ts';
+    import {
+      analysisExamplePreset,
+      autoLoadExampleFixtures,
+      loadExampleRuntime,
+      installExampleMapUi,
+      loadExampleVector,
+      exampleLayer,
+      exampleFeatures,
+    } from '/src/example-runtime.ts';
+    const emap = await loadExampleRuntime();
+    const map = await emap.Emap.create({
+      renderer: getExampleRenderer(),
+      container: 'map',
+      preset: analysisExamplePreset(emap),
+    });
+    map.addControl(new emap.NavigationControl(), 'top-left');
+    await installExampleMapUi(map, emap);
+    map.addControl(new emap.HistoryControl(), 'top-left');
+    const el = (id) => document.getElementById(id);
+    const status = el('status');
+    const report = (error) => {
+      status.textContent = '操作失败：' + (error?.message ?? error);
     };
-    reader.readAsArrayBuffer(file);
-});
-await autoLoadExampleFixtures('simplify-control');
-</script>
-</body>
+    const sourceId = 'input';
+    const input = el('file-input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      status.textContent = '正在加载 ' + file.name;
+      try {
+        const source = await loadExampleVector(map, sourceId, file);
+        await setup(source);
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    });
+    const scope = el('scope'),
+      run = el('btn');
+    const ref = () => exampleLayer(sourceId, scope.value);
+    function setup(source) {
+      const paths = source
+        .getLayers()
+        .filter(({ geometry_type }) => geometry_type === 'polygon' || geometry_type === 'polyline');
+      scope.replaceChildren(...paths.map((layer) => new Option(layer.name, layer.id)));
+      run.disabled = !paths.length;
+      status.textContent = paths.length
+        ? '已加载 ' + paths.length + ' 个可处理的线面图层。'
+        : '请使用面或线数据。';
+    }
+    function countVertices(positions) {
+      if (!Array.isArray(positions)) return 0;
+      if (typeof positions[0] === 'number') return 1;
+      let count = 0;
+      for (const member of positions) count += countVertices(member);
+      return count;
+    }
+    function vertices(target) {
+      let count = 0;
+      for (const item of exampleFeatures(map, target, { geometry: true }))
+        count += countVertices(
+          item.geometry && 'coordinates' in item.geometry ? item.geometry.coordinates : [],
+        );
+      return count;
+    }
+    run.addEventListener('click', async () => {
+      run.disabled = true;
+      input.disabled = true;
+      try {
+        const layer = ref();
+        const options = parameters();
+        const before = vertices(layer);
+        await map.operations.execute({
+          id: 'geometry.simplify',
+          input: { input: { type: 'layer', ref: layer }, options },
+          output: { mode: 'replace', target: layer },
+        });
+        const after = vertices(layer);
+        status.textContent = '完成，顶点数 ' + before + ' → ' + after + '，可用历史控件撤销。';
+      } catch (error) {
+        report(error);
+      } finally {
+        run.disabled = false;
+        input.disabled = false;
+      }
+    });
 
+    el('retained').addEventListener('input', () => {
+      el('percent').textContent = el('retained').value + '%';
+    });
+    function parameters() {
+      return {
+        percentage: Number(el('retained').value),
+        keepShapes: el('keep-shapes').checked,
+        method: el('method').value,
+      };
+    }
+    const control = {
+      onAdd() {
+        const button = document.createElement('button');
+        button.className = 'emap-ctrl';
+        button.textContent = '≈';
+        button.title = '调整简化比例';
+        button.onclick = () => {
+          const panel = document.querySelector('details');
+          panel.open = true;
+          el('retained').focus();
+        };
+        return button;
+      },
+      onRemove() {},
+    };
+    map.addControl(control, 'top-left');
+    await autoLoadExampleFixtures('simplify-control');
+  </script>
+</body>
 </html>

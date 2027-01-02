@@ -1,33 +1,10 @@
-import {
-  EXAMPLE_FEATURE_COLOR,
-  EXAMPLE_FILL_OPACITY,
-} from '../../packages/examples/src/example-map-style';
-import { getExampleRenderer } from '../../packages/examples/src/renderer-choice';
 // @vitest-environment jsdom
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-interface EditModeEvent {
-  mode: string;
-}
-function handler() {
-  let enabled = false;
-  let options: {
-    mode?: 'add' | 'delete';
-  } = {};
-  return {
-    enable: vi.fn(() => {
-      enabled = true;
-    }),
-    disable: vi.fn(() => {
-      enabled = false;
-    }),
-    isEnabled: vi.fn(() => enabled),
-    setOptions: vi.fn((next: { mode?: 'add' | 'delete' }) => {
-      options = { ...options, ...next };
-    }),
-    getOptions: vi.fn(() => options),
-  };
+interface Sketch {
+  click(event: { coordinate: number[]; pixel: number[] }): void;
+  key(key: string): boolean;
 }
 async function executeExample() {
   const html = await readFile(
@@ -45,67 +22,54 @@ async function executeExample() {
   const originalBody = document.body.innerHTML;
   document.head.innerHTML = parsed.head.innerHTML;
   document.body.innerHTML = parsed.body.innerHTML;
-  const editModeListeners: Array<(event: EditModeEvent) => void> = [];
+  let tool!: Sketch;
+  const activate = vi.fn<(id: string) => void>();
+  const advanced = vi.fn(async () => ({ changed: true }));
   const errorListeners: Array<(event: { error: Error }) => void> = [];
-  const reshapeFeature = handler();
-  const ringEdit = handler();
-  const partEdit = handler();
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    scale: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    clearRect: vi.fn(),
+    setTransform: vi.fn(),
+  } as never);
   const map = {
-    reshapeFeature,
-    ringEdit,
-    partEdit,
-    clickSelect: handler(),
-    addControl: vi.fn(),
-    bindHistoryShortcuts: vi.fn(),
-    on: (
-      type: string,
-      listener: (
-        event:
-          | EditModeEvent
-          | {
-              error: Error;
-            },
-      ) => void,
-    ) => {
-      if (type === 'editmodechange')
-        editModeListeners.push(listener as (event: EditModeEvent) => void);
-      if (type === 'error') errorListeners.push(listener as (event: { error: Error }) => void);
+    tools: {
+      activate,
+      register: (target: Sketch) => {
+        tool = target;
+      },
+    },
+    getContainer: () => document.getElementById('map')!,
+    getDisplayCRS: () => ({ type: 'geographic' }),
+    getSource: () => ({ getCRS: () => ({ type: 'geographic' }) }),
+    project: (x: number, y: number) => [x, y],
+    editing: { advanced, nearestVertex: vi.fn() },
+    selection: { getAll: () => [{ featureId: 7 }] },
+    on: (type: string, listener: (event: { error: Error }) => void) => {
+      if (type === 'error') errorListeners.push(listener);
     },
   };
-  const runtime = {
-    Emap: class {
-      static async create() {
-        return new this();
-      }
-      constructor() {
-        return map;
-      }
-    },
-    NavigationControl: class {},
-    HistoryControl: class {},
-  };
-  const installExampleMapUi = vi.fn();
-  const autoLoadExampleFixtures = vi.fn(async () => {});
-  const loadExampleRuntime = vi.fn(async () => runtime);
+  const autoLoadExampleFixtures = vi.fn();
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     await new AsyncFunction(
-      'EXAMPLE_FEATURE_COLOR',
-      'EXAMPLE_FILL_OPACITY',
-      'getExampleRenderer',
-      'installExampleMapUi',
+      'dataEditor',
+      'report',
+      'selectedLayer',
       'autoLoadExampleFixtures',
-      'loadExampleRuntime',
-      'document',
       script,
     )(
-      EXAMPLE_FEATURE_COLOR,
-      EXAMPLE_FILL_OPACITY,
-      getExampleRenderer,
-      installExampleMapUi,
+      async () => ({ map, emap: { equalsCRS: () => true } }),
+      (error: Error) => {
+        document.getElementById('status')!.textContent = error.message;
+      },
+      () => ({ sourceId: 'reshape-source', dataLayerId: 'polygons' }),
       autoLoadExampleFixtures,
-      loadExampleRuntime,
-      document,
     );
   } catch (error) {
     document.head.innerHTML = originalHead;
@@ -113,17 +77,15 @@ async function executeExample() {
     throw error;
   }
   return {
-    reshapeFeature,
-    ringEdit,
-    partEdit,
+    tool,
+    activate,
+    advanced,
     autoLoadExampleFixtures,
-    emitEditMode(mode: string) {
-      for (const listener of editModeListeners) listener({ mode });
-    },
     emitError(error: Error) {
       for (const listener of errorListeners) listener({ error });
     },
     dispose() {
+      canvas.mockRestore();
       document.head.innerHTML = originalHead;
       document.body.innerHTML = originalBody;
     },
@@ -141,25 +103,66 @@ describe('reshape-ring-part example', () => {
       const status = document.querySelector<HTMLElement>('#status')!;
       expect(result.autoLoadExampleFixtures).toHaveBeenCalledWith('reshape-ring-part');
       reshape.click();
-      expect(result.reshapeFeature.enable).toHaveBeenCalledTimes(1);
+      expect(result.activate).toHaveBeenLastCalledWith('sketch');
+      expect(reshape.getAttribute('aria-pressed')).toBe('true');
       reshape.click();
-      expect(result.reshapeFeature.disable).toHaveBeenCalledTimes(1);
+      expect(result.activate).toHaveBeenLastCalledWith('select');
+      expect(reshape.getAttribute('aria-pressed')).toBe('false');
       addRing.click();
-      expect(result.ringEdit.setOptions).toHaveBeenLastCalledWith({ mode: 'add' });
-      expect(result.ringEdit.enable).toHaveBeenCalledTimes(1);
-      deleteRing.click();
-      expect(result.ringEdit.setOptions).toHaveBeenLastCalledWith({ mode: 'delete' });
-      expect(result.ringEdit.disable).toHaveBeenCalledTimes(1);
-      expect(result.ringEdit.enable).toHaveBeenCalledTimes(2);
-      addPart.click();
-      expect(result.partEdit.setOptions).toHaveBeenLastCalledWith({ mode: 'add' });
-      deletePart.click();
-      expect(result.partEdit.setOptions).toHaveBeenLastCalledWith({ mode: 'delete' });
-      addRing.click();
-      result.emitEditMode('ring');
       expect(addRing.classList).toContain('emap-example-primary-button');
       expect(deleteRing.classList).not.toContain('emap-example-primary-button');
-      result.emitEditMode('none');
+      deleteRing.click();
+      expect(addRing.classList).not.toContain('emap-example-primary-button');
+      expect(deleteRing.classList).toContain('emap-example-primary-button');
+      result.tool.click({ coordinate: [3, 4], pixel: [8, 9] });
+      await vi.waitFor(() =>
+        expect(result.advanced).toHaveBeenCalledWith({
+          type: 'deleteRing',
+          target: { sourceId: 'reshape-source', dataLayerId: 'polygons' },
+          point: [3, 4],
+        }),
+      );
+      expect(deleteRing.getAttribute('aria-pressed')).toBe('false');
+      addPart.click();
+      expect(addPart.getAttribute('aria-pressed')).toBe('true');
+      deletePart.click();
+      expect(addPart.getAttribute('aria-pressed')).toBe('false');
+      expect(deletePart.getAttribute('aria-pressed')).toBe('true');
+      expect(result.activate.mock.calls.map(([id]) => id)).toEqual([
+        'select',
+        'select',
+        'sketch',
+        'select',
+        'select',
+        'sketch',
+        'select',
+        'sketch',
+        'select',
+        'select',
+        'sketch',
+        'select',
+        'sketch',
+      ]);
+      addRing.click();
+      for (const coordinate of [
+        [0, 0],
+        [1, 1],
+        [2, 0],
+      ])
+        result.tool.click({ coordinate, pixel: coordinate });
+      result.tool.key('Enter');
+      await vi.waitFor(() =>
+        expect(result.advanced).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            type: 'addRing',
+            ring: [
+              [0, 0],
+              [1, 1],
+              [2, 0],
+            ],
+          }),
+        ),
+      );
       expect(addRing.classList).not.toContain('emap-example-primary-button');
       result.emitError(new Error('operation failed'));
       expect(status.textContent).toContain('operation failed');

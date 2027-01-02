@@ -31,6 +31,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Report required, optional and unsupported service contracts
+        run: pnpm exec vitest run test/contracts --reporter=verbose
       - run: pnpm run release:verify:local
 
   node-compatibility:

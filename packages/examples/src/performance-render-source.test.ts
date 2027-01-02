@@ -31,18 +31,35 @@ it('registers map diagnostics with native Cordis cleanup and never requests a dr
   const monitor = installPerformanceMonitor();
   const remove = vi.fn();
   const add = vi.spyOn(monitor, 'addSource').mockReturnValue(remove);
-  const effect = vi.fn();
+  const once = vi.fn();
   const render = vi.fn();
   const map = {
-    ctx: { get: () => ({ _scheduler: { lastFrameMs: 2.5 } }), effect },
-    getRenderer: () => 'canvas2d',
+    services: {
+      get: () => ({
+        stats: () => ({
+          renderer: 'webgpu',
+          frames: 42,
+          cpuSubmitMs: 2.5,
+          gpuTimings: [1.1, 1.7],
+          memory: { nominalKnownGpuBytes: 832 },
+        }),
+      }),
+    },
+    once,
     render,
   } as unknown as Emap;
   monitorExampleMap(map, document);
   const read = add.mock.calls[0][0];
-  expect(read()).toMatchObject({ backend: 'Canvas2D', cpuMs: 2.5 });
+  expect(read()).toMatchObject({
+    backend: 'WebGPU',
+    frames: 42,
+    cpuMs: 2.5,
+    gpuMs: 1.7,
+    gpuBytes: 832,
+  });
   expect(render).not.toHaveBeenCalled();
-  const cleanup = effect.mock.calls[0][0]();
+  expect(once).toHaveBeenCalledWith('dispose', remove);
+  const cleanup = once.mock.calls[0][1];
   cleanup();
   expect(remove).toHaveBeenCalledOnce();
 });

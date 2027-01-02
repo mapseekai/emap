@@ -6,11 +6,12 @@ import type { ArcVertexData } from '../../../shared/types/mapshaper-types';
 import { compactStrokeParts } from './compact-stroke';
 import { spatialStrokeGeometry } from './stroke-ranges';
 import { selectPathMembers } from './path-members';
-import { buildGeometryPacket, splitGeometry } from './geometry-packet';
+import { buildGeometryPacket } from './geometry-packet';
+import { splitGeometry } from './geometry-meshes';
 import { pathGeometry, PATH_STRIDE } from './path-geometry';
 import type { GeometryPacket } from './geometry-jobs';
 import type { Point } from './geometry';
-import type { GeometryBuffer } from '../../../integrations/luma/types';
+import type { GeometryBuffer } from '../../../domain/geometry/mesh';
 describe('geometry Worker packet boundary', () => {
   it('triangulates holes and keeps disjoint features independent', () => {
     const packet: GeometryPacket = {
@@ -61,7 +62,7 @@ describe('geometry Worker packet boundary', () => {
   });
   it('splits solid source paths without dropping high/low neighbors or member ownership', () => {
     const xy = Float64Array.from({ length: 80000 * 2 }, (_, i) => (i % 2 ? 0 : 1e7 + i / 100));
-    const original = flatPathGeometry(xy, Uint32Array.of(0, 80000), true, true);
+    const original = flatPathGeometry(xy, Uint32Array.of(0, 80000), true, 'compact');
     const result = buildGeometryPacket({
       kind: 'path',
       compactStroke: true,
@@ -569,7 +570,7 @@ describe('direct screen compact preparation', () => {
     const raw = buildGeometryPacket({ ...packet, screen: undefined });
     assert.deepEqual(
       raw.geometries,
-      splitGeometry(flatPathGeometry(packet.coordinates, packet.offsets, true, true)),
+      splitGeometry(flatPathGeometry(packet.coordinates, packet.offsets, true, 'compact')),
     );
     for (const policy of [
       { smallArcs: true },
@@ -585,7 +586,7 @@ describe('direct screen compact preparation', () => {
       } as ArcVertexData;
       const reference = buildScreenPaths(data, Uint32Array.from([0, 1]), screen);
       const expected = reference.fallback
-        ? splitGeometry(flatPathGeometry(packet.coordinates, packet.offsets, true, true))
+        ? splitGeometry(flatPathGeometry(packet.coordinates, packet.offsets, true, 'compact'))
         : compactStrokeParts(reference.geometry).flatMap((g) =>
             splitGeometry(spatialStrokeGeometry(g, true)),
           );

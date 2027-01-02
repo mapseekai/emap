@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [],
+    "paths": {
+      "@fixture/geo-tools": [
+        "./geo-tools/index.mts"
+      ]
+    }
+  },
+  "include": [
+    "./geo-tools/index.mts",
+    "./consumer/index.mts"
+  ]
+}

@@ -50,155 +50,136 @@
           <input id="name" type="text" placeholder="可选" />
         </div>
         <div class="emap-example-field">
-          <label class="emap-example-check"><input id="force" type="checkbox" /> force (允许跨几何/字段)</label>
-          <label class="emap-example-check"><input id="flatten" type="checkbox" /> flatten (面合并去重)</label>
+          <label class="emap-example-check"><input id="force" type="checkbox" /> 混合几何按类型分组合并</label>
+          <label class="emap-example-check"><input id="flatten" type="checkbox" /> 平展重叠面</label>
         </div>
         <button id="btn" class="emap-example-primary-button" disabled>合并</button>
         <p id="status" class="emap-example-status">上传两个或多个图层文件</p>
         <p class="emap-example-hint">
-          mapshaper <code>-merge-layers</code>。默认要求几何类型一致;<code>force</code> 跨类合并;
-          <code>flatten</code> 仅对面有效,按图层 ID 去重叠。Ctrl+Z 可撤销。
+          使用 <code>layers.merge</code> 合并同类数据。混合模式按几何类型分别输出，单独的图层保留。
+          可选用 <code>geometry.mosaic</code> 将面重叠区分为独立单元。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
-import { getExampleRenderer } from '/src/renderer-choice.ts';
-
-
-import { installExampleMapUi } from '/src/example-runtime.ts';
-import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
-const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
-await map.addControl(new NavigationControl(), 'top-left');
-await installExampleMapUi(map, emap);
-await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
-const SOURCE_ID = 'merge-source';
-const fileInput = document.getElementById('file-input');
-const clearBtn = document.getElementById('clear-files-btn');
-const layerList = document.getElementById('layer-list');
-const nameInput = document.getElementById('name');
-const forceInput = document.getElementById('force');
-const flattenInput = document.getElementById('flatten');
-const btn = document.getElementById('btn');
-const status = document.getElementById('status');
-const uploaded = new Map();
-function readFile(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(new Uint8Array(ev.target.result));
-        reader.onerror = reject;
-        reader.readAsArrayBuffer(file);
-    });
-}
-function refreshLayerList(source) {
-    layerList.innerHTML = '';
-    source.getLayers().forEach((lyr, i) => {
-        const name = lyr?.name || lyr?.id || `layer-${i}`;
-        const id = `layer-${i}`;
+    import {
+      dataEditor,
+      bindFileInput,
+      report,
+      layerOptions,
+      selectedLayer,
+    } from '/src/data-example.ts';
+    const { map, emap } = await dataEditor('analysis');
+    const byId = (id) => document.getElementById(id);
+    const status = byId('status');
+    import {
+      autoLoadExampleFixtures,
+      loadExampleVector,
+      unloadExampleSource,
+    } from '/src/example-runtime.ts';
+    const sourceId = 'merge-source';
+    const input = byId('file-input'),
+      button = byId('btn'),
+      list = byId('layer-list');
+    const uploads = new Map();
+    const results = new Set();
+    function checked() {
+      const source = map.getSource(sourceId);
+      const values = new Set(Array.from(list.querySelectorAll('input:checked'), (node) => node.value));
+      return source?.getLayers().filter((layer) => values.has(layer.id)) ?? [];
+    }
+    function refresh() {
+      const source = map.getSource(sourceId);
+      const selected = checked();
+      const nodes = [];
+      for (const layer of source?.getLayers() ?? []) {
         const label = document.createElement('label');
-        label.htmlFor = id;
-        label.textContent = `${name} (${lyr?.geometry_type ?? '?'})`;
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.id = id;
-        input.dataset.layerName = name;
-        input.addEventListener('change', () => {
-            label.classList.toggle('active', input.checked);
-            updateButton();
-        });
-        label.appendChild(input);
-        layerList.appendChild(label);
-    });
-    updateButton();
-}
-function selectedTargets() {
-    return Array.from(layerList.querySelectorAll('input:checked')).map((el) => el.dataset.layerName);
-}
-function updateButton() {
-    btn.disabled = selectedTargets().length < 2;
-}
-async function reimportAll() {
-    if (uploaded.size === 0) {
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        layerList.innerHTML = '';
-        btn.disabled = true;
-        status.textContent = '已清空,等待上传文件';
-        return;
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.value = layer.id;
+        check.checked = selected.some((entry) => entry.id === layer.id);
+        label.classList.toggle('active', check.checked);
+        label.append(check, layer.name + ' (' + layer.geometry_type + ')');
+        check.onchange = () => {
+          label.classList.toggle('active', check.checked);
+          button.disabled = checked().length < 2;
+        };
+        nodes.push(label);
+      }
+      list.replaceChildren(...nodes);
+      button.disabled = checked().length < 2;
     }
-    status.textContent = `加载 ${uploaded.size} 个文件中...`;
-    const entries = Array.from(uploaded, ([filename, content]) => ({ filename, content }));
-    const source = new TopologySource(SOURCE_ID);
-    if (map.getSource(SOURCE_ID))
-        map.removeSource(SOURCE_ID);
-    try {
-        await source.setData(entries);
-        await map.addSource(SOURCE_ID, source);
-        map.setExtent(source.getExtent());
-        refreshLayerList(source);
-        status.textContent = `已加载 ${uploaded.size} 个文件。勾选 ≥ 2 个图层后点击 "合并"。`;
+    async function clear() {
+      for (const id of results) await unloadExampleSource(map, id);
+      results.clear();
+      await unloadExampleSource(map, sourceId);
+      uploads.clear();
+      refresh();
+      status.textContent = '已清空，等待上传文件。';
     }
-    catch (e) {
-        console.error(e);
-        status.textContent = `加载失败: ${e.error?.message ?? e}`;
-    }
-}
-fileInput.addEventListener('change', async (e) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0)
-        return;
-    for (const f of files) {
-        try {
-            uploaded.set(f.name, await readFile(f));
+    input.onchange = async () => {
+      if (!input.files.length) return;
+      input.disabled = true;
+      try {
+        const next = new Map(uploads);
+        for (const file of input.files) next.set(file.name, file);
+        const source = await loadExampleVector(map, sourceId, [...next.values()]);
+        uploads.clear();
+        for (const [key, value] of next) uploads.set(key, value);
+        refresh();
+        status.textContent = '已加载 ' + source.getLayers().length + ' 个图层，请勾选要合并的图层。';
+      } catch (error) {
+        report(error);
+      } finally {
+        input.disabled = false;
+        input.value = '';
+      }
+    };
+    byId('clear-files-btn').onclick = () => void clear().catch(report);
+    button.onclick = async () => {
+      const chosen = checked();
+      if (chosen.length < 2) return;
+      button.disabled = true;
+      const groups = new Map();
+      const outputs = [];
+      try {
+        for (const layer of chosen) {
+          const kind = layer.geometry_type;
+          if (!groups.has(kind)) groups.set(kind, []);
+          groups.get(kind).push({ sourceId, dataLayerId: layer.id });
         }
-        catch (err) {
-            console.error(`读取 ${f.name} 失败`, err);
+        if (groups.size > 1 && !byId('force').checked) throw new Error('不同几何类型请勾选分组处理。');
+        if (byId('flatten').checked && !groups.has('polygon')) throw new Error('平展需要面图层。');
+        for (const [kind, layers] of groups) {
+          if (layers.length === 1) {
+            outputs.push(kind + ' 已保留单独图层');
+            continue;
+          }
+          const label = byId('name').value.trim() || '合并';
+          const name = groups.size > 1 ? label + ' - ' + kind : label;
+          const { layer } = await map.operations.run('layers.merge', { layers, name });
+          results.add(layer.sourceId);
+          if (byId('flatten').checked && kind === 'polygon') {
+            await map.operations.execute({
+              id: 'geometry.mosaic',
+              input: { input: { type: 'layer', ref: layer }, options: {} },
+              output: { mode: 'replace', target: layer },
+            });
+          }
+          outputs.push(name + '（' + map.features.describe(layer).count + ' 个要素）');
         }
-    }
-    fileInput.value = '';
-    await reimportAll();
-});
-clearBtn.addEventListener('click', async () => {
-    uploaded.clear();
-    await reimportAll();
-});
-btn.addEventListener('click', async () => {
-    const targets = selectedTargets();
-    if (targets.length < 2)
-        return;
-    const opts = { source: SOURCE_ID, targets };
-    const nm = nameInput.value.trim();
-    if (nm)
-        opts.name = nm;
-    if (forceInput.checked)
-        opts.force = true;
-    if (flattenInput.checked)
-        opts.flatten = true;
-    status.textContent = `正在合并 ${targets.length} 个图层...`;
-    btn.disabled = true;
-    try {
-        const result = await map.ops.mergeLayers(opts);
-        status.textContent = result.ok
-            ? `已合并 ${targets.join(' / ')},Ctrl+Z 撤销。`
-            : '合并失败 (跨几何类型时勾选 force,或检查图层名)。';
-        const src = map.getSource(SOURCE_ID);
-        if (src)
-            refreshLayerList(src);
-    }
-    catch (err) {
-        status.textContent = `错误: ${err?.message ?? err}`;
-        console.error(err);
-    }
-    finally {
-        updateButton();
-    }
-});
-await autoLoadExampleFixtures('merge-layers');
-</script>
+        status.textContent = outputs.join('；') + '。可用历史控件逐步撤销。';
+      } catch (error) {
+        report(error);
+      } finally {
+        refresh();
+      }
+    };
+    map.on('commit', refresh);
+    await autoLoadExampleFixtures('merge-layers');
+  </script>
 </body>
 
 </html>

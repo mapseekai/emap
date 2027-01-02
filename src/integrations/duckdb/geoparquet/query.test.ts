@@ -1,3 +1,4 @@
+import { openDuckDbVectorQuery } from '../vector';
 import { createRequire } from 'node:module';
 
 import {
@@ -542,6 +543,32 @@ describeDuckDbIntegration('DuckDB-Wasm GeoParquet query integration', () => {
     expect(result.info?.crs_string).toBe('EPSG:4326');
   }, 60_000);
 
+  it('returns detached native layers on repeat queries and releases the file lease', async () => {
+    const runtime = await getIntegrationRuntime();
+    const bytes = await geoParquetBytes();
+    const session = await openDuckDbVectorQuery(runtime, bytes);
+    try {
+      const first = await session.query({
+        sql: 'SELECT geometry, name FROM input LIMIT 2',
+        layerName: 'sample',
+      });
+      const second = await session.query({ sql: 'SELECT geometry, name FROM input LIMIT 1' });
+      expect(first.layers[0]!.featureIds.length).toBe(2);
+      expect(first.layers[0]!.name).toBe('sample');
+      expect(second.layers[0]!.featureIds.length).toBe(1);
+      expect(first.layers[0]!.data!.getRecordAt(0)).toMatchObject({ name: 'alpha' });
+      expect(first.id).not.toEqual(second.id);
+      expect(first.info.crs?.coordinateSystem).toBe('EPSG:4326');
+      await expect(session.query({ sql: 'SELECT name FROM input' })).rejects.toMatchObject({
+        kind: 'conversion-failed',
+      });
+    } finally {
+      await session.close();
+    }
+    await expect(session.query({ sql: 'SELECT * FROM input' })).rejects.toMatchObject({
+      kind: 'runtime-unavailable',
+    });
+  }, 60000);
   it('fails when the projection omits geometry', async () => {
     const duckDbRuntime = await getIntegrationRuntime();
     const bytes = await geoParquetBytes();

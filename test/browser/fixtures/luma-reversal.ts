@@ -3,7 +3,7 @@ import { pathGeometry } from '../../../src/engine/rendering/luma/path-geometry';
 import { compactStrokeGeometry } from '../../../src/engine/rendering/luma/compact-stroke';
 import { AffineTransform } from '../../../src/domain/geo/transform';
 import type { Point } from '../../../src/engine/rendering/luma/geometry';
-import type { GeometryBuffer } from '../../../src/integrations/luma/types';
+import type { GeometryBuffer } from '../../../src/domain/geometry/mesh';
 
 type Options = {
   backend: 'webgl' | 'webgpu';

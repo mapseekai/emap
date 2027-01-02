@@ -1,6 +1,7 @@
 import { EXAMPLE_FEATURE_COLOR, EXAMPLE_FILL_OPACITY } from '../example-map-style';
-import type { Emap, LayerSpecification } from '@mapseekai/emap';
-import { autoLoadExampleFixtures } from '../example-runtime';
+import type { MapInstance, LayerSpecification } from '@mapseekai/emap';
+import { compileSymbolStyle } from '../../../../src/engine/map/symbol';
+import { autoLoadExampleFixtures, unloadExampleSource, fitExampleSource } from '../example-runtime';
 import { installIconControls, presets } from './icon-controls';
 import { installLabelControls } from './label-controls';
 import type { SymbolControlTarget } from './target';
@@ -11,11 +12,7 @@ function setStatus(message: string, state: string): void {
   status.dataset.state = state;
 }
 
-export async function mountSymbolStyleExample(
-  map: Emap,
-  runtime: typeof globalThis.emap,
-): Promise<void> {
-  const { TopologySource } = runtime;
+export async function mountSymbolStyleExample(map: MapInstance): Promise<void> {
   const example = document.body.dataset.symbolExample!;
   const labels = example === 'labels';
   const fields = new Map<string, string[]>();
@@ -24,17 +21,23 @@ export async function mountSymbolStyleExample(
   let sourceId: string | null = null;
   let disposed = false;
   const target: SymbolControlTarget = {
-    getLayers: () => map.getLayers(),
+    getLayers: () =>
+      map
+        .getLayers()
+        .filter((layer) => layer.type !== 'raster')
+        .map((layer) =>
+          layer.symbol ? { ...layer, ...compileSymbolStyle(layer.symbol, layer.type) } : layer,
+        ),
     getLabelFields: (id) => fields.get(id) ?? [],
     get labelControlRevision() {
       return String(revision);
     },
     setLayerSymbol(id, symbol) {
-      map.setLayerSymbol(id, symbol);
+      map.setSymbol(id, symbol ?? undefined);
       revision++;
     },
     setLayerVisibility(id, visibility) {
-      map.setLayerVisibility(id, visibility);
+      map.setLayerVisibility(id, visibility === 'visible');
       revision++;
     },
   };
@@ -52,25 +55,23 @@ export async function mountSymbolStyleExample(
     let added = false;
     setStatus(`正在加载 ${file.name}…`, 'loading');
     try {
-      const source = new TopologySource(id);
-      await source.setData({
-        filename: file.name,
-        content: new Uint8Array(await file.arrayBuffer()),
-      });
-      if (disposed || current !== generation) return;
-      await map.addSource(id, source);
+      await map.addSource(id, { type: 'vector', data: file });
       added = true;
       if (disposed || current !== generation) {
-        if (!disposed) map.removeSource(id);
+        if (!disposed) await unloadExampleSource(map, id);
         return;
       }
+      const source = map.getSource(id);
+      if (!source) throw new Error('载入的数据源已释放。');
       const layers: LayerSpecification[] = [];
       const nextFields = new Map<string, string[]>();
       source.getLayers().forEach((layer, index) => {
         const geometry = layer.geometry_type;
-        if (!geometry || (!labels && geometry !== 'point')) return;
+        if (geometry === 'table' || (!labels && geometry !== 'point')) return;
         const layerId = `${id}-${index}`;
-        const names = layer.data?.getFields?.() ?? [];
+        const names = map.sources
+          .getFields({ sourceId: id, dataLayerId: layer.id })
+          .map((field) => field.name);
         const field = names.find((name) => /^(name|名称|名字|label)$/i.test(name)) ?? names[0];
         nextFields.set(layerId, [...names]);
         layers.push({
@@ -104,11 +105,11 @@ export async function mountSymbolStyleExample(
           labels ? '文件中没有可显示的点、线或面。' : '文件中没有点图层，请选择包含点要素的文件。',
         );
       for (const layer of layers) map.addLayer(layer);
-      if (sourceId) map.removeSource(sourceId);
+      await fitExampleSource(map, id);
+      if (sourceId) await unloadExampleSource(map, sourceId);
       sourceId = id;
       fields.clear();
       for (const [key, value] of nextFields) fields.set(key, value);
-      map.reset();
       revision++;
       controls.refresh();
       setStatus(
@@ -116,7 +117,7 @@ export async function mountSymbolStyleExample(
         'ready',
       );
     } catch (error) {
-      if (!disposed && added && sourceId !== id) map.removeSource(id);
+      if (!disposed && added && sourceId !== id) await unloadExampleSource(map, id);
       if (!disposed && current === generation)
         setStatus(error instanceof Error ? error.message : String(error), 'error');
     }
@@ -136,7 +137,7 @@ export async function mountSymbolStyleExample(
       generation++;
       lifetime.abort();
       controls.dispose();
-      map.remove();
+      void map.dispose();
     },
     { once: true },
   );

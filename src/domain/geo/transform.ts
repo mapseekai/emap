@@ -12,6 +12,28 @@ export class AffineTransform {
     public by: number = 0,
   ) {}
 
+  static rotation(degrees: number, ax: number, ay: number): Pick<AffineTransform, 'project'> {
+    const turns = degrees % 360;
+    const radians = (turns * Math.PI) / 180;
+    const cosine = turns % 90 === 0 ? Math.round(Math.cos(radians)) : Math.cos(radians);
+    const sine = turns % 90 === 0 ? Math.round(Math.sin(radians)) : Math.sin(radians);
+    return {
+      project(x, y) {
+        const dx = x - ax,
+          dy = y - ay;
+        return [ax + dx * cosine + dy * sine, ay + dy * cosine - dx * sine];
+      },
+    };
+  }
+
+  static scaling(factor: number, ax: number, ay: number): Pick<AffineTransform, 'project'> {
+    return {
+      project(x, y) {
+        return [ax + (x - ax) * factor, ay + (y - ay) * factor];
+      },
+    };
+  }
+
   static fromBounds(src: Bounds, dst: Bounds, flipY = false): AffineTransform {
     const mx = dst.width / src.width || 1;
     const my = (flipY ? -dst.height / src.height : dst.height / src.height) || 1;

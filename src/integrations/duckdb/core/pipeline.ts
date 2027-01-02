@@ -1,4 +1,5 @@
 import type { Table } from 'apache-arrow';
+import { ARROW_EXTENSION_NAME } from '../../arrow/geoparquet-metadata';
 import { resolveLayerInList } from '../../../domain/source/layer-utils';
 import { toCachedArrowTable } from '../../arrow/dataset-to-table';
 import { fromArrowTable } from '../../arrow/table-to-dataset';
@@ -8,12 +9,8 @@ import { inheritPrimaryDatasetCrs } from './dataset-crs';
 import { DuckDbOperationError } from '../errors';
 import type { DuckDbConnection, DuckDbRuntime } from '../runtime';
 
-const tableNameSequences = new Map<string, number>();
-
 export function nextTableName(prefix: string): string {
-  const next = (tableNameSequences.get(prefix) ?? 0) + 1;
-  tableNameSequences.set(prefix, next);
-  return `${prefix}_${next}`;
+  return prefix + '_' + crypto.randomUUID().replaceAll('-', '');
 }
 
 export function quoteIdentifier(identifier: string): string {
@@ -72,7 +69,15 @@ export function datasetToArrowInput(
     const seeded =
       layer &&
       getSeededArrowTable(dataset, layer, { ...opts, encoding: 'wkb' }, undefined, 'input');
-    if (seeded) return seeded;
+    // ST_AsWKB output can lose GeoArrow metadata. Rebuild it before reusing those bytes as geometry.
+    if (
+      seeded?.schema.fields.some(
+        (field) =>
+          field.name === (opts.geometryColumn ?? 'geometry') &&
+          field.metadata.get(ARROW_EXTENSION_NAME) === 'geoarrow.wkb',
+      )
+    )
+      return seeded;
     return toCachedArrowTable(dataset, {
       layer: opts.layer,
       encoding: 'wkb',
@@ -169,8 +174,8 @@ export async function runPipeline<T>(operation: {
     for (const input of operation.inputs) {
       signal?.throwIfAborted();
       const name = nextTableName(input.prefix);
-      tableNames.push(name);
       await conn.insertArrowTable(input.table, { name });
+      tableNames.push(name);
     }
     signal?.throwIfAborted();
     const sql = operation.buildSql(tableNames);

@@ -8,6 +8,8 @@ const assets = [
   { name: 'vendor', fileName: 'mapshaper-vendor.js' },
   { name: 'core', fileName: 'emap.js' },
   { name: 'css', fileName: 'emap.css' },
+  { fileName: 'maplibre-gl-worker.mjs' },
+  { fileName: 'maplibre-gl-shared.mjs' },
 ];
 
 export async function verifyCdnAssets({ version, distDir, fetchImpl = globalThis.fetch }) {
@@ -25,7 +27,7 @@ export async function verifyCdnAssets({ version, distDir, fetchImpl = globalThis
   for (const asset of assets) {
     const path = resolve(distDir, asset.fileName);
     try {
-      localAssets.set(asset.name, await readFile(path));
+      localAssets.set(asset.fileName, await readFile(path));
     } catch (error) {
       if (error?.code === 'ENOENT') {
         throw new Error(`Missing local CDN comparison asset: ${path}`);
@@ -47,13 +49,15 @@ export async function verifyCdnAssets({ version, distDir, fetchImpl = globalThis
       throw new Error(`CDN asset ${url} returned HTTP ${response?.status ?? 'unknown'}`);
     }
 
-    const localBytes = localAssets.get(asset.name);
+    const localBytes = localAssets.get(asset.fileName);
     const cdnBytes = Buffer.from(await response.arrayBuffer());
     if (!localBytes.equals(cdnBytes)) {
       throw new Error(`CDN asset ${asset.fileName} does not match local dist bytes`);
     }
 
-    integrity[asset.name] = `sha384-${createHash('sha384').update(localBytes).digest('base64')}`;
+    if (asset.name) {
+      integrity[asset.name] = `sha384-${createHash('sha384').update(localBytes).digest('base64')}`;
+    }
   }
 
   return integrity;

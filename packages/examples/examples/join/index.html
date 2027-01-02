@@ -70,18 +70,19 @@
   </details>
 
   <script type="module">
+import { loadExampleVector, readExampleRows, exampleFeatures, writeExampleColumns, unloadExampleSource, editorExamplePreset } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', expressionPolicy: 'trusted' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'join-source';
 const targetSel = document.getElementById('target');
 const csvInput = document.getElementById('csv');
@@ -94,13 +95,13 @@ const btn = document.getElementById('btn');
 const status = document.getElementById('status');
 const attrs = document.getElementById('attrs');
 function refreshAttrs() {
-    if (!map.getSource(SOURCE_ID)?.getDataset()) {
+    if (!map.getSource(SOURCE_ID)) {
         attrs.textContent = '';
         return;
     }
-    const layer = map.layers.resolve(SOURCE_ID, targetSel.value || undefined);
-    const records = layer?.data?.getRecords?.() ?? [];
-    const fields = layer?.data?.getFields?.() ?? Object.keys(records[0] ?? {});
+    const layer={sourceId:SOURCE_ID,dataLayerId:targetSel.value};
+    const records=readExampleRows(map,layer,6);
+    const fields=map.attributes.fields(layer).map(field=>field.name);
     const head = records.slice(0, 6);
     attrs.textContent = head.length === 0
         ? '(no records)'
@@ -117,30 +118,18 @@ function populate(source) {
     refreshAttrs();
 }
 targetSel.addEventListener('change', refreshAttrs);
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。粘贴 CSV、配置键,然后 Join。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = "处理文件出错";
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source=await loadExampleVector(map,SOURCE_ID,file);
+        populate(source);
+        status.textContent='已加载 '+file.name+'。粘贴 CSV、配置键，然后 Join。';
+    } catch(error) {
+        status.textContent=error.message;
+    }
 });
 btn.addEventListener('click', async () => {
     const target = targetSel.value;
@@ -168,8 +157,25 @@ btn.addEventListener('click', async () => {
     status.textContent = '正在 Join...';
     btn.disabled = true;
     try {
-        const result = await map.ops.joinTable(opts);
-        status.textContent = result.ok ? `已 Join 到 "${targetLabel}"。Ctrl+Z 撤销。` : 'Join 失败。';
+        const layer={sourceId:SOURCE_ID,dataLayerId:target};
+        const tableId='join-table';
+        await unloadExampleSource(map,tableId);
+        await map.addSource(tableId,{type:'table',data:new File([csv],'join.csv',{type:'text/csv'})});
+        const table={sourceId:tableId,dataLayerId:map.getSource(tableId).getLayers()[0].id};
+        const records=Array.from(exampleFeatures(map,table),row=>row.properties??{});
+        const index=new Map(records.map(row=>[String(row[sk]),row]));
+        const targets=Array.from(exampleFeatures(map,layer),row=>index.get(String(row.properties?.[tk])));
+        const columns=new Map();
+        const names=opts.fields??map.attributes.fields(table).map(field=>field.name).filter(name=>name!==sk);
+        for(const name of names)columns.set((opts.prefix??'')+name,targets.map(row=>row?.[name]??null));
+        await writeExampleColumns(map,layer,columns);
+        if(opts.unjoined){
+           const keys=new Set(targets);
+           const rows=records.filter(row=>!keys.has(row));
+           await unloadExampleSource(map,'unjoined');
+           if(rows.length)await map.addSource('unjoined',{type:'table',data:rows});
+        }
+        status.textContent='已关联 '+targets.filter(Boolean).length+' 条记录。Ctrl+Z 撤销。';
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);

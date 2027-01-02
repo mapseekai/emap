@@ -1,3 +1,5 @@
+import type { IconMetrics } from '../../shared/types/point-icon';
+
 /**
  * Image symbols are a property of a circle/point layer, never a separate layer.
  * @example
@@ -112,7 +114,7 @@ export function cloneIconOptions(icon: IconOptions): IconOptions {
     ...(icon.rect ? { rect: [...icon.rect] as [number, number, number, number] } : {}),
   };
 }
-export function iconMetrics(icon: IconOptions, width: number, height: number) {
+export function iconMetrics(icon: IconOptions, width: number, height: number): IconMetrics {
   const rect = icon.rect ?? ([0, 0, width, height] as const);
   if (rect[0] + rect[2] > width || rect[1] + rect[3] > height)
     throw new Error('Icon sprite rectangle exceeds the image bounds.');

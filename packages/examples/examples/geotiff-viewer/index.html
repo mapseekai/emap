@@ -21,7 +21,8 @@
 <div class="emap-example-field"><label>影像目录（推荐，自动关联 .ovr）</label><button id="directory-picker" type="button">选择影像目录</button></div>
 <div id="directory-raster-row" class="emap-example-field" hidden><label>目录中的 TIFF / BigTIFF（可多选）</label><div id="directory-raster-list" role="group" aria-label="目录中的 TIFF / BigTIFF"></div></div>
 <p id="directory-status" class="emap-example-hint">授权目录后，可勾选多个 TIFF；每个 a.tif 都会自动查找同目录 a.tif.ovr，无需再次选择金字塔。</p>
-<details><summary>兼容方式：手动选择原图与 .ovr</summary>
+<p class="emap-example-hint">每幅影像与配套金字塔合计上限为 8 GiB。原图超过 2 GiB 时需要内部金字塔或同名 .ovr 文件。</p>
+<details><summary>手动选择原图与 .ovr</summary>
 <div class="emap-example-field"><label for="file-input">原始 TIFF / BigTIFF</label><input id="file-input" type="file" accept=".tif,.tiff" /></div>
 <div class="emap-example-field"><label for="overview-input">外部金字塔（可选）</label><input id="overview-input" type="file" accept=".ovr" /></div>
 <p class="emap-example-hint">普通文件选择器无法访问同目录其他文件，因此该兼容方式仍需手动选择 .ovr。</p>
@@ -63,37 +64,40 @@
 </section>
 </div></details>
 <script type="module">
-import { EXAMPLE_GLYPHS } from '/src/example-map-style.ts';
+
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 import { attachRasterBandControls } from '/src/raster-band-controls.ts';
 import { listGeoTIFFs, openRasterPair } from '/src/local-raster-directory.ts';
-import { rasterPlugin, geoTIFFPlugin } from '@mapseekai/emap/geotiff';
+
 import { loadExampleRuntime, installExampleMapUi } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const base = '/mapseekai/emap/examples/';
-const rasterFeature = rasterPlugin({ cacheBytes: 32 * 1024 ** 2, concurrency: 2 });
-const loader = geoTIFFPlugin({ workerUrl: base + 'emap-geotiff-worker.js' });
-const map = await emap.Emap.create({ container: 'map', preset: 'viewer', renderer: getExampleRenderer(), ...EXAMPLE_GLYPHS }).catch(error => { document.getElementById('status').textContent = String(error); throw error; });
-const rasterFiber = map.ctx.use(rasterFeature); await rasterFiber;
-const loaderFiber = map.ctx.use(loader); await loaderFiber;
+const base = import.meta.env.BASE_URL;
+
+const map = await emap.createViewer({
+  container:'map',
+  renderer:getExampleRenderer(),
+  preset:emap.composePresets(emap.viewerPreset, {workspace:[emap.rasterPlugin]}),
+  plugins:[emap.rasterDisplayPlugin],
+  limits:{maxInputBytes:8 * 1024 ** 3},
+});
 const status = document.getElementById('status');
 let generation = 0, controller, currentId = null, directoryHandle = null;
 const directoryLayers = new Map();
 let directoryLoadQueue = Promise.resolve();
-const state = { map, rasterFiber, loaderFiber, loading: false, metadata: null, error: null, errorCode: null, currentId: null, file: null };
+const state = { map,  loading: false, metadata: null, error: null, errorCode: null, currentId: null, file: null };
 window.geotiffDemo = state;
 const bandControls = attachRasterBandControls(style => {
   if (!currentId) return;
   try {
-    map.ctx.raster.setStyle(currentId, style);
+    map.raster.setStyle(currentId, style);
     status.textContent = style.bands?.length === 1 ? `单波段灰度 · 波段 ${style.bands[0]+1}` : style.bands ? `RGB 多波段彩色 · ${style.bands.map(band=>band+1).join(' / ')}` : '原始调色板';
   } catch (error) { state.error = error.message; status.textContent = error.message; }
 });
 const fit = async () => {
   if (!currentId) return;
-  const bounds = await map.ctx.raster.getBounds(currentId);
-  map.fitBounds(new emap.Bounds(...bounds), { padding: 40, duration: 0 });
+  const bounds = await map.raster.getBounds(currentId);
+  map.fitBounds(bounds);
 };
 async function setDirectoryRaster(filename, checked) {
   if (!directoryHandle || !filename) return;
@@ -101,7 +105,7 @@ async function setDirectoryRaster(filename, checked) {
   if (!checked) {
     const loaded = directoryLayers.get(filename);
     if (loaded) {
-      map.ctx.raster.remove(loaded.id);
+      await map.raster.remove(loaded.id);
       directoryLayers.delete(filename);
       if (currentId === loaded.id) {
         const next = Array.from(directoryLayers.values()).at(-1) ?? null;
@@ -145,7 +149,7 @@ async function chooseRasterDirectory() {
     const names = await listGeoTIFFs(handle);
     directoryHandle = handle;
     const removedIds = new Set(Array.from(directoryLayers.values(), layer => layer.id));
-    for (const id of removedIds) map.ctx.raster.remove(id);
+    for (const id of removedIds) await map.raster.remove(id);
     directoryLayers.clear();
     if (currentId && removedIds.has(currentId)) {
       currentId = state.currentId = null;
@@ -181,7 +185,7 @@ async function chooseRasterDirectory() {
   }
 }
 
-async function load(file, overviewFile, { replaceCurrent = true } = {}) {
+async function load(file, overviewFile, { replaceCurrent = true, workerScheduling } = {}) {
   controller?.abort(); const signal = (controller = new AbortController()).signal;
   const run = ++generation, id = `raster-${run}`;
   state.loading = true; state.error = null; state.errorCode = null;
@@ -191,14 +195,16 @@ async function load(file, overviewFile, { replaceCurrent = true } = {}) {
     const noDataText = document.getElementById('nodata').value.trim();
     const noData = noDataText === '' ? undefined : noDataText.toLowerCase() === 'null' ? null : Number(noDataText);
     if (typeof noData === 'number' && !Number.isFinite(noData)) throw new Error('NoData 必须是有限数值、null 或留空');
-    const metadata = await map.ctx.geoTIFF.addFile(id, file, {
+    const metadata = await map.raster.addFile(id, file, {
+      workerUrl: new URL(import.meta.env.BASE_URL+'emap-geotiff-worker.js',location.href).href,
       overviewFile,
+      workerScheduling,
       signal,
       crs: document.getElementById('crs').value || undefined,
       noData,
     });
-    if (run !== generation) { map.ctx.raster.remove(id); return; }
-    if (replaceCurrent && currentId) map.ctx.raster.remove(currentId);
+    if (run !== generation) { await map.raster.remove(id); return; }
+    if (replaceCurrent && currentId) await map.raster.remove(currentId);
     currentId = id; state.currentId = id; state.metadata = metadata; state.file = file;
     document.getElementById('size').textContent = `${(file.size / 1024 ** 2).toFixed(2)} MiB`;
     document.getElementById('levels').textContent = String(metadata.levels.length);
@@ -208,7 +214,7 @@ async function load(file, overviewFile, { replaceCurrent = true } = {}) {
     document.getElementById('resampling').value = 'nearest';
     bandControls.setSource(metadata);
     await fit();
-    status.textContent = `${file.name} · Web Worker · 已加载，像素按视口读取`;
+    status.textContent = `${file.name} · 已加载，像素按视口读取`;
     return { id, metadata, file };
   } catch (error) {
     if (run !== generation) return;
@@ -221,8 +227,8 @@ async function load(file, overviewFile, { replaceCurrent = true } = {}) {
 }
 state.load = load;
 state.fit = fit;
-state.stats = () => map.ctx.raster.getStats();
-state.processing = () => { const raster = map.ctx.get('raster'); return currentId && raster?.getLayers().some(layer => layer.id === currentId) ? raster.getProcessingStats(currentId) : null; };
+state.stats = () => map.raster.getStats();
+state.processing = () => { const raster = map.services.get('raster'); return currentId && raster?.getLayers().some(layer => layer.id === currentId) ? raster.getProcessingStats(currentId) : null; };
 let performanceBaseline = null, performanceStarted = 0, performanceFrozen = null, performanceSawActivity = false;
 const performanceDelta = (now, before, key) => { const current=Number(now?.[key] ?? 0), previous=Number(before?.[key] ?? 0), delta=current-previous; return delta >= 0 ? delta : current; };
 function performanceSnapshot() {
@@ -338,7 +344,7 @@ function updatePerformanceDiagnostics() {
   document.getElementById('performance-output').textContent = JSON.stringify(snapshot,null,2);
   state.performanceDiagnostics = snapshot;
 }
-map.ctx.mapEvents.on('rastererror', ({ error }) => { state.error = error.message; state.errorCode = error.code ?? error.name; status.textContent = error.message; });
+map.on('rastererror', ({ error }) => { state.error = error.message; state.errorCode = error.code ?? error.name; status.textContent = error.message; });
 async function sample() {
   const filename = document.getElementById('sample-type').value;
   const response = await fetch(base + 'fixtures/' + filename);
@@ -364,10 +370,10 @@ document.getElementById('load').onclick = () => {
 };
 document.getElementById('cancel').onclick = () => controller?.abort();
 document.getElementById('fit').onclick = () => void fit();
-document.getElementById('opacity').oninput = event => { if (currentId) map.ctx.raster.setStyle(currentId, { opacity: Number(event.target.value) }); };
-document.getElementById('stretch').onchange = event => { if (currentId) map.ctx.raster.setStyle(currentId, { stretch: event.target.value, ranges: undefined }); };
-document.getElementById('resampling').onchange = event => { if (currentId) map.ctx.raster.setStyle(currentId, { resampling: event.target.value }); };
-document.getElementById('remove').onclick = () => { if (currentId) map.ctx.raster.remove(currentId); currentId = state.currentId = null; state.metadata = null; state.file = null;
+document.getElementById('opacity').oninput = event => { if (currentId) map.raster.setStyle(currentId, { opacity: Number(event.target.value) }); };
+document.getElementById('stretch').onchange = event => { if (currentId) map.raster.setStyle(currentId, { stretch: event.target.value, ranges: undefined }); };
+document.getElementById('resampling').onchange = event => { if (currentId) map.raster.setStyle(currentId, { resampling: event.target.value }); };
+document.getElementById('remove').onclick = async () => { if (currentId) await map.raster.remove(currentId); currentId = state.currentId = null; state.metadata = null; state.file = null;
   document.getElementById('file-input').value = '';
   document.getElementById('overview-input').value = '';
   document.getElementById('metadata').textContent = '';
@@ -379,11 +385,11 @@ document.getElementById('performance-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(value); status.textContent = 'Performance Diagnostics 已复制'; }
   catch { status.textContent = '无法访问剪贴板，请手动复制诊断 JSON'; }
 };
-document.getElementById('save-reference').onclick = () => { document.getElementById('references').textContent = JSON.stringify(map.ctx.raster.toReferences(), null, 2); };
-const timer = setInterval(() => { const raster = map.ctx.get('raster'); if (raster) { const stats = raster.getStats(); const processing = state.processing(); document.getElementById('worker-progress').textContent = `${processing?.workers ?? 0} / ${processing?.renderedTiles ?? 0}`; document.getElementById('cache').textContent = `${(stats.cachedBytes / 1024 ** 2).toFixed(1)} MiB`; document.getElementById('render-progress').textContent = `${stats.presentedTiles} / ${stats.committedFrames}${stats.interacting ? ' · 交互中' : stats.pendingFrames ? ' · 渐进加载' : ''}`; updatePerformanceDiagnostics(); } }, 250);
+document.getElementById('save-reference').onclick = () => { document.getElementById('references').textContent = JSON.stringify(map.raster.toReferences(), null, 2); };
+const timer = setInterval(() => { const raster = map.services.get('raster'); if (raster) { const stats = raster.getStats(); const processing = state.processing(); document.getElementById('worker-progress').textContent = `${processing?.workers ?? 0} / ${processing?.renderedTiles ?? 0}`; document.getElementById('cache').textContent = `${(stats.cachedBytes / 1024 ** 2).toFixed(1)} MiB`; document.getElementById('render-progress').textContent = `${stats.presentedTiles} / ${stats.committedFrames}${stats.interacting ? ' · 交互中' : stats.pendingFrames ? ' · 渐进加载' : ''}`; updatePerformanceDiagnostics(); } }, 250);
 const onPageHide = () => { void map.dispose(); };
 window.addEventListener('pagehide', onPageHide, { once: true });
-map.ctx.effect(() => () => {
+map.once('dispose', () => {
   clearInterval(timer);
   bandControls.dispose();
   window.removeEventListener('pagehide', onPageHide);
@@ -394,7 +400,7 @@ map.ctx.effect(() => () => {
   directoryHandle = null;
   directoryLayers.clear();
   state.file = state.metadata = null;
-  state.rasterFiber = state.loaderFiber = null;
+
   document.getElementById('file-input').value = '';
   document.getElementById('overview-input').value = '';
   for (const id of ['directory-picker','directory-raster-list','sample','load','cancel','fit','remove','save-reference','performance-reset','performance-copy','opacity','stretch','resampling','file-input','overview-input']) {

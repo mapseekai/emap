@@ -1,4 +1,4 @@
-import type { ArcCutPoint, MapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import type { ArcCutPoint, PathEditOperations } from '../../../domain/edit/path-operations';
 import type { MapshaperDataset, PathShape } from '../../../shared/types/mapshaper-types';
 import {
   arcEndpoints,
@@ -110,7 +110,7 @@ export function collectLineContacts(
   part: readonly number[],
   arcs: NonNullable<MapshaperDataset['arcs']>,
   line: readonly Coordinate[],
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): Contact[] {
   const contacts = new Map<string, Contact>();
   const segments = targetSegments(part, arcs);
@@ -294,7 +294,7 @@ export function reshapeSelectedPolylines(
   layerIndex: number,
   selectedIds: ReadonlySet<number>,
   line: readonly Coordinate[],
-  adapter: MapshaperAdapter,
+  adapter: PathEditOperations,
 ): Array<{ featureId: number; shape: PathShape }> {
   const arcs = dataset.arcs;
   const layer = dataset.layers[layerIndex];

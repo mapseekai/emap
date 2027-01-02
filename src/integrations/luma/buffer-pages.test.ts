@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Device } from '@luma.gl/core';
 import { GeometryBufferPages, pagePayloadBytes, PAGE_SLACK_RESERVE } from './buffer-pages';
-import type { GeometryBuffer } from './types';
+import type { GeometryBuffer } from '../../domain/geometry/mesh';
 function fixture() {
   const buffers: {
     byteLength: number;

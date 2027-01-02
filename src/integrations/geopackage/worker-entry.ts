@@ -1,4 +1,3 @@
-import '../mapshaper/browser-shim';
 import {
   serve,
   browserHost,
@@ -9,11 +8,8 @@ import {
 import { importGeoPackage } from './import';
 import { geoPackageChunks } from './stream';
 import { geoPackageLimits, type ImportGeoPackageOptions } from './types';
-import {
-  encodeWorkerPacket,
-  workerPacketTransfers,
-  workerDataByteBound,
-} from '../mapshaper/binary';
+import { encodeWorkerPacket, workerPacketTransfers } from '../mapshaper/binary';
+import { workerDataByteBound } from '../mapshaper/worker-data';
 
 serve(browserHost(self as unknown as Parameters<typeof browserHost>[0]), {
   import: async (payload, ctx) => {

@@ -1,120 +1,156 @@
-import { describe, expect, it, vi } from 'vitest';
-import { FeaturePropertyChangeCommand } from '../../../src/domain/edit/commands/feature-property-change';
-import { FieldAddCommand } from '../../../src/domain/edit/commands/field-add';
-import { FieldRemoveCommand } from '../../../src/domain/edit/commands/field-remove';
-import { FieldRenameCommand } from '../../../src/domain/edit/commands/field-rename';
-import { AttributeOps } from '../../../src/engine/map/attribute-ops';
-import { EditHistory } from '../../../src/domain/edit/edit-history';
-import type { EmapHostInternal } from '../../../src/engine/map/emap-host';
-import type { MapshaperDataset, MapshaperLayer } from '../../../src/shared/types/mapshaper-types';
+import { it, expect, onTestFinished } from 'vitest';
+import { createWorkspace, editorPreset } from '../../../src';
+import type { Change } from '../../../src/domain/edit/changes';
 
-function setup(records: Record<string, unknown>[] = [{}]) {
-  const layer: MapshaperLayer = {
-    name: 'points',
-    geometry_type: 'point',
-    shapes: records.map(() => [[0, 0]]),
-    data: { getRecords: () => records } as MapshaperLayer['data'],
-  };
-  const dataset: MapshaperDataset = { layers: [layer] };
-  const history = new EditHistory();
-  const host = {
-    _history: history,
-    _sources: new Map([['s', { getDataset: () => dataset }]]),
-    layers: { resolve: () => layer },
-    _fireHistoryChange: vi.fn(),
-    _scheduleRender: vi.fn(),
-  } as unknown as EmapHostInternal;
-  return { layer, dataset, history, attributes: new AttributeOps(host) };
+const fields = [
+  'name',
+  'constructor',
+  'toString',
+  'hasOwnProperty',
+  '__proto__',
+  '1',
+  'a,b',
+  '"quoted"',
+];
+
+it('publishes nothing when all field renames are identities', async () => {
+  const { w, layer } = await targetFor('station');
+  const before = w.features.snapshot(layer);
+  const outcome = await w.mutation.apply({
+    base: [before],
+    changes: [{ type: 'field.rename', target: layer, fields: { station: 'station' } }],
+  });
+  expect(outcome).toEqual({ changed: false });
+  expect(w.features.snapshot(layer)).toEqual(before);
+  expect(w.history.canUndo()).toBe(false);
+});
+
+it('detaches shared binary data from the original source, updates, defaults, history and reads', async () => {
+  const w = await createWorkspace({ preset: editorPreset });
+  onTestFinished(() => w.dispose());
+  const buffer = new SharedArrayBuffer(32);
+  const binary = new Uint8Array(buffer, 8, 3);
+  binary.set([2, 4, 6]);
+  const adding = w.addSource('bins', {
+    type: 'vector',
+    data: { type: 'Feature', id: 'row', geometry: null, properties: { payload: { raw: binary } } },
+  });
+  binary[0] = 3;
+  await adding;
+  const target = { sourceId: 'bins', dataLayerId: w.getSource('bins')!.getLayers()[0].id };
+  const ref = { ...target, featureId: 'row' };
+  const read = () => w.getProperties(ref);
+  expect(read().payload).toEqual({ raw: Uint8Array.of(2, 4, 6) });
+  const pending = w.mutation.apply({
+    base: [w.features.snapshot(target)],
+    changes: [
+      { type: 'field.add', target, field: { name: 'bytes', type: 'binary', defaultValue: binary } },
+      { type: 'field.add', target, field: { name: 'extra', type: 'binary' } },
+      { type: 'attribute.column', target, field: 'extra', ids: ['row'], values: [binary] },
+      { type: 'attribute.update', target: ref, set: { payload: { raw: [binary] } } },
+    ],
+  });
+  binary[0] = 5;
+  await pending;
+  const expected = Uint8Array.of(3, 4, 6);
+  const bytes = read().bytes;
+  expect(bytes).toEqual(expected);
+  if (!(bytes instanceof Uint8Array)) throw new Error('Expected binary bytes');
+  bytes[0] = 9;
+  binary.fill(0);
+  expect(read()).toEqual({ bytes: expected, extra: expected, payload: { raw: [expected] } });
+  expect(w.attributes.fields(target).find((f) => f.name === 'bytes')?.defaultValue).toEqual(
+    expected,
+  );
+  await w.history.undoAsync();
+  expect(read()).toEqual({ payload: { raw: Uint8Array.of(2, 4, 6) } });
+  await w.history.redoAsync();
+  expect(read()).toEqual({ bytes: expected, extra: expected, payload: { raw: [expected] } });
+});
+async function targetFor(name: string) {
+  const w = await createWorkspace({ preset: editorPreset });
+  onTestFinished(() => w.dispose());
+  await w.addSource('rows', {
+    type: 'vector',
+    data: {
+      type: 'FeatureCollection',
+      features: [0, 1].map((id) => ({
+        type: 'Feature',
+        id,
+        properties: id === 1 ? { [name]: 'original' } : {},
+        geometry: { type: 'Point', coordinates: [id, 0] },
+      })),
+    },
+  });
+  await w.history.clear();
+  const layer = { sourceId: 'rows', dataLayerId: w.getSource('rows')!.getLayers()[0].id };
+  const ref = (featureId: number) => ({ ...layer, featureId });
+  return { w, layer, ref };
 }
+it.each(
+  fields,
+)('distinguishes own data from inherited or absent %s on update and undo', async (key) => {
+  const { w, ref } = await targetFor(key);
+  const row = () => w.getProperties(ref(0));
+  expect(Object.hasOwn(row(), key)).toBe(false);
+  await w.attributes.update(ref(0), { [key]: 'new' });
+  expect(Object.hasOwn(row(), key)).toBe(true);
+  expect(row()[key]).toBe('new');
+  expect(w.getProperties(ref(1))[key]).toBe('original');
+  await w.history.undoAsync();
+  expect(Object.hasOwn(row(), key)).toBe(false);
+  expect(w.getProperties(ref(1))[key]).toBe('original');
+  await w.history.redoAsync();
+  expect(row()[key]).toBe('new');
+  await w.attributes.update(ref(0), {}, [key]);
+  expect(Object.hasOwn(row(), key)).toBe(false);
+  await w.history.undoAsync();
+  expect(row()[key]).toBe('new');
+});
 
-const keys = ['name', 'constructor', 'toString', 'hasOwnProperty', '__proto__'];
-describe('attribute commands preserve own-key semantics', () => {
-  it.each(keys)('sparse %s patch round-trips without changing prototypes', (key) => {
-    const record: Record<string, unknown> = {};
-    const { layer, dataset } = setup([record]);
-    const value = { tag: 'attribute value' };
-    const cmd = new FeaturePropertyChangeCommand({
-      layer,
-      dataset,
-      featureId: 0,
-      prev: {},
-      next: { [key]: value },
-    });
-    cmd.do();
-    expect(Object.hasOwn(record, key)).toBe(true);
-    expect(record[key]).toBe(value);
-    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
-    cmd.undo();
-    expect(Object.hasOwn(record, key)).toBe(false);
-    cmd.do();
-    expect(record[key]).toBe(value);
+it.each(fields)('fills the declared default for the literal key %s on new records', async (key) => {
+  const { w, layer: target } = await targetFor('existing');
+  const result = await w.mutation.apply({
+    base: [w.features.snapshot(target)],
+    changes: [
+      { type: 'field.add', target, field: { name: key, type: 'string', defaultValue: 'default' } },
+      { type: 'feature.insert', target, geometry: { type: 'Point', coordinates: [0, 1] } },
+    ],
   });
+  expect(result.changed).toBe(true);
+  const current = () => w.features.page(target).items.map((item) => item.properties);
+  expect(current()[2]).toEqual({ [key]: 'default' });
+  await w.history.undoAsync();
+  expect(current()).toHaveLength(2);
+  await w.history.redoAsync();
+  expect(current()[2]).toEqual({ [key]: 'default' });
+});
 
-  it.each(keys)('public property editing does not capture inherited %s', (key) => {
-    const record: Record<string, unknown> = {};
-    const { attributes, history } = setup([record]);
-    expect(attributes.setFeatureProperty({ source: 's', layer: 'points', id: 0 }, key, 7).ok).toBe(
-      true,
-    );
-    expect(Object.hasOwn(record, key)).toBe(true);
-    history.undo();
-    expect(Object.hasOwn(record, key)).toBe(false);
-    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
+it.each(fields)('replays add, rename and remove of a literal field named %s', async (key) => {
+  const { w, layer: target, ref } = await targetFor('existing');
+  const names = () => w.features.describe(target).fields.map((field) => field.name);
+  const rows = () => [0, 1].map((id) => w.getProperties(ref(id)));
+  const apply = (change: Change) =>
+    w.mutation.apply({ base: [w.features.snapshot(target)], changes: [change] });
+  await apply({
+    type: 'field.add',
+    target,
+    field: { name: key, type: 'string', defaultValue: 'base' },
   });
-
-  it.each(keys)('add/remove/rename %s round-trip', (key) => {
-    const record: Record<string, unknown> = {};
-    const { layer, dataset } = setup([record]);
-    const add = new FieldAddCommand({ layer, dataset, field: key, defaultValue: { data: 1 } });
-    add.do();
-    expect(Object.hasOwn(record, key)).toBe(true);
-    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
-    const remove = new FieldRemoveCommand({ layer, dataset, field: key });
-    remove.do();
-    expect(Object.hasOwn(record, key)).toBe(false);
-    remove.undo();
-    expect(record[key]).toEqual({ data: 1 });
-    const rename = new FieldRenameCommand({ layer, dataset, from: key, to: 'renamed' });
-    rename.do();
-    expect(Object.hasOwn(record, key)).toBe(false);
-    rename.undo();
-    expect(record[key]).toEqual({ data: 1 });
-    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
-    add.undo();
-    expect(Object.hasOwn(record, key)).toBe(false);
-  });
-
-  it('removing an absent inherited field does not materialize it on undo', () => {
-    const record = {};
-    const { layer, dataset } = setup([record]);
-    const command = new FieldRemoveCommand({ layer, dataset, field: 'constructor' });
-    command.do();
-    command.undo();
-    expect(Object.keys(record)).toEqual([]);
-  });
-
-  it('rename undo leaves records that only had the destination untouched', () => {
-    const records = [{ from: 1 }, { to: 2 }];
-    const { attributes, history } = setup(records);
-    expect(
-      attributes.renameField({ source: 's', target: 'points', from: 'from', to: 'to' }).ok,
-    ).toBe(true);
-    history.undo();
-    expect(records).toEqual([{ from: 1 }, { to: 2 }]);
-    history.redo();
-    expect(records).toEqual([{ to: 1 }, { to: 2 }]);
-  });
-
-  it('restores an own undefined value and accepts null-prototype records', () => {
-    const record = Object.assign(Object.create(null), { value: undefined });
-    const { attributes, history } = setup([record]);
-    expect(
-      attributes.setFeatureProperty({ source: 's', layer: 'points', id: 0 }, 'value', undefined).ok,
-    ).toBe(true);
-    expect(Object.hasOwn(record, 'value')).toBe(false);
-    history.undo();
-    expect(Object.hasOwn(record, 'value')).toBe(true);
-    expect(record.value).toBeUndefined();
-    expect(Object.getPrototypeOf(record)).toBeNull();
-  });
+  expect(rows()).toEqual([{ [key]: 'base' }, { [key]: 'base', existing: 'original' }]);
+  expect(names()).toEqual(['existing', key]);
+  await apply({ type: 'field.rename', target, fields: { [key]: 'next' } });
+  expect(names()).toEqual(['existing', 'next']);
+  expect(rows()).toEqual([{ next: 'base' }, { existing: 'original', next: 'base' }]);
+  await apply({ type: 'field.remove', target, name: 'next' });
+  expect(rows()).toEqual([{}, { existing: 'original' }]);
+  for (const expected of [['existing', 'next'], ['existing', key], ['existing']]) {
+    expect(await w.history.undoAsync()).toBe(true);
+    expect(names()).toEqual(expected);
+  }
+  expect(rows()).toEqual([{}, { existing: 'original' }]);
+  for (const expected of [['existing', key], ['existing', 'next'], ['existing']]) {
+    expect(await w.history.redoAsync()).toBe(true);
+    expect(names()).toEqual(expected);
+  }
 });

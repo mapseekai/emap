@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Emap 示例 - 筛选字段</title>
-  
+
 </head>
 <body class="emap-example-with-floating-header">
   <div id="header">
@@ -15,7 +15,7 @@
   <details class="emap-example-workbench panel" open>
     <summary><h1>筛选字段</h1></summary>
     <div class="emap-example-workbench-body">
-      
+
       <section class="emap-example-section">
         <div class="emap-example-field">
           <label for="file-input">文件</label>
@@ -25,7 +25,7 @@
           <label for="target">目标图层</label>
           <select id="target"></select>
         </div>
-        
+
         <div class="emap-example-field">
           <label for="ff-fields">保留字段</label>
           <input id="ff-fields" type="text" placeholder="逗号分隔，例如 fips,name" />
@@ -39,15 +39,16 @@
     </div>
   </details>
   <script type="module">
+import { editorExamplePreset, loadExampleVector } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 import { autoLoadExampleFixtures, installExampleMapUi, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: editorExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'filter-fields';
 const targetSel = document.getElementById('target');
 const status = document.getElementById('status');
@@ -59,27 +60,25 @@ function populate(source) {
     targetSel.appendChild(new Option(`${name} (${layer?.geometry_type ?? '?'})`, layer.id));
   });
   runButton.disabled = source.getLayers().length === 0;
+  const input=document.getElementById('ff-fields');
+  if(!input.value&&targetSel.value){
+    const names=map.attributes.fields({sourceId:SOURCE_ID,dataLayerId:targetSel.value}).map(field=>field.name);
+    input.value=names.slice(0,2).join(',');
+  }
+
 }
-document.getElementById('file-input').addEventListener('change', (event) => {
+document.getElementById('file-input').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
   status.textContent = `正在加载 ${file.name}...`;
-  const reader = new FileReader();
-  reader.onload = async (loadEvent) => {
-    try {
-      const source = new TopologySource(SOURCE_ID);
-      if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-      await source.setData({ filename: file.name, content: new Uint8Array(loadEvent.target.result) });
-      await map.addSource(SOURCE_ID, source);
-      map.setExtent(source.getExtent());
-      populate(source);
-      status.textContent = `已加载 ${file.name}。`;
-    } catch (error) {
-      console.error(error);
-      status.textContent = `错误: ${error?.message ?? error}`;
-    }
-  };
-  reader.readAsArrayBuffer(file);
+try {
+  const source = await loadExampleVector(map, SOURCE_ID, file);
+  populate(source);
+  status.textContent = `已加载 ${file.name}。`;
+} catch (error) {
+  console.error(error);
+  status.textContent = `错误: ${error?.message ?? error}`;
+}
 });
 runButton.addEventListener('click', async () => {
   const target = targetSel.value;
@@ -87,17 +86,15 @@ runButton.addEventListener('click', async () => {
   runButton.disabled = true;
   status.textContent = '执行中...';
   try {
-    const result = await ((target) => {
-    const raw = document.getElementById('ff-fields').value.trim();
-    if (!raw) return false;
-    return map.ops.filterFields({
-      source: SOURCE_ID,
-      target,
-      fields: raw.split(',').map((item) => item.trim()).filter(Boolean),
-      invert: document.getElementById('ff-invert').checked,
-    });
-  })(target);
-    status.textContent = result !== false && result.ok ? '完成。Ctrl+Z 撤销。' : '失败 (检查参数)。';
+    const fields = new Set(document.getElementById('ff-fields').value.split(',').map(field=>field.trim()).filter(Boolean));
+    if (!fields.size)throw new Error('需要字段名。');
+    const inverse=document.getElementById('ff-invert').checked;
+    const layer={sourceId:SOURCE_ID,dataLayerId:target};
+    const changes=map.attributes.fields(layer)
+      .filter(field=>fields.has(field.name)===inverse)
+      .map(field=>({type:'field.remove',target:layer,name:field.name}));
+    if(changes.length) await map.mutation.apply({base:[map.mutation.snapshot(layer)],changes});
+    status.textContent='已移除 '+changes.length+' 个字段。Ctrl+Z 撤销。';
     const source = map.getSource(SOURCE_ID);
     if (source) populate(source);
   } catch (error) {

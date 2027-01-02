@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { slicePathMembers, selectPathMembers } from './path-members';
 import { flatPathGeometry, flatScreenPathGeometry } from './flat-path';
 import { compactStrokeParts } from './compact-stroke';
-import { buildGeometryPacket, splitGeometry } from './geometry-packet';
+import { buildGeometryPacket } from './geometry-packet';
+import { splitGeometry } from './geometry-meshes';
 
 const xy = Float64Array.from([0, 0, 1, 0, 1, 1, 0, 0, 2, 2, 3, 2, 3, 3, 2, 2]);
 const offsets = Uint32Array.from([0, 4, 8]);

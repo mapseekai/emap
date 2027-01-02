@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import mapshaper from 'mapshaper';
 import mproj from 'mproj';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,30 +51,18 @@ function makeArcs(options?: { withZz?: boolean }) {
 
 const adapter = getDefaultMapshaperAdapter();
 
-describe('command CRS aliases on a cold browser runtime', () => {
-  const require = createRequire(import.meta.url);
-  const mapshaperRequire = createRequire(require.resolve('mapshaper'));
-  const runtimeMproj = mapshaperRequire('mproj') as {
-    internal: {
-      mproj_insert_libcache(name: string, definitions: string): void;
-      mproj_search_libcache(name: string): string | null;
-    };
-  };
-  let previousEpsg: string | null;
-
+describe('command CRS aliases', () => {
   beforeEach(() => {
-    previousEpsg = runtimeMproj.internal.mproj_search_libcache('epsg');
-    // A placeholder epsg entry skips mproj's Node filesystem fallback.
-    runtimeMproj.internal.mproj_insert_libcache(
-      'epsg',
-      '<32631> +proj=utm +zone=31 +datum=WGS84 <>',
-    );
-    vi.stubGlobal('window', { modules: { mproj: runtimeMproj } });
+    const host = Object.defineProperty({}, 'modules', {
+      get() {
+        throw new Error('Mapshaper must not read the host module registry');
+      },
+    });
+    vi.stubGlobal('window', host);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    runtimeMproj.internal.mproj_insert_libcache('epsg', previousEpsg ?? '');
   });
 
   function datasetWithLabel(crs: string): MapshaperDataset {

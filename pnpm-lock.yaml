@@ -18,7 +18,7 @@ overrides:
 patchedDependencies:
   '@luma.gl/core@10.0.0': 7621c21c7c146ced43fa669145262d1f149038828fead2fe528893ea3f650442
   apache-arrow@17.0.0: f4a2f3a4aa360f366808f6ed229209c19761b8d49412347605ff3d36e7a5e7ab
-  mapshaper@0.6.121: 73d0dcd45cb7c728ca313fcf097de60d7eeebd9a9a7d3d77d3531336459e4c6c
+  mapshaper@0.6.121: ea503e4a0dd4ec3520850d36797b52c54d3773361a3214200cd08d92eca5638e
 
 importers:
 
@@ -129,7 +129,7 @@ importers:
         version: 6.8.0
       mapshaper:
         specifier: ^0.6.113
-        version: 0.6.121(patch_hash=73d0dcd45cb7c728ca313fcf097de60d7eeebd9a9a7d3d77d3531336459e4c6c)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1)
+        version: 0.6.121(patch_hash=ea503e4a0dd4ec3520850d36797b52c54d3773361a3214200cd08d92eca5638e)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1)
       oxlint:
         specifier: 1.95.0
         version: 1.95.0(oxlint-tsgolint@7.0.2009)
@@ -5152,7 +5152,7 @@ snapshots:
       quickselect: 3.0.0
       tinyqueue: 3.0.0
 
-  mapshaper@0.6.121(patch_hash=73d0dcd45cb7c728ca313fcf097de60d7eeebd9a9a7d3d77d3531336459e4c6c)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1):
+  mapshaper@0.6.121(patch_hash=ea503e4a0dd4ec3520850d36797b52c54d3773361a3214200cd08d92eca5638e)(@types/geojson@7946.0.16)(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1):
     dependencies:
       '@ngageoint/geopackage': 4.2.9(@types/node@24.13.1)(geotiff@3.0.5)(supports-color@8.1.1)
       '@placemarkio/tokml': 0.3.7

@@ -7,6 +7,9 @@ const root = process.cwd();
 const requiredBundles = [
   'dist/emap.mjs',
   'dist/emap.js',
+  'dist/maplibre-gl-worker.mjs',
+  'dist/maplibre-gl-shared.mjs',
+  'dist/maplibre-gl-LICENSE.txt',
   'dist/emap-worker.js',
   'dist/emap-geometry-worker.js',
   'dist/emap-arrow.mjs',
@@ -23,6 +26,9 @@ const forbiddenRequires = /^(?:assert|buffer|child_process|crypto|fs|http|https|
 
 for (const relativePath of browserJavaScript) {
   const source = await readFile(resolve(root, relativePath), 'utf8');
+  if (source.includes(root.replaceAll('\\', '/') + '/')) {
+    throw new Error(`Bundle smoke check failed: ${relativePath} contains the build machine's path`);
+  }
   for (const { kind, specifier } of browserRuntimeImports(source, relativePath)) {
     if (specifier.startsWith('node:') || (kind === 'require' && forbiddenRequires.test(specifier))) {
       throw new Error(

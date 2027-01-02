@@ -1,10 +1,10 @@
-import { contextFibers } from '../../runtime/context/inspection';
-import { settleContext } from '../../runtime/context/settle';
+import { CRSDefinitions } from '../../domain/geo/crs/crs';
+import { createRuntime } from '../../runtime/sdk/runtime';
+import { computePlugin } from '../../runtime/plugins/compute/plugin';
+import { stageGeoJSON } from '../../engine/data/geojson';
 import { describe, expect, it, vi } from 'vitest';
-import { Emap } from '../../engine/map/map';
 import { duckDbPlugin } from './plugin';
-import { duckDbCapabilityPlugins } from './capabilities';
-import { duckDbToolbox } from './toolbox';
+import { duckDbToolbox } from './registry';
 import { DuckDbRuntimeScope } from './runtime-scope';
 import type { DuckDbRuntime } from './runtime';
 function fakeRuntime(): DuckDbRuntime {
@@ -16,21 +16,40 @@ describe('DuckDB provider lifecycle', () => {
     Object.defineProperty(AbortSignal, 'any', { ...descriptor, value: undefined });
     const controller = new AbortController();
     const remove = vi.spyOn(controller.signal, 'removeEventListener');
-    const dataset = { layers: [] };
+    const { layers } = stageGeoJSON(
+      { type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: {} },
+      { sourceId: 's', layerId: 'p', name: 'sites' },
+    );
+    const dataset = {
+      kind: 'vector' as const,
+      id: 's',
+      name: 'sites',
+      layers,
+      info: { crs: CRSDefinitions.WebMercator },
+    };
+    const inputs = { input: dataset };
     const execute = vi.spyOn(duckDbToolbox, 'execute').mockResolvedValue(dataset);
-    const map = await Emap.create({
-      preset: 'headless',
+    const map = createRuntime({
       plugins: [duckDbPlugin({ runtime: fakeRuntime() })],
     });
     try {
+      await map.ready;
       await expect(
-        map.ctx.duckDbProcessing.execute('buffer', { inputs: {}, signal: controller.signal }),
+        map.ctx.duckDbProcessing.execute('buffer', {
+          inputs,
+          params: { distance: 1 },
+          signal: controller.signal,
+        }),
       ).resolves.toBe(dataset);
       expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
       const reason = new Error('cancel next execution');
       controller.abort(reason);
       await expect(
-        map.ctx.duckDbProcessing.execute('buffer', { inputs: {}, signal: controller.signal }),
+        map.ctx.duckDbProcessing.execute('buffer', {
+          inputs,
+          params: { distance: 1 },
+          signal: controller.signal,
+        }),
       ).rejects.toBe(reason);
       expect(execute).toHaveBeenCalledOnce();
     } finally {
@@ -41,10 +60,11 @@ describe('DuckDB provider lifecycle', () => {
   });
   it('does not initialize a runtime for an already cancelled caller', async () => {
     const create = vi.fn(async () => fakeRuntime());
-    const map = await Emap.create({ preset: 'headless', plugins: [duckDbPlugin({ create })] });
+    const map = createRuntime({ plugins: [duckDbPlugin({ create })] });
     const controller = new AbortController();
     controller.abort();
     try {
+      await map.ready;
       await expect(
         map.ctx.duckDbProcessing.execute('buffer', { inputs: {}, signal: controller.signal }),
       ).rejects.toMatchObject({ name: 'AbortError' });
@@ -53,35 +73,50 @@ describe('DuckDB provider lifecycle', () => {
       await map.dispose();
     }
   });
-  it('lazily provides the entire canonical tool catalog without creating a database', async () => {
+  it('registers a lazy worker backend and revokes its plans when the provider leaves', async () => {
     const create = vi.fn(async () => fakeRuntime());
-    const map = await Emap.create({
-      preset: 'headless',
-      plugins: [duckDbPlugin({ create }), ...duckDbCapabilityPlugins],
-    });
-    expect(map.capabilities.list().filter((tool) => tool.id.startsWith('duckdb.'))).toHaveLength(
-      duckDbToolbox.list().length,
+    const host = createRuntime({ plugins: [computePlugin] });
+    await host.ready;
+    const plugin = host.use(duckDbPlugin({ create }));
+    await plugin.ready;
+    const { layers } = stageGeoJSON(
+      { type: 'Point', coordinates: [1, 1] },
+      { sourceId: 'source', layerId: 'sites', name: 'Sites' },
     );
-    expect(create).not.toHaveBeenCalled();
-    await contextFibers(map.ctx)
-      .find((fiber) => fiber.name === 'provider.duckdb')!
-      .dispose();
-    await settleContext(map.ctx);
-    expect(map.capabilities.list().filter((tool) => tool.id.startsWith('duckdb.'))).toEqual([]);
-    expect(map.capabilities.get('mapshaper.bufferLayer')).toBeDefined();
-    await map.dispose();
+    const request = {
+      operation: 'range',
+      version: 1,
+      layerId: 'sites',
+      input: { kind: 'vector' as const, id: 'test', name: 'Test', info: {}, layers },
+      params: { bounds: [0, 0, 2, 2] },
+      location: 'worker' as const,
+    };
+    try {
+      expect(host.ctx.compute.plan(request)).toMatchObject({
+        backend: 'duckdb',
+        conversion: 'arrow',
+      });
+      expect(create).not.toHaveBeenCalled();
+      await plugin.dispose();
+      expect(() => host.ctx.compute.plan(request)).toThrow('Unsupported');
+      expect(host.ctx.compute.plan({ ...request, location: 'main' })).toMatchObject({
+        backend: 'mapshaper',
+      });
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      await host.dispose();
+    }
   });
   it('isolates two databases and does not close borrowed runtimes', async () => {
     const a = fakeRuntime();
     const b = fakeRuntime();
-    const first = await Emap.create({
-      preset: 'headless',
+    const first = createRuntime({
       plugins: [duckDbPlugin({ runtime: a, owned: true })],
     });
-    const second = await Emap.create({
-      preset: 'headless',
+    const second = createRuntime({
       plugins: [duckDbPlugin({ runtime: b })],
     });
+    await Promise.all([first.ready, second.ready]);
     expect(await first.ctx.duckDb.get()).toBe(a);
     expect(await second.ctx.duckDb.get()).toBe(b);
     await first.dispose();

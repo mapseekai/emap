@@ -1,6 +1,6 @@
-import { withSymbolLabel, symbolStyleFromLegacy } from '../../../../src/engine/map/symbol-compat';
+import { editText, symbolDraft } from './style';
 import type { SymbolControlTarget } from './target';
-import type { LabelOptions } from '../../../../src/engine/map/label';
+import type { LabelOptions } from '@mapseekai/emap/contracts';
 import './style.css';
 
 export function installLabelControls(
@@ -152,11 +152,7 @@ export function installLabelControls(
           };
           if (field.value) delete options.text;
           const layer = renderer.getLayers().find((l) => l.id === owner.value)!;
-          const next = withSymbolLabel(
-            layer.symbol ??
-              symbolStyleFromLegacy(layer.label, layer.type === 'circle' ? layer.icon : undefined),
-            options,
-          );
+          const next = editText(symbolDraft(layer), options);
           next.layout = {
             ...next.layout,
             'text-offset': [

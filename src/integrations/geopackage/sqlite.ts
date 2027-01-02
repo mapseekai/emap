@@ -28,7 +28,9 @@ export async function openGeoPackageSqlite(
   assertNotAborted(options.signal);
   ready ??= import('@ngageoint/geopackage/dist/lib/db/sqljsAdapter.js')
     .then(async ({ SqljsAdapter }) => {
-      SqljsAdapter.setSqljsWasmLocateFile(() => options.wasmUrl ?? 'sql-wasm.wasm');
+      SqljsAdapter.setSqljsWasmLocateFile(
+        () => options.wasmUrl ?? new URL('sql-wasm.wasm', import.meta.url).href,
+      );
       const probe = await new SqljsAdapter().initialize();
       probe.close();
       return SqljsAdapter;

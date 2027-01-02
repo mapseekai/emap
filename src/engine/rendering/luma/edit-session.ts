@@ -1,20 +1,15 @@
-import { EventDispatcher } from '../../core/events';
-import { FeatureQuery } from '../../map/feature-query';
-import { LayerRegistry } from '../../map/layer-registry';
-import { Selection } from '../../map/selection';
-import type { FeatureRef } from '../../map/types';
-import { EditHistory } from '../../../domain/edit/edit-history';
-import type { EditCommand } from '../../../domain/edit/edit-command';
-import { VertexMoveCommand } from '../../map/edit-commands/vertex-move';
-import { markSourceChanged, findArcIdForVertex } from '../../../domain/edit/commands/_shared';
-import { TopologySource } from '../../map/topology-source';
-import { asMutableTopologySource } from '../../../domain/source/source';
-import { getLayerId, normalizePointShape } from '../../../domain/source/layer-utils';
-import { getDefaultMapshaperAdapter } from '../../../integrations/mapshaper/adapter';
+import { EventDispatcher } from '../../../shared/events';
+import { DatasetSpatialIndex } from '../../query/spatial/dataset-index';
+import type { VectorDataset, XY } from '../../../domain/data/dataset';
+import { findArcIdForVertex, refreshArcBounds } from '../../../domain/data/arcs';
+import { normalizePointShape } from '../../../domain/source/layer-utils';
 import { Bounds } from '../../../domain/geo/bounds';
 import { AffineTransform } from '../../../domain/geo/transform';
 import {
   absArcId,
+  bumpEditVersion,
+  type ArcCollection,
+  type MapshaperDataFactory,
   type MapshaperDataset,
   type MapshaperLayer,
   type PathShape,
@@ -22,11 +17,21 @@ import {
 import { readPart, type Point } from './geometry';
 import type { CoordinatePatch } from './edit-patch';
 
-class OriginalGeometrySource extends TopologySource {
-  override getDisplayArcs(): null {
-    return null;
-  }
+interface VertexEditOperations extends Pick<MapshaperDataFactory, 'createDataTable'> {
+  getDatasetBounds(dataset: MapshaperDataset): {
+    xmin: number;
+    ymin: number;
+    xmax: number;
+    ymax: number;
+  };
+  findNearestVertices(point: XY, shape: PathShape, arcs: ArcCollection): number[];
+  snapVertices(ids: number[], point: XY, arcs: ArcCollection): void;
+  exportFileContent(
+    dataset: MapshaperDataset,
+    options: { format: 'geojson'; gj2008: boolean },
+  ): { content: string | Uint8Array | ArrayBuffer }[];
 }
+
 export interface VertexHandle {
   position: [number, number];
   vertex?: number;
@@ -41,45 +46,79 @@ export interface VertexDraft {
   from: [number, number];
   to: [number, number];
 }
+interface EditedRow {
+  readonly layer: number;
+  readonly id: number;
+}
+
+class VertexHistory {
+  private moves: VertexDraft[] = [];
+  private cursor = 0;
+  canUndo() {
+    return this.cursor > 0;
+  }
+  canRedo() {
+    return this.cursor < this.moves.length;
+  }
+  size() {
+    return this.cursor;
+  }
+  push(move: VertexDraft) {
+    this.moves.length = this.cursor;
+    this.moves.push(move);
+    if (this.moves.length > 200) this.moves.shift();
+    this.cursor = this.moves.length;
+  }
+  undo() {
+    if (this.canUndo()) return this.moves[--this.cursor];
+  }
+  redo() {
+    if (this.canRedo()) return this.moves[this.cursor++];
+  }
+  clear() {
+    this.moves = [];
+    this.cursor = 0;
+  }
+}
+
 export class LumaEditSession extends EventDispatcher {
-  readonly source = new OriginalGeometrySource('editor');
-  readonly selection = new Selection();
-  readonly history = new EditHistory({ maxSize: 200 });
-  readonly layers: LayerRegistry;
-  readonly query: FeatureQuery;
+  private selection: EditedRow | null = null;
+  private readonly index: DatasetSpatialIndex;
+  private readonly moves = new VertexHistory();
+  get history(): Pick<VertexHistory, 'canRedo' | 'canUndo' | 'size'> {
+    return this.moves;
+  }
   private transform = new AffineTransform();
-  private size = { width: 1, height: 1 };
-  private initialScale = 1;
+
   private handles: VertexHandle[] = [];
-  private commands = new WeakMap<EditCommand, EditTarget>();
   private disposed = false;
   draft: VertexDraft | null = null;
-  constructor(readonly dataset: MapshaperDataset) {
+  constructor(
+    readonly dataset: MapshaperDataset,
+    geometry: Pick<VectorDataset, 'layers' | 'arcs'>,
+    private readonly adapter: VertexEditOperations,
+  ) {
     super();
-    this.source.setDataset(dataset, false);
-    const sources = new Map([['editor', asMutableTopologySource(this.source)]]);
-    this.layers = new LayerRegistry(sources);
-    this.query = new FeatureQuery(
-      sources,
-      () => this.transform,
-      () => this.size,
-      () => this.initialScale,
-    );
+    this.index = new DatasetSpatialIndex({
+      kind: 'vector',
+      id: 'editor',
+      name: 'editor',
+      info: {},
+      ...geometry,
+    });
   }
-  initialize(): void {
-    this.query.prebuild();
-  }
-  setView(transform: AffineTransform, width: number, height: number, initialScale?: number): void {
+  setView(transform: AffineTransform): void {
     this.transform = transform;
-    this.size = { width, height };
-    if (initialScale !== undefined) this.initialScale = Math.abs(initialScale);
   }
-  get selected(): FeatureRef | null {
-    return this.selection.getAll()[0] ?? null;
+  get selected(): EditedRow | null {
+    return this.selection;
   }
   get layer(): MapshaperLayer | null {
-    const ref = this.selected;
-    return ref ? LayerRegistry.resolveMutable(this.layers, ref.source, ref.layer) : null;
+    return this.selection ? this.dataset.layers[this.selection.layer] : null;
+  }
+  extent(): Bounds {
+    const box = this.adapter.getDatasetBounds(this.dataset);
+    return new Bounds(box.xmin, box.ymin, box.xmax, box.ymax);
   }
   get vertexHandles(): readonly VertexHandle[] {
     return this.handles;
@@ -89,35 +128,43 @@ export class LumaEditSession extends EventDispatcher {
       table = this.layer?.data;
     return ref ? (table?.getRecordAt?.(ref.id) ?? table?.getRecords?.()[ref.id] ?? {}) : {};
   }
-  pick(point: [number, number]): FeatureRef | null {
+  pick(point: [number, number]): EditedRow | null {
     if (this.disposed || this.draft) return this.selected;
-    const hits = this.query.query(point);
-    const ref = hits.at(-1);
-    this.select(ref ?? null);
+    const index = this.index;
+    const { mx, my } = this.transform;
+    const [x, y] = this.transform.unproject(...point);
+    for (let i = index.dataset.layers.length - 1; i >= 0; i--) {
+      const layer = index.dataset.layers[i];
+      const hit = index.pick(layer, x, y, layer.geometry_type === 'point' ? 7 : 3, undefined, [
+        1 / Math.abs(mx),
+        1 / Math.abs(my),
+      ])[0];
+      if (hit) {
+        this.selectId(i, hit.row);
+        return this.selected;
+      }
+    }
+    this.select(null);
     return this.selected;
   }
-  select(ref: FeatureRef | null): void {
+  select(ref: EditedRow | null): void {
     if (this.disposed) return;
     this.cancel();
     if (
       ref &&
-      (ref.source !== 'editor' ||
+      (!Number.isSafeInteger(ref.layer) ||
         !Number.isSafeInteger(ref.id) ||
         ref.id < 0 ||
-        !this.layers.resolve(ref.source, ref.layer)?.shapes?.[ref.id])
+        !this.dataset.layers[ref.layer]?.shapes?.[ref.id])
     )
       throw new Error('Feature does not exist');
-    this.selection.apply(
-      ref ? [{ source: ref.source, layer: ref.layer, id: ref.id }] : [],
-      'replace',
-    );
+    this.selection = ref ? Object.freeze({ ...ref }) : null;
+
     this.refreshHandles();
     this.fire('selectionchange');
   }
   selectId(layer: number, id: number): void {
-    const value = this.dataset.layers[layer];
-    if (!value) throw new Error('Layer does not exist');
-    this.select({ source: 'editor', layer: getLayerId(value, layer), id });
+    this.select({ layer, id });
   }
   private refreshHandles(): void {
     this.handles = [];
@@ -181,7 +228,7 @@ export class LumaEditSession extends EventDispatcher {
     const target: EditTarget = { vertices: [], points: [] };
     if (handle.vertex !== undefined) {
       const arcs = this.dataset.arcs!;
-      target.vertices = getDefaultMapshaperAdapter().findNearestVertices(
+      target.vertices = this.adapter.findNearestVertices(
         handle.position,
         this.layer!.shapes![this.selected.id] as PathShape,
         arcs,
@@ -189,7 +236,7 @@ export class LumaEditSession extends EventDispatcher {
       if (!target.vertices.length) throw new Error('No original topology node found');
     } else
       target.points.push({
-        layer: this.dataset.layers.indexOf(this.layer!),
+        layer: this.selected.layer,
         feature: this.selected.id,
         component: handle.component!,
       });
@@ -228,44 +275,32 @@ export class LumaEditSession extends EventDispatcher {
     const draft = this.draft;
     this.draft = null;
     if (!draft || this.disposed || draft.from.every((v, i) => v === draft.to[i])) return null;
-    const { target, from, to } = draft;
-    let command: EditCommand;
-    if (target.vertices.length) {
-      const native = new VertexMoveCommand({
-        vertexIds: target.vertices,
-        from,
-        to,
-        arcs: this.dataset.arcs!,
-        source: this.source,
-      });
-      command = { label: native.label, do: () => native.do(), undo: () => native.undo() };
-    } else {
-      const p = target.points[0],
-        coord = normalizePointShape(this.dataset.layers[p.layer].shapes![p.feature]!)[p.component];
-      const set = (value: Point) => {
-        coord[0] = value[0];
-        coord[1] = value[1];
-        markSourceChanged(this.source);
-      };
-      command = { label: 'Move point vertex', do: () => set(to), undo: () => set(from) };
-    }
-    command.do();
-    this.commands.set(command, target);
-    this.history.push(command);
-    return this.changed(target);
+    const patch = this.apply(draft.target, draft.to);
+    this.moves.push(draft);
+    return patch;
   }
   undo(): CoordinatePatch | null {
     this.cancel();
-    const cmd = this.history.undo();
-    return cmd ? this.changed(this.commands.get(cmd)!) : null;
+    const action = this.moves.undo();
+    return action ? this.apply(action.target, action.from) : null;
   }
   redo(): CoordinatePatch | null {
     this.cancel();
-    const cmd = this.history.redo();
-    return cmd ? this.changed(this.commands.get(cmd)!) : null;
+    const action = this.moves.redo();
+    return action ? this.apply(action.target, action.to) : null;
   }
-  private changed(target: EditTarget): CoordinatePatch {
-    this.query.clear();
+  private apply(target: EditTarget, value: Point): CoordinatePatch {
+    if (target.vertices.length)
+      this.adapter.snapVertices(target.vertices, [value[0], value[1]], this.dataset.arcs!);
+    else {
+      const part = target.points[0];
+      const coordinate = normalizePointShape(
+        this.dataset.layers[part.layer].shapes![part.feature]!,
+      )[part.component];
+      coordinate[0] = value[0];
+      coordinate[1] = value[1];
+    }
+    bumpEditVersion(this.dataset);
     this.refreshHandles();
     const data = this.dataset.arcs?.getVertexData?.();
     const patch: CoordinatePatch = {
@@ -278,6 +313,26 @@ export class LumaEditSession extends EventDispatcher {
         return { ...p, x: c[0], y: c[1] };
       }),
     };
+    const geometry = this.index.dataset;
+    const arcs = new Set<number>();
+    for (const vertex of patch.vertices) {
+      const arc = findArcIdForVertex(vertex.id, data!);
+      const native = geometry.arcs!;
+      native.xx[vertex.id] = vertex.x;
+      native.yy[vertex.id] = vertex.y;
+      arcs.add(arc);
+    }
+    for (const arc of arcs) refreshArcBounds(geometry.arcs!, arc);
+    const rows = new Map<string, number[]>();
+    for (const point of patch.points) {
+      const layer = geometry.layers[point.layer];
+      if (layer.geometry_type !== 'point') throw Error('Expected a point layer');
+      const at = layer.shapes.featureOffsets[point.feature] + point.component;
+      layer.shapes.xx[at] = point.x;
+      layer.shapes.yy[at] = point.y;
+      rows.set(layer.id, [point.feature]);
+    }
+    this.index.update(geometry, { arcs: [...arcs], rows });
     this.fire('geometrychange', { patch });
     return patch;
   }
@@ -285,16 +340,15 @@ export class LumaEditSession extends EventDispatcher {
     const ref = this.selected,
       layer = this.layer;
     if (!ref || !layer) throw new Error('Select one feature first');
-    const adapter = getDefaultMapshaperAdapter();
     // Keep native source units. GeoJSON 2008 supports the input CRS member; RFC 7946 requires WGS84.
-    const options = { format: 'geojson', gj2008: true };
+    const options = { format: 'geojson', gj2008: true } as const;
     const info = {
       ...this.dataset.info,
       input_geojson_crs: this.dataset.info?.crs_string
         ? { type: 'name', properties: { name: this.dataset.info.crs_string } }
         : undefined,
     };
-    const files = adapter.exportFileContent(
+    const files = this.adapter.exportFileContent(
       {
         ...this.dataset,
         info,
@@ -302,7 +356,7 @@ export class LumaEditSession extends EventDispatcher {
           {
             ...layer,
             shapes: [layer.shapes![ref.id]],
-            data: adapter.createDataTable([{ ...this.properties }]),
+            data: this.adapter.createDataTable([{ ...this.properties }]),
           },
         ],
       },
@@ -316,10 +370,9 @@ export class LumaEditSession extends EventDispatcher {
     if (this.disposed) return;
     this.disposed = true;
     this.cancel();
-    this.selection.clear();
-    this.history.clear();
+    this.selection = null;
+    this.moves.clear();
     this.handles = [];
-    this.query.clear();
-    this.source.setDataset({ layers: [] }, false);
+    this.index.dispose();
   }
 }

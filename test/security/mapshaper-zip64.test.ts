@@ -12,9 +12,9 @@ it('rejects malformed ZIP64 imports without hanging and still imports ordinary a
       '-e',
       `
     import assert from 'node:assert/strict';
-    import { getDefaultMapshaperAdapter } from './dist/emap.mjs';
+    import mapshaper from './dist/mapshaper-vendor.mjs';
     import { zipSync, strToU8 } from 'fflate';
-    const adapter = getDefaultMapshaperAdapter();
+    const read = (name, bytes) => mapshaper.applyCommands('-i '+name+' -o out.geojson', {[name]:bytes});
     for (const extraLength of [0, 8]) {
       const bytes = new Uint8Array(144), view = new DataView(bytes.buffer);
       for (const [offset, value] of [[0,0x02014b50],[20,0xffffffff],[24,0xffffffff],
@@ -25,14 +25,16 @@ it('rejects malformed ZIP64 imports without hanging and still imports ordinary a
       view.setUint16(132,65535,true);
       view.setUint16(30,extraLength,true);
       for (const name of ['bad.zip','bad.kmz'])
-        await assert.rejects(adapter.runImport('-i '+name, {[name]: bytes}), /invalid zip data/i);
+        await assert.rejects(read(name,bytes), /invalid zip data/i);
     }
     const json = JSON.stringify({type:'FeatureCollection', features:[
       {type:'Feature', properties:{name:'ok'}, geometry:{type:'Point',coordinates:[1,2]}}
     ]});
     const bytes = zipSync({'point.geojson':strToU8(json)});
-    const dataset = await adapter.runImport('-i good.zip', {'good.zip':bytes});
-    assert.deepEqual(dataset.layers[0].shapes, [[[1,2]]]);
+    const output=await read('good.zip',bytes);
+    const result=JSON.parse(output['out.geojson']);
+    assert.deepEqual(result.features[0].geometry.coordinates, [1,2]);
+    assert.equal(result.features[0].properties.name,'ok');
     console.log('ZIP64 rejected; normal archive imported');
   `,
     ],

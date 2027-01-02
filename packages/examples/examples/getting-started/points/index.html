@@ -34,12 +34,7 @@
             <option value="vertices">vertices (面/线 → 顶点)</option>
             <option value="endpoints">endpoints (面/线 → 端点)</option>
             <option value="midpoints">midpoints (线 → 中点)</option>
-            <option value="interpolated">interpolated (线 → 等距采样)</option>
           </select>
-        </div>
-        <div class="emap-example-field">
-          <label for="interval">采样间距 (interpolated 必填)</label>
-          <input id="interval" type="text" placeholder="单位: 源 CRS" />
         </div>
         <div class="emap-example-field">
           <label for="name">新图层名</label>
@@ -51,32 +46,34 @@
         <button id="btn" class="emap-example-primary-button" disabled>提取点</button>
         <p id="status" class="emap-example-status">加载一个含面或线的数据文件</p>
         <p class="emap-example-hint">
-          mapshaper <code>-points</code> 把面/线层换成点层。模式互斥;<code>interpolated</code> 必须配合
-          <code>interval</code>。Ctrl+Z 可撤销。
+          mapshaper <code>-points</code> 把面/线层换成点层。五种模式可选。Ctrl+Z 可撤销。
         </p>
       </section>
     </div>
   </details>
 
   <script type="module">
+import { analysisExamplePreset, loadExampleVector, exampleLayer } from '/src/example-runtime.ts';
 import { getExampleRenderer } from '/src/renderer-choice.ts';
 
 
 import { installExampleMapUi } from '/src/example-runtime.ts';
 import { autoLoadExampleFixtures, loadExampleRuntime } from '/src/example-runtime.ts';
 const emap = await loadExampleRuntime();
-const { Emap, TopologySource, NavigationControl, HistoryControl } = emap;
-const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map' });
+const { Emap, NavigationControl, HistoryControl } = emap;
+const map = await Emap.create({ renderer: getExampleRenderer(), container: 'map', preset: analysisExamplePreset(emap) });
 await map.addControl(new NavigationControl(), 'top-left');
 await installExampleMapUi(map, emap);
 await map.addControl(new HistoryControl(), 'top-left');
-map.bindHistoryShortcuts();
+
 const SOURCE_ID = 'points-source';
 const targetSel = document.getElementById('target');
 const modeSel = document.getElementById('mode');
-const intervalInput = document.getElementById('interval');
+
 const nameInput = document.getElementById('name');
 const noReplace = document.getElementById('no-replace');
+nameInput.disabled=!noReplace.checked;
+noReplace.onchange=()=>{nameInput.disabled=!noReplace.checked;};
 const btn = document.getElementById('btn');
 const status = document.getElementById('status');
 function populate(source) {
@@ -87,30 +84,20 @@ function populate(source) {
     });
     btn.disabled = source.getLayers().length === 0;
 }
-document.getElementById('file-input').addEventListener('change', (e) => {
+document.getElementById('file-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file)
         return;
     status.textContent = `正在加载 ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-        const content = new Uint8Array(ev.target.result);
-        const source = new TopologySource(SOURCE_ID);
-        if (map.getSource(SOURCE_ID))
-            map.removeSource(SOURCE_ID);
-        try {
-            await source.setData({ filename: file.name, content });
-            await map.addSource(SOURCE_ID, source);
-            map.setExtent(source.getExtent());
-            populate(source);
-            status.textContent = `已加载 ${file.name}。`;
-        }
-        catch (err) {
-            console.error(err);
-            status.textContent = `错误: ${err?.message ?? err}`;
-        }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+        const source = await loadExampleVector(map, SOURCE_ID, file);
+        populate(source);
+        status.textContent = `已加载 ${file.name}。`;
+    }
+    catch (err) {
+        console.error(err);
+        status.textContent = `错误: ${err?.message ?? err}`;
+    }
 });
 btn.addEventListener('click', async () => {
     const target = targetSel.value;
@@ -118,9 +105,6 @@ btn.addEventListener('click', async () => {
     if (!target)
         return;
     const opts = { source: SOURCE_ID, target, type };
-    const intv = intervalInput.value.trim();
-    if (intv && !isNaN(Number(intv)))
-        opts.interval = Number(intv);
     const nm = nameInput.value.trim();
     if (nm)
         opts.name = nm;
@@ -130,10 +114,9 @@ btn.addEventListener('click', async () => {
     status.textContent = `正在按 "${type}" 模式从 "${targetLabel}" 提取点...`;
     btn.disabled = true;
     try {
-        const result = await map.ops.pointsLayer(opts);
-        status.textContent = result.ok
-            ? `已从 "${targetLabel}" 提取点 (${type}),Ctrl+Z 撤销。`
-            : '提取失败 (检查图层几何类型与 interpolated 的 interval)。';
+        const ref = exampleLayer(SOURCE_ID,target);
+        await map.operations.execute({id:'geometry.points',input:{input:{type:'layer',ref},options:{ mode: type }},output:opts.noReplace?{mode:'create',name:opts.name}:{mode:'replace',target:ref}});
+        status.textContent = `已从 "${targetLabel}" 提取点 (${type}),Ctrl+Z 撤销。`;
         const src = map.getSource(SOURCE_ID);
         if (src)
             populate(src);
