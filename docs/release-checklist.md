@@ -114,12 +114,12 @@ node test/fixtures/loom/build.mjs --vanilla
 node test/fixtures/loom/verify.mjs vanilla
 ```
 
-The React host uses a frozen copy of Loom’s metadata fields, task dock and workspace store. It requires a local Loom checkout with its dependencies installed. Run the archive step once in a fresh evidence directory. The script exports the specified revision into `.audit/emap-v114/loom-host` and links to the checkout’s installed dependencies. The host build checks that it resolved the local Emap distribution.
+The React host uses a frozen copy of Loom’s metadata fields, task dock and workspace store. It requires a local Loom checkout with its dependencies installed. Run the archive step once in a fresh evidence directory. The script exports the specified revision into `.audit/emap-v114/loom-host` and links to the checkout’s installed dependencies. Use the archived host’s TypeScript 5.9.3 for this fixture. TypeScript 6 changes DOM iterator typings and rejects a suppression in the frozen host. The host build checks that it resolved the local Emap distribution.
 
 ```sh
 node test/fixtures/loom/archive.mjs ../mapseek-loom 9ad42e5ffebf6f6f5cd7b2c8b12df4727d875f6c
 node test/fixtures/loom/build.mjs
-pnpm exec tsc --noEmit -p test/fixtures/loom/tsconfig.json
+pnpm --package=typescript@5.9.3 dlx tsc --noEmit -p test/fixtures/loom/tsconfig.json
 node test/fixtures/loom/verify.mjs react
 ```
 
