@@ -79,7 +79,7 @@ export async function installCanvasReadback(page) {
         return result;
       };
     }
-    window.readCanvasPixels = async (canvas, { deferReadback } = {}) => {
+    window.readCanvasPixels = async canvas => {
       if (!canvas.width || !canvas.height) return new Uint8ClampedArray();
       const captured = frames.get(canvas);
       const frame = captured?.width === canvas.width && captured?.height === canvas.height
@@ -89,7 +89,6 @@ export async function installCanvasReadback(page) {
       const copy = document.createElement('canvas');
       try {
         bitmap = await (frame?.bitmap ?? createImageBitmap(canvas));
-        if (deferReadback) await deferReadback;
         copy.width = bitmap.width; copy.height = bitmap.height;
         const context = copy.getContext('2d', { willReadFrequently: true });
         context.drawImage(bitmap, 0, 0);

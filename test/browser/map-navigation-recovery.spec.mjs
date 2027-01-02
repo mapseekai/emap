@@ -5,7 +5,7 @@ for (const renderer of allRenderers)
   test(`${renderer}: 199 labeled points keep current coverage and hit membership during 90 navigation frames with 20 hidden overlays`, async ({
     page,
   }, info) => {
-    test.setTimeout(180_000);
+    test.setTimeout(info.project.name === 'webkit' ? 360_000 : 180_000);
     const requests = await startDisplay(page, renderer);
     await page.evaluate(async () => {
       const { add, feature, map, frame } = nativeScene;

@@ -6,10 +6,9 @@ import { join, resolve } from 'node:path';
 
 test.beforeEach(async ({ page }) => installCanvasReadback(page));
 
-const route = '/mapseekai/emap/examples/geotiff-viewer/';
-async function ready(page, renderer, parameters = 'open') {
-  const target = route + '?parameters=' + parameters;
-  await page.goto(target + (renderer ? '&renderer=' + renderer : ''));
+const route = '/mapseekai/emap/examples/geotiff-viewer/?parameters=open';
+async function ready(page, renderer) {
+  await page.goto(route + (renderer ? '&renderer=' + renderer : ''));
   await expect(page.locator('#levels')).toHaveText('4');
   await expect
     .poll(() => page.evaluate(() => window.geotiffDemo.stats().cachedBytes))
@@ -386,12 +385,13 @@ for (const [kind, bits, format, first] of [
 test('continuous real wheel events perform no new tile reads or frame swaps until idle', async ({
   page,
 }, info) => {
-  // Limit compositing cost so native input can arrive inside the 150 ms idle window on CI.
-  await page.setViewportSize({ width: 640, height: 400 });
-  await ready(page, 'webgl2', 'closed');
+  // Native input delivery on hosted macOS can exceed the 150 ms idle window.
+  // Control elapsed time, keeping trusted wheel events and real pixel reads.
+  await page.clock.install();
+  await ready(page);
   const before = await page.evaluate(() => window.geotiffDemo.stats());
-  const box = await page.locator('#map').boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(700, 360);
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 5000));
   let delivered = 0;
   await page.exposeFunction('ackWheelRasterEvent', () => {
     delivered++;
@@ -399,11 +399,6 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
   await page.evaluate(() => {
     const state = window.geotiffDemo,
       host = document.querySelector('#map');
-    // Snapshot each RAF immediately, but keep synchronous GPU readback out of the wheel burst.
-    let resumeReadback;
-    const deferReadback = new Promise((resolve) => {
-      resumeReadback = resolve;
-    });
     const probe = (window.wheelRasterProbe = {
       events: [],
       samples: [],
@@ -443,10 +438,7 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
           boundaries: probe.boundaries.map((value) => ({ ...value })),
         };
         try {
-          if (index === 7) resumeReadback();
-          const bytes = await window.readCanvasPixels(host.querySelector('canvas'), {
-            deferReadback,
-          });
+          const bytes = await window.readCanvasPixels(host.querySelector('canvas'));
           let count = 0;
           for (let i = 3; i < bytes.length; i += 4) if (bytes[i] > 0) count++;
           probe.samples.push({ ...sample, count });
@@ -459,7 +451,6 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
     };
     host.addEventListener('wheel', wheel, { passive: true });
     window.disposeWheelRasterProbe = () => {
-      resumeReadback();
       host.removeEventListener('wheel', wheel);
       state.map.off('interactionstart', start);
       state.map.off('interactionend', end);
@@ -469,11 +460,9 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
   // next native input, without waiting for its RAF sample or pixel readback.
   const wheels = (async () => {
     for (let i = 0; i < 8; i++) {
-      const sent = performance.now();
       await page.mouse.wheel(0, -25);
       await expect.poll(() => delivered, { intervals: [5] }).toBe(i + 1);
-      const remaining = 45 - (performance.now() - sent);
-      if (i < 7 && remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+      await page.clock.runFor(45);
     }
   })();
   let failed = false;
@@ -503,11 +492,8 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
     expect(probe.events).toHaveLength(8);
     expect(probe.samples).toHaveLength(8);
     expect(probe.events.every((event) => event.trusted && event.deltaY < 0)).toBe(true);
-    expect(timing.span).toBeGreaterThanOrEqual(250);
-    expect(
-      probe.boundaries.filter((value) => value.type === 'start'),
-      JSON.stringify(timing),
-    ).toHaveLength(1);
+    expect(timing).toEqual({ span: 315, maxGap: 45 });
+    expect(probe.boundaries.filter((value) => value.type === 'start')).toHaveLength(1);
     expect(
       probe.boundaries
         .filter((value) => value.type === 'end')
@@ -523,6 +509,16 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
       expect(sample.stats.committedFrames).toBe(before.committedFrames);
       expect(sample.count).toBeGreaterThan(1000);
     }
+    await page.clock.runFor(104);
+    expect(await page.evaluate(() => wheelRasterProbe.boundaries.map((b) => b.type))).toEqual([
+      'start',
+    ]);
+    await page.clock.runFor(1);
+    expect(await page.evaluate(() => wheelRasterProbe.boundaries.map((b) => b.type))).toEqual([
+      'start',
+      'end',
+    ]);
+    await page.clock.resume();
     await expect
       .poll(() => page.evaluate(() => window.geotiffDemo.stats().committedFrames))
       .toBeGreaterThan(before.committedFrames);
