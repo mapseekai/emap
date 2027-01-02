@@ -100,8 +100,12 @@ for(const backend of ['webgl','webgpu']){
     expect(after.bearing).not.toBe(before.bearing);expect(after.pitch).toBeGreaterThanOrEqual(before.pitch);
     await page.waitForTimeout(150);await ready(page);
     await page.screenshot({path:info.outputPath('perspective.png')});
-    await page.locator('#flat').click();await page.waitForTimeout(100);await ready(page);
-    expect(await page.evaluate(()=>window.luma25d.snapshot.rasterGpu.liveRegionUniforms)).toBe(0);
+    await page.locator('#flat').click();
+    await expect.poll(()=>page.evaluate(()=>{
+      const {pitch,bearing,rasterGpu}=window.luma25d.snapshot;
+      return [pitch,bearing,rasterGpu.liveRegionUniforms];
+    })).toEqual([0,0,0]);
+    await ready(page);
     await page.evaluate(()=>window.luma25d.dispose());
     const resources=await page.evaluate(()=>window.luma25d.snapshot);
     expect(resources.gpu.liveBufferBytes).toBe(0);expect(resources.gpu.liveTextureBytes).toBe(0);

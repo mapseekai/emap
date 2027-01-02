@@ -395,6 +395,11 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
   await page.evaluate(() => {
     const state = window.geotiffDemo,
       host = document.querySelector('#map');
+    // Snapshot each RAF immediately, but keep synchronous GPU readback out of the wheel burst.
+    let resumeReadback;
+    const deferReadback = new Promise((resolve) => {
+      resumeReadback = resolve;
+    });
     const probe = (window.wheelRasterProbe = {
       events: [],
       samples: [],
@@ -434,7 +439,10 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
           boundaries: probe.boundaries.map((value) => ({ ...value })),
         };
         try {
-          const bytes = await window.readCanvasPixels(host.querySelector('canvas'));
+          if (index === 7) resumeReadback();
+          const bytes = await window.readCanvasPixels(host.querySelector('canvas'), {
+            deferReadback,
+          });
           let count = 0;
           for (let i = 3; i < bytes.length; i += 4) if (bytes[i] > 0) count++;
           probe.samples.push({ ...sample, count });
@@ -447,6 +455,7 @@ test('continuous real wheel events perform no new tile reads or frame swaps unti
     };
     host.addEventListener('wheel', wheel, { passive: true });
     window.disposeWheelRasterProbe = () => {
+      resumeReadback();
       host.removeEventListener('wheel', wheel);
       state.map.off('interactionstart', start);
       state.map.off('interactionend', end);
