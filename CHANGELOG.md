@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2027-01-02
+
+Upgrade from 0.19.0 with `npm install @mapseekai/emap@0.19.1`. No application
+code changes are required. Deploy the updated bundles and Workers together.
+
 ### Fixed
 
 - Consumers no longer install `mproj` or its deprecated `geographiclib@1.48.0`
@@ -1919,7 +1924,8 @@ Initial public release.
 - Distributed control stylesheet as `dist/emap.css` (importable via
   `@mapseekai/emap/style.css`).
 
-[Unreleased]: https://github.com/mapseekai/emap/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/mapseekai/emap/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/mapseekai/emap/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/mapseekai/emap/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/mapseekai/emap/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/mapseekai/emap/compare/v0.17.0...v0.17.1

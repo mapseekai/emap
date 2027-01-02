@@ -98,7 +98,7 @@ Linked sources hold their session while maps come and go. Remove the source afte
 
 ## External package boundary
 
-The local GDAL 0.3.0 and PostGIS 0.5.0 manifests declare eMAP `^0.17.0` and Cordis `4.0.0-rc.10`. This checkout targets eMAP 0.19.0 and Cordis `4.0.0-rc.15`. The table describes the local service and feature plugin entry points. Test dependency resolution against your own lockfile before adopting these builds. The peer ranges do not match this SDK.
+The local GDAL 0.3.0 and PostGIS 0.5.0 manifests declare eMAP `^0.17.0` and Cordis `4.0.0-rc.10`. This checkout targets eMAP 0.19.1 and Cordis `4.0.0-rc.15`. The table describes the local service and feature plugin entry points. Test dependency resolution against your own lockfile before adopting these builds. The peer ranges do not match this SDK.
 
 | Entry | Offline result | Host path |
 | --- | --- | --- |
