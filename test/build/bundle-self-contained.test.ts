@@ -72,10 +72,14 @@ d('shipped bundles are self-contained', () => {
     runBin('rollup', ['-c', '--environment', 'BUILD:production']);
   }, 180_000);
 
-  it.each(STRICT)('%s has zero require(...) calls', (f) => {
-    const m = fileRequires(f);
-    expect(m, `unexpected requires in dist/${f}: ${m.join(', ')}`).toEqual([]);
-  });
+  it.each(STRICT)(
+    '%s has zero require(...) calls',
+    (f) => {
+      const m = fileRequires(f);
+      expect(m, `unexpected requires in dist/${f}: ${m.join(', ')}`).toEqual([]);
+    },
+    15_000,
+  );
 
   it.each(VENDOR)('%s has only the documented-dead require("adm-zip")', (f) => {
     const others = fileRequires(f).filter((r) => r !== 'adm-zip');

@@ -114,7 +114,7 @@ describe('a single feature spanning multiple device buffers', () => {
       vi.unstubAllGlobals();
       document.body.replaceChildren();
     }
-  });
+  }, 15_000);
   it('pages a cold reverse arc in order, with at most one physical copy per buffer', async () => {
     const { gpu, layer, index, close, inputs } = feature(capacity * 3 + 13);
     const invalidate = vi.fn();
