@@ -6,6 +6,25 @@ test('overlapping point and line layers in one file can be queried independently
   await page.goto('/mapseekai/emap/examples/feature-attributes/?renderer=canvas2d');
   await expect(page.locator('#status')).toHaveText('task-6-polygons.geojson');
 
+  // Check the first instant the example advertises readiness, before automation can yield a frame.
+  await page.evaluate(() => {
+    const status = document.querySelector('#status');
+    const observer = new MutationObserver(() => {
+      if (status.textContent !== 'mixed.geojson') return;
+      observer.disconnect();
+      const select = document.querySelector('#layer-select');
+      select.value = [...select.options].find((option) => option.label === 'mixed-point (point)').value;
+      const canvas = document.querySelector('#map canvas[data-renderer]');
+      const rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        clientX: rect.x + rect.width / 2,
+        clientY: rect.y + rect.height / 2,
+      }));
+      window.firstPointHit = document.querySelector('#attributes').textContent;
+    });
+    observer.observe(status, { childList: true });
+  });
   const data = {
     type: 'FeatureCollection',
     features: [
@@ -27,6 +46,8 @@ test('overlapping point and line layers in one file can be queried independently
     buffer: Buffer.from(JSON.stringify(data)),
   });
   await expect(page.locator('#status')).toHaveText('mixed.geojson');
+
+  expect(await page.evaluate(() => window.firstPointHit)).toContain('expected point');
 
   const layers = page.locator('#layer-select');
   const viewport = await page.locator('#map canvas').first().boundingBox();

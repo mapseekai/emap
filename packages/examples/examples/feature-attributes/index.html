@@ -120,6 +120,18 @@ fileInput.addEventListener("change", async (e) => {
         map.selection.clear();
         selectedGeometry=undefined;
         redrawHighlight();
+        // Picking uses the displayed revision, which changes after the import resolves.
+        await new Promise((resolve, reject) => {
+            const offError = map.once('error', ({ error }) => {
+                offRender();
+                reject(error);
+            });
+            const offRender = map.once('render', () => {
+                offError();
+                resolve();
+            });
+            map.rendering.requestRender();
+        });
         populateLayers(activeSource);
         status.textContent = file.name;
     }
