@@ -116,14 +116,17 @@ export function captureRequest(
 ): CapturedRequest {
   const entries = 'entry' in request ? [request.entry] : request.entries;
   let total = 0;
+  let resident = 0;
   const sizes = entries.map((entry) => {
     const bytes = 'data' in entry ? inputBytes(entry.data, entry.type, entry.format) : 0;
     total += bytes;
+    // A windowed file is retained by reference. The raster reader budgets decoded windows.
+    if (!(entry.type === 'raster' && 'data' in entry && isFile(entry.data))) resident += bytes;
     if (maxBytes !== undefined && total > maxBytes)
       throw new EmapError('RESOURCE_LIMIT', 'The batch exceeds the import budget');
     return bytes;
   });
-  const release = memory.claim('message', total);
+  const release = memory.claim('message', resident);
   try {
     return {
       entries: entries.map(captureEntry),

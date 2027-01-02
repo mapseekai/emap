@@ -21,6 +21,9 @@ export async function startDisplay(page, renderer, options = {}) {
       document.body.append(container);
       const create = editor ? emap.createEditor : emap.createViewer;
       const map = await create({
+        preset: emap.composePresets(editor ? emap.editorPreset : emap.viewerPreset, {
+          workspace: [emap.rasterPlugin],
+        }),
         container,
         renderer,
         extent: [-4, -3, 4, 3],
@@ -53,7 +56,11 @@ export async function startDisplay(page, renderer, options = {}) {
           return map.rendering.stats();
         },
         async pixels() {
-          await scene.frame();
+          // Sample the requested GPU path once its temporary Canvas fallback has retired.
+          const deadline = performance.now() + 15000;
+          while ((await scene.frame()).geometryPending) {
+            if (performance.now() >= deadline) throw new Error('Visible geometry did not settle');
+          }
           return readCanvasPixels(container.querySelector('canvas[data-renderer]'));
         },
         async sample(points) {

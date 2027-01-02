@@ -52,6 +52,11 @@ import { waitForWebglFence } from './webgl-fence';
 
 export type { GpuMesh, MeshDrawCounts } from './gpu-mesh';
 
+// Texture construction adopts its sampler. Only pass shared samplers to setSampler or bindings.
+const clamp = { addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' } as const;
+const nearestFilter = { ...clamp, minFilter: 'nearest', magFilter: 'nearest' } as const;
+const linearFilter = { ...clamp, minFilter: 'linear', magFilter: 'linear' } as const;
+
 interface GpuStyle {
   buffer: Buffer;
   values: Float32Array;
@@ -440,18 +445,8 @@ export class GpuRenderer {
         : ((this.device as WebGLDevice).gl.getParameter(
             (this.device as WebGLDevice).gl.SAMPLES,
           ) as number);
-    this.nearest = this.device.createSampler({
-      minFilter: 'nearest',
-      magFilter: 'nearest',
-      addressModeU: 'clamp-to-edge',
-      addressModeV: 'clamp-to-edge',
-    });
-    this.linear = this.device.createSampler({
-      minFilter: 'linear',
-      magFilter: 'linear',
-      addressModeU: 'clamp-to-edge',
-      addressModeV: 'clamp-to-edge',
-    });
+    this.nearest = this.device.createSampler(nearestFilter);
+    this.linear = this.device.createSampler(linearFilter);
     this.quad = this.device.createBuffer({
       data: new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
       usage: Buffer.VERTEX | Buffer.COPY_DST,
@@ -1409,7 +1404,7 @@ export class GpuRenderer {
         width: Math.max(1, boundaries.length),
         height: 1,
         format: 'r32float',
-        sampler: this.nearest,
+        sampler: nearestFilter,
       });
       texture.writeData(boundaries.length ? boundaries : new Float32Array([0]));
       entry = { texture, period, count: boundaries.length, frame: this.frame };
@@ -1552,7 +1547,7 @@ export class GpuRenderer {
           width,
           height,
           format: 'rgba8unorm',
-          sampler: this.linear,
+          sampler: linearFilter,
         }),
         frame: -1,
         immutable,

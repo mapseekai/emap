@@ -688,6 +688,7 @@ export class DatasetMeshes<M extends MeshHandle> {
       preparedHits: this.preparedHits,
       largestScheduledUpload: this.largestScheduledUpload,
       foregroundFallbacks: this.foregroundFallbacks,
+      geometryPending: this.preparation?.requestedFrame === this.frame,
       cancelledJobs: this.cancelledJobs,
       preparedBytes: this.preparation?.ready?.bytes ?? 0,
     };

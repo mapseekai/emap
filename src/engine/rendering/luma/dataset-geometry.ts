@@ -33,7 +33,8 @@ export function geometryJobBytes(
   if (!layer.shapes) return 0;
   const rows = style.rows ?? layout.order.subarray(layout.offsets[id], layout.offsets[id + 1]);
   const { featureOffsets } = layer.shapes;
-  let bytes = 12 * (rows.length + 1);
+  // Tasklane serializes the result envelope and typed-array descriptors even for one point.
+  let bytes = 4096 + 12 * (rows.length + 1);
   if (layer.geometry_type === 'point') {
     for (const row of rows)
       bytes +=

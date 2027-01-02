@@ -1,6 +1,6 @@
 import { rebuildSpatial } from '../../../integrations/tasklane/spatial';
 import { DatasetGeometryWorker } from '../../../integrations/tasklane/dataset-geometry';
-import { buildDatasetGeometry, packDatasetGeometry } from './dataset-geometry';
+import { buildDatasetGeometry, packDatasetGeometry, geometryJobBytes } from './dataset-geometry';
 import { parcels } from '../../../../test/integration/rendering/device-probe';
 import { DatasetSpatialIndex } from '../../query/spatial/dataset-index';
 import { createArcCollection } from '../../../domain/data/arcs';
@@ -378,6 +378,41 @@ it('rebuilds shared arc groups and sparse row trees through the geometry session
     expect([...arcs.nn]).toEqual([2, 2]);
     expect([...layer.shapes.arcIds]).toEqual([0, -2]);
   } finally {
+    index.dispose();
+  }
+});
+
+it('reserves the task envelope even for a single point', async () => {
+  const { index, area, dataset } = parcels(1);
+  const worker = new DatasetGeometryWorker();
+  try {
+    const layout = index.partition(area);
+    const layer = {
+      ...area,
+      geometry_type: 'point' as const,
+      shapes: {
+        featureOffsets: new Uint32Array([0, 1]),
+        xx: new Float64Array([1]),
+        yy: new Float64Array([2]),
+      },
+    };
+    const bytes = geometryJobBytes(dataset, layer, layout, 0, {});
+    const input = {
+      coordinates: new Float64Array([1, 2]),
+      offsets: new Uint32Array([0, 1]),
+      features: new Uint32Array([0, 1]),
+      point: true,
+      fill: false,
+      stroke: false,
+      interleave: false,
+      measured: false,
+      track: true,
+    };
+    const expected = buildDatasetGeometry(input);
+    expect(packetByteLength(expected)).toBeLessThanOrEqual(bytes);
+    expect(await worker.pack(input, bytes, new AbortController().signal)).toEqual(expected);
+  } finally {
+    await worker.close();
     index.dispose();
   }
 });

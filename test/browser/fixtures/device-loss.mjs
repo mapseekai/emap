@@ -122,6 +122,8 @@ export async function observeDeviceLoss(renderer) {
     await workspace.history.clear();
     const peer = await open(createEditor);
     const subject = await open(createViewer, 1);
+    // Establish a steady reference before inducing loss. Recovery still samples the first frame.
+    await Promise.all([subject.capture(), peer.capture()]);
     const [original, reference] = await Promise.all([subject.capture(), peer.capture()]);
     result.initial = [same(original, reference), original.length, subject.hit(0), peer.hit(0)];
     result.painted = original.reduce((n, value, i) => n + Number(i % 4 === 3 && value > 0), 0);

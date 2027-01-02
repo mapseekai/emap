@@ -92,6 +92,7 @@ describe('a single feature spanning multiple device buffers', () => {
       expect(ranges(20, 0)).toEqual([]);
       expect(gpu.drawImage).toHaveBeenCalledOnce();
       expect(createMesh).not.toHaveBeenCalled();
+      expect(painter.stats().geometryPending).toBe(true);
       await vi.waitFor(() => expect(painter.stats().preparedBytes).toBeGreaterThan(0));
       for (let i = 0; i < 2; i++) {
         expect(ranges(20, 0)).toEqual([]);
@@ -103,6 +104,7 @@ describe('a single feature spanning multiple device buffers', () => {
         [2, 0, 1024],
       ]);
       expect(createMesh).toHaveBeenCalledTimes(3);
+      expect(painter.stats().geometryPending).toBe(false);
       change(capacity + 30);
       expect(ranges(size - capacity - 40, 0.055)).toEqual([[1, 0, 1024]]);
       expect(createMesh).toHaveBeenCalledTimes(3);

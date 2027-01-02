@@ -24,7 +24,7 @@ for (const renderer of allRenderers) {
         ],
         { 'line-color': '#458ad1', 'line-width': 5 },
       );
-      map.editing.setTarget(ref);
+      map.editing.setTarget(ref, { name: 'new' });
       map.tools.activate('draw');
       nativeScene.rows = () =>
         map.features
@@ -53,6 +53,7 @@ for (const renderer of allRenderers) {
       map.selection.set([hit.feature]);
       return { items: rows(), selected: map.selection.getAll() };
     });
+    expect(committed.items[1].attributes.name).toBe('new');
     expect(committed.items[1].geometry.coordinates).toEqual([
       [-3, 0],
       [-2, -1],
