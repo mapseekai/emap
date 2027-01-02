@@ -119,7 +119,14 @@ for (const renderer of devices) {
       ]);
       map.setPaintProperty('area', 'line-color', 'none');
       const borderless = await sample([[21, 12.5]]);
-      const controls = await frame();
+      // All pixel probes above use the first frame. Drain scheduled work only for the idle check.
+      const deadline = performance.now() + 15000;
+      let controls = await frame();
+      while (controls.pending || controls.geometryPending) {
+        if (performance.now() >= deadline) throw new Error('Visible geometry did not reach idle');
+        await new Promise(requestAnimationFrame);
+        controls = map.rendering.stats();
+      }
       return { pixels, removed, restored, borderless, controls, before };
     });
     expect(report.pixels[0][3]).toBeCloseTo(128, -1);
