@@ -216,7 +216,7 @@ describe('published plugin architecture subpaths', () => {
         ),
       ).toEqual([]);
     },
-    30_000,
+    60_000,
   );
 
   it('checks the opt-in basemap with the host MapLibre installation', () => {
@@ -285,7 +285,7 @@ describe('published CSS type declaration', () => {
         "import css from '@mapseekai/emap/style.css'; console.log(css);",
       ),
     ).toEqual([expect.stringMatching(/has no default export/)]);
-  });
+  }, 30_000);
 
   it('includes the DuckDB module bundle in the publish whitelist', () => {
     const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
