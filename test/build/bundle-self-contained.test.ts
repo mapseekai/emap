@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -71,6 +71,31 @@ d('shipped bundles are self-contained', () => {
     if (distIsSelfContained()) return;
     runBin('rollup', ['-c', '--environment', 'BUILD:production']);
   }, 180_000);
+
+  it('ships neither the mproj install dependency nor its embedded GeographicLib 1.48', () => {
+    const { dependencies } = JSON.parse(readFileSync(resolve(REPO, 'package.json'), 'utf8'));
+    expect(dependencies).not.toHaveProperty('mproj');
+    expect(dependencies).not.toHaveProperty('geographiclib');
+    const legacy = readdirSync(DIST).filter(
+      (file) =>
+        /\.m?js$/.test(file) &&
+        /version_string\s*=\s*['"]1\.48['"]/.test(readFileSync(resolve(DIST, file), 'utf8')),
+    );
+    expect(legacy).toEqual([]);
+  });
+
+  it('projects and inverts a WGS84 equatorial degree with the bundled ellipsoidal geodesic', async () => {
+    const { parseCrsString, getProjTransform } = (await bundle('mapshaper-vendor')).default
+      .internal;
+    const source = parseCrsString('+proj=longlat +datum=WGS84');
+    const target = parseCrsString('+proj=aeqd +lat_0=0 +lon_0=0 +datum=WGS84');
+    const [x, y] = getProjTransform(source, target)(1, 0);
+    expect(x).toBeCloseTo((6378137 * Math.PI) / 180, 6);
+    expect(y).toBeCloseTo(0, 6);
+    const [lon, lat] = getProjTransform(target, source)(x, y);
+    expect(lon).toBeCloseTo(1, 10);
+    expect(lat).toBeCloseTo(0, 10);
+  });
 
   it.each(STRICT)(
     '%s has zero require(...) calls',

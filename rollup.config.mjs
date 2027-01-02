@@ -72,7 +72,7 @@ function bindMapshaperModules() {
 // Node-only require("fs") / require("path") calls for loading nad/epsg files.
 // emap browser bundles are self-contained; CRS library definitions must be
 // preloaded into mproj's libcache instead of read from disk at runtime.
-function browserSafeMprojInitFallback() {
+function browserMproj() {
   const readLibPattern =
     /function mproj_read_lib_anycase\(libFile\) \{[\s\S]*?return contents;\n\}/;
   const replacement = [
@@ -82,16 +82,31 @@ function browserSafeMprojInitFallback() {
   ].join('\n');
 
   return {
-    name: 'browser-safe-mproj-init-fallback',
+    name: 'browser-mproj',
     transform(code, id) {
       const normalizedId = id.replaceAll('\\', '/');
-      if (!normalizedId.includes('/node_modules/mproj/dist/')) return null;
-      if (!code.includes('function mproj_read_lib_anycase')) return null;
+      if (
+        !normalizedId.endsWith('/node_modules/mproj/dist/mproj.js') &&
+        !normalizedId.endsWith('/node_modules/mproj/dist/mproj.mjs')
+      )
+        return null;
       const patched = code.replace(readLibPattern, replacement);
       if (patched === code) {
         this.error('Unable to patch mproj init-file fallback');
       }
-      return { code: patched, map: null };
+      // Both the Mapshaper CJS build and the SDK ESM build inline GeographicLib 1.48.
+      const start = patched.indexOf('var GeographicLib = {};');
+      const end = patched.indexOf('function pj_qsfn(', start);
+      if (start < 0 || end < 0 || !patched.slice(start, end).includes('version_string = "1.48"')) {
+        this.error('Review the embedded mproj geodesic implementation before upgrading');
+      }
+      return {
+        code:
+          "import GeographicLib from 'geographiclib-geodesic';\n" +
+          patched.slice(0, start) +
+          patched.slice(end),
+        map: null,
+      };
     },
   };
 }
@@ -249,7 +264,7 @@ function commonPlugins() {
     }),
     json(),
     nodePolyfills({ baseDir: resolve('.') }),
-    browserSafeMprojInitFallback(),
+    browserMproj(),
     esbuildTypeScript(),
     isProduction && terser(),
   ];

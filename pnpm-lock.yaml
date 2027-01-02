@@ -11,6 +11,8 @@ overrides:
   fast-uri@^3.0.1: 3.1.9
   fflate: 0.8.4
   form-data: 2.5.7
+  mproj@0.0.40>geographiclib: '-'
+  mproj@0.1.7>geographiclib: '-'
   protocol-buffers-schema: 3.6.1
   qs: 6.17.2
 
@@ -68,9 +70,6 @@ importers:
       libtess:
         specifier: 1.2.2
         version: 1.2.2
-      mproj:
-        specifier: ^0.1.7
-        version: 0.1.7
       pbf:
         specifier: 5.2.1
         version: 5.2.1
@@ -129,6 +128,9 @@ importers:
       mapshaper:
         specifier: 0.6.121
         version: 0.6.121(patch_hash=ea503e4a0dd4ec3520850d36797b52c54d3773361a3214200cd08d92eca5638e)(@types/geojson@7946.0.16)(@types/node@24.19.5)(geotiff@3.0.5)
+      mproj:
+        specifier: 0.1.7
+        version: 0.1.7
       oxlint:
         specifier: 1.100.0
         version: 1.100.0(oxlint-tsgolint@7.1.2000)
@@ -1925,10 +1927,6 @@ packages:
 
   geographiclib-geodesic@2.3.0:
     resolution: {integrity: sha512-zTfaloMjKmpPVlZlEaD8qSGTVLdRxNn86k4WLY/cotDQVExUpCHO0r1KTUPzUAEE1p+a4Ek9vXHejz4YyyxZdw==}
-
-  geographiclib@1.48.0:
-    resolution: {integrity: sha512-WIpDKKj2Gu+E4jkF3f3fg7OPF6T1/35tQXKc4jLLQrwjNiTZ5KrrYF5Gp0dQ/YbJIoCjb9vs2/abWTRsCEoi2w==}
-    deprecated: 'This package has been split into geographic-geodesic + geographiclib-dms; use one or both of these instead of geographiclib.  WARNING: there''s a potential buffer overrun on this package.  SWITCH TO THE NEW PACKAGES NOW.'
 
   geojson-rbush@3.2.0:
     resolution: {integrity: sha512-oVltQTXolxvsz1sZnutlSuLDEcQAKYC/uXt9zDzJJ6bu0W+baTI8LZBaTup5afzibEH4N3jlq2p+a152wlBJ7w==}
@@ -4805,8 +4803,6 @@ snapshots:
 
   geographiclib-geodesic@2.3.0: {}
 
-  geographiclib@1.48.0: {}
-
   geojson-rbush@3.2.0:
     dependencies:
       '@turf/bbox': 7.4.0
@@ -5232,12 +5228,10 @@ snapshots:
 
   mproj@0.0.40:
     dependencies:
-      geographiclib: 1.48.0
       rw: 1.3.3
 
   mproj@0.1.7:
     dependencies:
-      geographiclib: 1.48.0
       rw: 1.3.3
 
   msgpackr-extract@3.0.3:

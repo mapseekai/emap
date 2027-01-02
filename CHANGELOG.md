@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Consumers no longer install `mproj` or its deprecated `geographiclib@1.48.0`
+  dependency. Bundled projections now use `geographiclib-geodesic` for
+  ellipsoidal azimuthal equidistant calculations.
+
 ## [0.19.0] - 2027-01-02
 
 Applications upgrading from `0.18.x` should review the
